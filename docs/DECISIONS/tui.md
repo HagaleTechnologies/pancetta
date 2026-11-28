@@ -847,7 +847,9 @@ mixed WSJT-X (`EXT`) decodes with pancetta's own.
   listener its own status entry and failure text. Under the shared
   `WsjtxUdp` id a second failure in one pass was never reported, because
   the supervisor keys its status on the id.
-- **Out of scope.** A native decode that upgrades an `EXT` row still keeps
-  the row's WSJT-X grid through the TUI's grid fallback. `DxStation` has one
-  grid field, so that needs a row-model change; it has its own follow-up
-  ticket.
+
+PAN-497 adds `GridOrigin` to the DX Hunter row. A native grid-less decode
+that upgrades `EXT` or `EX+N` drops a grid last heard by WSJT-X. It keeps a
+cqdx.io spot grid, as a `NET` row already did. A WSJT-X grid that replaced a
+spot grid is not recovered: the row stores one grid and spot merges do not
+refill it.
