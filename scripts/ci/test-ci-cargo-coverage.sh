@@ -96,22 +96,38 @@ RUBY
 # command, an --exclude flag, the path-filter glob) with a forbidden research
 # reference -- a research test run on the same line -- must still trip the
 # guard. Each fixture writes a one-line workflow inside a disposable git repo
-# and runs the shipped script against it.
+# and runs the shipped script against it. PAN-456 adds a rejecting row for
+# every forbidden term, including the `--bin <name>` terms grep once parsed as
+# options and so never matched.
 repo_root=$PWD
 guard_repo=$(mktemp -d)
 trap 'rm -rf "$guard_repo"' EXIT
 git init -q "$guard_repo"
 mkdir -p "$guard_repo/.github/workflows"
+# Verdicts map the guard's exit status exactly: 0 = accept, 1 = reject,
+# 2 = error; any other status aborts the run with that status. An `error`
+# verdict must also carry the guard's ERROR: scan line, so an unrelated
+# exit 2 (an unknown subcommand, say) cannot pass. An optional third
+# argument is a directory put first on PATH for the run.
 guard_case() {
-    local expect=$1 line=$2 got
+    local expect=$1 line=$2 path_prefix=${3:-} out status=0 got
     printf '%s\n' "$line" > "$guard_repo/.github/workflows/ci.yml"
-    if (cd "$guard_repo" && bash "$repo_root/scripts/research-env.sh" --guard-ci) >/dev/null 2>&1; then
-        got=accept
-    else
-        got=reject
+    out=$(cd "$guard_repo" && PATH="${path_prefix:+$path_prefix:}$PATH" bash "$repo_root/scripts/research-env.sh" --guard-ci 2>&1) || status=$?
+    case "$status" in
+        0) got=accept ;;
+        1) got=reject ;;
+        2) got=error ;;
+        *) echo "FAIL: guard exited with unexpected status ${status}: $line" >&2
+           exit "$status" ;;
+    esac
+    if [ "$got" = error ] && [[ "$out" != *"ERROR: research guard could not scan"* ]]; then
+        echo "FAIL: guard verdict was 'error' but its output had no scan-error line: $line" >&2
+        printf '%s\n' "$out" >&2
+        exit 1
     fi
     if [ "$got" != "$expect" ]; then
         echo "FAIL: guard verdict was '$got', expected '$expect': $line" >&2
+        printf '%s\n' "$out" >&2
         exit 1
     fi
 }
@@ -128,4 +144,31 @@ guard_case accept "        run: cargo check -p pancetta-research --all-targets -
 guard_case accept "        run: cargo clippy --workspace --exclude pancetta-research --all-targets -- -D warnings"
 guard_case accept "              - 'pancetta-research/**'"
 guard_case accept "          # every Rust lane passes --exclude pancetta-research"
-echo "PASS: research guard allowances are occurrence-scoped"
+# PAN-456: terms that start with `--` must reach grep as a pattern, not an
+# option. A research bin run is forbidden alone and next to an allowed check.
+guard_case reject "        run: cargo run --bin eval"
+guard_case reject "        run: cargo run --bin compare"
+guard_case reject "        run: cargo run --bin leaderboard"
+guard_case reject "        run: cargo run --bin curate"
+guard_case reject "        run: cargo run --bin baseline"
+guard_case reject "        run: cargo check -p pancetta-research --all-targets && cargo run --bin eval"
+# Every other forbidden term trips the guard too, so none can fail open
+# silently.
+guard_case reject "        run: ./scripts/research-env.sh --status"
+guard_case reject "        run: cat research/scorecards/x.md"
+guard_case reject "        run: cat research/experiments/x.md"
+guard_case reject "        run: cat research/baselines/x.md"
+guard_case reject "        run: cat research/corpus/x.md"
+# A whole-line comment naming a research bin stays allowed.
+guard_case accept "          # cargo run --bin eval is local only"
+# A scan error must block the push, whether the line would otherwise be
+# accepted or rejected. The stub grep fails the way real grep does on an
+# unreadable file or a bad option: a diagnostic on stderr and exit 2. It
+# lives inside $guard_repo so the EXIT trap removes it with the rest.
+stub_dir="$guard_repo/grep-stub"
+mkdir -p "$stub_dir"
+printf '#!/bin/sh\necho "grep: simulated scan failure" >&2\nexit 2\n' > "$stub_dir/grep"
+chmod +x "$stub_dir/grep"
+guard_case error "        run: cargo check -p pancetta-research --all-targets" "$stub_dir"
+guard_case error "        run: cargo run --bin eval" "$stub_dir"
+echo "PASS: research guard allowances are occurrence-scoped, every forbidden term is caught, and scan errors fail closed"
