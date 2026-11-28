@@ -4382,6 +4382,7 @@ mod view_render_tests {
         crate::app::DxStation {
             call_sign: call.to_string(),
             grid_square: Some("RE78".to_string()),
+            grid_origin: None,
             frequency: 14.074,
             band: None,
             mode: "FT8".to_string(),

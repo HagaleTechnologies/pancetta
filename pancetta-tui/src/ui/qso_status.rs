@@ -1398,6 +1398,7 @@ mod tests {
         crate::app::DxStation {
             call_sign: call.to_string(),
             grid_square: None,
+            grid_origin: None,
             frequency: 14_074_000.0,
             band: None,
             mode: "FT8".to_string(),

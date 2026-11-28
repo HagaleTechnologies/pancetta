@@ -470,6 +470,16 @@ pub enum SpotSource {
     ExternalNetwork,
 }
 
+/// Where the grid currently held by a DX Hunter row came from. A native
+/// grid-less decode may retain its own or a network grid, but not a grid
+/// heard only by WSJT-X.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridOrigin {
+    Native,
+    External,
+    Network,
+}
+
 impl SpotSource {
     /// The source a row takes after a decode of its station arrives
     /// (PAN-381). A native decode upgrades an external row to `Local` or
@@ -529,6 +539,8 @@ pub enum RankOrigin {
 pub struct DxStation {
     pub call_sign: String,
     pub grid_square: Option<String>,
+    /// Provenance of `grid_square`; `None` also covers unknown legacy origin.
+    pub grid_origin: Option<GridOrigin>,
     /// Source-dependent unit: MHz for local decodes and cqdx spots, Hz for
     /// DX-cluster spots. Read [`DxStation::band`] for the band instead of
     /// guessing it from this value's magnitude (PAN-345).
@@ -2733,13 +2745,26 @@ impl App {
             .map(|c| dx_row_call(c).to_string())
         {
             let call_sign = &call_sign;
-            // Preserve existing grid if new message doesn't have one
-            // (e.g., RR73/73 messages don't carry grid info)
-            let grid_square = message.grid_square.clone().or_else(|| {
-                self.dx_stations
-                    .get(call_sign)
-                    .and_then(|s| s.grid_square.clone())
-            });
+            // Keep a grid-less decode's grid only when the arriving receiver
+            // may claim it. A native decode must discard a WSJT-X grid.
+            let (grid_square, grid_origin) = if let Some(grid) = &message.grid_square {
+                (
+                    Some(grid.clone()),
+                    Some(if message.external {
+                        GridOrigin::External
+                    } else {
+                        GridOrigin::Native
+                    }),
+                )
+            } else if let Some(row) = self.dx_stations.get(call_sign) {
+                if !message.external && row.grid_origin == Some(GridOrigin::External) {
+                    (None, None)
+                } else {
+                    (row.grid_square.clone(), row.grid_origin)
+                }
+            } else {
+                (None, None)
+            };
             // Audio offset where we heard this station, clamped into the
             // FT8 passband. Used by the Space call-target.
             let audio_offset_hz =
@@ -2776,6 +2801,7 @@ impl App {
                         entry.network_rank = Some(entry.score_network_spot(at));
                     }
                     entry.grid_square = grid_square;
+                    entry.grid_origin = grid_origin;
                     entry.frequency = message.frequency;
                     entry.band = band_from_mhz(message.frequency);
                     entry.mode = message.mode.clone();
@@ -2805,6 +2831,7 @@ impl App {
                         DxStation {
                             call_sign: call_sign.clone(),
                             grid_square,
+                            grid_origin,
                             frequency: message.frequency,
                             band: band_from_mhz(message.frequency),
                             mode: message.mode.clone(),
@@ -3933,6 +3960,7 @@ impl App {
         let dx_station = DxStation {
             call_sign: callsign.clone(),
             grid_square: None,
+            grid_origin: None,
             frequency: freq,
             band,
             mode,
@@ -5675,6 +5703,7 @@ impl App {
                 .or_insert_with(|| DxStation {
                     call_sign: spot.dx_call.clone(),
                     grid_square: spot.grid.clone(),
+                    grid_origin: spot.grid.is_some().then_some(GridOrigin::Network),
                     frequency: spot.frequency_hz as f64 / 1_000_000.0,
                     band: pancetta_core::Band::from_frequency(spot.frequency_hz),
                     mode: spot.mode.clone(),
@@ -9094,6 +9123,7 @@ mod tests {
             DxStation {
                 call_sign: "K5ARH".to_string(),
                 grid_square: None,
+                grid_origin: None,
                 frequency: 14.074,
                 band: None,
                 mode: "FT8".to_string(),
@@ -9262,6 +9292,7 @@ mod tests {
         DxStation {
             call_sign: call.to_string(),
             grid_square: None,
+            grid_origin: None,
             frequency: freq,
             band: None,
             mode: "FT8".to_string(),
@@ -12312,6 +12343,9 @@ mod waterfall_panel_focus_tests;
 #[cfg(test)]
 #[path = "app/tests/external_decode_tests.rs"]
 mod external_decode_tests;
+#[cfg(test)]
+#[path = "app/tests/grid_origin_tests.rs"]
+mod grid_origin_tests;
 
 #[cfg(test)]
 #[path = "app/tests/dial_label_tests.rs"]
