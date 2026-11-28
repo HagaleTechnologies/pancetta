@@ -104,16 +104,30 @@ guard_repo=$(mktemp -d)
 trap 'rm -rf "$guard_repo"' EXIT
 git init -q "$guard_repo"
 mkdir -p "$guard_repo/.github/workflows"
+# Verdicts map the guard's exit status exactly: 0 = accept, 1 = reject,
+# 2 = error; any other status aborts the run with that status. An `error`
+# verdict must also carry the guard's ERROR: scan line, so an unrelated
+# exit 2 (an unknown subcommand, say) cannot pass. An optional third
+# argument is a directory put first on PATH for the run.
 guard_case() {
-    local expect=$1 line=$2 got
+    local expect=$1 line=$2 path_prefix=${3:-} out status=0 got
     printf '%s\n' "$line" > "$guard_repo/.github/workflows/ci.yml"
-    if (cd "$guard_repo" && bash "$repo_root/scripts/research-env.sh" --guard-ci) >/dev/null 2>&1; then
-        got=accept
-    else
-        got=reject
+    out=$(cd "$guard_repo" && PATH="${path_prefix:+$path_prefix:}$PATH" bash "$repo_root/scripts/research-env.sh" --guard-ci 2>&1) || status=$?
+    case "$status" in
+        0) got=accept ;;
+        1) got=reject ;;
+        2) got=error ;;
+        *) echo "FAIL: guard exited with unexpected status ${status}: $line" >&2
+           exit "$status" ;;
+    esac
+    if [ "$got" = error ] && [[ "$out" != *"ERROR: research guard could not scan"* ]]; then
+        echo "FAIL: guard verdict was 'error' but its output had no scan-error line: $line" >&2
+        printf '%s\n' "$out" >&2
+        exit 1
     fi
     if [ "$got" != "$expect" ]; then
         echo "FAIL: guard verdict was '$got', expected '$expect': $line" >&2
+        printf '%s\n' "$out" >&2
         exit 1
     fi
 }
@@ -147,4 +161,14 @@ guard_case reject "        run: cat research/baselines/x.md"
 guard_case reject "        run: cat research/corpus/x.md"
 # A whole-line comment naming a research bin stays allowed.
 guard_case accept "          # cargo run --bin eval is local only"
-echo "PASS: research guard allowances are occurrence-scoped and every forbidden term is caught"
+# A scan error must block the push, whether the line would otherwise be
+# accepted or rejected. The stub grep fails the way real grep does on an
+# unreadable file or a bad option: a diagnostic on stderr and exit 2. It
+# lives inside $guard_repo so the EXIT trap removes it with the rest.
+stub_dir="$guard_repo/grep-stub"
+mkdir -p "$stub_dir"
+printf '#!/bin/sh\necho "grep: simulated scan failure" >&2\nexit 2\n' > "$stub_dir/grep"
+chmod +x "$stub_dir/grep"
+guard_case error "        run: cargo check -p pancetta-research --all-targets" "$stub_dir"
+guard_case error "        run: cargo run --bin eval" "$stub_dir"
+echo "PASS: research guard allowances are occurrence-scoped, every forbidden term is caught, and scan errors fail closed"
