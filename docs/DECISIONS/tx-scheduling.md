@@ -1069,8 +1069,10 @@ slot now read the shared grid, or say in code why they must not:
 - The FT8-only autonomous parity helpers with no production caller are deleted.
 - Replay pre-roll (D9): waits on the shared clock for the active period's next boundary, polling
   every 50 ms, and retargets to the next boundary when a forward step or stall carries the wall more
-  than 250 ms past it. Residual: lateness under 250 ms is not a step, and a step after the feed
-  starts is not realigned.
+  than 250 ms past it. A mode switch during the wait that leaves the target off the new period's
+  grid moves it to that period's next boundary; an on-grid target is kept (PAN-500). Residual:
+  lateness under 250 ms is not a step, and a step or mode switch after the feed starts is not
+  realigned.
 - TUI QSO timing row: follows the active mode's period and decode point (FT8 unchanged); it reads
   the wall clock once per render, as the title chip does, because the TUI has no `SlotClock`.
 - FT8-only by decision: raw 48 kHz capture (`config-and-platform.md`, raw capture decisions 3 and

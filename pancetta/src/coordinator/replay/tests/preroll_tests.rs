@@ -1,15 +1,17 @@
 //! PAN-477: the `--replay` pre-roll waits on the shared `SlotClock` with
 //! the active mode's period, and a wall-clock step during the wait never
-//! starts the feed mid-slot.
+//! starts the feed mid-slot. PAN-500: neither does a mode switch during the
+//! wait.
 
 use super::{
     replay_preroll_poll, replay_preroll_target, replay_preroll_wait, PrerollPoll,
     REPLAY_PREROLL_POLL,
 };
 use jiff::SignedDuration;
+use pancetta_core::slot::current_slot_start_with_period;
 use pancetta_core::slot_clock::{ManualClock, SlotReading};
 use pancetta_core::time::UtcTimestamp;
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -43,10 +45,25 @@ struct PrerollRun {
 /// Stops at the first `Start`. Every `Sleep` must be at most
 /// `REPLAY_PREROLL_POLL` and positive.
 fn run_preroll(start: UtcTimestamp, step: Option<(UtcTimestamp, SignedDuration)>) -> PrerollRun {
+    run_preroll_in(start, FT8_NS, step, None)
+}
+
+/// [`run_preroll`] on period `slot_ns`. `switch` stores a new period in the
+/// shared period atomic once, the first time the wall reaches `switch_at`, as
+/// a Shift+M mode switch does (PAN-500). Every `Start` must land on a
+/// boundary of the period read at that poll.
+fn run_preroll_in(
+    start: UtcTimestamp,
+    slot_ns: i64,
+    step: Option<(UtcTimestamp, SignedDuration)>,
+    switch: Option<(UtcTimestamp, i64)>,
+) -> PrerollRun {
     let manual = ManualClock::new(start);
-    let clock = manual.slot_clock(Arc::new(AtomicI64::new(FT8_NS)));
+    let period = Arc::new(AtomicI64::new(slot_ns));
+    let clock = manual.slot_clock(Arc::clone(&period));
     let mut target = replay_preroll_target(&clock.read());
     let mut stepped = step.is_none();
+    let mut switched = switch.is_none();
     let mut starts = Vec::new();
     for _ in 0..10_000 {
         if !stepped {
@@ -57,9 +74,23 @@ fn run_preroll(start: UtcTimestamp, step: Option<(UtcTimestamp, SignedDuration)>
                 }
             }
         }
+        if !switched {
+            if let Some((switch_at, to_ns)) = switch {
+                if manual.now() >= switch_at {
+                    period.store(to_ns, Ordering::Relaxed);
+                    switched = true;
+                }
+            }
+        }
         let reading = clock.read();
         match replay_preroll_poll(&reading, &mut target) {
             PrerollPoll::Start => {
+                assert_eq!(
+                    current_slot_start_with_period(target, reading.slot_ns),
+                    target,
+                    "started on {target:?}, which is not a boundary of the active {} ns period",
+                    reading.slot_ns
+                );
                 starts.push(reading.now);
                 return PrerollRun { starts };
             }
@@ -172,4 +203,85 @@ fn preroll_without_a_step_starts_on_the_boundary() {
         PrerollPoll::Sleep(REPLAY_PREROLL_POLL)
     );
     assert_eq!(target, at(30), "retargeted to the next boundary");
+}
+
+/// PAN-500: a mode switch (Shift+M) during the wait moves a target that is no
+/// longer a boundary of the active period to that period's next boundary, and
+/// keeps one that still is.
+#[test]
+fn preroll_follows_a_mode_switch_during_the_wait() {
+    let ms = SignedDuration::from_millis;
+    // (row, start, from_ns, switch_at, to_ns, expected_start)
+    let rows = [
+        (
+            // The ticket's case: FT4 from :07 targets :07.5, which is halfway
+            // through an FT8 slot.
+            "FT4 to FT8, target off the FT8 grid",
+            at(7),
+            FT4_NS,
+            at(7) + ms(200),
+            FT8_NS,
+            at(15),
+        ),
+        (
+            // FT8 from :07 targets :15; FT2 boundaries there are :12.8 and :16.0.
+            "FT8 to FT2, target off the FT2 grid",
+            at(7),
+            FT8_NS,
+            at(13),
+            FT2_NS,
+            at(16),
+        ),
+        (
+            // FT4 from :08 targets :15, which is also an FT8 boundary.
+            "FT4 to FT8, target already on the FT8 grid",
+            at(8),
+            FT4_NS,
+            at(10),
+            FT8_NS,
+            at(15),
+        ),
+        (
+            // FT8 from :07 targets :15, more than one FT4 slot ahead of :07.2,
+            // so the next FT4 boundary :07.5 wins, as before PAN-500.
+            "FT8 to FT4",
+            at(7),
+            FT8_NS,
+            at(7) + ms(200),
+            FT4_NS,
+            at(7) + ms(500),
+        ),
+    ];
+    for (row, start, from_ns, switch_at, to_ns, expected) in rows {
+        let run = run_preroll_in(start, from_ns, None, Some((switch_at, to_ns)));
+        assert_eq!(run.starts, vec![expected], "{row}");
+    }
+}
+
+/// PAN-500: a target off the active period's grid never starts, even inside
+/// the 250 ms lateness tolerance: it moves to the active period's next
+/// boundary.
+#[test]
+fn preroll_never_starts_on_a_target_off_the_active_grid() {
+    // Before the FT4 target :07.5 under an FT8 reading.
+    let mut target = at(7) + SignedDuration::from_millis(500);
+    assert_eq!(
+        replay_preroll_poll(
+            &reading(at(7) + SignedDuration::from_millis(200), FT8_NS),
+            &mut target
+        ),
+        PrerollPoll::Sleep(REPLAY_PREROLL_POLL)
+    );
+    assert_eq!(target, at(15), "retargeted to the next FT8 boundary");
+
+    // 100 ms past the FT4 target :07.5, inside the lateness tolerance.
+    let mut target = at(7) + SignedDuration::from_millis(500);
+    assert_eq!(
+        replay_preroll_poll(
+            &reading(at(7) + SignedDuration::from_millis(600), FT8_NS),
+            &mut target
+        ),
+        PrerollPoll::Sleep(REPLAY_PREROLL_POLL)
+    );
+    assert_eq!(target, at(15), "retargeted to the next FT8 boundary");
 }
