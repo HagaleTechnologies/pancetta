@@ -212,10 +212,16 @@ pub(crate) enum PrerollPoll {
 /// the wall simply has further to go to the same boundary. A longer backward
 /// step (the target more than one active slot ahead) retargets to the next
 /// boundary after `reading.now`, so an NTP correction of minutes or hours
-/// never stalls the replay for that long.
+/// never stalls the replay for that long. A mode switch during the wait that
+/// leaves `target` off the active period's grid moves it to that period's
+/// next boundary after `reading.now`, so the feed never starts mid-slot of the
+/// new mode; a target still on the new grid is kept (PAN-500).
 pub(crate) fn replay_preroll_poll(reading: &SlotReading, target: &mut UtcTimestamp) -> PrerollPoll {
     let now = reading.now;
-    if (*target - now).as_nanos() > i128::from(reading.slot_ns) {
+    // PAN-500: a target that is not a boundary of the active period is stale.
+    let off_grid =
+        pancetta_core::slot::current_slot_start_with_period(*target, reading.slot_ns) != *target;
+    if off_grid || (*target - now).as_nanos() > i128::from(reading.slot_ns) {
         *target = replay_preroll_target(reading);
     }
     if now < *target {
