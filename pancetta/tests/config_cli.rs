@@ -759,10 +759,12 @@ mod terminal {
             // return value is checked before any fd is used, and each fd is
             // moved into exactly one owned File — the slave is consumed by
             // the child's stdin config, so the parent's copy closes at spawn
-            // and the master stays open for input.
+            // and the master stays open for input. The winsize goes in as
+            // `&raw mut` because libc's macOS openpty takes `*mut winsize`
+            // while Linux takes `*const`; the raw form fits both without cfg.
             let (master, slave) = unsafe {
                 let (mut master, mut slave) = (0, 0);
-                let size = libc::winsize {
+                let mut size = libc::winsize {
                     ws_row: 40,
                     ws_col: 120,
                     ws_xpixel: 0,
@@ -774,7 +776,7 @@ mod terminal {
                         &mut slave,
                         std::ptr::null_mut(),
                         std::ptr::null_mut(),
-                        &size
+                        &raw mut size
                     ),
                     0
                 );
