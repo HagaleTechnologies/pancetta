@@ -1,4 +1,4 @@
-# Only tests with a known wall-clock sensitivity get a retry in CI.
+# Only the known wall-clock decoder budgets get a retry in CI.
 [profile.ci]
 retries = 0
 flaky-result = "pass"
@@ -37,20 +37,6 @@ retries = 1
 # replay decode overruns that window (PAN-314 validate, partition 1).
 [[profile.ci.overrides]]
 filter = "package(=pancetta) & binary(=tui_lifecycle) & test(=pan333_normal_quit_restores_terminal_and_exits_zero)"
-threads-required = "num-cpus"
-retries = 1
-
-# The flush-handshake test spawns a background thread to stand in for the
-# output callback's `drain_pending_flush`, but `queue_output`'s wait for
-# that drain is deliberately best-effort and bounded at 20 ms (PAN-135:
-# proceed and warn when a stalled callback leaves it unserviced). Under
-# partition-wide CPU contention the background thread can be starved
-# past that window; `queue_output` then correctly pushes the new samples
-# over the unflushed ones and the test's final occupied-length assert
-# fails (PR #796 CI, PAN-501: 17/200 loaded vs 0/200 alone locally).
-# Alone the handshake always completes well inside the bound.
-[[profile.ci.overrides]]
-filter = "package(=pancetta-audio) & test(=manager::tests::queue_output_flush_first_clears_buffered_samples_before_pushing)"
 threads-required = "num-cpus"
 retries = 1
 
