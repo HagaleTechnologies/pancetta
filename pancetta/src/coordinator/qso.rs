@@ -7326,10 +7326,13 @@ fn needs_qrz_enrichment(metadata: &pancetta_qso::QsoMetadata) -> bool {
 ///
 /// Looks up the contra-callsign via [`QrzXmlClient`](pancetta_dx::QrzXmlClient)
 /// only when [`needs_qrz_enrichment`] says something is still missing, caches
-/// the result (hit or miss) for the session, and merges it into `metadata`
-/// via [`merge_qrz_lookup`]. Never blocks or fails the pipeline: any
-/// error/timeout is logged at debug (target `dx.qrz`) and the metadata is
-/// left unchanged. Coordinator shutdown cancels it at its next `.await`
+/// the result for the session — a hit, or a genuine callsign miss — and merges
+/// it into `metadata` via [`merge_qrz_lookup`]. Never blocks or fails the
+/// pipeline: the metadata is left unchanged on any error. A genuine miss is
+/// logged at debug (target `dx.qrz`); every other failure (a failed login, a
+/// timeout, a network error) is logged at WARN and NOT cached, so the next
+/// eligible QSO retries QRZ instead of hiding the grid until restart
+/// (PAN-502). Coordinator shutdown cancels it at its next `.await`
 /// (PAN-232).
 async fn maybe_enrich_from_qrz(
     metadata: &mut pancetta_qso::QsoMetadata,
@@ -7353,7 +7356,7 @@ async fn maybe_enrich_from_qrz(
     let callsign = callsign.to_string();
     let key = callsign.clone();
 
-    // Session cache: reuse a prior hit OR miss for this callsign.
+    // Session cache: reuse a prior hit or genuine miss for this callsign.
     if let Some(cached) = cache.lock().await.get(&key).cloned() {
         match cached {
             Some(lookup) => {
@@ -7380,8 +7383,13 @@ async fn maybe_enrich_from_qrz(
         return;
     }
 
-    // Cache miss — query QRZ. Best-effort: on any error, cache the miss so we
-    // don't retry this callsign every QSO, and leave metadata untouched.
+    // Cache miss — query QRZ. Best-effort: leave metadata untouched on any
+    // error. Only a genuine callsign miss is cached (so a station QRZ has no
+    // record for is not retried every QSO); every other failure — a failed
+    // login, a timeout, a network error — is left uncached so the next
+    // eligible QSO retries QRZ instead of losing the grid until restart
+    // (PAN-502). The client stores a session key only after a successful
+    // login, so that retry re-authenticates on its own.
     match client.lookup(&callsign).await {
         Ok(lookup) => {
             let merged = merge_qrz_lookup(metadata, &lookup);
@@ -7402,10 +7410,26 @@ async fn maybe_enrich_from_qrz(
             cache.lock().await.insert(key, Some(lookup));
         }
         Err(e) => {
-            // Safe to log: pancetta-dx network errors never carry the request URL,
-            // which holds the QRZ password or session key (see pancetta_dx::NetworkError).
-            debug!(target: "dx.qrz", "QRZ lookup failed for {} (skipping): {}", callsign, e);
-            cache.lock().await.insert(key, None);
+            // Safe to log: pancetta-dx errors never carry the request URL,
+            // which holds the QRZ password or session key (see
+            // pancetta_dx::NetworkError), and the client redacts echoed
+            // credentials before it builds the error. Only the client's
+            // typed miss (built from a lookup reply, never a login —
+            // PAN-478) is cached as `None`; the empty-record miss lands here
+            // too.
+            if matches!(e.kind(), pancetta_dx::DxErrorInner::CallsignNotFound(_)) {
+                debug!(
+                    target: "dx.qrz",
+                    "QRZ: no record for {} (cached miss): {}", callsign, e
+                );
+                cache.lock().await.insert(key, None);
+            } else {
+                warn!(
+                    target: "dx.qrz",
+                    "QRZ lookup failed for {} (skipping): {}",
+                    callsign, e
+                );
+            }
         }
     }
 }
@@ -7517,8 +7541,11 @@ fn start_qso_upload_subscriber(
     };
     // Session-scoped lookup cache (uppercased callsign → result). Avoids
     // re-querying QRZ for the same station repeatedly in one session; the
-    // `None` value caches a miss/failure too, so a station QRZ has no data for
-    // is not retried every QSO. Only allocated when the client is built.
+    // `None` value caches a GENUINE miss only (the client's typed
+    // CallsignNotFound), so any other failure — a failed login, a timeout, a
+    // network error — is retried on the next eligible QSO instead of hiding
+    // the station's grid/state until restart (PAN-502). Only allocated when
+    // the client is built.
     let qrz_xml_cache: Arc<Mutex<HashMap<String, Option<pancetta_dx::QrzLookup>>>> =
         Arc::new(Mutex::new(HashMap::new()));
 

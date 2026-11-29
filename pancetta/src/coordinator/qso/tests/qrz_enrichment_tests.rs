@@ -378,13 +378,15 @@ fn serve(responses: Vec<String>) -> String {
     format!("http://{addr}/xml/current/")
 }
 
-/// Run `maybe_enrich_from_qrz` for a grid-less QSO with JA1ABC while every
-/// target is captured at TRACE, and return what was logged.
+/// Run `maybe_enrich_from_qrz` for a grid-less QSO with JA1ABC while
+/// everything at INFO or above is captured, and return what was logged. The
+/// INFO threshold is the default console level, so what these tests see is
+/// what an operator sees (PAN-502: a failed lookup must be visible there).
 async fn enrich_capturing_logs(client: &pancetta_dx::QrzXmlClient) -> String {
     let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let writer = Capture(buf.clone());
     let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
+        .with_max_level(tracing::Level::INFO)
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
@@ -400,19 +402,20 @@ async fn enrich_capturing_logs(client: &pancetta_dx::QrzXmlClient) -> String {
 const QRZ_PASSWORD: &str = "pw-7Hq2-secret";
 const QRZ_SESSION_KEY: &str = "sk-4c1e9b7f-secret";
 
-/// Authentication fails at the transport level: the logged failure must
-/// not contain the password.
+/// Authentication fails at the QRZ level: QRZ answers the login with an
+/// `<Error>` that echoes the password. The failure must be visible at the
+/// INFO capture level as a `dx.qrz` WARN naming the callsign, and the
+/// echoed password must be redacted (PAN-502, AC3).
 #[tokio::test]
 async fn qrz_auth_failure_log_omits_password() {
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let client = pancetta_dx::QrzXmlClient::new("user", QRZ_PASSWORD, "pancetta-test")
-        .with_mock_base_url(format!("http://{closed}/xml/current/"))
-        .unwrap();
-    let logs = enrich_capturing_logs(&client).await;
+    let server = qrz_stand_in().await;
+    server.set_login(xml_response(&format!(
+        "<QRZDatabase><Session><Error>Username/password incorrect: {QRZ_PASSWORD}</Error></Session></QRZDatabase>"
+    )));
+    let logs = enrich_capturing_logs(&server.client()).await;
     assert!(logs.contains("QRZ lookup failed for JA1ABC"), "{logs}");
+    assert!(logs.contains("WARN"), "{logs}");
+    assert!(logs.contains("dx.qrz"), "{logs}");
     assert!(!logs.contains(QRZ_PASSWORD), "{logs}");
 }
 
@@ -438,4 +441,217 @@ async fn qrz_lookup_failure_log_omits_session_key() {
     assert!(logs.contains("QRZ lookup failed for JA1ABC"), "{logs}");
     assert!(!logs.contains(QRZ_SESSION_KEY), "{logs}");
     assert!(!logs.contains(QRZ_PASSWORD), "{logs}");
+}
+
+// --- PAN-502: cache only a genuine QRZ callsign miss ---
+
+/// A loopback QRZ XML stand-in that stays up for a whole test: every
+/// accepted connection is counted, answered with `Connection: close` and
+/// then closed. The reply is read from one of two swappable slots — a
+/// request carrying `username=` (the login) gets the login reply, anything
+/// else (the session-keyed lookup) gets the lookup reply — so a test can
+/// flip what QRZ says between enrichment calls. Both slots hold a complete
+/// raw HTTP response, so a body and an HTTP status failure are both
+/// servable. The stand-in always answers, so an unexpected query resolves
+/// immediately and shows up in the connection count instead of hanging.
+struct QrzStandIn {
+    base_url: String,
+    connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    login: std::sync::Arc<std::sync::Mutex<String>>,
+    lookup: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+/// Start the stand-in on `127.0.0.1:0` with both reply slots empty.
+async fn qrz_stand_in() -> QrzStandIn {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}/xml/current/", listener.local_addr().unwrap());
+    let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let login = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let lookup = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let count = connections.clone();
+    let login_slot = login.clone();
+    let lookup_slot = lookup.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // One read is enough: the client sends each request as a single
+            // GET and closes the connection after our reply.
+            let mut request = vec![0u8; 4096];
+            let n = stream.read(&mut request).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&request[..n]);
+            let reply = if request.contains("username=") {
+                login_slot.lock().unwrap().clone()
+            } else {
+                lookup_slot.lock().unwrap().clone()
+            };
+            let _ = stream.write_all(reply.as_bytes()).await;
+        }
+    });
+    QrzStandIn {
+        base_url,
+        connections,
+        login,
+        lookup,
+    }
+}
+
+impl QrzStandIn {
+    /// A client pointed at this stand-in with the shared fake password.
+    fn client(&self) -> pancetta_dx::QrzXmlClient {
+        pancetta_dx::QrzXmlClient::new("user", QRZ_PASSWORD, "pancetta-test")
+            .with_mock_base_url(self.base_url.clone())
+            .unwrap()
+    }
+
+    /// What later login requests get.
+    fn set_login(&self, reply: String) {
+        *self.login.lock().unwrap() = reply;
+    }
+
+    /// What later lookup requests get.
+    fn set_lookup(&self, reply: String) {
+        *self.lookup.lock().unwrap() = reply;
+    }
+
+    /// Connections accepted so far — one per QRZ round trip.
+    fn connections(&self) -> usize {
+        self.connections.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// A 200 OK `text/xml` reply carrying `body`.
+fn xml_response(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// A bodiless HTTP failure reply.
+fn http_error(status_line: &str) -> String {
+    format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+/// A completed, grid-less K1ABC QSO: the station the PAN-502 scenarios use.
+fn k1abc_metadata() -> QsoMetadata {
+    let mut m = metadata(None, None);
+    m.their_callsign = Some("K1ABC".to_string());
+    m
+}
+
+/// A successful login reply handing out the session key.
+fn login_ok() -> String {
+    xml_response(&format!(
+        "<QRZDatabase><Session><Key>{QRZ_SESSION_KEY}</Key></Session></QRZDatabase>"
+    ))
+}
+
+/// A login reply refusing the credentials.
+fn login_rejected() -> String {
+    xml_response(
+        "<QRZDatabase><Session><Error>Username/password incorrect</Error></Session></QRZDatabase>",
+    )
+}
+
+/// A lookup reply with the K1ABC record, grid `FN31pr`.
+fn lookup_k1abc_record() -> String {
+    xml_response(
+        "<QRZDatabase><Callsign><call>K1ABC</call><grid>FN31pr</grid><country>United States</country></Callsign></QRZDatabase>",
+    )
+}
+
+/// A lookup reply QRZ spells as a genuine miss.
+fn lookup_k1abc_not_found() -> String {
+    xml_response("<QRZDatabase><Session><Error>Not found: K1ABC</Error></Session></QRZDatabase>")
+}
+
+/// AC1 (PAN-502): the login fails while the first grid-less K1ABC contact
+/// completes. The failure is not cached — no `K1ABC` entry, grid still
+/// missing — so a second grid-less K1ABC contact in the same session, after
+/// QRZ recovers, re-authenticates, queries again and gets `FN31pr`. One
+/// failed login plus a fresh login and lookup: exactly three connections.
+#[tokio::test]
+async fn qrz_enrichment_retries_after_failed_login() {
+    use super::maybe_enrich_from_qrz;
+    use std::collections::HashMap;
+
+    let server = qrz_stand_in().await;
+    server.set_login(login_rejected());
+    server.set_lookup(lookup_k1abc_record());
+    let client = server.client();
+    let cache = tokio::sync::Mutex::new(HashMap::new());
+
+    let mut first = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut first, &client, &cache).await;
+    assert_eq!(first.grids.theirs, None);
+    assert!(!cache.lock().await.contains_key("K1ABC"));
+
+    // QRZ recovers: the login now hands out a key.
+    server.set_login(login_ok());
+    let mut second = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut second, &client, &cache).await;
+    assert_eq!(second.grids.theirs.as_deref(), Some("FN31pr"));
+    assert_eq!(server.connections(), 3);
+}
+
+/// AC2 (PAN-502): a genuine `Not found: K1ABC` reply is cached as the miss.
+/// The first contact costs one login and one lookup; the second contact
+/// opens no new QRZ connection and keeps its missing grid.
+#[tokio::test]
+async fn qrz_enrichment_caches_genuine_miss() {
+    use super::maybe_enrich_from_qrz;
+    use std::collections::HashMap;
+
+    let server = qrz_stand_in().await;
+    server.set_login(login_ok());
+    server.set_lookup(lookup_k1abc_not_found());
+    let client = server.client();
+    let cache = tokio::sync::Mutex::new(HashMap::new());
+
+    let mut first = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut first, &client, &cache).await;
+    assert_eq!(first.grids.theirs, None);
+    assert_eq!(
+        cache.lock().await.get("K1ABC").cloned(),
+        Some(None),
+        "the genuine miss is cached as K1ABC -> None"
+    );
+    let after_first = server.connections();
+    assert_eq!(after_first, 2, "login + lookup");
+
+    let mut second = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut second, &client, &cache).await;
+    assert_eq!(second.grids.theirs, None);
+    assert_eq!(server.connections(), after_first);
+}
+
+/// A non-login failure is not cached either: after the login succeeds and
+/// the session-keyed lookup answers 503, the next contact's lookup (the
+/// session is already authenticated, so no new login) gets the record and
+/// fills the grid.
+#[tokio::test]
+async fn qrz_enrichment_retries_after_http_503() {
+    use super::maybe_enrich_from_qrz;
+    use std::collections::HashMap;
+
+    let server = qrz_stand_in().await;
+    server.set_login(login_ok());
+    server.set_lookup(http_error("503 Service Unavailable"));
+    let client = server.client();
+    let cache = tokio::sync::Mutex::new(HashMap::new());
+
+    let mut first = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut first, &client, &cache).await;
+    assert_eq!(first.grids.theirs, None);
+    assert!(!cache.lock().await.contains_key("K1ABC"));
+
+    server.set_lookup(lookup_k1abc_record());
+    let mut second = k1abc_metadata();
+    maybe_enrich_from_qrz(&mut second, &client, &cache).await;
+    assert_eq!(second.grids.theirs.as_deref(), Some("FN31pr"));
+    assert_eq!(server.connections(), 3, "login + 503 + one retry lookup");
 }
