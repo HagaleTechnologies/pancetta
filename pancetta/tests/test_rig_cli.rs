@@ -177,6 +177,13 @@ fn serve_stream_that_inherited_nonblocking() {
     let replies = Replies::new("14074000", "0\nVFOA", "", "RPRT 0", "RPRT 0");
     let server = std::thread::spawn(move || serve(stream, &replies, &server_log));
 
+    // `probe` above holds a dup of the served stream, so it keeps the peer
+    // open if `serve` dies before replying; a bounded read timeout (the same
+    // bound `serve` gives its own reads) makes a missing reply fail this test
+    // instead of hanging it.
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     let mut reader = BufReader::new(client.try_clone().unwrap());
     let mut reply = String::new();
     client.write_all(b"f\n").unwrap();
