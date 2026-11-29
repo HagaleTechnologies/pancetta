@@ -206,6 +206,7 @@ async fn autonomous_hop_during_fox_cq_waits_and_keeps_the_cq() {
         display_feed_enabled: Arc::new(AtomicBool::new(false)),
         ptt_active: Arc::new(AtomicBool::new(false)),
         ptt_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
+        qso_transition_gate: coordinator.qso_transition_gate.clone(),
         active_is_ft4: false,
         fox_mode: coordinator.fox_mode(),
     };
@@ -223,7 +224,7 @@ async fn autonomous_hop_during_fox_cq_waits_and_keeps_the_cq() {
         crate::coordinator::spot_call::exchange_in_progress(Some(manager.clone())).await;
     assert!(exchanges.is_empty(), "{exchanges:?}");
 
-    let outcome = execute_band_hop(&ctx, TO_HZ, &reason, &exchanges).await;
+    let outcome = execute_band_hop(&ctx, TO_HZ, &reason, Some(manager.clone())).await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: Fox mode is on".into())

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-451: an autonomous band hop no longer tears down a QSO whose partner answered just as the hop started. A reply the QSO engine applies first now holds the hop (`Band hop 20m -> 17m waiting: QSO with K1ABC in progress`), and a reply that arrives during the hop is dropped as an old-band decode. If the QSO engine stays busy for more than a second, the hop shows `Band hop 20m -> 17m waiting: QSO update in progress` and is tried again next slot.
+
 - PAN-497: a DX Hunter row upgraded from WSJT-X `EXT` to pancetta's `RX` now clears a grid heard only by WSJT-X when pancetta's own decode has no grid. The same applies to `EX+N` becoming `RX+N`; a grid from a cqdx.io spot remains. A later native grid decode shows its grid and distance again. Automated coverage only; not yet checked against a real WSJT-X.
 
 - PAN-498: when a DX re-sends its report with a different value, a manual QSO now repeats its R-report on the next TX slot, as it does for an unchanged repeat. Before, the corrected report restamped the last-call time and held the repeat back a full slot, which could skip one of our TX slots. The QSO simulator now runs the QSO engine on its own virtual slot clock and drives the watchdog itself, so simulator tests no longer depend on the real time they run at; this removes the `a7_dx_corrects_report_we_latch_newest_and_complete` flake. Automated coverage only; not checked on air.

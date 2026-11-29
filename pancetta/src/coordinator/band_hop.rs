@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pancetta_core::utc_window::UtcWindow;
 use pancetta_core::Band;
@@ -122,12 +122,20 @@ pub(crate) struct BandHopCtx {
     pub ptt_active: Arc<AtomicBool>,
     /// Every key-down passes this gate before its PTT-on enqueue.
     pub ptt_sync_gate: Arc<tokio::sync::Mutex<()>>,
+    /// PAN-451: the QSO task holds this across each decode's stale-band
+    /// check and transitions; the hop holds it from its exchange read to the
+    /// end of its retune.
+    pub qso_transition_gate: Arc<tokio::sync::Mutex<()>>,
     /// FT4 mode: hop to the band's FT4 dial instead of the configured FT8 one.
     pub active_is_ft4: bool,
     /// PAN-447: the coordinator's Fox mode flag. While it is set no hop is
     /// carried out: a Fox stays on its band and keeps calling.
     pub fox_mode: Arc<AtomicBool>,
 }
+
+/// PAN-451: how long a hop waits for `qso_transition_gate` before it reports
+/// `QSO update in progress` and is retried next slot.
+pub(crate) const QSO_TRANSITION_WAIT: Duration = Duration::from_secs(1);
 
 /// The Diagnostics waiting line for a hop held back by partner-answered
 /// `exchanges`, or `None` when there are none.
@@ -168,11 +176,13 @@ pub(crate) enum BandHopOutcome {
 
 /// Carry out an operator `ChangeBand` (PAN-385, PAN-287 style). Waits,
 /// sending nothing, while Fox mode is on (PAN-447), while a partner has
-/// answered (`exchanges`) or while the rig is keyed (rechecked under
+/// answered or while the rig is keyed (rechecked under
 /// `ptt_sync_gate`). The gate is only tried,
 /// never awaited: a held gate means a key-down is under way, so the hop
-/// waits for the next slot, which reads a fresh exchange snapshot, instead of
-/// acting on this one after an unbounded wait. Otherwise, under the gate,
+/// waits for the next slot, which reads fresh exchanges, instead of
+/// acting on this one after an unbounded wait. The exchange read and retune
+/// run under `qso_transition_gate`, waited for at most `QSO_TRANSITION_WAIT`.
+/// Otherwise, under the gate,
 /// stores the dial, stamps the C9 anchor, tears down QSOs and clears split on
 /// a band change, then sends `SetFrequency`, and reports why in one
 /// Diagnostics line. A `SetFrequency` the registered Hamlib route refuses
@@ -185,9 +195,15 @@ pub(crate) async fn execute_band_hop(
     ctx: &BandHopCtx,
     dial_frequency: u64,
     reason: &pancetta_qso::BandHopReason,
-    exchanges: &[String],
+    manager: Option<pancetta_qso::QsoManager>,
 ) -> BandHopOutcome {
-    if let Some(text) = hop_hold_text(reason, ctx.fox_mode.load(Ordering::Relaxed), exchanges) {
+    let Ok(_transition) =
+        tokio::time::timeout(QSO_TRANSITION_WAIT, ctx.qso_transition_gate.lock()).await
+    else {
+        return BandHopOutcome::Waiting(reason.waiting_text("QSO update in progress"));
+    };
+    let exchanges = super::spot_call::exchange_in_progress(manager).await;
+    if let Some(text) = hop_hold_text(reason, ctx.fox_mode.load(Ordering::Relaxed), &exchanges) {
         return BandHopOutcome::Waiting(text);
     }
     // FT4-mode dial override: the band-hop config carries FT8 dials. In FT4
