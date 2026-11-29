@@ -7,11 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-500: `--replay` no longer starts its feed mid-slot when the operating mode is switched (Shift+M) while it waits for the first slot boundary. Before, switching from FT4 to FT8 at :07 started the feed at :07.5, halfway through an FT8 slot; it now starts at :15. Automated coverage only.
-=======
+
 - PAN-497: a DX Hunter row upgraded from WSJT-X `EXT` to pancetta's `RX` now clears a grid heard only by WSJT-X when pancetta's own decode has no grid. The same applies to `EX+N` becoming `RX+N`; a grid from a cqdx.io spot remains. A later native grid decode shows its grid and distance again. Automated coverage only; not yet checked against a real WSJT-X.
->>>>>>> 4e2567a113b5df7d6a8617f79903c2a6a5ddf7be
 
 - PAN-498: when a DX re-sends its report with a different value, a manual QSO now repeats its R-report on the next TX slot, as it does for an unchanged repeat. Before, the corrected report restamped the last-call time and held the repeat back a full slot, which could skip one of our TX slots. The QSO simulator now runs the QSO engine on its own virtual slot clock and drives the watchdog itself, so simulator tests no longer depend on the real time they run at; this removes the `a7_dx_corrects_report_we_latch_newest_and_complete` flake. Automated coverage only; not checked on air.
 
