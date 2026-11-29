@@ -1987,6 +1987,14 @@ pub enum TxAdmission {
     Queue,
 }
 
+fn committed_tx_side_of(
+    qsos: &HashMap<QsoId, QsoProgress>,
+) -> Option<pancetta_core::slot::SlotParity> {
+    qsos.values()
+        .filter(|p| p.state.is_active())
+        .find_map(|p| p.metadata.tx_parity)
+}
+
 /// Pure half-duplex admission decision (see [`TxAdmission`]).
 ///
 /// * `current_side` — the parity all currently-active QSOs transmit on, or
@@ -2080,9 +2088,7 @@ impl QsoManager {
     /// no active QSO pins a parity (we are free to adopt either window).
     pub async fn current_tx_side(&self) -> Option<pancetta_core::slot::SlotParity> {
         let qsos = self.qsos.read().await;
-        qsos.values()
-            .filter(|p| p.state.is_active())
-            .find_map(|p| p.metadata.tx_parity)
+        committed_tx_side_of(&qsos)
     }
 
     /// Count of currently-active (non-terminal) QSOs.
@@ -4519,6 +4525,9 @@ impl QsoManager {
         record: PendingCompletion,
         now: UtcTimestamp,
     ) -> Option<RevertedCompletion> {
+        // PAN-392: the pending completion is terminal, so other active QSOs
+        // may have committed the station to a different TX window.
+        let committed = committed_tx_side_of(qsos);
         let progress = qsos.get_mut(&qso_id)?;
         if progress.state != record.completed_state {
             return None;
@@ -4548,6 +4557,24 @@ impl QsoManager {
                 completed_rf_frequency_hz,
                 sent_record,
             } => {
+                if admit_new_qso(committed, progress.metadata.tx_parity) == TxAdmission::Queue {
+                    warn!("QSO {}: closing 73 not sent and the TX side is committed to the other parity; not reopened, not logged", qso_id);
+                    let failed = QsoState::Failed {
+                        reason: QsoFailureReason::CloseNotAired,
+                        failed_at: now,
+                        last_state: Box::new(record.completed_state.clone()),
+                    };
+                    progress.state = failed.clone();
+                    return Some(RevertedCompletion {
+                        qso_id,
+                        to: RevertedTo::Retired,
+                        old_state: record.completed_state,
+                        new_state: failed,
+                        metadata: progress.metadata.clone(),
+                        state_history: progress.state_history.clone(),
+                        messages: progress.messages.clone(),
+                    });
+                }
                 progress.state = state.clone();
                 progress.metadata.reports = reports;
                 progress.metadata.end_time = end_time;

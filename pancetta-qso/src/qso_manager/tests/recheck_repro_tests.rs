@@ -1,5 +1,6 @@
-//! PAN-392 research: reproductions of the two defects PAN-280's recheck left
-//! after its repair. Both findings are quoted verbatim from the merge commit
+//! PAN-392: finding 2 is fixed and remains as a parity regression test.
+//! Finding 1 remains a live repro for its sibling ticket. Both findings are
+//! quoted verbatim from the merge commit
 //! 14fabd4 (#589):
 //!
 //! 1. "A halt can skip a QSO with a pending close; its subsequent unsent
@@ -8,7 +9,6 @@
 //!    can reactivate alongside an opposite-parity QSO and violate the shared
 //!    TX parity invariant."
 //!
-//! These are research repros for the research phase, not the fix's tests.
 use super::*;
 use jiff::SignedDuration;
 use pancetta_core::slot::SlotParity;
@@ -77,15 +77,14 @@ async fn pending_completion(
 
 /// Recheck finding 2: while a completion is pending its QSO is terminal, so
 /// it pins no TX side and takes no capacity slot. Another QSO opens on the
-/// opposite side; when the pending close then reverts, the QSO is active
-/// again WITHOUT re-consulting `admit_new_qso`/`admit_within_capacity`, and
-/// two concurrent active QSOs are committed to opposite parities.
+/// opposite side; the pending close must retire rather than reopen on the
+/// opposite parity.
 ///
 /// The `respond_to_caller_with_outcome` parity argument is the DX's slot
 /// parity; our latched TX parity is its opposite. A gets an Even DX hint →
 /// our Odd side; B gets an Odd DX hint → our Even side.
 #[tokio::test]
-async fn revert_reactivates_a_qso_alongside_an_opposite_parity_qso() {
+async fn revert_refuses_to_reopen_alongside_an_opposite_parity_qso() {
     let manager = plain_manager();
     let (a, attempt) = pending_completion(&manager, "K9ZZ", SlotParity::Even).await;
     assert_eq!(
@@ -103,27 +102,49 @@ async fn revert_reactivates_a_qso_alongside_an_opposite_parity_qso() {
     // The coordinator admits B on the OPPOSITE side (idle side → Admit).
     let (b, b_outcome) = answer(&manager, "W1AW", ResponseStep::ReportAck, SlotParity::Odd).await;
     assert!(b_outcome.emitted_frame(), "B opened and emitted");
-    assert_eq!(manager.get_qso(b).await.unwrap().metadata.tx_parity, Some(SlotParity::Even));
+    assert_eq!(
+        manager.get_qso(b).await.unwrap().metadata.tx_parity,
+        Some(SlotParity::Even)
+    );
     assert_eq!(manager.current_tx_side().await, Some(SlotParity::Even));
 
-    // A's closing 73 never airs; its unsent report reverts the completion.
+    // A's closing 73 never airs; its unsent report retires the completion.
+    let mut rx = manager.subscribe();
+    drain(&mut rx);
     assert_eq!(
         manager
             .resolve_unsent_completion_at(a, Some(attempt), UtcTimestamp::now())
             .await,
-        UnsentCompletion::Reverted(RevertedTo::Reopened)
+        UnsentCompletion::Reverted(RevertedTo::Retired)
     );
 
     let pa = manager.get_qso(a).await.unwrap();
     let pb = manager.get_qso(b).await.unwrap();
-    assert!(pa.state.is_active(), "A reopened to its pre-73 state");
+    assert!(matches!(
+        pa.state,
+        QsoState::Failed {
+            reason: QsoFailureReason::CloseNotAired,
+            ..
+        }
+    ));
     assert!(pb.state.is_active());
-    assert_eq!(pa.metadata.tx_parity, Some(SlotParity::Odd));
-    assert_eq!(pb.metadata.tx_parity, Some(SlotParity::Even));
-    // Two concurrent active QSOs committed to opposite TX sides: the
-    // shared-parity invariant is violated, and which side
-    // `current_tx_side` now reports depends on HashMap iteration order.
-    assert_eq!(manager.active_qso_count().await, 2);
+    assert_eq!(manager.active_qso_count().await, 1);
+    assert_eq!(manager.current_tx_side().await, Some(SlotParity::Even));
+    let events = drain(&mut rx);
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event, QsoEvent::QsoCompleted { .. })));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, QsoEvent::StateChanged {
+        qso_id, new_state: QsoState::Failed { reason: QsoFailureReason::CloseNotAired, .. }, ..
+    } if *qso_id == a)));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, QsoEvent::QsoFailed {
+        qso_id, reason: QsoFailureReason::CloseNotAired, ..
+    } if *qso_id == a)));
+    assert!(!manager.qsos_by_callsign.read().await.contains_key("K9ZZ"));
 }
 
 /// Recheck finding 1: a halt's CancelAllQsos walks `get_active_qsos()` only
