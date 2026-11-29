@@ -71,6 +71,28 @@ async fn trusted_control() {
         .unwrap();
 }
 
+/// Whether a lowercased client error chain reads as an untrusted-certificate
+/// rejection. `macos` is a parameter, not a `cfg`, so Linux CI covers both
+/// branches; `rejects_untrusted` passes `cfg!(target_os = "macos")`.
+///
+/// The webpki wording is accepted everywhere. macOS adds Apple's own wording:
+/// there `reqwest`'s `rustls` feature verifies through
+/// `rustls-platform-verifier`, whose Apple backend maps only four SecTrust
+/// statuses to webpki errors and passes Apple's text through for the rest.
+/// PAN-501 saw "certificate is not standards compliant" for this 3650-day
+/// fixture. The client still rejects the certificate; only the words differ.
+pub fn is_untrusted_rejection_text(normalized: &str, macos: bool) -> bool {
+    const WEBPKI: [&str; 4] = [
+        "unknownissuer",
+        "unknown issuer",
+        "self-signed certificate",
+        "untrusted root",
+    ];
+    const APPLE: [&str; 2] = ["not standards compliant", "not trusted"];
+    WEBPKI.iter().any(|phrase| normalized.contains(phrase))
+        || (macos && APPLE.iter().any(|phrase| normalized.contains(phrase)))
+}
+
 pub async fn rejects_untrusted<F, Fut, T, E>(scheme: &str, connect: F)
 where
     F: FnOnce(String) -> Fut,
@@ -94,10 +116,7 @@ where
     }
     let normalized = description.to_ascii_lowercase();
     assert!(
-        normalized.contains("unknownissuer")
-            || normalized.contains("unknown issuer")
-            || normalized.contains("self-signed certificate")
-            || normalized.contains("untrusted root"),
+        is_untrusted_rejection_text(&normalized, cfg!(target_os = "macos")),
         "expected an untrusted issuer, got: {description}"
     );
     // Accepting TCP is established by the task reaching the TLS error; a
