@@ -170,6 +170,8 @@ fn serve_stream_that_inherited_nonblocking() {
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, _) = listener.accept().unwrap();
     stream.set_nonblocking(true).unwrap();
+    #[cfg(unix)]
+    let probe = stream.try_clone().unwrap();
     let log = Arc::new(Mutex::new(Vec::new()));
     let server_log = log.clone();
     let replies = Replies::new("14074000", "0\nVFOA", "", "RPRT 0", "RPRT 0");
@@ -180,6 +182,21 @@ fn serve_stream_that_inherited_nonblocking() {
     client.write_all(b"f\n").unwrap();
     reader.read_line(&mut reply).unwrap();
     assert_eq!(reply, "14074000\n");
+    // `serve` has answered, so its reset already ran. A dup shares the file
+    // status flags, which shows the reset whatever the scheduling below.
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: F_GETFL only reads the flags of `probe`, an open fd this
+        // test owns until the end of the function.
+        let flags = unsafe { libc::fcntl(probe.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0, "fcntl(F_GETFL) failed");
+        assert_eq!(
+            flags & libc::O_NONBLOCK,
+            0,
+            "served stream is still non-blocking"
+        );
+    }
     // Let the server reach its next read before the command arrives.
     std::thread::sleep(Duration::from_millis(200));
     reply.clear();

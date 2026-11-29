@@ -81,6 +81,9 @@ async fn trusted_control() {
 /// statuses to webpki errors and passes Apple's text through for the rest.
 /// PAN-501 saw "certificate is not standards compliant" for this 3650-day
 /// fixture. The client still rejects the certificate; only the words differ.
+/// That Apple wording can come from the fixture's lifetime rather than its
+/// issuer, so on macOS this check cannot tell the two apart; the issuer-only
+/// check still runs on Linux CI, and PAN-515 confirms the text on a Mac.
 pub fn is_untrusted_rejection_text(normalized: &str, macos: bool) -> bool {
     const WEBPKI: [&str; 4] = [
         "unknownissuer",
