@@ -4,6 +4,7 @@
 use super::super::ApplicationCoordinator;
 use super::replay_local_log_tests::{complete_one_qso, wait_for_adif_record};
 use pancetta_config::Config;
+use pancetta_qso::AdifProcessor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -111,6 +112,9 @@ async fn live_qso_component_broadcasts_one_contactinfo_per_completed_qso() {
     let tmp = tempfile::tempdir().unwrap();
     let (socket, addr) = listener().await;
     let mut coordinator = coordinator_with_home(tmp.path(), false, Some(addr)).await;
+    // PAN-446: 37 W is distinct from the 100 W default, so the TX_PWR check
+    // below detects a lost station-power setting.
+    coordinator.config.write().await.station.power_watts = 37;
     coordinator.start_qso_component().await.unwrap();
     wait_for_qso_consumer(&coordinator).await;
     let manager = manager_of(&coordinator);
@@ -127,13 +131,16 @@ async fn live_qso_component_broadcasts_one_contactinfo_per_completed_qso() {
     assert_eq!(element(&xml, "snt"), "-11");
     assert_eq!(element(&xml, "rcv"), "-12");
     assert_eq!(element(&xml, "gridsquare"), "FN31");
+    // PAN-446: `power` is the worked station's power, which Pancetta never
+    // knows, so the datagram leaves it empty; the local watts stay in ADIF
+    // TX_PWR (checked below).
+    assert_eq!(element(&xml, "power"), "");
 
     // The datagram's time is the `qsos.adi` record's time.
     let adif_path = tmp.path().join(".pancetta").join("qsos.adi");
     assert_eq!(wait_for_adif_record(&adif_path).await, 1);
-    let adif = std::fs::read_to_string(&adif_path)
-        .unwrap()
-        .to_ascii_lowercase();
+    let raw_adif = std::fs::read_to_string(&adif_path).unwrap();
+    let adif = raw_adif.to_ascii_lowercase();
     let timestamp = element(&xml, "timestamp");
     let (date, time) = timestamp.split_once(' ').expect("date and time");
     let date = date.replace('-', "");
@@ -145,6 +152,19 @@ async fn live_qso_component_broadcasts_one_contactinfo_per_completed_qso() {
     assert!(
         adif.contains(&format!("<time_on:6>{time}")),
         "TIME_ON {time} not in {adif}"
+    );
+
+    // PAN-446: the persisted record carries the configured local watts as
+    // TX_PWR, one record for the one completed QSO.
+    let parsed = AdifProcessor::new()
+        .parse_string(&raw_adif)
+        .expect("qsos.adi parses");
+    let record = parsed.records.first().expect("one QSO record in qsos.adi");
+    assert_eq!(parsed.records.len(), 1, "one record per completed QSO");
+    assert_eq!(
+        record.fields.get("TX_PWR").map(|f| f.value.as_str()),
+        Some("37"),
+        "TX_PWR must be the configured local watts, in {adif}"
     );
 
     assert!(
