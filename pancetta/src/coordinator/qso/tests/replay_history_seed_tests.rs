@@ -333,9 +333,7 @@ async fn qso_completed_during_a_hung_qrz_lookup_is_queued_at_shutdown_and_sent_a
         cfg.network.qrz_xml.password = "pass".to_string();
     }
     coordinator.qrz_xml_base_url_override = Some(qrz_url);
-    coordinator.start_qso_component().await.unwrap();
-    // Let the writers and the upload subscriber subscribe.
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    start_qso_component_and_wait_until_ready(&mut coordinator).await;
     let manager = coordinator
         .qso_manager_watch
         .borrow()
