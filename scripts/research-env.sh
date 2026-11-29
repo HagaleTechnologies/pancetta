@@ -6,7 +6,7 @@
 # Subcommands:
 #   --preflight     Check disk caps; run scheduled purges if 80-95 GB; pause at 95+ GB.
 #   --audit         Print usage report; no actions.
-#   --guard-ci      Scan .github/workflows/ for forbidden references; fail if found.
+#   --guard-ci      Scan .github/workflows/ for forbidden references; exit 1 if found, 2 if the scan fails.
 #   --status        (plan 3) List experiments + artifact disk usage.
 #   --cleanup       (plan 3) Interactive purge of expired artifacts.
 #   --pin <slug>    (plan 3) Keep artifacts past default retention.
@@ -147,10 +147,17 @@ cmd_guard_ci() {
             # allowed form with a forbidden research reference (an allowed
             # check && a research test run, say) still trips the guard.
             local matches=""
-            local line content trimmed rest
-            # `|| true`: an empty grep result (exit 1) is the SUCCESS case
-            # here and must not trip the script's `set -e`.
+            local line content trimmed rest candidates scan_status=0
+            # grep exit 1 (no match) is the clean case; exit 2 or more
+            # means the scan itself failed, and the guard blocks the push
+            # with exit 2 rather than read the error as "no match".
+            candidates=$(grep -rIn -e "$term" "${REPO_ROOT}/.github/workflows") || scan_status=$?
+            if [ "$scan_status" -gt 1 ]; then
+                echo "ERROR: research guard could not scan .github/workflows for '${term}' (grep exit ${scan_status})" >&2
+                exit 2
+            fi
             while IFS= read -r line; do
+                [ -n "$line" ] || continue
                 # grep -rIn emits `path:lineno:content`.
                 content=${line#*:*:}
                 read -r trimmed <<< "$content"
@@ -170,7 +177,7 @@ cmd_guard_ci() {
                     continue
                 fi
                 matches+="$line"$'\n'
-            done < <(grep -rIn "$term" "${REPO_ROOT}/.github/workflows" 2>/dev/null || true)
+            done <<< "$candidates"
             if [ -n "$matches" ]; then
                 echo "FORBIDDEN reference in .github/workflows:"
                 echo "$matches" | head -5
@@ -392,7 +399,7 @@ cmd_finalize() {
     # Strip it for the scorecard target name; if the journal slug = "synth-plateau",
     # the scorecard target is "history/2026-05-20-synth-plateau.json".
     local target_slug
-    target_slug="${slug#${date_prefix}-}"
+    target_slug="${slug#"${date_prefix}"-}"
 
     # Move branch scorecard to history/, if it exists.
     local branch_scorecard="${RESEARCH_DIR}/scorecards/${branch##*/}.json"

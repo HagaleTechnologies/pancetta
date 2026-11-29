@@ -623,6 +623,7 @@ mod tests {
         DxStation {
             call_sign: call.into(),
             grid_square: Some("EM34".into()),
+            grid_origin: None,
             frequency: 14.074,
             band: None,
             mode: "FT8".into(),

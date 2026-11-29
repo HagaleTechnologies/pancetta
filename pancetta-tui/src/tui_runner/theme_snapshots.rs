@@ -233,6 +233,7 @@ fn dx_station(call: &str, priority_score: u32) -> crate::app::DxStation {
     crate::app::DxStation {
         call_sign: call.to_string(),
         grid_square: Some("QH30".to_string()),
+        grid_origin: None,
         frequency: 14.074,
         band: None,
         mode: "FT8".to_string(),

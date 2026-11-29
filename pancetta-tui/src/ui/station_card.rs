@@ -899,6 +899,7 @@ pub(in crate::ui) mod tests {
             crate::app::DxStation {
                 call_sign: "JA1ABC".to_string(),
                 grid_square: None,
+                grid_origin: None,
                 frequency: 14.074,
                 band: None,
                 mode: "FT8".to_string(),
