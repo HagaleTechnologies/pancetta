@@ -5027,3 +5027,7 @@ mod completed_close_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/clock_step_watchdog_tests.rs"]
 mod clock_step_watchdog_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/recheck_repro_tests.rs"]
+mod recheck_repro_tests;
