@@ -1645,6 +1645,12 @@ pub struct ApplicationCoordinator {
     /// the operator lock while its offset drain takes this gate.
     pub(crate) ptt_sync_gate: Arc<tokio::sync::Mutex<()>>,
 
+    /// PAN-451: the QSO decode arm holds this across its stale-band check and
+    /// transitions; the autonomous hop holds it from exchange read through
+    /// retune. Lock order: this gate, QSO manager locks, then ptt_sync_gate.
+    /// The hop waits at most one second for it.
+    pub(crate) qso_transition_gate: Arc<tokio::sync::Mutex<()>>,
+
     /// PAN-145: synchronous relocation evidence for post-gate TX revalidation.
     pub(crate) relocation_epochs: Arc<pancetta_qso::qso_manager::TxRelocationEpochs>,
 
@@ -2610,6 +2616,7 @@ impl ApplicationCoordinator {
             fox_max_streams: Arc::new(AtomicUsize::new(fox_max_streams_init)),
             ptt_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ptt_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
+            qso_transition_gate: Arc::new(tokio::sync::Mutex::new(())),
             relocation_epochs: Arc::new(pancetta_qso::qso_manager::TxRelocationEpochs::default()),
             tx_requeue: tx::TxRequeue::default(),
             tx_frame_log: None,
