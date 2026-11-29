@@ -1,7 +1,7 @@
 //! PAN-339: exercise the real CLI against an isolated rigctld transcript.
 use assert_cmd::Command;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,6 +10,25 @@ struct Daemon {
     commands: Arc<Mutex<Vec<(String, Instant)>>>,
     task: std::thread::JoinHandle<()>,
 }
+/// Canned rigctld replies, one per command `test-rig` sends.
+struct Replies {
+    freq: String,
+    split: String,
+    tx: String,
+    on: String,
+    off: String,
+}
+impl Replies {
+    fn new(freq: &str, split: &str, tx: &str, on: &str, off: &str) -> Self {
+        Self {
+            freq: freq.to_owned(),
+            split: split.to_owned(),
+            tx: tx.to_owned(),
+            on: on.to_owned(),
+            off: off.to_owned(),
+        }
+    }
+}
 impl Daemon {
     fn start(freq: &str, split: &str, tx: &str, on: &str, off: &str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -17,16 +36,10 @@ impl Daemon {
         let port = listener.local_addr().unwrap().port();
         let commands = Arc::new(Mutex::new(Vec::new()));
         let log = commands.clone();
-        let (freq, split, tx, on, off) = (
-            freq.to_owned(),
-            split.to_owned(),
-            tx.to_owned(),
-            on.to_owned(),
-            off.to_owned(),
-        );
+        let replies = Replies::new(freq, split, tx, on, off);
         let task = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
-            let mut stream = loop {
+            let stream = loop {
                 match listener.accept() {
                     Ok((s, _)) => break s,
                     Err(e)
@@ -38,31 +51,7 @@ impl Daemon {
                     Err(e) => panic!("accept: {e}"),
                 }
             };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(20)))
-                .unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 {
-                    break;
-                }
-                let cmd = line.trim().to_owned();
-                log.lock().unwrap().push((cmd.clone(), Instant::now()));
-                let response = match cmd.as_str() {
-                    "f" => &freq,
-                    "s" => &split,
-                    "i" => &tx,
-                    "T 1" => &on,
-                    "T 0" => &off,
-                    other => panic!("unexpected command: {other}"),
-                };
-                // Leave time for pipe/interrupt tests to act before key acknowledgement.
-                if cmd == "T 1" {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                writeln!(stream, "{response}").unwrap();
-            }
+            serve(stream, &replies, &log);
         });
         Self {
             port,
@@ -76,6 +65,37 @@ impl Daemon {
             .unwrap()
             .into_inner()
             .unwrap()
+    }
+}
+/// Answer one rigctld connection until the client hangs up, logging each
+/// command with its arrival time.
+fn serve(mut stream: TcpStream, replies: &Replies, log: &Mutex<Vec<(String, Instant)>>) {
+    // On macOS the accepted stream inherits the listener's O_NONBLOCK (see shutdown_signals.rs).
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        let cmd = line.trim().to_owned();
+        log.lock().unwrap().push((cmd.clone(), Instant::now()));
+        let response = match cmd.as_str() {
+            "f" => &replies.freq,
+            "s" => &replies.split,
+            "i" => &replies.tx,
+            "T 1" => &replies.on,
+            "T 0" => &replies.off,
+            other => panic!("unexpected command: {other}"),
+        };
+        // Leave time for pipe/interrupt tests to act before key acknowledgement.
+        if cmd == "T 1" {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        writeln!(stream, "{response}").unwrap();
     }
 }
 fn raw_command(
@@ -141,6 +161,61 @@ fn run(
     assert!(all.contains(message), "{all}");
     assert_eq!(all.contains("Rig test complete."), success, "{all}");
     d.finish()
+}
+/// macOS `accept()` copies O_NONBLOCK from the listener; force it here so
+/// Linux CI exercises the daemon's blocking reset.
+#[test]
+fn serve_stream_that_inherited_nonblocking() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_nonblocking(true).unwrap();
+    #[cfg(unix)]
+    let probe = stream.try_clone().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let server_log = log.clone();
+    let replies = Replies::new("14074000", "0\nVFOA", "", "RPRT 0", "RPRT 0");
+    let server = std::thread::spawn(move || serve(stream, &replies, &server_log));
+
+    // `probe` above holds a dup of the served stream, so it keeps the peer
+    // open if `serve` dies before replying; a bounded read timeout (the same
+    // bound `serve` gives its own reads) makes a missing reply fail this test
+    // instead of hanging it.
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut reader = BufReader::new(client.try_clone().unwrap());
+    let mut reply = String::new();
+    client.write_all(b"f\n").unwrap();
+    reader.read_line(&mut reply).unwrap();
+    assert_eq!(reply, "14074000\n");
+    // `serve` has answered, so its reset already ran. A dup shares the file
+    // status flags, which shows the reset whatever the scheduling below.
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: F_GETFL only reads the flags of `probe`, an open fd this
+        // test owns until the end of the function.
+        let flags = unsafe { libc::fcntl(probe.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0, "fcntl(F_GETFL) failed");
+        assert_eq!(
+            flags & libc::O_NONBLOCK,
+            0,
+            "served stream is still non-blocking"
+        );
+    }
+    // Let the server reach its next read before the command arrives.
+    std::thread::sleep(Duration::from_millis(200));
+    reply.clear();
+    client.write_all(b"T 0\n").unwrap();
+    reader.read_line(&mut reply).unwrap();
+    assert_eq!(reply, "RPRT 0\n");
+    drop(reader);
+    drop(client);
+
+    server.join().unwrap();
+    let commands: Vec<String> = log.lock().unwrap().iter().map(|(c, _)| c.clone()).collect();
+    assert_eq!(commands, ["f", "T 0"]);
 }
 #[test]
 fn missing_daemon_exits_one() {

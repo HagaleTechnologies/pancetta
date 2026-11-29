@@ -545,23 +545,32 @@ fn handshake_frames_conform_and_round_trip() {
         schemas.validate(&v, client).unwrap();
         assert_eq!(serde_json::from_value::<ClientFrame>(v).unwrap(), frame);
     }
-    let frame = ServerFrame::welcome(Welcome {
-        protocol_version: PROTOCOL_VERSION,
-        server_version: "0.9.6".into(),
-        snapshot: StateSnapshot {
-            frequency_hz: 14_074_000,
-            split_tx_hz: 14_075_000,
-            tx_policy: TxPolicy::Full,
-            mode: "FT8".into(),
-            dx_hunter: vec![row(Some(SlotParity::Odd), "local")],
-            active_qsos: vec![qso(Some(SlotParity::Even))],
-            pending_calls: vec![pending(Some(SlotParity::Odd))],
-            recent_decodes: vec![decoded(Some(SlotParity::Even))],
-        },
-    });
-    let v = serde_json::to_value(&frame).unwrap();
-    schemas.validate(&v, server).unwrap();
-    assert_eq!(serde_json::from_value::<ServerFrame>(v).unwrap(), frame);
+    // `StateSnapshot.mode` deserializes to "FT8" when the key is absent and
+    // the schema lists it as optional, so neither Boon nor the round trip can
+    // see a serializer that drops it. Sample every mode and check the key.
+    for mode in ["FT8", "FT4", "FT2"] {
+        let frame = ServerFrame::welcome(Welcome {
+            protocol_version: PROTOCOL_VERSION,
+            server_version: "0.9.6".into(),
+            snapshot: StateSnapshot {
+                frequency_hz: 14_074_000,
+                split_tx_hz: 14_075_000,
+                tx_policy: TxPolicy::Full,
+                mode: mode.into(),
+                dx_hunter: vec![row(Some(SlotParity::Odd), "local")],
+                active_qsos: vec![qso(Some(SlotParity::Even))],
+                pending_calls: vec![pending(Some(SlotParity::Odd))],
+                recent_decodes: vec![decoded(Some(SlotParity::Even))],
+            },
+        });
+        let v = serde_json::to_value(&frame).unwrap();
+        schemas.validate(&v, server).unwrap();
+        assert_eq!(
+            v["welcome"]["snapshot"]["mode"], mode,
+            "welcome snapshot must carry `mode` on the wire"
+        );
+        assert_eq!(serde_json::from_value::<ServerFrame>(v).unwrap(), frame);
+    }
 }
 fn branch_mut<'a>(s: &'a mut Value, family: &str, index: usize) -> &'a mut Value {
     let member = format!("/$defs/{family}/oneOf/{index}");
