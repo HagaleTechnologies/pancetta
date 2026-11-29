@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-502: QSO-completion QRZ enrichment now caches only a genuine callsign miss (`Not found` reply or an empty record). A failed login, a timeout or a network error is no longer cached for the session: it is logged at WARN (target `dx.qrz`) and the next eligible completed QSO with that station retries QRZ, so grids and states recover in the same session once QRZ does instead of staying hidden until restart. Each eligible completion retries during an outage, which can delay its upload by the existing request timeout, and a failed login is tried again on the next eligible contact; no backoff, so recovery is immediate. Automated coverage only; not yet exercised against the live QRZ service.
+
 - PAN-500: `--replay` no longer starts its feed mid-slot when the operating mode is switched (Shift+M) while it waits for the first slot boundary. Before, switching from FT4 to FT8 at :07 started the feed at :07.5, halfway through an FT8 slot; it now starts at :15. Automated coverage only.
 
 - PAN-497: a DX Hunter row upgraded from WSJT-X `EXT` to pancetta's `RX` now clears a grid heard only by WSJT-X when pancetta's own decode has no grid. The same applies to `EX+N` becoming `RX+N`; a grid from a cqdx.io spot remains. A later native grid decode shows its grid and distance again. Automated coverage only; not yet checked against a real WSJT-X.
