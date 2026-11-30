@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 - PAN-391: An emergency stop (Shift+Q), SWR trip, WSJT-X HaltTx, band change or component crash no longer lets a QSO whose closing 73 was waiting to air reopen and call again. If that 73 does not air, the QSO ends as `closing 73 not sent, not logged`; if it did air, the contact is still logged. Automated coverage only.
+=======
+- PAN-410: Removed 194 config settings that never had an effect. Old configs still load and report one warning listing the removed settings.
+>>>>>>> ee88c5edea573465d9a75207211380095c53a006
 
 - PAN-451: an autonomous band hop no longer tears down a QSO whose partner answered just as the hop started. A reply the QSO engine applies first now holds the hop (`Band hop 20m -> 17m waiting: QSO with K1ABC in progress`), and a reply that arrives during the hop is dropped as an old-band decode. If the QSO engine stays busy for more than a second, the hop shows `Band hop 20m -> 17m waiting: QSO update in progress` and is tried again next slot.
 

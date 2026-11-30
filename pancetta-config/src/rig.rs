@@ -129,9 +129,6 @@ pub struct RigConfig {
     /// Mode and filter settings
     pub modes: ModeConfig,
 
-    /// Timing and polling configuration
-    pub timing: TimingConfig,
-
     /// Opt-in automatic receive overload attenuation. Requires restart.
     pub receive_overload_guard: ReceiveOverloadGuardConfig,
 
@@ -176,17 +173,8 @@ pub struct CatInterfaceConfig {
     /// Baud rate
     pub baud_rate: u32,
 
-    /// Data bits (5, 6, 7, 8)
-    pub data_bits: u8,
-
-    /// Stop bits (1, 2)
-    pub stop_bits: StopBits,
-
     /// Parity setting
     pub parity: Parity,
-
-    /// Flow control
-    pub flow_control: FlowControl,
 
     /// Connection timeout in milliseconds
     pub timeout_ms: u64,
@@ -199,9 +187,6 @@ pub struct CatInterfaceConfig {
 
     /// Command termination character
     pub termination: String,
-
-    /// Response timeout in milliseconds
-    pub response_timeout_ms: u64,
 
     /// Retry count for failed commands
     pub retry_count: u8,
@@ -273,12 +258,6 @@ pub struct PttConfig {
 
     /// PTT signal polarity
     pub polarity: PttPolarity,
-
-    /// PTT delay before transmission (milliseconds)
-    pub tx_delay_ms: u64,
-
-    /// PTT delay after transmission (milliseconds)
-    pub tx_tail_ms: u64,
 
     /// VOX (Voice Operated eXchange) settings
     pub vox: VoxConfig,
@@ -420,12 +399,6 @@ pub struct VoxConfig {
     /// VOX gain/sensitivity (0.0 to 1.0)
     pub gain: f32,
 
-    /// VOX delay in milliseconds
-    pub delay_ms: u64,
-
-    /// Anti-VOX (prevents receiver audio from triggering VOX)
-    pub anti_vox: bool,
-
     /// VOX threshold level in dB
     pub threshold_db: f32,
 }
@@ -439,9 +412,6 @@ pub struct FrequencyConfig {
 
     /// Automatically follow rig frequency
     pub follow_rig: bool,
-
-    /// Frequency polling interval in milliseconds
-    pub polling_interval_ms: u64,
 
     /// Memory channel management
     pub memory_channels: MemoryChannelConfig,
@@ -460,14 +430,8 @@ pub struct MemoryChannelConfig {
     /// Enable memory channel control
     pub enabled: bool,
 
-    /// Automatically save current frequency to memory
-    pub auto_save: bool,
-
     /// Memory channel database file
     pub database_file: Option<String>,
-
-    /// Quick memory slots (1-10)
-    pub quick_memories: Vec<MemoryChannel>,
 }
 
 /// Individual memory channel
@@ -582,17 +546,11 @@ pub enum BandType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BandSwitchingConfig {
-    /// Enable automatic band switching
-    pub auto_switching: bool,
-
     /// Band switching method
     pub method: BandSwitchMethod,
 
     /// Band switching device/interface
     pub device: Option<String>,
-
-    /// Band switching delay in milliseconds
-    pub switching_delay_ms: u64,
 
     /// Band-to-output mapping
     pub band_outputs: HashMap<String, u8>,
@@ -633,15 +591,6 @@ pub struct AntennaSwitchingConfig {
 
     /// Antenna switching device
     pub device: Option<String>,
-
-    /// Antenna switching delay in milliseconds
-    pub switching_delay_ms: u64,
-
-    /// Antenna definitions
-    pub antennas: Vec<AntennaDefinition>,
-
-    /// Auto-switching rules
-    pub auto_rules: Vec<AntennaRule>,
 }
 
 /// Antenna switching methods
@@ -712,9 +661,6 @@ pub struct PowerControlConfig {
     /// Power control method
     pub method: PowerControlMethod,
 
-    /// Default power level (0-100%)
-    pub default_level: u8,
-
     /// Per-band power settings
     pub band_power: HashMap<String, u8>,
 
@@ -748,12 +694,6 @@ pub enum PowerControlMethod {
 pub struct PowerRampingConfig {
     /// Enable power ramping
     pub enabled: bool,
-
-    /// Ramp up time in milliseconds
-    pub ramp_up_ms: u64,
-
-    /// Ramp down time in milliseconds
-    pub ramp_down_ms: u64,
 
     /// Ramping curve (linear, exponential, etc.)
     pub curve: RampingCurve,
@@ -793,29 +733,17 @@ pub struct PowerProtectionConfig {
     /// PAN-291: ALC limit on Hamlib's 0..1 scale, uncalibrated. Must be finite, above 0.0
     /// and below 1.0 while alc_overdrive_warning is on.
     pub max_alc: f32,
-
-    /// Temperature protection
-    pub temperature_protection: bool,
-
-    /// Maximum temperature (Celsius)
-    pub max_temperature_c: f32,
 }
 
 /// Operating mode configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModeConfig {
-    /// Supported modes
-    pub supported_modes: Vec<String>,
-
     /// Default mode
     pub default_mode: String,
 
     /// Mode-specific settings
     pub mode_settings: HashMap<String, ModeSettings>,
-
-    /// Filter settings
-    pub filters: FilterConfig,
 }
 
 /// Individual mode settings
@@ -837,56 +765,6 @@ pub struct ModeSettings {
     pub parameters: HashMap<String, String>,
 }
 
-/// Filter configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FilterConfig {
-    /// Available filter widths
-    pub available_widths: Vec<u32>,
-
-    /// Default filter for each mode
-    pub mode_defaults: HashMap<String, u32>,
-
-    /// Custom filter definitions
-    pub custom_filters: Vec<CustomFilter>,
-}
-
-/// Custom filter definition
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CustomFilter {
-    /// Filter name
-    pub name: String,
-
-    /// Filter bandwidth in Hz
-    pub bandwidth: u32,
-
-    /// Filter shape factor
-    pub shape_factor: f32,
-
-    /// Filter type (roofing, IF, etc.)
-    pub filter_type: String,
-}
-
-/// Timing configuration for rig operations
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TimingConfig {
-    /// Command interval in milliseconds
-    pub command_interval_ms: u64,
-
-    /// Status polling interval in milliseconds
-    pub status_polling_ms: u64,
-
-    /// Connection retry interval in milliseconds
-    pub retry_interval_ms: u64,
-
-    /// Keep-alive interval in milliseconds
-    pub keepalive_interval_ms: u64,
-
-    /// Rig response timeout in milliseconds
-    pub response_timeout_ms: u64,
-}
-
 /// Rig-specific parameters
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -897,14 +775,8 @@ pub struct RigParametersConfig {
     /// Firmware version
     pub firmware_version: Option<String>,
 
-    /// Extended features supported
-    pub extended_features: Vec<String>,
-
     /// Calibration data
     pub calibration: CalibrationConfig,
-
-    /// Rig-specific quirks and workarounds
-    pub quirks: QuirksConfig,
 }
 
 /// Calibration configuration
@@ -916,12 +788,6 @@ pub struct CalibrationConfig {
 
     /// Power meter calibration
     pub power_calibration: Vec<CalibrationPoint>,
-
-    /// S-meter calibration
-    pub s_meter_calibration: Vec<CalibrationPoint>,
-
-    /// SWR meter calibration
-    pub swr_calibration: Vec<CalibrationPoint>,
 }
 
 /// Calibration point for meters
@@ -935,20 +801,6 @@ pub struct CalibrationPoint {
 
     /// Unit of measurement
     pub unit: String,
-}
-
-/// Rig quirks and workarounds
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct QuirksConfig {
-    /// Commands that need special handling
-    pub special_commands: HashMap<String, String>,
-
-    /// Known issues and workarounds
-    pub workarounds: Vec<String>,
-
-    /// Timing adjustments for specific operations
-    pub timing_adjustments: HashMap<String, u64>,
 }
 
 impl Default for RigConfig {
@@ -965,7 +817,6 @@ impl Default for RigConfig {
             antenna_switching: AntennaSwitchingConfig::default(),
             power_control: PowerControlConfig::default(),
             modes: ModeConfig::default(),
-            timing: TimingConfig::default(),
             receive_overload_guard: ReceiveOverloadGuardConfig::default(),
             rig_parameters: RigParametersConfig::default(),
             custom_commands: HashMap::new(),
@@ -980,15 +831,11 @@ impl Default for CatInterfaceConfig {
         Self {
             port: "/dev/ttyUSB0".to_string(),
             baud_rate: 9600,
-            data_bits: 8,
-            stop_bits: StopBits::One,
             parity: Parity::None,
-            flow_control: FlowControl::None,
             timeout_ms: 1000,
             enabled: false,
             protocol: CatProtocol::Hamlib,
             termination: "\n".to_string(),
-            response_timeout_ms: 500,
             retry_count: 3,
         }
     }
@@ -1000,8 +847,6 @@ impl Default for PttConfig {
             method: PttMethod::None,
             device: None,
             polarity: PttPolarity::Positive,
-            tx_delay_ms: 100,
-            tx_tail_ms: 100,
             vox: VoxConfig::default(),
             timeout_seconds: 300, // 5 minutes safety timeout
         }
@@ -1013,8 +858,6 @@ impl Default for VoxConfig {
         Self {
             enabled: false,
             gain: 0.5,
-            delay_ms: 500,
-            anti_vox: true,
             threshold_db: -30.0,
         }
     }
@@ -1025,7 +868,6 @@ impl Default for FrequencyConfig {
         Self {
             control_enabled: false,
             follow_rig: true,
-            polling_interval_ms: 1000,
             memory_channels: MemoryChannelConfig::default(),
             limits: FrequencyLimitsConfig::default(),
             band_plan: BandPlanConfig::default(),
@@ -1056,10 +898,8 @@ impl Default for BandPlanConfig {
 impl Default for BandSwitchingConfig {
     fn default() -> Self {
         Self {
-            auto_switching: false,
             method: BandSwitchMethod::None,
             device: None,
-            switching_delay_ms: 100,
             band_outputs: HashMap::new(),
         }
     }
@@ -1071,9 +911,6 @@ impl Default for AntennaSwitchingConfig {
             enabled: false,
             method: AntennaSwitchMethod::None,
             device: None,
-            switching_delay_ms: 100,
-            antennas: vec![],
-            auto_rules: vec![],
         }
     }
 }
@@ -1083,7 +920,6 @@ impl Default for PowerControlConfig {
         Self {
             enabled: false,
             method: PowerControlMethod::None,
-            default_level: 50,
             band_power: HashMap::new(),
             ramping: PowerRampingConfig::default(),
             protection: PowerProtectionConfig::default(),
@@ -1095,8 +931,6 @@ impl Default for PowerRampingConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            ramp_up_ms: 1000,
-            ramp_down_ms: 500,
             curve: RampingCurve::Linear,
         }
     }
@@ -1120,8 +954,6 @@ impl Default for PowerProtectionConfig {
             swr_trip_delay_ms: DEFAULT_SWR_TRIP_DELAY_MS,
             alc_overdrive_warning: true,
             max_alc: DEFAULT_MAX_ALC,
-            temperature_protection: true,
-            max_temperature_c: 80.0,
         }
     }
 }
@@ -1129,40 +961,8 @@ impl Default for PowerProtectionConfig {
 impl Default for ModeConfig {
     fn default() -> Self {
         Self {
-            supported_modes: vec![
-                "LSB".to_string(),
-                "USB".to_string(),
-                "CW".to_string(),
-                "FM".to_string(),
-                "AM".to_string(),
-                "RTTY".to_string(),
-                "PSK31".to_string(),
-            ],
             default_mode: "USB".to_string(),
             mode_settings: HashMap::new(),
-            filters: FilterConfig::default(),
-        }
-    }
-}
-
-impl Default for FilterConfig {
-    fn default() -> Self {
-        Self {
-            available_widths: vec![500, 1000, 1500, 2400, 3000],
-            mode_defaults: HashMap::new(),
-            custom_filters: vec![],
-        }
-    }
-}
-
-impl Default for TimingConfig {
-    fn default() -> Self {
-        Self {
-            command_interval_ms: 100,
-            status_polling_ms: 1000,
-            retry_interval_ms: 1000,
-            keepalive_interval_ms: 30000,
-            response_timeout_ms: 500,
         }
     }
 }
@@ -1279,13 +1079,6 @@ impl ConfigSection for RigConfig {
                 });
             }
 
-            if ![5, 6, 7, 8].contains(&self.interface.data_bits) {
-                return Err(ConfigError::InvalidValue {
-                    field: "interface.data_bits".to_string(),
-                    value: self.interface.data_bits.to_string(),
-                });
-            }
-
             // PAN-357: refuse a PTT method that has no keying path instead of
             // letting TX silently key through CAT.
             if let Some(reason) = self.ptt.refusal(&self.interface) {
@@ -1298,14 +1091,6 @@ impl ConfigSection for RigConfig {
             return Err(ConfigError::InvalidValue {
                 field: "ptt.timeout_seconds".to_string(),
                 value: self.ptt.timeout_seconds.to_string(),
-            });
-        }
-
-        // Validate power settings
-        if self.power_control.default_level > 100 {
-            return Err(ConfigError::InvalidValue {
-                field: "power_control.default_level".to_string(),
-                value: self.power_control.default_level.to_string(),
             });
         }
 
@@ -1401,7 +1186,6 @@ impl ConfigSection for RigConfig {
         self.antenna_switching.merge_with(other.antenna_switching);
         self.power_control.merge_with(other.power_control);
         self.modes.merge_with(other.modes);
-        self.timing.merge_with(other.timing);
         self.receive_overload_guard = other.receive_overload_guard;
         self.rig_parameters.merge_with(other.rig_parameters);
 
@@ -1425,12 +1209,7 @@ impl CatInterfaceConfig {
         if other.baud_rate != 0 {
             self.baud_rate = other.baud_rate;
         }
-        if other.data_bits != 0 {
-            self.data_bits = other.data_bits;
-        }
-        self.stop_bits = other.stop_bits;
         self.parity = other.parity;
-        self.flow_control = other.flow_control;
         if other.timeout_ms != 0 {
             self.timeout_ms = other.timeout_ms;
         }
@@ -1438,9 +1217,6 @@ impl CatInterfaceConfig {
         self.protocol = other.protocol;
         if !other.termination.is_empty() {
             self.termination = other.termination;
-        }
-        if other.response_timeout_ms != 0 {
-            self.response_timeout_ms = other.response_timeout_ms;
         }
         if other.retry_count != 0 {
             self.retry_count = other.retry_count;
@@ -1479,12 +1255,6 @@ impl PowerControlConfig {
 }
 
 impl ModeConfig {
-    fn merge_with(&mut self, other: Self) {
-        *self = other;
-    }
-}
-
-impl TimingConfig {
     fn merge_with(&mut self, other: Self) {
         *self = other;
     }
@@ -1999,26 +1769,8 @@ attenuator_db = 12
         // Valid configuration
         assert!(config.validate_section().is_ok());
 
-        // Invalid data bits
-        config.interface.data_bits = 9;
-        assert!(config.validate_section().is_err());
-
         // Invalid baud rate
-        config.interface.data_bits = 8; // Reset to valid
         config.interface.baud_rate = 0;
-        assert!(config.validate_section().is_err());
-    }
-
-    #[test]
-    fn test_power_control_validation() {
-        let mut config = RigConfig::default();
-
-        // Valid power level
-        config.power_control.default_level = 50;
-        assert!(config.validate_section().is_ok());
-
-        // Invalid power level
-        config.power_control.default_level = 150;
         assert!(config.validate_section().is_err());
     }
 

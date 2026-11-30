@@ -40,7 +40,6 @@ const STATION_RULES: Rules = &[
     ("/itu_zone", SkipEmpty),
     ("/cq_zone", SkipEmpty),
     ("/coordinates", SkipNone),
-    ("/antennas", SkipEmpty),
     ("/operator_name", SkipNone),
     ("/contest_category", SkipNone),
     ("/my_sig", SkipNone),
@@ -63,10 +62,8 @@ const AUDIO_RULES: Rules = &[
 const CAT_RULES: Rules = &[
     ("/port", SkipEmpty),
     ("/baud_rate", SkipEmpty),
-    ("/data_bits", SkipEmpty),
     ("/timeout_ms", SkipEmpty),
     ("/termination", SkipEmpty),
-    ("/response_timeout_ms", SkipEmpty),
     ("/retry_count", SkipEmpty),
 ];
 
@@ -79,10 +76,8 @@ const RIG_RULES: Rules = &[
     ("/receive_gain_presets", SkipNone),
     ("/interface/port", SkipEmpty),
     ("/interface/baud_rate", SkipEmpty),
-    ("/interface/data_bits", SkipEmpty),
     ("/interface/timeout_ms", SkipEmpty),
     ("/interface/termination", SkipEmpty),
-    ("/interface/response_timeout_ms", SkipEmpty),
     ("/interface/retry_count", SkipEmpty),
     ("/custom_commands", Extend),
 ];
@@ -390,14 +385,8 @@ fn populated_base_merge_follows_each_fields_rule() {
         "audio",
         assert_rules::<audio::AudioConfig>(
             "AudioConfig",
-            &[
-                ("bit_depth", json!("int16")),
-                ("device_parameters", json!({"base_param": "1"})),
-            ],
-            &[
-                ("bit_depth", json!("int24")),
-                ("device_parameters", json!({"overlay_param": "2"})),
-            ],
+            &[("device_parameters", json!({"base_param": "1"}))],
+            &[("device_parameters", json!({"overlay_param": "2"}))],
             AUDIO_RULES,
             |a, b| a.merge_with(b),
         ),
