@@ -52,6 +52,9 @@ cli = []
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 tokio = { version = "1.50", features = ["full"] }
+syn = { version = "3", features = ["full", "visit", "visit-mut"] }
+quote = "1"
+proc-macro2 = "1"
 
 [lints]
 workspace = true

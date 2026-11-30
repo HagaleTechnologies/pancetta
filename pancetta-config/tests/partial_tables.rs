@@ -48,7 +48,7 @@ fn every_config_table_accepts_an_empty_table() {
     let mut paths = Vec::new();
     table_paths(&defaults, "", &mut paths);
     assert!(
-        paths.len() >= 129,
+        paths.len() >= 107,
         "walker found only {} table paths",
         paths.len()
     );
@@ -182,8 +182,8 @@ model = "FTdx10"
     );
     assert_eq!(c.rig.interface.port, "/dev/tty.usbserial-A1");
     assert_eq!(
-        c.rig.interface.data_bits,
-        CatInterfaceConfig::default().data_bits
+        c.rig.interface.timeout_ms,
+        CatInterfaceConfig::default().timeout_ms
     );
     assert_eq!(c.rig.model, "FTdx10");
 }

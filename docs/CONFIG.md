@@ -107,21 +107,6 @@ additionally needs `[autonomous] enabled = true` (see below).
 | `tx_self_parity` | string | `"auto"` | When calling CQ (no DX heard), pick TX slot parity by this rule. `"auto"` picks whichever next slot is closer; `"even"` / `"odd"` lock to the named parity. |
 | `ptt_lead_ms` | integer | `80` | PTT engage lead time before the slot boundary. Drop to 50ms for fast solid-state keying; bump up to 150–200ms for slow mechanical relays. |
 
-`station.antennas` is an array-of-tables; you can describe each antenna
-on the station and Pancetta will surface them in the TUI.
-
-```toml
-[[station.antennas]]
-id            = "20m_yagi"
-name          = "20m 5-element Yagi"
-antenna_type  = "yagi"
-bands         = ["20m"]
-gain_dbi      = 9.5
-pattern       = "directional"
-height_meters = 18.0
-active        = true
-```
-
 ---
 
 ## `[audio]` — the link to the radio
@@ -144,6 +129,11 @@ The obsolete `[audio.agc]` section is ignored. Loading a legacy config
 returns one warning for the section: "The [audio.agc] automatic-gain setting
 no longer exists and has no effect. Remove this section from your config."
 Fresh generated configs omit it. This setting never applied automatic gain.
+
+Removed settings (PAN-410): old config files still load, but report one warning
+listing all settings that no longer exist. For example:
+`1 setting in your config no longer exists and has no effect. Remove it: audio.bit_depth`.
+Delete the listed lines.
 
 `[audio.levels].input_gain_db` applies a fixed gain at the resampler
 input. Negative values attenuate; useful when a hot CODEC saturates the
@@ -206,10 +196,8 @@ directory = "~/.pancetta/recordings"
   per start as `raw_48khz_diagnostic.wav` (about 17 MB) in the same directory,
   whatever `raw_capture_minutes` says.
 - `--replay` and `--no-audio` runs never record, whatever this says.
-- The other keys in this table (`format`, `bit_depth`, `sample_rate`,
-  `max_length_minutes`, `filename_pattern`, `compression_level`) are not
-  read. Recordings always use the format above. (`raw_capture_minutes` is
-  read; see "Raw 48 kHz capture" below.)
+- `format` and `sample_rate` are not read. Recordings always use the format
+  above. (`raw_capture_minutes` is read; see "Raw 48 kHz capture" below.)
 - Changes take effect after a restart.
 - The startup log says which way it went: `WAV recording enabled: dir=…`
   or `WAV recording disabled -- set audio.recording.auto_record = true …`.
@@ -529,8 +517,7 @@ A bad `max_alc` stops it the same way:
 Error: Invalid configuration value: power_control.protection.max_alc = 1.5 (must be a number above 0.0 and below 1.0 while alc_overdrive_warning = true)
 ```
 
-Changes apply on restart. `max_power_watts`, `temperature_protection` and
-`max_temperature_c` in this table are not read by anything yet.
+Changes apply on restart. `max_power_watts` is not read by anything yet.
 
 ### `[rig.frequency.band_plan]` — amateur band privileges (TX gate + edge warning)
 
@@ -1102,35 +1089,16 @@ it:
 
 ```toml
 [network.psk_reporter]
-enabled                  = false
-server_url               = "https://pskreporter.info/cgi-bin/pskdata.pl"
-upload_interval_seconds  = 300
-max_pending_reports      = 2000
-batch_size               = 50
-include_receives         = true
-include_transmits        = true
-min_snr_db               = -20.0
-max_age_hours            = 24
-frequency_accuracy_hz    = 1
+enabled = false
+upload_interval_seconds = 300
+max_pending_reports = 2000
 
 [network.psk_reporter.reporter_info]
-software_name    = "Pancetta"
-software_version = "0.9.6"   # informational only; not validated against the running binary
+software_name = "Pancetta"
+software_version = "0.9.6"   # informational only
 
 [network.psk_reporter.filters]
 enabled_modes = ["PSK31", "PSK63", "FT8", "FT4", "JS8"]
-enabled_bands = ["40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"]
-
-[network.psk_reporter.filters.geographic]
-include_dxcc = []
-exclude_dxcc = []
-include_itu_zones = []
-exclude_itu_zones = []
-include_cq_zones = []
-exclude_cq_zones = []
-
-[network.psk_reporter.filters.geographic.distance]
-great_circle = true
 ```
 
 `max_pending_reports` (PAN-285) is how many reception reports Pancetta
@@ -1480,8 +1448,8 @@ warning:
 `Unknown ui.theme "<label>"; using the dark theme. Valid values: dark, light, high-contrast.`
 Dark keeps the colours of earlier releases. Every panel and overlay, including
 the pickers and modals, follows the selected theme. `[ui.waterfall]` (below)
-sets the waterfall palette and gain. The other schema keys are listed in
-`defaults.toml` and do not change the TUI. Keybindings are not configurable;
+sets the waterfall palette and gain. The remaining schema keys are listed in
+`defaults.toml`. Keybindings are not configurable;
 see [KEYBINDINGS.md](KEYBINDINGS.md), or press `?` in the TUI. The
 `[ui.keyboard]` section was removed in PAN-303. Old configs still load with
 one warning naming the removed section.
@@ -1732,8 +1700,7 @@ revocation does not depend on cqdx availability.
   not even to its in-memory copy of the config; restart pancetta to
   enforce them. Changes outside the live allowlist are restart-required;
   a restart applies `[ui] theme`, `[ui.accessibility] high_contrast` and
-  `[ui.waterfall]`, but not the other unused `[ui]` settings (see `[ui]` —
-  TUI behaviour above). (`[station].callsign`,
+  `[ui.waterfall]` (see `[ui]` — TUI behaviour above). (`[station].callsign`,
   `[station].grid_square` and `[autonomous].slot_parity` in particular
   can never change under an in-progress QSO.)
 

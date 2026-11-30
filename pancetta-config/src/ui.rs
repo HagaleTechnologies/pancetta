@@ -111,9 +111,6 @@ pub struct UiConfig {
     /// Status bar configuration
     pub status_bar: StatusBarConfig,
 
-    /// Logging and display preferences
-    pub logging: LoggingDisplayConfig,
-
     /// Waterfall and spectrum display settings
     pub spectrum: SpectrumDisplayConfig,
 
@@ -242,24 +239,6 @@ pub struct WindowConfig {
 
     /// Window state (normal, maximized, minimized)
     pub state: WindowState,
-
-    /// Enable window decorations
-    pub decorations: bool,
-
-    /// Enable window resizing
-    pub resizable: bool,
-
-    /// Window transparency (0.0 to 1.0)
-    pub transparency: f32,
-
-    /// Always on top
-    pub always_on_top: bool,
-
-    /// Multi-monitor settings
-    pub multi_monitor: MultiMonitorConfig,
-
-    /// Window session management
-    pub session: SessionConfig,
 }
 
 /// Window state options
@@ -272,64 +251,13 @@ pub enum WindowState {
     Fullscreen,
 }
 
-/// Multi-monitor configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MultiMonitorConfig {
-    /// Preferred monitor index
-    pub preferred_monitor: u8,
-
-    /// Allow spanning across monitors
-    pub span_monitors: bool,
-
-    /// Remember monitor placement
-    pub remember_placement: bool,
-
-    /// DPI scaling per monitor
-    pub monitor_scaling: HashMap<u8, f32>,
-}
-
-/// Session management configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SessionConfig {
-    /// Restore window positions on startup
-    pub restore_positions: bool,
-
-    /// Restore panel layouts
-    pub restore_layouts: bool,
-
-    /// Session file path
-    pub session_file: Option<String>,
-
-    /// Auto-save session interval (minutes)
-    pub auto_save_interval_minutes: u32,
-}
-
 /// Typography and font configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct TypographyConfig {
-    /// Default font family
-    pub font_family: String,
-
-    /// Default font size in points
-    pub font_size: f32,
-
-    /// Monospace font for logs and data
-    pub monospace_font: String,
-
-    /// Monospace font size
-    pub monospace_size: f32,
-
     /// Font weights
     pub font_weights: FontWeightConfig,
-
-    /// Text rendering settings
-    pub rendering: TextRenderingConfig,
-
-    /// Font scaling for different UI elements
-    pub scaling: FontScalingConfig,
 }
 
 /// Font weight configuration
@@ -347,65 +275,6 @@ pub struct FontWeightConfig {
 
     /// Heavy text weight
     pub heavy: u16,
-}
-
-/// Text rendering configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TextRenderingConfig {
-    /// Antialiasing mode
-    pub antialiasing: AntialiasingMode,
-
-    /// Subpixel rendering
-    pub subpixel_rendering: bool,
-
-    /// Hinting mode
-    pub hinting: HintingMode,
-
-    /// Line height multiplier
-    pub line_height: f32,
-
-    /// Letter spacing adjustment
-    pub letter_spacing: f32,
-}
-
-/// Antialiasing modes
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AntialiasingMode {
-    None,
-    Grayscale,
-    Subpixel,
-}
-
-/// Font hinting modes
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HintingMode {
-    None,
-    Slight,
-    Medium,
-    Full,
-}
-
-/// Font scaling configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FontScalingConfig {
-    /// UI element font scaling
-    pub ui_scale: f32,
-
-    /// Log text scaling
-    pub log_scale: f32,
-
-    /// Button text scaling
-    pub button_scale: f32,
-
-    /// Menu text scaling
-    pub menu_scale: f32,
-
-    /// Tooltip text scaling
-    pub tooltip_scale: f32,
 }
 
 /// Color scheme configuration
@@ -429,9 +298,6 @@ pub struct ColorSchemeConfig {
 
     /// Status and alert colors
     pub status: StatusColors,
-
-    /// Spectrum and waterfall colors
-    pub spectrum: SpectrumColors,
 
     /// Custom color definitions
     #[serde(default)]
@@ -473,9 +339,6 @@ pub struct BackgroundColors {
 
     /// Selected item background
     pub selected: String,
-
-    /// Hover state background
-    pub hover: String,
 }
 
 /// Text color configuration
@@ -550,47 +413,16 @@ pub struct StatusColors {
     pub receiving: String,
 }
 
-/// Spectrum display colors
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SpectrumColors {
-    /// Spectrum line color
-    pub spectrum_line: String,
-
-    /// Waterfall gradient colors
-    pub waterfall_gradient: Vec<String>,
-
-    /// Grid line color
-    pub grid_lines: String,
-
-    /// Frequency marker color
-    pub frequency_markers: String,
-
-    /// Signal detection color
-    pub signal_detection: String,
-
-    /// Background noise color
-    pub background_noise: String,
-}
-
 /// Panel layout and management configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct PanelConfig {
-    /// Available panels
-    pub available_panels: Vec<PanelDefinition>,
-
-    /// Default panel layout
-    pub default_layout: String,
-
     /// Panel docking settings
     pub docking: DockingConfig,
 
     /// Panel sizing and spacing
     pub sizing: PanelSizingConfig,
-
-    /// Panel visibility settings
-    pub visibility: PanelVisibilityConfig,
 }
 
 /// Panel definition
@@ -711,12 +543,6 @@ pub struct DockingConfig {
     /// Docking sensitivity in pixels
     pub sensitivity: u32,
 
-    /// Show docking guides
-    pub show_guides: bool,
-
-    /// Snap to edges
-    pub snap_to_edges: bool,
-
     /// Docking zones
     pub zones: Vec<DockingZone>,
 }
@@ -776,38 +602,6 @@ pub enum ZoneArrangement {
 pub struct PanelSizingConfig {
     /// Default panel spacing
     pub spacing: u32,
-
-    /// Panel border width
-    pub border_width: u32,
-
-    /// Panel title bar height
-    pub title_bar_height: u32,
-
-    /// Splitter width
-    pub splitter_width: u32,
-
-    /// Tab height
-    pub tab_height: u32,
-}
-
-/// Panel visibility configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PanelVisibilityConfig {
-    /// Initially visible panels
-    pub initial_panels: Vec<String>,
-
-    /// Hide panels when inactive
-    pub auto_hide: bool,
-
-    /// Auto-hide delay in milliseconds
-    pub auto_hide_delay_ms: u64,
-
-    /// Show panel titles
-    pub show_titles: bool,
-
-    /// Show close buttons
-    pub show_close_buttons: bool,
 }
 
 /// Accessibility configuration
@@ -817,20 +611,8 @@ pub struct AccessibilityConfig {
     /// High contrast mode
     pub high_contrast: bool,
 
-    /// Large fonts mode
-    pub large_fonts: bool,
-
-    /// Screen reader support
-    pub screen_reader: bool,
-
     /// Keyboard navigation
     pub keyboard_navigation: KeyboardNavigationConfig,
-
-    /// Visual indicators
-    pub visual_indicators: VisualIndicatorConfig,
-
-    /// Motion sensitivity
-    pub motion_sensitivity: MotionSensitivityConfig,
 }
 
 /// Keyboard navigation configuration
@@ -839,18 +621,6 @@ pub struct AccessibilityConfig {
 pub struct KeyboardNavigationConfig {
     /// Enable keyboard navigation
     pub enabled: bool,
-
-    /// Show focus indicators
-    pub show_focus: bool,
-
-    /// Focus ring width
-    pub focus_ring_width: u32,
-
-    /// Focus ring color
-    pub focus_ring_color: String,
-
-    /// Tab navigation order
-    pub tab_order: TabOrderConfig,
 }
 
 /// Tab order configuration
@@ -867,43 +637,6 @@ pub enum TabOrderConfig {
     Custom,
 }
 
-/// Visual indicator configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct VisualIndicatorConfig {
-    /// Show status indicators
-    pub show_status: bool,
-
-    /// Use color coding
-    pub color_coding: bool,
-
-    /// Show progress indicators
-    pub show_progress: bool,
-
-    /// Animation for changes
-    pub change_animation: bool,
-
-    /// Highlight active elements
-    pub highlight_active: bool,
-}
-
-/// Motion sensitivity configuration
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MotionSensitivityConfig {
-    /// Reduce animations
-    pub reduce_animations: bool,
-
-    /// Disable auto-scroll
-    pub disable_auto_scroll: bool,
-
-    /// Parallax effects
-    pub disable_parallax: bool,
-
-    /// Static backgrounds
-    pub static_backgrounds: bool,
-}
-
 /// Animation configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -911,17 +644,8 @@ pub struct AnimationConfig {
     /// Enable animations
     pub enabled: bool,
 
-    /// Animation duration scale (0.0 to 2.0)
-    pub duration_scale: f32,
-
     /// Easing functions
     pub easing: EasingConfig,
-
-    /// Specific animation settings
-    pub transitions: TransitionConfig,
-
-    /// Performance settings
-    pub performance: AnimationPerformanceConfig,
 }
 
 /// Easing configuration
@@ -930,12 +654,6 @@ pub struct AnimationConfig {
 pub struct EasingConfig {
     /// Default easing function
     pub default: EasingFunction,
-
-    /// Button hover easing
-    pub button_hover: EasingFunction,
-
-    /// Panel transition easing
-    pub panel_transition: EasingFunction,
 
     /// Fade in/out easing
     pub fade: EasingFunction,
@@ -957,53 +675,10 @@ pub enum EasingFunction {
     EaseInOutElastic,
 }
 
-/// Transition configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TransitionConfig {
-    /// Fade transitions
-    pub fade_duration_ms: u64,
-
-    /// Slide transitions
-    pub slide_duration_ms: u64,
-
-    /// Scale transitions
-    pub scale_duration_ms: u64,
-
-    /// Rotation transitions
-    pub rotation_duration_ms: u64,
-
-    /// Color transitions
-    pub color_duration_ms: u64,
-}
-
-/// Animation performance configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AnimationPerformanceConfig {
-    /// Use hardware acceleration
-    pub hardware_acceleration: bool,
-
-    /// Maximum FPS for animations
-    pub max_fps: u32,
-
-    /// Reduce animations on low performance
-    pub adaptive_quality: bool,
-
-    /// Performance monitoring
-    pub performance_monitoring: bool,
-}
-
 /// Toolbar configuration
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolbarConfig {
-    /// Available toolbars
-    pub toolbars: Vec<ToolbarDefinition>,
-
-    /// Toolbar visibility
-    pub visibility: ToolbarVisibilityConfig,
-
     /// Toolbar customization
     pub customization: ToolbarCustomizationConfig,
 }
@@ -1093,44 +768,12 @@ pub enum IconSize {
     XLarge, // 48x48
 }
 
-/// Toolbar visibility configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ToolbarVisibilityConfig {
-    /// Show main toolbar
-    pub main_toolbar: bool,
-
-    /// Show status toolbar
-    pub status_toolbar: bool,
-
-    /// Show formatting toolbar
-    pub formatting_toolbar: bool,
-
-    /// Auto-hide toolbars
-    pub auto_hide: bool,
-
-    /// Lock toolbar positions
-    pub lock_positions: bool,
-}
-
 /// Toolbar customization configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolbarCustomizationConfig {
     /// Allow toolbar customization
     pub enabled: bool,
-
-    /// Allow adding/removing items
-    pub allow_add_remove: bool,
-
-    /// Allow reordering items
-    pub allow_reorder: bool,
-
-    /// Allow creating new toolbars
-    pub allow_new_toolbars: bool,
-
-    /// Save customizations
-    pub save_customizations: bool,
 }
 
 /// Status bar configuration
@@ -1145,12 +788,6 @@ pub struct StatusBarConfig {
 
     /// Status bar items
     pub items: Vec<StatusBarItem>,
-
-    /// Update interval in milliseconds
-    pub update_interval_ms: u64,
-
-    /// Show progress indicators
-    pub show_progress: bool,
 }
 
 /// Status bar position
@@ -1211,63 +848,6 @@ pub enum ItemAlignment {
     Right,
 }
 
-/// Logging display configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LoggingDisplayConfig {
-    /// Maximum log entries to display
-    pub max_entries: u32,
-
-    /// Log entry format
-    pub entry_format: String,
-
-    /// Show timestamps
-    pub show_timestamps: bool,
-
-    /// Timestamp format
-    pub timestamp_format: String,
-
-    /// Color coding by log level
-    pub color_by_level: bool,
-
-    /// Auto-scroll to new entries
-    pub auto_scroll: bool,
-
-    /// Log filtering options
-    pub filtering: LogFilterConfig,
-}
-
-/// Log filtering configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LogFilterConfig {
-    /// Minimum log level to display
-    pub min_level: LogLevel,
-
-    /// Category filters
-    pub category_filters: Vec<String>,
-
-    /// Text search filter
-    pub text_filter: Option<String>,
-
-    /// Show only recent entries
-    pub recent_only: bool,
-
-    /// Recent time window in minutes
-    pub recent_window_minutes: u32,
-}
-
-/// Log levels
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum LogLevel {
-    Trace,
-    Debug,
-    Info,
-    Warn,
-    Error,
-}
-
 /// Spectrum display configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1280,9 +860,6 @@ pub struct SpectrumDisplayConfig {
 
     /// Averaging factor
     pub averaging: f32,
-
-    /// Update rate in Hz
-    pub update_rate: f32,
 
     /// Waterfall settings
     pub waterfall: WaterfallConfig,
@@ -1324,17 +901,8 @@ pub struct WaterfallConfig {
     /// Waterfall height in pixels
     pub height: u32,
 
-    /// Scroll speed in pixels per second
-    pub scroll_speed: f32,
-
-    /// Color mapping
-    pub color_mapping: ColorMapping,
-
     /// Contrast adjustment
     pub contrast: f32,
-
-    /// Brightness adjustment
-    pub brightness: f32,
 }
 
 /// Color mapping for waterfall
@@ -1368,15 +936,6 @@ pub struct FrequencyAxisConfig {
 
     /// Frequency units
     pub units: FrequencyUnits,
-
-    /// Major tick interval
-    pub major_ticks: f32,
-
-    /// Minor tick interval
-    pub minor_ticks: f32,
-
-    /// Axis label format
-    pub label_format: String,
 }
 
 /// Amplitude units
@@ -1416,12 +975,6 @@ pub struct AmplitudeAxisConfig {
 
     /// Scale type
     pub scale: AmplitudeScale,
-
-    /// Reference level
-    pub reference_level: f32,
-
-    /// Dynamic range
-    pub dynamic_range: f32,
 }
 
 /// Grid configuration
@@ -1430,18 +983,6 @@ pub struct AmplitudeAxisConfig {
 pub struct GridConfig {
     /// Show grid lines
     pub visible: bool,
-
-    /// Major grid color
-    pub major_color: String,
-
-    /// Minor grid color
-    pub minor_color: String,
-
-    /// Grid line width
-    pub line_width: f32,
-
-    /// Grid line style
-    pub line_style: LineStyle,
 }
 
 /// Line style options
@@ -1469,9 +1010,6 @@ pub struct MarkerConfig {
 
     /// Marker style
     pub style: MarkerStyle,
-
-    /// Show marker labels
-    pub show_labels: bool,
 }
 
 /// Marker style options
@@ -1531,7 +1069,6 @@ impl Default for UiConfig {
             animations: AnimationConfig::default(),
             toolbars: ToolbarConfig::default(),
             status_bar: StatusBarConfig::default(),
-            logging: LoggingDisplayConfig::default(),
             spectrum: SpectrumDisplayConfig::default(),
             waterfall: WaterfallDisplayConfig::default(),
             custom_widgets: HashMap::new(),
@@ -1547,48 +1084,6 @@ impl Default for WindowConfig {
             position_x: None,
             position_y: None,
             state: WindowState::Normal,
-            decorations: true,
-            resizable: true,
-            transparency: 1.0,
-            always_on_top: false,
-            multi_monitor: MultiMonitorConfig::default(),
-            session: SessionConfig::default(),
-        }
-    }
-}
-
-impl Default for MultiMonitorConfig {
-    fn default() -> Self {
-        Self {
-            preferred_monitor: 0,
-            span_monitors: false,
-            remember_placement: true,
-            monitor_scaling: HashMap::new(),
-        }
-    }
-}
-
-impl Default for SessionConfig {
-    fn default() -> Self {
-        Self {
-            restore_positions: true,
-            restore_layouts: true,
-            session_file: None,
-            auto_save_interval_minutes: 5,
-        }
-    }
-}
-
-impl Default for TypographyConfig {
-    fn default() -> Self {
-        Self {
-            font_family: "Inter".to_string(),
-            font_size: 12.0,
-            monospace_font: "Fira Code".to_string(),
-            monospace_size: 11.0,
-            font_weights: FontWeightConfig::default(),
-            rendering: TextRenderingConfig::default(),
-            scaling: FontScalingConfig::default(),
         }
     }
 }
@@ -1600,30 +1095,6 @@ impl Default for FontWeightConfig {
             bold: 600,
             light: 300,
             heavy: 700,
-        }
-    }
-}
-
-impl Default for TextRenderingConfig {
-    fn default() -> Self {
-        Self {
-            antialiasing: AntialiasingMode::Subpixel,
-            subpixel_rendering: true,
-            hinting: HintingMode::Medium,
-            line_height: 1.4,
-            letter_spacing: 0.0,
-        }
-    }
-}
-
-impl Default for FontScalingConfig {
-    fn default() -> Self {
-        Self {
-            ui_scale: 1.0,
-            log_scale: 0.9,
-            button_scale: 1.0,
-            menu_scale: 1.0,
-            tooltip_scale: 0.9,
         }
     }
 }
@@ -1642,7 +1113,6 @@ impl Default for ColorSchemeConfig {
             text: TextColors::default(),
             borders: BorderColors::default(),
             status: StatusColors::default(),
-            spectrum: SpectrumColors::default(),
             custom_colors: HashMap::new(),
         }
     }
@@ -1667,7 +1137,6 @@ impl Default for BackgroundColors {
             panel: "#f3f4f6".to_string(),
             input: "#ffffff".to_string(),
             selected: "#dbeafe".to_string(),
-            hover: "#f0f9ff".to_string(),
         }
     }
 }
@@ -1712,79 +1181,11 @@ impl Default for StatusColors {
     }
 }
 
-impl Default for SpectrumColors {
-    fn default() -> Self {
-        Self {
-            spectrum_line: "#3b82f6".to_string(),
-            waterfall_gradient: vec![
-                "#000080".to_string(),
-                "#0000ff".to_string(),
-                "#00ffff".to_string(),
-                "#ffff00".to_string(),
-                "#ff0000".to_string(),
-            ],
-            grid_lines: "#e5e7eb".to_string(),
-            frequency_markers: "#6b7280".to_string(),
-            signal_detection: "#ef4444".to_string(),
-            background_noise: "#374151".to_string(),
-        }
-    }
-}
-
-impl Default for PanelConfig {
-    fn default() -> Self {
-        Self {
-            available_panels: vec![
-                PanelDefinition {
-                    id: "spectrum".to_string(),
-                    name: "Spectrum".to_string(),
-                    panel_type: PanelType::Spectrum,
-                    default_position: PanelPosition::Center,
-                    default_size: PanelSize {
-                        width: SizeSpec::Percentage(70.0),
-                        height: SizeSpec::Percentage(60.0),
-                        min_width: Some(400),
-                        min_height: Some(300),
-                        max_width: None,
-                        max_height: None,
-                    },
-                    closeable: false,
-                    moveable: true,
-                    resizable: true,
-                },
-                PanelDefinition {
-                    id: "logging".to_string(),
-                    name: "Logging".to_string(),
-                    panel_type: PanelType::Logging,
-                    default_position: PanelPosition::Bottom,
-                    default_size: PanelSize {
-                        width: SizeSpec::Percentage(100.0),
-                        height: SizeSpec::Percentage(30.0),
-                        min_width: Some(200),
-                        min_height: Some(100),
-                        max_width: None,
-                        max_height: None,
-                    },
-                    closeable: true,
-                    moveable: true,
-                    resizable: true,
-                },
-            ],
-            default_layout: "standard".to_string(),
-            docking: DockingConfig::default(),
-            sizing: PanelSizingConfig::default(),
-            visibility: PanelVisibilityConfig::default(),
-        }
-    }
-}
-
 impl Default for DockingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             sensitivity: 20,
-            show_guides: true,
-            snap_to_edges: true,
             zones: vec![],
         }
     }
@@ -1792,49 +1193,13 @@ impl Default for DockingConfig {
 
 impl Default for PanelSizingConfig {
     fn default() -> Self {
-        Self {
-            spacing: 4,
-            border_width: 1,
-            title_bar_height: 24,
-            splitter_width: 4,
-            tab_height: 28,
-        }
-    }
-}
-
-impl Default for PanelVisibilityConfig {
-    fn default() -> Self {
-        Self {
-            initial_panels: vec!["spectrum".to_string(), "logging".to_string()],
-            auto_hide: false,
-            auto_hide_delay_ms: 2000,
-            show_titles: true,
-            show_close_buttons: true,
-        }
+        Self { spacing: 4 }
     }
 }
 
 impl Default for KeyboardNavigationConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            show_focus: true,
-            focus_ring_width: 2,
-            focus_ring_color: "#3b82f6".to_string(),
-            tab_order: TabOrderConfig::Standard,
-        }
-    }
-}
-
-impl Default for VisualIndicatorConfig {
-    fn default() -> Self {
-        Self {
-            show_status: true,
-            color_coding: true,
-            show_progress: true,
-            change_animation: true,
-            highlight_active: true,
-        }
+        Self { enabled: true }
     }
 }
 
@@ -1842,10 +1207,7 @@ impl Default for AnimationConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            duration_scale: 1.0,
             easing: EasingConfig::default(),
-            transitions: TransitionConfig::default(),
-            performance: AnimationPerformanceConfig::default(),
         }
     }
 }
@@ -1854,57 +1216,14 @@ impl Default for EasingConfig {
     fn default() -> Self {
         Self {
             default: EasingFunction::EaseInOut,
-            button_hover: EasingFunction::EaseOut,
-            panel_transition: EasingFunction::EaseInOut,
             fade: EasingFunction::Linear,
-        }
-    }
-}
-
-impl Default for TransitionConfig {
-    fn default() -> Self {
-        Self {
-            fade_duration_ms: 200,
-            slide_duration_ms: 300,
-            scale_duration_ms: 200,
-            rotation_duration_ms: 300,
-            color_duration_ms: 150,
-        }
-    }
-}
-
-impl Default for AnimationPerformanceConfig {
-    fn default() -> Self {
-        Self {
-            hardware_acceleration: true,
-            max_fps: 60,
-            adaptive_quality: true,
-            performance_monitoring: false,
-        }
-    }
-}
-
-impl Default for ToolbarVisibilityConfig {
-    fn default() -> Self {
-        Self {
-            main_toolbar: true,
-            status_toolbar: true,
-            formatting_toolbar: false,
-            auto_hide: false,
-            lock_positions: false,
         }
     }
 }
 
 impl Default for ToolbarCustomizationConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            allow_add_remove: true,
-            allow_reorder: true,
-            allow_new_toolbars: false,
-            save_customizations: true,
-        }
+        Self { enabled: true }
     }
 }
 
@@ -1942,34 +1261,6 @@ impl Default for StatusBarConfig {
                     visible: true,
                 },
             ],
-            update_interval_ms: 500,
-            show_progress: true,
-        }
-    }
-}
-
-impl Default for LoggingDisplayConfig {
-    fn default() -> Self {
-        Self {
-            max_entries: 1000,
-            entry_format: "[{timestamp}] {level}: {message}".to_string(),
-            show_timestamps: true,
-            timestamp_format: "%H:%M:%S".to_string(),
-            color_by_level: true,
-            auto_scroll: true,
-            filtering: LogFilterConfig::default(),
-        }
-    }
-}
-
-impl Default for LogFilterConfig {
-    fn default() -> Self {
-        Self {
-            min_level: LogLevel::Info,
-            category_filters: vec![],
-            text_filter: None,
-            recent_only: false,
-            recent_window_minutes: 60,
         }
     }
 }
@@ -1980,7 +1271,6 @@ impl Default for SpectrumDisplayConfig {
             mode: SpectrumMode::Combined,
             fft_size: 2048,
             averaging: 0.8,
-            update_rate: 30.0,
             waterfall: WaterfallConfig::default(),
             frequency_axis: FrequencyAxisConfig::default(),
             amplitude_axis: AmplitudeAxisConfig::default(),
@@ -1994,10 +1284,7 @@ impl Default for WaterfallConfig {
     fn default() -> Self {
         Self {
             height: 200,
-            scroll_speed: 50.0,
-            color_mapping: ColorMapping::Heat,
             contrast: 1.0,
-            brightness: 0.0,
         }
     }
 }
@@ -2007,9 +1294,6 @@ impl Default for FrequencyAxisConfig {
         Self {
             visible: true,
             units: FrequencyUnits::Mhz,
-            major_ticks: 1.0,
-            minor_ticks: 0.1,
-            label_format: "{:.1}".to_string(),
         }
     }
 }
@@ -2020,21 +1304,13 @@ impl Default for AmplitudeAxisConfig {
             visible: true,
             units: AmplitudeUnits::Dbm,
             scale: AmplitudeScale::Logarithmic,
-            reference_level: -30.0,
-            dynamic_range: 80.0,
         }
     }
 }
 
 impl Default for GridConfig {
     fn default() -> Self {
-        Self {
-            visible: true,
-            major_color: "#e5e7eb".to_string(),
-            minor_color: "#f3f4f6".to_string(),
-            line_width: 1.0,
-            line_style: LineStyle::Solid,
-        }
+        Self { visible: true }
     }
 }
 
@@ -2045,7 +1321,6 @@ impl Default for MarkerConfig {
             color: "#ef4444".to_string(),
             width: 2.0,
             style: MarkerStyle::Line,
-            show_labels: true,
         }
     }
 }
@@ -2057,25 +1332,6 @@ impl ConfigSection for UiConfig {
             return Err(ConfigError::InvalidValue {
                 field: "window.dimensions".to_string(),
                 value: format!("{}x{}", self.window.width, self.window.height),
-            });
-        }
-
-        // Validate transparency
-        if self.window.transparency < 0.0 || self.window.transparency > 1.0 {
-            return Err(ConfigError::InvalidValue {
-                field: "window.transparency".to_string(),
-                value: self.window.transparency.to_string(),
-            });
-        }
-
-        // Validate font sizes
-        if self.typography.font_size <= 0.0 || self.typography.monospace_size <= 0.0 {
-            return Err(ConfigError::InvalidValue {
-                field: "typography.font_size".to_string(),
-                value: format!(
-                    "{}/{}",
-                    self.typography.font_size, self.typography.monospace_size
-                ),
             });
         }
 
@@ -2137,7 +1393,6 @@ impl ConfigSection for UiConfig {
         self.animations = other.animations;
         self.toolbars = other.toolbars;
         self.status_bar = other.status_bar;
-        self.logging = other.logging;
         self.spectrum = other.spectrum;
         self.waterfall = other.waterfall;
 
@@ -2291,8 +1546,6 @@ mod tests {
 
         // Invalid transparency
         config.window.width = 1200; // Reset to valid
-        config.window.transparency = 1.5;
-        assert!(config.validate_section().is_err());
     }
 
     #[test]
