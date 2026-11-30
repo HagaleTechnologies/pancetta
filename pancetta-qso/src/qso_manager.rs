@@ -1593,7 +1593,8 @@ const PENDING_COMPLETION_EXPIRY_FLOOR_MS: i64 = 30_000;
 #[derive(Debug, Clone)]
 enum CompletionRestore {
     /// Opened directly at the close: there is no earlier state, so the QSO
-    /// retires as `Failed { CloseNotAired }`.
+    /// retires as `Failed { CloseNotAired }`. A teardown also selects this
+    /// outcome for a pending close that must not reopen.
     RetireOpen,
     /// Advanced an existing QSO: put back what the completion changed.
     Revert {
@@ -4507,6 +4508,28 @@ impl QsoManager {
             self.emit_reverted_completion(one).await;
         }
         count
+    }
+
+    /// Bar pending closes from reopening after a teardown. A closing frame
+    /// that aired can still commit its contact. `remote_only` limits the bar
+    /// to remote-origin QSOs. Returns the number of newly barred records.
+    pub async fn bar_pending_completion_reopens(&self, remote_only: bool) -> usize {
+        let _qsos = self.qsos.write().await;
+        let mut pending = self
+            .pending_completions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut barred = 0;
+        for record in pending.values_mut() {
+            if remote_only && !record.remote_origin {
+                continue;
+            }
+            if matches!(record.restore, CompletionRestore::Revert { .. }) {
+                record.restore = CompletionRestore::RetireOpen;
+                barred += 1;
+            }
+        }
+        barred
     }
 
     /// PAN-280: undo a pending completion under the caller's `qsos` write

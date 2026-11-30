@@ -79,6 +79,92 @@ fn newest_sent_text(progress: &QsoProgress) -> Option<String> {
         .map(|m| m.raw_text.clone())
 }
 
+async fn pending_close(manager: &QsoManager, remote: Option<&str>) -> (QsoId, TxAttemptId) {
+    let (id, _) = reply(manager, ResponseStep::ReportAck, remote).await;
+    let (_, advanced) = reply(manager, ResponseStep::SeventyThree, remote).await;
+    (id, advanced.attempt_id().expect("closing 73 attempt"))
+}
+
+#[tokio::test]
+async fn barred_pending_close_not_sent_retires_unlogged() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, attempt) = pending_close(&manager, None).await;
+    let mut events = manager.subscribe();
+    assert_eq!(manager.bar_pending_completion_reopens(false).await, 1);
+    assert_eq!(manager.bar_pending_completion_reopens(false).await, 0);
+    assert_eq!(
+        manager.resolve_unsent_completion(id, Some(attempt)).await,
+        UnsentCompletion::Reverted(RevertedTo::Retired)
+    );
+    assert!(matches!(
+        manager.get_qso(id).await.unwrap().state,
+        QsoState::Failed {
+            reason: QsoFailureReason::CloseNotAired,
+            ..
+        }
+    ));
+    assert_eq!(completions(&drain(&mut events)), 0);
+}
+
+#[tokio::test]
+async fn barred_pending_close_that_airs_still_logs_once() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, attempt) = pending_close(&manager, None).await;
+    let mut events = manager.subscribe();
+    assert_eq!(manager.bar_pending_completion_reopens(false).await, 1);
+    assert_eq!(air(&manager, id, attempt).await, CompletionAired::Committed);
+    assert_eq!(completions(&drain(&mut events)), 1);
+    assert_eq!(
+        air(&manager, id, attempt).await,
+        CompletionAired::NotPending
+    );
+    assert_eq!(completions(&drain(&mut events)), 0);
+}
+
+#[tokio::test]
+async fn barred_pending_close_expires_retired() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, _) = pending_close(&manager, None).await;
+    let mut events = manager.subscribe();
+    assert_eq!(manager.bar_pending_completion_reopens(false).await, 1);
+    assert_eq!(
+        manager
+            .expire_pending_completions_at(UtcTimestamp::now() + SignedDuration::from_secs(120))
+            .await,
+        1
+    );
+    assert!(matches!(
+        manager.get_qso(id).await.unwrap().state,
+        QsoState::Failed {
+            reason: QsoFailureReason::CloseNotAired,
+            ..
+        }
+    ));
+    assert_eq!(completions(&drain(&mut events)), 0);
+}
+
+#[tokio::test]
+async fn remote_only_bar_leaves_a_local_pending_close_reopenable() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, attempt) = pending_close(&manager, None).await;
+    assert_eq!(manager.bar_pending_completion_reopens(true).await, 0);
+    assert_eq!(
+        manager.resolve_unsent_completion(id, Some(attempt)).await,
+        UnsentCompletion::Reverted(RevertedTo::Reopened)
+    );
+}
+
+#[tokio::test]
+async fn remote_only_bar_retires_a_remote_pending_close() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, attempt) = pending_close(&manager, Some("client-a")).await;
+    assert_eq!(manager.bar_pending_completion_reopens(true).await, 1);
+    assert_eq!(
+        manager.resolve_unsent_completion(id, Some(attempt)).await,
+        UnsentCompletion::Reverted(RevertedTo::Retired)
+    );
+}
+
 /// Ticket scenario 1: a remote-origin QSO advances to 73, the client's
 /// arm expires before the 73 keys, the frame is not sent, and nothing is
 /// logged; the QSO is back in its pre-73 state.

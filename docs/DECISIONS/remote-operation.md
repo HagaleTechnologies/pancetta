@@ -1261,6 +1261,12 @@ when that contract exists; this ticket does not wait for it.
   the key's generation is unchanged, so a reopened, failed or re-completed QSO
   keeps the key it needs. A reopened QSO shows `73 to <call> was not sent; QSO
   not logged, still open`.
+- PAN-391: `bar_pending_completion_reopens` runs before the active-QSO walk
+  in `CancelAllQsos`, `BandChanged` and the supervisor QSO-drop path. A
+  pending close is already `Completed`, so the walk skips it. Barring makes
+  an unsent or expired 73 retire as `Failed{CloseNotAired}` instead of
+  reopening after teardown. Cancelling the pending QSO would lose the log
+  entry if its 73 did air; a barred close still logs when `TxFrameSent` arrives.
 
 ## Rig API schema conformance (PAN-379)
 

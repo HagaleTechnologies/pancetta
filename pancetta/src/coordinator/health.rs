@@ -860,6 +860,9 @@ impl super::ApplicationCoordinator {
         let Some(manager) = self.qso_manager_for_supervisor.clone() else {
             return;
         };
+        manager
+            .bar_pending_completion_reopens(scope == super::QsoDropScope::RemoteOnly)
+            .await;
         let mut dropped = 0usize;
         for (qso_id, progress) in manager.get_active_qsos().await {
             if scope == super::QsoDropScope::RemoteOnly && !progress.metadata.remote_origin {
@@ -1924,6 +1927,10 @@ mod supervisor_tests {
 #[cfg(test)]
 #[path = "health/tests/fp_filter_poison_tests.rs"]
 mod fp_filter_poison_tests;
+
+#[cfg(test)]
+#[path = "health/tests/pending_close_drop_tests.rs"]
+mod pending_close_drop_tests;
 
 #[cfg(test)]
 mod degraded_summary_tests {
