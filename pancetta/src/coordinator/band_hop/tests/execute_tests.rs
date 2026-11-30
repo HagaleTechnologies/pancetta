@@ -33,6 +33,7 @@ async fn harness(ptt_active: bool, active_is_ft4: bool) -> Harness {
             display_feed_enabled: Arc::new(AtomicBool::new(false)),
             ptt_active: Arc::new(AtomicBool::new(ptt_active)),
             ptt_sync_gate: Arc::new(tokio::sync::Mutex::new(())),
+            qso_transition_gate: Arc::new(tokio::sync::Mutex::new(())),
             active_is_ft4,
             fox_mode: Arc::new(AtomicBool::new(false)),
         },
@@ -53,6 +54,31 @@ fn ac1_reason() -> pancetta_qso::BandHopReason {
         idle_mins: 10,
         grey_line: None,
     }
+}
+
+async fn manager_with_partners(partners: &[&str]) -> Option<pancetta_qso::QsoManager> {
+    let manager = pancetta_qso::QsoManager::new(pancetta_qso::QsoManagerConfig {
+        our_callsign: "W1AW".into(),
+        ..Default::default()
+    });
+    manager.start().await.unwrap();
+    for (i, call) in partners.iter().enumerate() {
+        manager
+            .respond_to_caller(
+                (*call).into(),
+                1200.0 + 300.0 * i as f64,
+                None,
+                pancetta_core::ResponseStep::Report,
+                Some(-10.0),
+                None,
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    Some(manager)
 }
 
 fn drain(rx: &Receiver<ComponentMessage>) -> Vec<ComponentMessage> {
@@ -82,12 +108,66 @@ fn assert_sent_nothing(h: &Harness) {
 }
 
 #[tokio::test]
+async fn reply_applied_while_the_hop_waits_for_the_qso_task_holds_the_hop() {
+    let h = harness(false, false).await;
+    let manager = manager_with_partners(&[]).await.unwrap();
+    manager.start_cq(1500.0, None, false, None).await.unwrap();
+    let held = h.ctx.qso_transition_gate.clone().lock_owned().await;
+    let ctx = h.ctx.clone();
+    let hop_manager = manager.clone();
+    let hop = tokio::spawn(async move {
+        execute_band_hop(&ctx, TO_HZ, &ac1_reason(), Some(hop_manager)).await
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!hop.is_finished());
+    assert_sent_nothing(&h);
+    manager
+        .process_message(
+            pancetta_qso::states::MessageType::CqResponse {
+                calling_station: "W1AW".into(),
+                responding_station: "K1ABC".into(),
+                grid: Some("FN42".into()),
+            },
+            "W1AW K1ABC FN42".into(),
+            1500.0,
+            Some(-10.0),
+        )
+        .await
+        .unwrap();
+    drop(held);
+    assert_eq!(
+        hop.await.unwrap(),
+        BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: QSO with K1ABC in progress".into())
+    );
+    assert_sent_nothing(&h);
+}
+
+#[tokio::test]
+async fn qso_task_holding_the_gate_too_long_makes_the_hop_wait() {
+    let h = harness(false, false).await;
+    let _held = h.ctx.qso_transition_gate.lock().await;
+    let started = Instant::now();
+    let outcome = tokio::time::timeout(
+        QSO_TRANSITION_WAIT + Duration::from_secs(1),
+        execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None),
+    )
+    .await
+    .expect("hop times out within two seconds");
+    assert!(started.elapsed() >= QSO_TRANSITION_WAIT);
+    assert_eq!(
+        outcome,
+        BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: QSO update in progress".into())
+    );
+    assert_sent_nothing(&h);
+}
+
+#[tokio::test]
 async fn unkeyed_idle_hop_tears_down_then_retunes_and_reports_why() {
     let h = harness(false, false).await;
     let reason = ac1_reason();
     assert_eq!(reason.why_text(), AC1_TEXT);
 
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &reason, &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &reason, None).await;
 
     assert_eq!(
         outcome,
@@ -145,7 +225,7 @@ async fn unkeyed_idle_hop_tears_down_then_retunes_and_reports_why() {
 async fn keyed_rig_waits_and_sends_nothing() {
     let h = harness(true, false).await;
 
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
 
     assert_eq!(
         outcome,
@@ -156,7 +236,7 @@ async fn keyed_rig_waits_and_sends_nothing() {
     // A key-down mid-enqueue (manual PTT / tune) counts as keyed too.
     let h = harness(false, false).await;
     h.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: rig is keyed".into())
@@ -168,7 +248,13 @@ async fn keyed_rig_waits_and_sends_nothing() {
 async fn exchange_in_progress_waits_and_sends_nothing() {
     let h = harness(false, false).await;
 
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &["K1ABC".to_string()]).await;
+    let outcome = execute_band_hop(
+        &h.ctx,
+        TO_HZ,
+        &ac1_reason(),
+        manager_with_partners(&["K1ABC"]).await,
+    )
+    .await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: QSO with K1ABC in progress".into())
@@ -179,7 +265,7 @@ async fn exchange_in_progress_waits_and_sends_nothing() {
         &h.ctx,
         TO_HZ,
         &ac1_reason(),
-        &["K1ABC".to_string(), "DL1XYZ".to_string()],
+        manager_with_partners(&["K1ABC", "DL1XYZ"]).await,
     )
     .await;
     match outcome {
@@ -199,7 +285,7 @@ async fn fox_mode_waits_and_sends_nothing() {
     let h = harness(false, false).await;
     h.ctx.fox_mode.store(true, Ordering::Relaxed);
 
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: Fox mode is on".into())
@@ -207,7 +293,13 @@ async fn fox_mode_waits_and_sends_nothing() {
     assert_sent_nothing(&h);
 
     // Fox mode wins over a running exchange.
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &["K1ABC".to_string()]).await;
+    let outcome = execute_band_hop(
+        &h.ctx,
+        TO_HZ,
+        &ac1_reason(),
+        manager_with_partners(&["K1ABC"]).await,
+    )
+    .await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: Fox mode is on".into())
@@ -216,7 +308,7 @@ async fn fox_mode_waits_and_sends_nothing() {
 
     // Once Fox mode ends, the same hop goes ahead.
     h.ctx.fox_mode.store(false, Ordering::Relaxed);
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
     assert_eq!(
         outcome,
         BandHopOutcome::Moved {
@@ -236,7 +328,7 @@ async fn held_ptt_sync_gate_waits_without_blocking() {
     let held = h.ctx.ptt_sync_gate.clone().lock_owned().await;
     let outcome = tokio::time::timeout(
         Duration::from_secs(1),
-        execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]),
+        execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None),
     )
     .await
     .expect("the hop never waits on ptt_sync_gate");
@@ -248,7 +340,13 @@ async fn held_ptt_sync_gate_waits_without_blocking() {
 
     // A partner answered while the gate was held: the retry sees it.
     drop(held);
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &["K1ABC".to_string()]).await;
+    let outcome = execute_band_hop(
+        &h.ctx,
+        TO_HZ,
+        &ac1_reason(),
+        manager_with_partners(&["K1ABC"]).await,
+    )
+    .await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting("Band hop 20m -> 17m waiting: QSO with K1ABC in progress".into())
@@ -257,7 +355,7 @@ async fn held_ptt_sync_gate_waits_without_blocking() {
 
     // With the gate free and no exchange, the hop runs.
     assert!(matches!(
-        execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await,
+        execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await,
         BandHopOutcome::Moved { dial_hz: TO_HZ, .. }
     ));
     assert_eq!(set_freqs(&drain(&h.hamlib_rx)), vec![TO_HZ]);
@@ -284,7 +382,7 @@ async fn undelivered_set_frequency_restores_the_dial_and_waits() {
         filled += 1;
         assert!(filled < 100_000, "the Hamlib channel never filled");
     }
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
     assert_eq!(
         outcome,
         BandHopOutcome::Waiting(
@@ -351,7 +449,7 @@ fn hop_hold_text_prefers_fox_mode() {
 async fn ft4_mode_hops_to_the_ft4_dial() {
     let h = harness(false, true).await;
 
-    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), &[]).await;
+    let outcome = execute_band_hop(&h.ctx, TO_HZ, &ac1_reason(), None).await;
 
     assert_eq!(
         outcome,
