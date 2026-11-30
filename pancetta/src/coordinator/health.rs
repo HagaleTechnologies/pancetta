@@ -667,7 +667,8 @@ impl super::ApplicationCoordinator {
         // `QsoManager` a restart constructs starts with an empty map, so
         // without this those QSOs would just silently vanish from the
         // operator's view. Surface each with the component-specific failure
-        // through the manager's real state machine (`fail_qso`), reading off
+        // through the manager's real state machine
+        // (`fail_active_qsos_and_bar_pending_closes`), reading off
         // the cheap `Arc`-backed clone the coordinator stashed at
         // `start_qso_component` time -- that clone shares the crashed
         // task's `qsos` map and stays valid/readable regardless of whether
@@ -678,10 +679,10 @@ impl super::ApplicationCoordinator {
         //
         // Fix-review followup (2026-07-25): this MUST run on the pre-restart
         // stashed clone, and MUST run before `restart_component` below --
-        // do not "fix" this into restart-then-fail. `fail_qso` looks the
+        // do not "fix" this into restart-then-fail. The drop looks each
         // QSO up in the clone's OWN `qsos` map; a post-restart `QsoManager`
         // is a fresh `QsoManager::new()` with an empty map (and its own new
-        // `event_sender`), so calling `fail_qso` on it for a pre-restart
+        // `event_sender`), so running the drop on it for a pre-restart
         // qso_id would silently no-op -- no manager instance both knows the
         // QSO's metadata and feeds a guaranteed-fresh subscriber. This is
         // safe as-is because the `QsoFailed` broadcast's real consumer -- the
@@ -860,23 +861,14 @@ impl super::ApplicationCoordinator {
         let Some(manager) = self.qso_manager_for_supervisor.clone() else {
             return;
         };
-        let mut dropped = 0usize;
-        for (qso_id, progress) in manager.get_active_qsos().await {
-            if scope == super::QsoDropScope::RemoteOnly && !progress.metadata.remote_origin {
-                continue;
-            }
-            match manager.fail_qso(qso_id, reason.clone()).await {
-                Ok(()) => dropped += 1,
-                Err(error) => {
-                    error!(
-                        %qso_id,
-                        %component_id,
-                        %error,
-                        "failed to drop in-flight QSO after component crash"
-                    );
-                }
-            }
-        }
+        // PAN-391: one `qsos` write guard covers the pending-close bar and the
+        // active walk, so a close queued between them cannot escape both.
+        let dropped = manager
+            .fail_active_qsos_and_bar_pending_closes(
+                scope == super::QsoDropScope::RemoteOnly,
+                reason,
+            )
+            .await;
         if dropped > 0 {
             crate::coordinator::tx::emit_diagnostic(
                 &self.message_bus,
@@ -1924,6 +1916,10 @@ mod supervisor_tests {
 #[cfg(test)]
 #[path = "health/tests/fp_filter_poison_tests.rs"]
 mod fp_filter_poison_tests;
+
+#[cfg(test)]
+#[path = "health/tests/pending_close_drop_tests.rs"]
+mod pending_close_drop_tests;
 
 #[cfg(test)]
 mod degraded_summary_tests {

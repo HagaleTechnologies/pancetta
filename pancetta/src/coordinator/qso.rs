@@ -6144,7 +6144,8 @@ impl super::ApplicationCoordinator {
                                                 ),
                                             }
                                         }
-                                        // Cancel EVERY active QSO. This is the
+                                        // Cancel EVERY active QSO and bar pending
+                                        // closes from reopening. This is the
                                         // loop-breaker: manual QSOs keep-call
                                         // every slot via rearm_manual_calls_at,
                                         // and per-callsign `k`/AbortQso only
@@ -6154,6 +6155,10 @@ impl super::ApplicationCoordinator {
                                         // so a single Shift+Q clears the source
                                         // (not just mutes via TX policy).
                                         crate::message_bus::QsoMessage::CancelAllQsos => {
+                                            let barred = qso_manager.bar_pending_completion_reopens(false).await;
+                                            if barred > 0 {
+                                                info!(target: "operator.override", "CancelAllQsos: {} pending close(s) will not reopen", barred);
+                                            }
                                             let active = qso_manager.get_active_qsos().await;
                                             let n = active.len();
                                             for (id, _) in active {
@@ -6189,6 +6194,10 @@ impl super::ApplicationCoordinator {
                                             // does, so the cap drops before the cancels.
                                             let ended_fox = fox_mode
                                                 .swap(false, std::sync::atomic::Ordering::Relaxed);
+                                            let barred = qso_manager.bar_pending_completion_reopens(false).await;
+                                            if barred > 0 {
+                                                info!(target: "operator.override", "Band change: {} pending close(s) will not reopen", barred);
+                                            }
                                             let active = qso_manager.get_active_qsos().await;
                                             let n = active.len();
                                             for (id, _) in active {
@@ -8261,6 +8270,10 @@ mod respond_to_caller_admission_tests;
 #[cfg(test)]
 #[path = "qso/tests/band_change_fox_tests.rs"]
 mod band_change_fox_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/pending_close_teardown_tests.rs"]
+mod pending_close_teardown_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/fox_admitted_tracking_tests.rs"]
