@@ -303,19 +303,49 @@ fn cfg_test_items_are_dropped_not_the_rest_of_the_file() {
 fn station_called_config_methods_count_and_plumbing_does_not() {
     let source = r#"
         fn refusal(&self) { let polarity = self.polarity; self.helper(); }
-        fn helper(&self) { let via_helper = self.via_helper; }
+        fn helper(&self) {
+            let via_helper = self.via_helper;
+            Self::default(); self.merge_with(); self.validate_section(); self.validate();
+        }
+        fn default() -> Self { let default_only = 0; Self }
         fn merge_with(&self) { let merge_only = self.merge_only; }
         fn validate_section(&self) { let validation_only = self.validation_only; }
+        fn validate(&self) { let validate_only = self.validate_only; }
         fn uncalled(&self) { let uncalled_only = self.uncalled_only; }
     "#;
     let wrapped = format!("struct C; impl C {{ {source} }}");
     let mut methods = Methods::default();
     methods.visit_file(&stripped(&wrapped));
-    let words = called_method_words(&methods, &BTreeSet::from(["refusal".into()]));
-    assert!(words.contains("polarity"));
-    assert!(words.contains("via_helper"));
-    for word in ["merge_only", "validation_only", "uncalled_only"] {
-        assert!(!words.contains(word));
+    // The station corpus names `default`, `validate` and `validate_section`,
+    // and could name `merge_with`. The first corpus names all four; the second
+    // names only `refusal`, so they are reached only through `helper`'s calls.
+    // Either way only the plumbing rule keeps their bodies' reads out.
+    let named: BTreeSet<String> = [
+        "refusal",
+        "default",
+        "merge_with",
+        "validate_section",
+        "validate",
+    ]
+    .map(str::to_owned)
+    .into();
+    let called_only = BTreeSet::from(["refusal".to_owned()]);
+    for corpus in [named, called_only] {
+        let words = called_method_words(&methods, &corpus);
+        assert!(words.contains("polarity"));
+        assert!(words.contains("via_helper"));
+        for word in [
+            "default_only",
+            "merge_only",
+            "validation_only",
+            "validate_only",
+            "uncalled_only",
+        ] {
+            assert!(
+                !words.contains(word),
+                "plumbing or uncalled {word} counted from {corpus:?}"
+            );
+        }
     }
 }
 
