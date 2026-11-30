@@ -1367,8 +1367,8 @@ the documented TUI keymap for keys. The separate TUI config also drops
 `refresh_rate`, `max_messages`, `show_waterfall`, `time_format`, and
 `frequency_format`; the live renderer already uses its own cadence and format.
 
-The serialized-key consumer test checks leaf-name references outside the
-config crate and tests. It is a lexical floor, not proof that a setting runs.
+Superseded by PAN-410. The serialized-key consumer test checks leaf-name
+references outside the config crate and tests. It is a lexical floor, not proof that a setting runs.
 Its 204 explicit waivers (203 since PAN-387 started reading
 `ui.accessibility.high_contrast`) record existing schema debt and references hidden
 by the conservative cutoff at each source file's first `#[cfg(test)]`.
@@ -1765,3 +1765,18 @@ version to both manifests.
   re-resolving, and the 1.88 artifacts stay out of the rust-cache; the check takes about 30 s.
 - **No fresh-resolve lane.** CI proves the committed `Cargo.lock`. A lane that re-resolved
   would fail unrelated PRs whenever an upstream release raised its MSRV.
+
+## PAN-410: remove unused serialized settings
+
+The consumer guard has no waivers. It parses source and discards only
+`#[cfg(test)]` items, keeping production code later in a file. Station-called
+config methods count, except defaulting, merging and validation plumbing. The
+lexical floor still accepts name collisions and literals. The local-only research
+crate is outside the runtime corpus.
+
+The 194 unused settings were removed, including four name collisions in the old
+waiver list. Old files load with one sorted warning listing removed paths, with
+tables bracketed. PAN-303 removed-section warnings remain separate. PAN-524
+tracks the stricter identifier-only guard and other collisions. Optional values
+absent from generated defaults and user-defined map entries remain outside
+enumeration.

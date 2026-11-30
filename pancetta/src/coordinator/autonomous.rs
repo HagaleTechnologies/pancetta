@@ -2140,6 +2140,7 @@ impl super::ApplicationCoordinator {
             display_feed_enabled: display_feed_enabled.clone(),
             ptt_active: self.ptt_active.clone(),
             ptt_sync_gate: self.ptt_sync_gate.clone(),
+            qso_transition_gate: self.qso_transition_gate.clone(),
             active_is_ft4,
             fox_mode: self.fox_mode.clone(),
         };
@@ -2921,21 +2922,15 @@ impl super::ApplicationCoordinator {
                                         // PAN-385: the operator lock is
                                         // already dropped, so the executor's
                                         // `ptt_sync_gate` never nests it.
-                                        // Re-read the exchange snapshot fresh:
-                                        // a partner may have answered since
-                                        // `decide()`.
+                                        // The executor reads exchanges under the
+                                        // QSO transition gate.
                                         let manager = qso_manager_watch.borrow().clone();
-                                        let exchanges =
-                                            crate::coordinator::spot_call::exchange_in_progress(
-                                                manager,
-                                            )
-                                            .await;
                                         if let super::band_hop::BandHopOutcome::Waiting(text) =
                                             super::band_hop::execute_band_hop(
                                                 &band_hop_ctx,
                                                 dial_frequency,
                                                 &reason,
-                                                &exchanges,
+                                                manager,
                                             )
                                             .await
                                         {

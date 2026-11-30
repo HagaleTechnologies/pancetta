@@ -2377,11 +2377,7 @@ mod merge_guard {
             |a, b| a.merge_with(b),
         );
 
-        assert_carries_all::<audio::AudioConfig>(
-            "AudioConfig",
-            &[("bit_depth", json!("int16"))],
-            |a, b| a.merge_with(b),
-        );
+        assert_carries_all::<audio::AudioConfig>("AudioConfig", &[], |a, b| a.merge_with(b));
 
         assert_carries_all::<ui::UiConfig>(
             "UiConfig",

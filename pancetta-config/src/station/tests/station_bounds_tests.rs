@@ -80,11 +80,6 @@ fn station_derived_constraints_boundary_table() {
             },
             false,
         ),
-        (
-            "antenna azimuth 360",
-            |c| c.antennas[0].azimuth_degrees = Some(360),
-            false,
-        ),
     ];
     for (label, edit, valid) in rows {
         let mut cfg = StationConfig::default();

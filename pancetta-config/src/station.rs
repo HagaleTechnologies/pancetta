@@ -38,9 +38,6 @@ pub struct StationConfig {
     /// Station coordinates for accurate distance calculations
     pub coordinates: Option<Coordinates>,
 
-    /// Antenna information
-    pub antennas: Vec<AntennaConfig>,
-
     /// Additional station information
     pub operator_name: Option<String>,
 
@@ -127,54 +124,6 @@ pub struct Coordinates {
     pub elevation_meters: Option<f64>,
 }
 
-/// Antenna configuration for the station
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AntennaConfig {
-    /// Unique identifier for this antenna
-    pub id: String,
-
-    /// Human-readable name/description
-    pub name: String,
-
-    /// Antenna type (e.g., "dipole", "yagi", "vertical")
-    pub antenna_type: String,
-
-    /// Frequency bands this antenna covers
-    pub bands: Vec<String>,
-
-    /// Antenna gain in dBi (optional)
-    pub gain_dbi: Option<f64>,
-
-    /// Antenna pattern (omnidirectional, directional, etc.)
-    pub pattern: AntennaPattern,
-
-    /// Height above ground in meters
-    pub height_meters: Option<f64>,
-
-    /// Azimuth direction for directional antennas (degrees)
-    pub azimuth_degrees: Option<u16>,
-
-    /// Whether this antenna is currently active
-    pub active: bool,
-}
-
-/// Antenna radiation pattern types
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AntennaPattern {
-    /// Radiates equally in all directions
-    Omnidirectional,
-
-    /// Highly directional (e.g., yagi, dish)
-    Directional,
-
-    /// Somewhat directional (e.g., loop, quad)
-    SemiDirectional,
-
-    /// Bidirectional pattern (e.g., dipole broadside)
-    Bidirectional,
-}
-
 impl Default for StationConfig {
     fn default() -> Self {
         Self {
@@ -186,17 +135,6 @@ impl Default for StationConfig {
             itu_zone: 8,      // ITU Region 2, Zone 8 (US East Coast)
             cq_zone: 5,       // CQ Zone 5 (US East Coast)
             coordinates: None,
-            antennas: vec![AntennaConfig {
-                id: "default".to_string(),
-                name: "Default Antenna".to_string(),
-                antenna_type: "dipole".to_string(),
-                bands: vec!["40m".to_string(), "20m".to_string()],
-                gain_dbi: Some(2.15), // Typical dipole gain
-                pattern: AntennaPattern::Bidirectional,
-                height_meters: Some(10.0),
-                azimuth_degrees: None,
-                active: true,
-            }],
             operator_name: None,
             contest_category: None,
             my_sig: None,
@@ -224,7 +162,6 @@ impl ConfigSection for StationConfig {
         self.validate_callsign()?;
         self.validate_grid_square()?;
         self.validate_coordinates()?;
-        self.validate_antennas()?;
         self.validate_sig_fields()?;
 
         Ok(())
@@ -264,10 +201,6 @@ impl ConfigSection for StationConfig {
 
         if other.coordinates.is_some() {
             self.coordinates = other.coordinates;
-        }
-
-        if !other.antennas.is_empty() {
-            self.antennas = other.antennas;
         }
 
         if other.operator_name.is_some() {
@@ -482,47 +415,6 @@ impl StationConfig {
 
         Ok(())
     }
-
-    /// Validate antenna configurations
-    fn validate_antennas(&self) -> ConfigResult<()> {
-        // Check for unique antenna IDs
-        let mut ids = std::collections::HashSet::new();
-        for antenna in &self.antennas {
-            if !ids.insert(&antenna.id) {
-                return Err(ConfigError::InvalidValue {
-                    field: "antennas.id".to_string(),
-                    value: antenna.id.clone(),
-                });
-            }
-
-            // Validate azimuth range
-            if let Some(azimuth) = antenna.azimuth_degrees {
-                if azimuth >= 360 {
-                    return Err(ConfigError::InvalidValue {
-                        field: format!("antennas.{}.azimuth_degrees", antenna.id),
-                        value: azimuth.to_string(),
-                    });
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Get the active antenna for a specific band
-    pub fn get_active_antenna_for_band(&self, band: &str) -> Option<&AntennaConfig> {
-        self.antennas
-            .iter()
-            .find(|antenna| antenna.active && antenna.bands.contains(&band.to_string()))
-    }
-
-    /// Get all active antennas
-    pub fn get_active_antennas(&self) -> Vec<&AntennaConfig> {
-        self.antennas
-            .iter()
-            .filter(|antenna| antenna.active)
-            .collect()
-    }
 }
 
 impl Coordinates {
@@ -685,22 +577,6 @@ mod tests {
 
         let distance = coord1.distance_to(&coord2);
         assert!((distance - 3944.0).abs() < 50.0); // Approximately 3944 km between NYC and LA
-    }
-
-    #[test]
-    fn test_antenna_management() {
-        let config = StationConfig::default();
-
-        // Test getting active antennas
-        let active_antennas = config.get_active_antennas();
-        assert_eq!(active_antennas.len(), 1);
-
-        // Test getting antenna for specific band
-        let antenna_20m = config.get_active_antenna_for_band("20m");
-        assert!(antenna_20m.is_some());
-
-        let antenna_80m = config.get_active_antenna_for_band("80m");
-        assert!(antenna_80m.is_none());
     }
 
     #[test]

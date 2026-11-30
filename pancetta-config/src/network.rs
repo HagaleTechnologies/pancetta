@@ -650,9 +650,6 @@ pub struct PskReporterConfig {
     /// Enable PSKReporter uploads
     pub enabled: bool,
 
-    /// PSKReporter server URL
-    pub server_url: String,
-
     /// Upload interval in seconds
     pub upload_interval_seconds: u64,
 
@@ -660,26 +657,8 @@ pub struct PskReporterConfig {
     /// reached; the oldest is dropped first (PAN-285). At least 1.
     pub max_pending_reports: u32,
 
-    /// Batch size for uploads
-    pub batch_size: u32,
-
-    /// Include receive reports
-    pub include_receives: bool,
-
-    /// Include transmit reports
-    pub include_transmits: bool,
-
-    /// Minimum signal-to-noise ratio for reports
-    pub min_snr_db: f32,
-
-    /// Maximum age of reports to upload (hours)
-    pub max_age_hours: u32,
-
     /// Reporter identification
     pub reporter_info: ReporterInfo,
-
-    /// Frequency accuracy in Hz
-    pub frequency_accuracy_hz: u32,
 
     /// Filter settings
     pub filters: PskReporterFilters,
@@ -720,62 +699,11 @@ pub struct PskReporterFilters {
     /// Enabled modes for reporting
     pub enabled_modes: Vec<String>,
 
-    /// Enabled bands for reporting
-    pub enabled_bands: Vec<String>,
-
     /// Minimum frequency in Hz
     pub min_frequency: Option<u64>,
 
     /// Maximum frequency in Hz
     pub max_frequency: Option<u64>,
-
-    /// Geographic filters
-    pub geographic: GeographicFilters,
-}
-
-/// Geographic filtering configuration
-///
-/// Every field's sensible default IS its bare type default (empty
-/// `Vec`), so container-level `#[serde(default)]` + `#[derive(Default)]`
-/// agree here — unlike `PskReporterConfig`/`CqdxConfig`, which have
-/// non-trivial custom defaults.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GeographicFilters {
-    /// Include specific DXCC entities
-    pub include_dxcc: Vec<u16>,
-
-    /// Exclude specific DXCC entities
-    pub exclude_dxcc: Vec<u16>,
-
-    /// Include specific ITU zones
-    pub include_itu_zones: Vec<u8>,
-
-    /// Exclude specific ITU zones
-    pub exclude_itu_zones: Vec<u8>,
-
-    /// Include specific CQ zones
-    pub include_cq_zones: Vec<u8>,
-
-    /// Exclude specific CQ zones
-    pub exclude_cq_zones: Vec<u8>,
-
-    /// Distance filters
-    pub distance: DistanceFilters,
-}
-
-/// Distance-based filtering
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DistanceFilters {
-    /// Minimum distance in kilometers
-    pub min_distance_km: Option<f64>,
-
-    /// Maximum distance in kilometers
-    pub max_distance_km: Option<f64>,
-
-    /// Use great circle distance calculation
-    pub great_circle: bool,
 }
 
 /// DX Cluster configuration
@@ -835,17 +763,8 @@ pub enum ClusterType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClusterConnectionConfig {
-    /// Auto-connect on startup
-    pub auto_connect: bool,
-
-    /// Reconnection attempts
-    pub reconnect_attempts: u32,
-
     /// Reconnection delay in seconds
     pub reconnect_delay_seconds: u64,
-
-    /// Keep-alive interval
-    pub keepalive_interval_seconds: u64,
 
     /// Connection timeout
     pub timeout_seconds: u32,
@@ -877,13 +796,8 @@ pub struct ClusterFilteringConfig {
 /// Reliability configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct ReliabilityConfig {
-    /// Connection timeout in seconds
-    pub connection_timeout_seconds: u32,
-
-    /// Request timeout in seconds
-    pub request_timeout_seconds: u32,
-
     /// Retry configuration
     pub retry: RetryConfig,
 
@@ -924,12 +838,6 @@ pub struct CircuitBreakerConfig {
     /// Enable circuit breaker
     pub enabled: bool,
 
-    /// Failure threshold
-    pub failure_threshold: u32,
-
-    /// Success threshold
-    pub success_threshold: u32,
-
     /// Timeout in milliseconds
     pub timeout_ms: u64,
 }
@@ -941,14 +849,8 @@ pub struct HealthCheckConfig {
     /// Enable health checks
     pub enabled: bool,
 
-    /// Check interval in seconds
-    pub interval_seconds: u64,
-
     /// Health check timeout
     pub timeout_seconds: u32,
-
-    /// Unhealthy threshold
-    pub unhealthy_threshold: u32,
 }
 
 /// Custom service configuration
@@ -999,16 +901,9 @@ impl Default for PskReporterConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            server_url: "https://pskreporter.info/cgi-bin/pskdata.pl".to_string(),
             upload_interval_seconds: 300,
             max_pending_reports: 2000,
-            batch_size: 50,
-            include_receives: true,
-            include_transmits: true,
-            min_snr_db: -20.0,
-            max_age_hours: 24,
             reporter_info: ReporterInfo::default(),
-            frequency_accuracy_hz: 1,
             filters: PskReporterFilters::default(),
         }
     }
@@ -1024,29 +919,8 @@ impl Default for PskReporterFilters {
                 "FT4".to_string(),
                 "JS8".to_string(),
             ],
-            enabled_bands: vec![
-                "40m".to_string(),
-                "30m".to_string(),
-                "20m".to_string(),
-                "17m".to_string(),
-                "15m".to_string(),
-                "12m".to_string(),
-                "10m".to_string(),
-                "6m".to_string(),
-            ],
             min_frequency: None,
             max_frequency: None,
-            geographic: GeographicFilters::default(),
-        }
-    }
-}
-
-impl Default for DistanceFilters {
-    fn default() -> Self {
-        Self {
-            min_distance_km: None,
-            max_distance_km: None,
-            great_circle: true,
         }
     }
 }
@@ -1099,10 +973,7 @@ impl Default for CqdxConfig {
 impl Default for ClusterConnectionConfig {
     fn default() -> Self {
         Self {
-            auto_connect: false,
-            reconnect_attempts: 3,
             reconnect_delay_seconds: 30,
-            keepalive_interval_seconds: 300,
             timeout_seconds: 30,
         }
     }
@@ -1117,18 +988,6 @@ impl Default for ClusterFilteringConfig {
             min_frequency: None,
             max_frequency: None,
             duplicate_window_minutes: 10,
-        }
-    }
-}
-
-impl Default for ReliabilityConfig {
-    fn default() -> Self {
-        Self {
-            connection_timeout_seconds: 30,
-            request_timeout_seconds: 60,
-            retry: RetryConfig::default(),
-            circuit_breaker: CircuitBreakerConfig::default(),
-            health_check: HealthCheckConfig::default(),
         }
     }
 }
@@ -1149,8 +1008,6 @@ impl Default for CircuitBreakerConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            failure_threshold: 5,
-            success_threshold: 3,
             timeout_ms: 60000,
         }
     }
@@ -1160,9 +1017,7 @@ impl Default for HealthCheckConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            interval_seconds: 300,
             timeout_seconds: 10,
-            unhealthy_threshold: 3,
         }
     }
 }
@@ -1206,12 +1061,6 @@ impl ConfigSection for NetworkConfig {
                 });
             }
 
-            if self.psk_reporter.batch_size == 0 {
-                return Err(ConfigError::InvalidValue {
-                    field: "psk_reporter.batch_size".to_string(),
-                    value: self.psk_reporter.batch_size.to_string(),
-                });
-            }
             if self.psk_reporter.max_pending_reports == 0 {
                 return Err(ConfigError::InvalidValue {
                     field: "psk_reporter.max_pending_reports".to_string(),
@@ -1930,11 +1779,6 @@ mod tests {
         // Invalid upload interval
         config.psk_reporter.upload_interval_seconds = 0;
         assert!(config.validate_section().is_err());
-
-        // Invalid batch size
-        config.psk_reporter.upload_interval_seconds = 300; // Reset to valid
-        config.psk_reporter.batch_size = 0;
-        assert!(config.validate_section().is_err());
     }
 
     #[test]
@@ -1960,8 +1804,6 @@ mod tests {
     fn test_psk_reporter_filters() {
         let filters = PskReporterFilters::default();
         assert!(filters.enabled_modes.contains(&"FT8".to_string()));
-        assert!(filters.enabled_bands.contains(&"20m".to_string()));
-        assert!(filters.geographic.distance.great_circle);
     }
 
     #[test]
