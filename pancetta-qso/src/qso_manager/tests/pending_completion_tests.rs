@@ -165,6 +165,114 @@ async fn remote_only_bar_retires_a_remote_pending_close() {
     );
 }
 
+/// PAN-391: a close the QSO engine queues while the supervisor drop waits
+/// for the `qsos` guard must not slip between the drop's bar and its active
+/// walk. The close is replayed from a real one: its record and `Completed`
+/// state are taken out under the guard, then put back by a task queued for
+/// the guard after the drop, exactly as `hold_completion` stores them.
+#[tokio::test]
+async fn close_queued_behind_a_supervisor_drop_never_reopens() {
+    let manager = Arc::new(manager(Arc::new(AtomicBool::new(true))));
+    let (id, attempt) = pending_close(&manager, None).await;
+    let guard = {
+        let mut qsos = manager.qsos.write().await;
+        let record = manager
+            .pending_completions
+            .lock()
+            .unwrap()
+            .remove(&id)
+            .expect("pending close");
+        let CompletionRestore::Revert { state: before, .. } = record.restore.clone() else {
+            panic!("an advanced QSO's close restores its earlier state");
+        };
+        let progress = qsos.get_mut(&id).unwrap();
+        let completed = std::mem::replace(&mut progress.state, before);
+        assert!(progress.state.is_active());
+        (qsos, record, completed)
+    };
+    let (qsos, record, completed) = guard;
+
+    let drop_task = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        async move {
+            manager
+                .fail_active_qsos_and_bar_pending_closes(
+                    false,
+                    QsoFailureReason::ComponentCrash("Hamlib".into()),
+                )
+                .await
+        }
+    });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    let close_task = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        async move {
+            let mut qsos = manager.qsos.write().await;
+            if let Some(progress) = qsos.get_mut(&id) {
+                progress.state = completed;
+                manager.hold_completion(id, record);
+            }
+        }
+    });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    drop(qsos);
+    drop_task.await.unwrap();
+    close_task.await.unwrap();
+
+    assert_ne!(
+        manager.resolve_unsent_completion(id, Some(attempt)).await,
+        UnsentCompletion::Reverted(RevertedTo::Reopened)
+    );
+    assert!(manager.get_active_qsos().await.is_empty());
+}
+
+/// PAN-391: the supervisor drop fails active QSOs and bars pending closes,
+/// both limited to remote-origin QSOs for a remote-only scope.
+#[tokio::test]
+async fn supervisor_drop_fails_active_and_bars_pending_in_scope() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (local, local_attempt) = pending_close(&manager, None).await;
+    manager
+        .respond_to_caller_with_outcome(
+            "W1AW".into(),
+            1200.0,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-8.0),
+            Some(-4),
+            None,
+            true,
+            Some("client-a".into()),
+        )
+        .await
+        .unwrap();
+    let reason = QsoFailureReason::ComponentCrash("StationAgent".into());
+    assert_eq!(
+        manager
+            .fail_active_qsos_and_bar_pending_closes(true, reason.clone())
+            .await,
+        1
+    );
+    assert!(manager.get_active_qsos().await.is_empty());
+    assert_eq!(
+        manager
+            .resolve_unsent_completion(local, Some(local_attempt))
+            .await,
+        UnsentCompletion::Reverted(RevertedTo::Reopened)
+    );
+    assert_eq!(
+        manager
+            .fail_active_qsos_and_bar_pending_closes(false, reason)
+            .await,
+        1
+    );
+    assert!(manager.get_active_qsos().await.is_empty());
+}
+
 /// Ticket scenario 1: a remote-origin QSO advances to 73, the client's
 /// arm expires before the 73 keys, the frame is not sent, and nothing is
 /// logged; the QSO is back in its pre-73 state.
