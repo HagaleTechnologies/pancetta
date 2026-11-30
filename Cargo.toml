@@ -60,7 +60,7 @@ futures-util = "0.3"
 crossbeam-channel = "0.5"
 flume = "0.11"
 async-channel = "2.0"
-parking_lot = "0.13"
+parking_lot = "0.12"
 
 # CLI and configuration
 clap = { version = "4.6", features = ["derive", "env"] }

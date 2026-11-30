@@ -26,7 +26,7 @@ num-complex = "0.4"
 
 # Synchronization
 crossbeam-channel = "0.5"
-parking_lot = "0.13"
+parking_lot = "0.12"
 
 [dev-dependencies]
 tracing-subscriber = "0.3"

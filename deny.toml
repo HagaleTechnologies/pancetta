@@ -52,6 +52,10 @@ allow = [
     # (it's data, not code). Permissive use, equivalent in effect to
     # MIT for our purposes.
     "CDLA-Permissive-2.0",
+    # BSL-1.0 is the Boost Software License 1.0 (not Business Source License),
+    # a permissive license equivalent in effect to BSD/MIT. Used by xxhash-rust
+    # (a transitive dep of notify 9.x).
+    "BSL-1.0",
 ]
 confidence-threshold = 0.93
 
