@@ -58,7 +58,7 @@ socket2 = "0.6"
 crossbeam-channel = "0.5"
 
 # Real-time coordination
-parking_lot = "0.12"
+parking_lot = "0.13"
 atomic = "0.6"
 
 # CLI and configuration
