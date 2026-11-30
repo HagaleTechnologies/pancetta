@@ -26,7 +26,6 @@ min_tier = "atno"
 url = ""
 
 [audio]
-bit_depth = "float32"
 buffer_size = 512
 decimation_antialias_filter = false
 input_channels = 2
@@ -49,20 +48,10 @@ input_gain_db = 0.0
 output_gain_ceiling_db = 0.0
 output_gain_db = 0.0
 output_gain_floor_db = -20.0
-peak_clip_db = -1.0
-peak_warning_db = -6.0
-rms_target_db = -20.0
-
-[audio.levels.meter_ballistics]
-hold_time_ms = 2000.0
-peak_attack_ms = 0.0
-peak_decay_ms = 1600.0
-rms_averaging_ms = 300.0
 
 [audio.noise_reduction]
 algorithm = "noise_gate"
 enabled = false
-noise_gate_threshold_db = -50.0
 strength = 0.5
 
 [audio.noise_reduction.spectral_subtraction]
@@ -71,40 +60,22 @@ beta = 0.009999999776482582
 frame_size = 1024
 overlap = 0.5
 
-[audio.noise_reduction.wiener_filter]
-estimation_window_ms = 500.0
-min_gain = 0.10000000149011612
-smoothing_factor = 0.9800000190734863
-
 [audio.processing]
 enabled = true
-highpass_cutoff = 300.0
 lowpass_cutoff = 3000.0
 
 [audio.processing.bandwidth]
-bandwidth_hz = 2700.0
-center_frequency = 1500.0
 enabled = true
 filter_type = "butterworth"
 order = 6
 
 [audio.processing.compression]
-attack_ms = 1.0
 enabled = false
-knee_width_db = 2.0
-makeup_gain_db = 0.0
 ratio = 3.0
-release_ms = 100.0
 threshold_db = -20.0
-
-[audio.processing.emphasis]
-de_emphasis_enabled = false
-pre_emphasis_enabled = false
-time_constant_us = 75.0
 
 [audio.processing.equalizer]
 enabled = false
-global_gain_db = 0.0
 
 [[audio.processing.equalizer.bands]]
 band_type = "highpass"
@@ -120,18 +91,10 @@ q_factor = 1.0
 
 [audio.recording]
 auto_record = false
-bit_depth = "int16"
-compression_level = 5
 directory = ""
-filename_pattern = "pancetta_%Y%m%d_%H%M%S"
 format = "wav"
-max_length_minutes = 60
 raw_capture_minutes = 0
 sample_rate = 44100
-
-[audio.routing]
-input_routing = []
-output_routing = []
 
 [audio.routing.monitor_routing]
 destination = "default"
@@ -252,9 +215,6 @@ enabled = false
 servers = []
 
 [network.dx_cluster.connection]
-auto_connect = false
-keepalive_interval_seconds = 300
-reconnect_attempts = 3
 reconnect_delay_seconds = 30
 timeout_seconds = 30
 
@@ -277,28 +237,11 @@ station_location = ""
 tqsl_path = ""
 
 [network.psk_reporter]
-batch_size = 50
 enabled = false
-frequency_accuracy_hz = 1
-include_receives = true
-include_transmits = true
-max_age_hours = 24
 max_pending_reports = 2000
-min_snr_db = -20.0
-server_url = "https://pskreporter.info/cgi-bin/pskdata.pl"
 upload_interval_seconds = 300
 
 [network.psk_reporter.filters]
-enabled_bands = [
-    "40m",
-    "30m",
-    "20m",
-    "17m",
-    "15m",
-    "12m",
-    "10m",
-    "6m",
-]
 enabled_modes = [
     "PSK31",
     "PSK63",
@@ -306,17 +249,6 @@ enabled_modes = [
     "FT4",
     "JS8",
 ]
-
-[network.psk_reporter.filters.geographic]
-exclude_cq_zones = []
-exclude_dxcc = []
-exclude_itu_zones = []
-include_cq_zones = []
-include_dxcc = []
-include_itu_zones = []
-
-[network.psk_reporter.filters.geographic.distance]
-great_circle = true
 
 [network.psk_reporter.reporter_info]
 software_name = "Pancetta"
@@ -331,21 +263,13 @@ enabled = false
 password = ""
 username = ""
 
-[network.reliability]
-connection_timeout_seconds = 30
-request_timeout_seconds = 60
-
 [network.reliability.circuit_breaker]
 enabled = true
-failure_threshold = 5
-success_threshold = 3
 timeout_ms = 60000
 
 [network.reliability.health_check]
 enabled = true
-interval_seconds = 300
 timeout_seconds = 10
-unhealthy_threshold = 3
 
 [network.reliability.retry]
 backoff_multiplier = 2.0
@@ -382,16 +306,11 @@ mode = "FT8"
 model = "Generic"
 
 [rig.antenna_switching]
-antennas = []
-auto_rules = []
 enabled = false
 method = "none"
-switching_delay_ms = 100
 
 [rig.band_switching]
-auto_switching = false
 method = "none"
-switching_delay_ms = 100
 
 [rig.band_switching.band_outputs]
 
@@ -400,7 +319,6 @@ switching_delay_ms = 100
 [rig.frequency]
 control_enabled = false
 follow_rig = true
-polling_interval_ms = 1000
 
 [rig.frequency.band_plan]
 edge_warnings = true
@@ -415,21 +333,15 @@ min_frequency = 1800000
 [rig.frequency.limits.band_limits]
 
 [rig.frequency.memory_channels]
-auto_save = false
 enabled = false
-quick_memories = []
 
 [rig.interface]
 baud_rate = 9600
-data_bits = 8
 enabled = false
-flow_control = "none"
 parity = "none"
 port = "/dev/ttyUSB0"
 protocol = "hamlib"
-response_timeout_ms = 500
 retry_count = 3
-stop_bits = "one"
 termination = """
 
 """
@@ -437,32 +349,10 @@ timeout_ms = 1000
 
 [rig.modes]
 default_mode = "USB"
-supported_modes = [
-    "LSB",
-    "USB",
-    "CW",
-    "FM",
-    "AM",
-    "RTTY",
-    "PSK31",
-]
-
-[rig.modes.filters]
-available_widths = [
-    500,
-    1000,
-    1500,
-    2400,
-    3000,
-]
-custom_filters = []
-
-[rig.modes.filters.mode_defaults]
 
 [rig.modes.mode_settings]
 
 [rig.power_control]
-default_level = 50
 enabled = false
 method = "none"
 
@@ -473,27 +363,19 @@ alc_overdrive_warning = true
 max_alc = 0.5
 max_power_watts = 100
 max_swr = 3.0
-max_temperature_c = 80.0
 swr_protection = true
 swr_trip_delay_ms = 5000
-temperature_protection = true
 
 [rig.power_control.ramping]
 curve = "linear"
 enabled = false
-ramp_down_ms = 500
-ramp_up_ms = 1000
 
 [rig.ptt]
 method = "none"
 polarity = "positive"
 timeout_seconds = 300
-tx_delay_ms = 100
-tx_tail_ms = 100
 
 [rig.ptt.vox]
-anti_vox = true
-delay_ms = 500
 enabled = false
 gain = 0.5
 threshold_db = -30.0
@@ -501,28 +383,9 @@ threshold_db = -30.0
 [rig.receive_overload_guard]
 enabled = false
 
-[rig.rig_parameters]
-extended_features = []
-
 [rig.rig_parameters.calibration]
 frequency_offset = 0
 power_calibration = []
-s_meter_calibration = []
-swr_calibration = []
-
-[rig.rig_parameters.quirks]
-workarounds = []
-
-[rig.rig_parameters.quirks.special_commands]
-
-[rig.rig_parameters.quirks.timing_adjustments]
-
-[rig.timing]
-command_interval_ms = 100
-keepalive_interval_ms = 30000
-response_timeout_ms = 500
-retry_interval_ms = 1000
-status_polling_ms = 1000
 
 [station]
 callsign = "N0CALL"
@@ -536,19 +399,6 @@ qth = "Unknown"
 tx_late_max_ms = 3000
 tx_self_parity = "auto"
 
-[[station.antennas]]
-active = true
-antenna_type = "dipole"
-bands = [
-    "40m",
-    "20m",
-]
-gain_dbi = 2.15
-height_meters = 10.0
-id = "default"
-name = "Default Antenna"
-pattern = "bidirectional"
-
 [station.custom_fields]
 
 [tx_placement]
@@ -561,54 +411,18 @@ theme = "default"
 
 [ui.accessibility]
 high_contrast = false
-large_fonts = false
-screen_reader = false
 
 [ui.accessibility.keyboard_navigation]
 enabled = true
-focus_ring_color = "#3b82f6"
-focus_ring_width = 2
-show_focus = true
-tab_order = "standard"
-
-[ui.accessibility.motion_sensitivity]
-disable_auto_scroll = false
-disable_parallax = false
-reduce_animations = false
-static_backgrounds = false
-
-[ui.accessibility.visual_indicators]
-change_animation = true
-color_coding = true
-highlight_active = true
-show_progress = true
-show_status = true
 
 [ui.animations]
-duration_scale = 1.0
 enabled = true
 
 [ui.animations.easing]
-button_hover = "ease_out"
 default = "ease_in_out"
 fade = "linear"
-panel_transition = "ease_in_out"
-
-[ui.animations.performance]
-adaptive_quality = true
-hardware_acceleration = true
-max_fps = 60
-performance_monitoring = false
-
-[ui.animations.transitions]
-color_duration_ms = 150
-fade_duration_ms = 200
-rotation_duration_ms = 300
-scale_duration_ms = 200
-slide_duration_ms = 300
 
 [ui.colors.background]
-hover = "#f0f9ff"
 input = "#ffffff"
 panel = "#f3f4f6"
 primary = "#ffffff"
@@ -636,20 +450,6 @@ contrast = "#ffffff"
 dark = "#374151"
 light = "#9ca3af"
 
-[ui.colors.spectrum]
-background_noise = "#374151"
-frequency_markers = "#6b7280"
-grid_lines = "#e5e7eb"
-signal_detection = "#ef4444"
-spectrum_line = "#3b82f6"
-waterfall_gradient = [
-    "#000080",
-    "#0000ff",
-    "#00ffff",
-    "#ffff00",
-    "#ff0000",
-]
-
 [ui.colors.status]
 connected = "#10b981"
 disconnected = "#6b7280"
@@ -670,122 +470,43 @@ selected = "#1e40af"
 
 [ui.custom_widgets]
 
-[ui.logging]
-auto_scroll = true
-color_by_level = true
-entry_format = "[{timestamp}] {level}: {message}"
-max_entries = 1000
-show_timestamps = true
-timestamp_format = "%H:%M:%S"
-
-[ui.logging.filtering]
-category_filters = []
-min_level = "INFO"
-recent_only = false
-recent_window_minutes = 60
-
-[ui.panels]
-default_layout = "standard"
-
-[[ui.panels.available_panels]]
-closeable = false
-default_position = "center"
-id = "spectrum"
-moveable = true
-name = "Spectrum"
-panel_type = "spectrum"
-resizable = true
-
-[ui.panels.available_panels.default_size]
-height = 60.0
-min_height = 300
-min_width = 400
-width = 70.0
-
-[[ui.panels.available_panels]]
-closeable = true
-default_position = "bottom"
-id = "logging"
-moveable = true
-name = "Logging"
-panel_type = "logging"
-resizable = true
-
-[ui.panels.available_panels.default_size]
-height = 30.0
-min_height = 100
-min_width = 200
-width = 100.0
-
 [ui.panels.docking]
 enabled = true
 sensitivity = 20
-show_guides = true
-snap_to_edges = true
 zones = []
 
 [ui.panels.sizing]
-border_width = 1
 spacing = 4
-splitter_width = 4
-tab_height = 28
-title_bar_height = 24
-
-[ui.panels.visibility]
-auto_hide = false
-auto_hide_delay_ms = 2000
-initial_panels = [
-    "spectrum",
-    "logging",
-]
-show_close_buttons = true
-show_titles = true
 
 [ui.spectrum]
 averaging = 0.800000011920929
 fft_size = 2048
 mode = "combined"
-update_rate = 30.0
 
 [ui.spectrum.amplitude_axis]
-dynamic_range = 80.0
-reference_level = -30.0
 scale = "logarithmic"
 units = "dbm"
 visible = true
 
 [ui.spectrum.frequency_axis]
-label_format = "{:.1}"
-major_ticks = 1.0
-minor_ticks = 0.10000000149011612
 units = "MHZ"
 visible = true
 
 [ui.spectrum.grid]
-line_style = "solid"
-line_width = 1.0
-major_color = "#e5e7eb"
-minor_color = "#f3f4f6"
 visible = true
 
 [ui.spectrum.markers]
 color = "#ef4444"
-show_labels = true
 style = "line"
 visible = true
 width = 2.0
 
 [ui.spectrum.waterfall]
-brightness = 0.0
-color_mapping = "heat"
 contrast = 1.0
 height = 200
-scroll_speed = 50.0
 
 [ui.status_bar]
 position = "bottom"
-show_progress = true
-update_interval_ms = 500
 visible = true
 
 [[ui.status_bar.items]]
@@ -813,28 +534,8 @@ priority = 8
 visible = true
 width = 80
 
-[ui.toolbars]
-toolbars = []
-
 [ui.toolbars.customization]
-allow_add_remove = true
-allow_new_toolbars = false
-allow_reorder = true
 enabled = true
-save_customizations = true
-
-[ui.toolbars.visibility]
-auto_hide = false
-formatting_toolbar = false
-lock_positions = false
-main_toolbar = true
-status_toolbar = true
-
-[ui.typography]
-font_family = "Inter"
-font_size = 12.0
-monospace_font = "Fira Code"
-monospace_size = 11.0
 
 [ui.typography.font_weights]
 bold = 600
@@ -842,44 +543,14 @@ heavy = 700
 light = 300
 normal = 400
 
-[ui.typography.rendering]
-antialiasing = "subpixel"
-hinting = "medium"
-letter_spacing = 0.0
-line_height = 1.399999976158142
-subpixel_rendering = true
-
-[ui.typography.scaling]
-button_scale = 1.0
-log_scale = 0.8999999761581421
-menu_scale = 1.0
-tooltip_scale = 0.8999999761581421
-ui_scale = 1.0
-
 [ui.waterfall]
 gain_db = 0.0
 palette = "classic"
 
 [ui.window]
-always_on_top = false
-decorations = true
 height = 800
-resizable = true
 state = "normal"
-transparency = 1.0
 width = 1200
-
-[ui.window.multi_monitor]
-preferred_monitor = 0
-remember_placement = true
-span_monitors = false
-
-[ui.window.multi_monitor.monitor_scaling]
-
-[ui.window.session]
-auto_save_interval_minutes = 5
-restore_layouts = true
-restore_positions = true
 
 [watchlist]
 pinned = []
