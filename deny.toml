@@ -19,7 +19,16 @@ yanked = "deny"
 unmaintained = "all"
 # Each ignore MUST come with a rationale comment so future-us can re-evaluate.
 # Re-check this list when bumping the affected crate's parent.
-ignore = []
+ignore = [
+    # RUSTSEC-2026-0620 (curve25519-dalek AVX-512 scalar-multiplication bug):
+    # the only affected copy left in the graph is 4.1.3, pinned by snow 0.10.0
+    # (requires ^4.1.3; the advisory patches only >=5.1.0, so no fixed 4.x can
+    # exist). pancetta compiles curve25519-dalek on the stable toolchain with
+    # no backend cfg and no AVX-512 target features, and the 4.x AVX-512
+    # backend is nightly-only, so it is never selected. The 5.x copies are on
+    # 5.1.0 (patched). Re-check when snow allows curve25519-dalek 5.x.
+    "RUSTSEC-2026-0620",
+]
 
 [licenses]
 # Permissive licenses we accept for transitive deps. The workspace itself

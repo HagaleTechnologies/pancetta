@@ -3372,6 +3372,7 @@ impl super::ApplicationCoordinator {
         // worker's/TUI-relay task's writes, not just narrowly raced against
         // them.
         let ptt_sync_gate = self.ptt_sync_gate.clone();
+        let qso_transition_gate = self.qso_transition_gate.clone();
         let relocation_epochs = self.relocation_epochs.clone();
         // T3 will read this to apply the operator's held TX audio offset when
         // starting a manual QSO (Hold mode). Captured here so both atomics
@@ -4846,6 +4847,8 @@ impl super::ApplicationCoordinator {
                             match message.message_type {
                                 // Decoded FT8 messages forwarded from the decoder
                                 MessageType::DecodedMessage(ref decoded_msg) => {
+                                    // PAN-451: serialize the stale-band check and reply with a hop.
+                                    let _transition = qso_transition_gate.lock().await;
                                     // PAN-69: a decode whose window closed on a
                                     // since-left band must not create or advance
                                     // a QSO — it would be answered on the rig's
@@ -8285,6 +8288,10 @@ mod stale_band_tests;
 #[cfg(test)]
 #[path = "qso/tests/new_caller_policy_tests.rs"]
 mod new_caller_policy_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/hop_transition_gate_tests.rs"]
+mod hop_transition_gate_tests;
 
 /// Attach history only after its dated all-band read succeeds. Keep the manager's broadcaster.
 async fn initialize_qso_history(
