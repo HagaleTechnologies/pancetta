@@ -735,3 +735,83 @@ async fn pending_completion_expires_as_not_aired_per_mode() {
         assert_eq!(completions(&drain(&mut rx)), 0);
     }
 }
+
+/// A conflict-free revert keeps the existing pre-73 state beside another QSO.
+#[tokio::test]
+async fn revert_still_reopens_alongside_a_same_side_qso() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (a, _) = reply(&manager, ResponseStep::ReportAck, None).await;
+    let before = manager.get_qso(a).await.unwrap();
+    let (_, advanced) = reply(&manager, ResponseStep::SeventyThree, None).await;
+    let attempt = advanced.attempt_id().unwrap();
+    let (b, _) = manager
+        .respond_to_caller_with_outcome(
+            "W1AW".into(),
+            FREQ,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-8.0),
+            Some(-4),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        manager
+            .resolve_unsent_completion_at(a, Some(attempt), UtcTimestamp::now())
+            .await,
+        UnsentCompletion::Reverted(RevertedTo::Reopened)
+    );
+    let after = manager.get_qso(a).await.unwrap();
+    assert_eq!(after.state, before.state);
+    assert_eq!(after.metadata.reports.sent, before.metadata.reports.sent);
+    assert_eq!(
+        after.metadata.reports.received,
+        before.metadata.reports.received
+    );
+    assert_eq!(after.metadata.end_time, before.metadata.end_time);
+    assert_eq!(after.messages.len(), before.messages.len());
+    assert!(manager.get_qso(b).await.unwrap().state.is_active());
+    assert_eq!(manager.active_qso_count().await, 2);
+    assert_eq!(manager.current_tx_side().await, Some(SlotParity::Odd));
+}
+
+/// Expiry uses the same parity admission as an explicit not-sent report.
+#[tokio::test]
+async fn expiry_retires_a_cross_parity_pending_completion() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let t0 = UtcTimestamp::now();
+    let (a, _) = reply(&manager, ResponseStep::ReportAck, None).await;
+    let _ = reply(&manager, ResponseStep::SeventyThree, None).await;
+    let (b, _) = manager
+        .respond_to_caller_with_outcome(
+            "W1AW".into(),
+            FREQ,
+            Some(SlotParity::Odd),
+            ResponseStep::ReportAck,
+            Some(-8.0),
+            Some(-4),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        manager
+            .expire_pending_completions_at(t0 + SignedDuration::from_secs(91))
+            .await,
+        1
+    );
+    assert!(matches!(
+        manager.get_qso(a).await.unwrap().state,
+        QsoState::Failed {
+            reason: QsoFailureReason::CloseNotAired,
+            ..
+        }
+    ));
+    assert!(manager.get_qso(b).await.unwrap().state.is_active());
+    assert_eq!(manager.current_tx_side().await, Some(SlotParity::Even));
+}

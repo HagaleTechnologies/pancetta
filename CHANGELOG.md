@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-392: A completion whose closing 73 never airs no longer reopens its QSO onto the opposite TX window. The revert re-runs the half-duplex admission check and retires the QSO as `closing 73 not sent, not logged` on a cross-side conflict; a conflict-free revert reopens as before unless a teardown barred the close (PAN-391). Automated coverage only.
+
 - PAN-391: An emergency stop (Shift+Q), SWR trip, WSJT-X HaltTx or band change no longer lets a QSO whose closing 73 was waiting to air reopen and call again. A Hamlib or audio crash does the same for every QSO, and a station-agent crash for remote-operated QSOs. If that 73 does not air, the QSO ends as `closing 73 not sent, not logged`; if it did air, the contact is still logged. Other crashes are not covered: a QSO-engine crash restarts the engine empty, so a close that was waiting is neither logged nor reopened, and the remaining components do not end QSOs. Automated coverage only.
 
 - PAN-410: Removed 194 config settings that never had an effect. Old configs still load and report one warning listing the removed settings.

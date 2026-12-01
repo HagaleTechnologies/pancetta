@@ -1251,8 +1251,10 @@ when that contract exists; this ticket does not wait for it.
   queue time). `TxFrameNotSent` for the last one, or no outcome within
   `max(6 slots, 30 s)`, reverts it: an advanced QSO goes back to its pre-73
   state, reports and `Sent` record, and is exempt from every timeout for one
-  `COMPLETED_QSO_REWORK_GRACE`; an open at the close becomes
-  `Failed{CloseNotAired}` and emits `QsoFailed`. An id-less not-sent report
+  `COMPLETED_QSO_REWORK_GRACE` only when `admit_new_qso` still admits its latched
+  TX parity against the side other active QSOs use. Otherwise it retires like
+  an open at the close as `Failed{CloseNotAired}`, emits `QsoFailed`, and logs
+  nothing (PAN-392). An id-less not-sent report
   never reverts (PAN-75); an id-less aired report commits only on a text,
   offset and binding match after the queue time. Completions with no closing
   frame (the DX's bare 73, a Hound on the Fox's RR73) still log at once.
