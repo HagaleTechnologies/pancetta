@@ -3372,6 +3372,7 @@ impl super::ApplicationCoordinator {
         // worker's/TUI-relay task's writes, not just narrowly raced against
         // them.
         let ptt_sync_gate = self.ptt_sync_gate.clone();
+        let qso_transition_gate = self.qso_transition_gate.clone();
         let relocation_epochs = self.relocation_epochs.clone();
         // T3 will read this to apply the operator's held TX audio offset when
         // starting a manual QSO (Hold mode). Captured here so both atomics
@@ -4846,6 +4847,8 @@ impl super::ApplicationCoordinator {
                             match message.message_type {
                                 // Decoded FT8 messages forwarded from the decoder
                                 MessageType::DecodedMessage(ref decoded_msg) => {
+                                    // PAN-451: serialize the stale-band check and reply with a hop.
+                                    let _transition = qso_transition_gate.lock().await;
                                     // PAN-69: a decode whose window closed on a
                                     // since-left band must not create or advance
                                     // a QSO — it would be answered on the rig's
@@ -6141,7 +6144,8 @@ impl super::ApplicationCoordinator {
                                                 ),
                                             }
                                         }
-                                        // Cancel EVERY active QSO. This is the
+                                        // Cancel EVERY active QSO and bar pending
+                                        // closes from reopening. This is the
                                         // loop-breaker: manual QSOs keep-call
                                         // every slot via rearm_manual_calls_at,
                                         // and per-callsign `k`/AbortQso only
@@ -6151,6 +6155,10 @@ impl super::ApplicationCoordinator {
                                         // so a single Shift+Q clears the source
                                         // (not just mutes via TX policy).
                                         crate::message_bus::QsoMessage::CancelAllQsos => {
+                                            let barred = qso_manager.bar_pending_completion_reopens(false).await;
+                                            if barred > 0 {
+                                                info!(target: "operator.override", "CancelAllQsos: {} pending close(s) will not reopen", barred);
+                                            }
                                             let active = qso_manager.get_active_qsos().await;
                                             let n = active.len();
                                             for (id, _) in active {
@@ -6186,6 +6194,10 @@ impl super::ApplicationCoordinator {
                                             // does, so the cap drops before the cancels.
                                             let ended_fox = fox_mode
                                                 .swap(false, std::sync::atomic::Ordering::Relaxed);
+                                            let barred = qso_manager.bar_pending_completion_reopens(false).await;
+                                            if barred > 0 {
+                                                info!(target: "operator.override", "Band change: {} pending close(s) will not reopen", barred);
+                                            }
                                             let active = qso_manager.get_active_qsos().await;
                                             let n = active.len();
                                             for (id, _) in active {
@@ -8260,6 +8272,10 @@ mod respond_to_caller_admission_tests;
 mod band_change_fox_tests;
 
 #[cfg(test)]
+#[path = "qso/tests/pending_close_teardown_tests.rs"]
+mod pending_close_teardown_tests;
+
+#[cfg(test)]
 #[path = "qso/tests/fox_admitted_tracking_tests.rs"]
 mod fox_admitted_tracking_tests;
 
@@ -8285,6 +8301,10 @@ mod stale_band_tests;
 #[cfg(test)]
 #[path = "qso/tests/new_caller_policy_tests.rs"]
 mod new_caller_policy_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/hop_transition_gate_tests.rs"]
+mod hop_transition_gate_tests;
 
 /// Attach history only after its dated all-band read succeeds. Keep the manager's broadcaster.
 async fn initialize_qso_history(

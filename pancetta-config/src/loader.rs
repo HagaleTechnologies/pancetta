@@ -14,6 +14,139 @@ const REMOVED_SECTIONS: &[&str] = &[
     "ui.accessibility.sound_feedback",
 ];
 
+// PAN-410: settings that were serialized but never consumed. Keep this list in
+// sync with the removed schema so old files receive one actionable warning.
+const REMOVED_SETTINGS: &[&str] = &[
+    "audio.bit_depth",
+    "audio.levels.meter_ballistics",
+    "audio.levels.peak_clip_db",
+    "audio.levels.peak_warning_db",
+    "audio.levels.rms_target_db",
+    "audio.noise_reduction.noise_gate_threshold_db",
+    "audio.noise_reduction.wiener_filter",
+    "audio.processing.bandwidth.bandwidth_hz",
+    "audio.processing.bandwidth.center_frequency",
+    "audio.processing.compression.attack_ms",
+    "audio.processing.compression.knee_width_db",
+    "audio.processing.compression.makeup_gain_db",
+    "audio.processing.compression.release_ms",
+    "audio.processing.emphasis",
+    "audio.processing.equalizer.global_gain_db",
+    "audio.processing.highpass_cutoff",
+    "audio.recording.bit_depth",
+    "audio.recording.compression_level",
+    "audio.recording.filename_pattern",
+    "audio.recording.max_length_minutes",
+    "audio.routing.input_routing",
+    "audio.routing.output_routing",
+    "network.dx_cluster.connection.auto_connect",
+    "network.dx_cluster.connection.keepalive_interval_seconds",
+    "network.dx_cluster.connection.reconnect_attempts",
+    "network.psk_reporter.batch_size",
+    "network.psk_reporter.filters.enabled_bands",
+    "network.psk_reporter.filters.geographic",
+    "network.psk_reporter.frequency_accuracy_hz",
+    "network.psk_reporter.include_receives",
+    "network.psk_reporter.include_transmits",
+    "network.psk_reporter.max_age_hours",
+    "network.psk_reporter.min_snr_db",
+    "network.psk_reporter.server_url",
+    "network.reliability.circuit_breaker.failure_threshold",
+    "network.reliability.circuit_breaker.success_threshold",
+    "network.reliability.connection_timeout_seconds",
+    "network.reliability.health_check.interval_seconds",
+    "network.reliability.health_check.unhealthy_threshold",
+    "network.reliability.request_timeout_seconds",
+    "rig.antenna_switching.antennas",
+    "rig.antenna_switching.auto_rules",
+    "rig.antenna_switching.switching_delay_ms",
+    "rig.band_switching.auto_switching",
+    "rig.band_switching.switching_delay_ms",
+    "rig.frequency.memory_channels.auto_save",
+    "rig.frequency.memory_channels.quick_memories",
+    "rig.frequency.polling_interval_ms",
+    "rig.interface.data_bits",
+    "rig.interface.flow_control",
+    "rig.interface.response_timeout_ms",
+    "rig.interface.stop_bits",
+    "rig.modes.filters",
+    "rig.modes.supported_modes",
+    "rig.power_control.default_level",
+    "rig.power_control.protection.max_temperature_c",
+    "rig.power_control.protection.temperature_protection",
+    "rig.power_control.ramping.ramp_down_ms",
+    "rig.power_control.ramping.ramp_up_ms",
+    "rig.ptt.tx_delay_ms",
+    "rig.ptt.tx_tail_ms",
+    "rig.ptt.vox.anti_vox",
+    "rig.ptt.vox.delay_ms",
+    "rig.rig_parameters.calibration.s_meter_calibration",
+    "rig.rig_parameters.calibration.swr_calibration",
+    "rig.rig_parameters.extended_features",
+    "rig.rig_parameters.quirks",
+    "rig.timing",
+    "station.antennas",
+    "ui.accessibility.keyboard_navigation.focus_ring_color",
+    "ui.accessibility.keyboard_navigation.focus_ring_width",
+    "ui.accessibility.keyboard_navigation.show_focus",
+    "ui.accessibility.keyboard_navigation.tab_order",
+    "ui.accessibility.large_fonts",
+    "ui.accessibility.motion_sensitivity",
+    "ui.accessibility.screen_reader",
+    "ui.accessibility.visual_indicators",
+    "ui.animations.duration_scale",
+    "ui.animations.easing.button_hover",
+    "ui.animations.easing.panel_transition",
+    "ui.animations.performance",
+    "ui.animations.transitions",
+    "ui.colors.background.hover",
+    "ui.colors.spectrum",
+    "ui.logging",
+    "ui.panels.available_panels",
+    "ui.panels.default_layout",
+    "ui.panels.docking.show_guides",
+    "ui.panels.docking.snap_to_edges",
+    "ui.panels.sizing.border_width",
+    "ui.panels.sizing.splitter_width",
+    "ui.panels.sizing.tab_height",
+    "ui.panels.sizing.title_bar_height",
+    "ui.panels.visibility",
+    "ui.spectrum.amplitude_axis.dynamic_range",
+    "ui.spectrum.amplitude_axis.reference_level",
+    "ui.spectrum.frequency_axis.label_format",
+    "ui.spectrum.frequency_axis.major_ticks",
+    "ui.spectrum.frequency_axis.minor_ticks",
+    "ui.spectrum.grid.line_style",
+    "ui.spectrum.grid.line_width",
+    "ui.spectrum.grid.major_color",
+    "ui.spectrum.grid.minor_color",
+    "ui.spectrum.markers.show_labels",
+    "ui.spectrum.update_rate",
+    "ui.spectrum.waterfall.brightness",
+    "ui.spectrum.waterfall.color_mapping",
+    "ui.spectrum.waterfall.scroll_speed",
+    "ui.status_bar.show_progress",
+    "ui.status_bar.update_interval_ms",
+    "ui.toolbars.customization.allow_add_remove",
+    "ui.toolbars.customization.allow_new_toolbars",
+    "ui.toolbars.customization.allow_reorder",
+    "ui.toolbars.customization.save_customizations",
+    "ui.toolbars.toolbars",
+    "ui.toolbars.visibility",
+    "ui.typography.font_family",
+    "ui.typography.font_size",
+    "ui.typography.monospace_font",
+    "ui.typography.monospace_size",
+    "ui.typography.rendering",
+    "ui.typography.scaling",
+    "ui.window.always_on_top",
+    "ui.window.decorations",
+    "ui.window.multi_monitor",
+    "ui.window.resizable",
+    "ui.window.session",
+    "ui.window.transparency",
+];
+
 use crate::{Config, ConfigError, ConfigResult};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pancetta_core::time::UtcTimestamp;
@@ -796,6 +929,7 @@ impl ConfigLoader {
     fn warn_unknown_in_table(&self, raw: &toml::Table, parsed: &Config) {
         let known_top = Self::known_top_level_keys();
         let known = serde_json::to_value(parsed).unwrap_or_default();
+        let mut removed = Vec::new();
         for (key, value) in raw {
             if !known_top.contains(key) {
                 self.push_load_warning(format!(
@@ -804,14 +938,33 @@ impl ConfigLoader {
                 continue;
             }
             if let (toml::Value::Table(t), Some(k)) = (value, known.get(key)) {
-                self.warn_unknown_nested(t, k, key);
+                self.warn_unknown_nested(t, k, key, &mut removed);
             }
+        }
+        removed.sort();
+        removed.dedup();
+        match removed.len() {
+            0 => {}
+            1 => self.push_load_warning(format!(
+                "1 setting in your config no longer exists and has no effect. Remove it: {}",
+                removed[0]
+            )),
+            count => self.push_load_warning(format!(
+                "{count} settings in your config no longer exist and have no effect. Remove them: {}",
+                removed.join(", ")
+            )),
         }
     }
 
     /// Recursive half of [`Self::warn_unknown_keys`]: `raw` is the file's
     /// table at `[table]`, `known` the parsed config's value at that path.
-    fn warn_unknown_nested(&self, raw: &toml::Table, known: &serde_json::Value, table: &str) {
+    fn warn_unknown_nested(
+        &self,
+        raw: &toml::Table,
+        known: &serde_json::Value,
+        table: &str,
+        removed: &mut Vec<String>,
+    ) {
         for (key, value) in raw {
             match known.get(key) {
                 None if table == "audio" && key == "agc" => self.push_load_warning(
@@ -820,17 +973,25 @@ impl ConfigLoader {
                 None if REMOVED_SECTIONS.contains(&format!("{table}.{key}").as_str()) => self.push_load_warning(format!(
                     "The [{table}.{key}] section no longer exists and has no effect. Remove this section from your config."
                 )),
+                None if REMOVED_SETTINGS.contains(&format!("{table}.{key}").as_str()) => {
+                    let path = format!("{table}.{key}");
+                    removed.push(if matches!(value, toml::Value::Table(_)) {
+                        format!("[{path}]")
+                    } else {
+                        path
+                    });
+                }
                 None => self.push_load_warning(format!(
                     "Unknown config key `{key}` in [{table}] — ignored (check spelling; see docs/CONFIG.md)"
                 )),
                 Some(k) => match (value, k) {
                     (toml::Value::Table(t), serde_json::Value::Object(_)) => {
-                        self.warn_unknown_nested(t, k, &format!("{table}.{key}"))
+                        self.warn_unknown_nested(t, k, &format!("{table}.{key}"), removed)
                     }
                     (toml::Value::Array(items), serde_json::Value::Array(known_items)) => {
                         for (i, (item, ki)) in items.iter().zip(known_items).enumerate() {
                             if let toml::Value::Table(t) = item {
-                                self.warn_unknown_nested(t, ki, &format!("{table}.{key}[{i}]"));
+                                self.warn_unknown_nested(t, ki, &format!("{table}.{key}[{i}]"), removed);
                             }
                         }
                     }
@@ -1166,6 +1327,10 @@ impl Default for ConfigManager {
 #[cfg(test)]
 #[path = "loader/tests/data_dir_discovery_tests.rs"]
 mod data_dir_discovery_tests;
+
+#[cfg(test)]
+#[path = "loader/tests/removed_settings_tests.rs"]
+mod removed_settings_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1922,23 +2087,24 @@ bookmarks = []
         loader
             .parse_toml(
                 r#"
-[[station.antennas]]
-id            = "20m_yagi"
-name          = "20m 5-element Yagi"
-antenna_type  = "yagi"
-bands         = ["20m"]
-gain_dbi      = 9.5
-pattern       = "directional"
-height_meters = 18.0
-active        = true
-gainn         = 2.0
+[[network.dx_cluster.servers]]
+name = "Primary"
+hostname = "cluster.example"
+port = 7300
+server_type = "dx_spider"
+auth_required = false
+priority = 1
+gainn = 2.0
 "#,
             )
             .unwrap();
         let warnings = loader.load_warnings();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("`gainn`"), "{warnings:?}");
-        assert!(warnings[0].contains("station.antennas[0]"), "{warnings:?}");
+        assert!(
+            warnings[0].contains("network.dx_cluster.servers[0]"),
+            "{warnings:?}"
+        );
     }
 
     #[test]

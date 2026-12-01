@@ -1593,7 +1593,8 @@ const PENDING_COMPLETION_EXPIRY_FLOOR_MS: i64 = 30_000;
 #[derive(Debug, Clone)]
 enum CompletionRestore {
     /// Opened directly at the close: there is no earlier state, so the QSO
-    /// retires as `Failed { CloseNotAired }`.
+    /// retires as `Failed { CloseNotAired }`. A teardown also selects this
+    /// outcome for a pending close that must not reopen.
     RetireOpen,
     /// Advanced an existing QSO: put back what the completion changed.
     Revert {
@@ -4513,6 +4514,89 @@ impl QsoManager {
             self.emit_reverted_completion(one).await;
         }
         count
+    }
+
+    /// Bar pending closes from reopening after a teardown. A closing frame
+    /// that aired can still commit its contact. `remote_only` limits the bar
+    /// to remote-origin QSOs. Returns the number of newly barred records.
+    pub async fn bar_pending_completion_reopens(&self, remote_only: bool) -> usize {
+        let qsos = self.qsos.write().await;
+        self.bar_pending_completion_reopens_locked(&qsos, remote_only)
+    }
+
+    /// PAN-391: the supervisor's QSO drop. Under one `qsos` write guard it
+    /// bars each pending close in scope from reopening and removes each
+    /// active QSO in scope. A QSO's close is held under that same guard, so
+    /// no QSO can move from active to a pending close between the two
+    /// passes and escape both. The usual `StateChanged` and `QsoFailed`
+    /// events go out after the guard drops. `remote_only` limits both
+    /// passes to remote-origin QSOs. Returns the number of QSOs failed.
+    pub async fn fail_active_qsos_and_bar_pending_closes(
+        &self,
+        remote_only: bool,
+        reason: QsoFailureReason,
+    ) -> usize {
+        let removed: Vec<(QsoId, QsoProgress)> = {
+            let mut qsos = self.qsos.write().await;
+            self.bar_pending_completion_reopens_locked(&qsos, remote_only);
+            let ids: Vec<QsoId> = qsos
+                .iter()
+                .filter(|(_, p)| p.state.is_active() && (!remote_only || p.metadata.remote_origin))
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| qsos.remove(&id).map(|p| (id, p)))
+                .collect()
+        };
+        let failed = removed.len();
+        for (qso_id, mut progress) in removed {
+            let old_state = progress.state.clone();
+            progress.state = QsoState::Failed {
+                reason: reason.clone(),
+                failed_at: self.now_utc(),
+                last_state: Box::new(old_state.clone()),
+            };
+            self.emit_state_change(qso_id, old_state.clone(), progress.state.clone())
+                .await;
+            self.emit_event(QsoEvent::QsoFailed {
+                qso_id,
+                reason: reason.clone(),
+                last_state: old_state,
+                metadata: progress.metadata.clone(),
+                state_history: progress.state_history.clone(),
+                messages: progress.messages.clone(),
+            })
+            .await;
+            if let Some(callsign) = progress.metadata.their_callsign.as_ref() {
+                self.remove_callsign_mapping(callsign, qso_id).await;
+            }
+            info!("Failed QSO {}: {:?}", qso_id, progress.state);
+        }
+        failed
+    }
+
+    /// [`Self::bar_pending_completion_reopens`] under the caller's `qsos`
+    /// write guard (lock order of hold, commit and revert).
+    fn bar_pending_completion_reopens_locked(
+        &self,
+        _qsos: &HashMap<QsoId, QsoProgress>,
+        remote_only: bool,
+    ) -> usize {
+        let mut pending = self
+            .pending_completions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut barred = 0;
+        for record in pending.values_mut() {
+            if remote_only && !record.remote_origin {
+                continue;
+            }
+            if matches!(record.restore, CompletionRestore::Revert { .. }) {
+                record.restore = CompletionRestore::RetireOpen;
+                barred += 1;
+            }
+        }
+        barred
     }
 
     /// PAN-280: undo a pending completion under the caller's `qsos` write

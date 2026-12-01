@@ -39,9 +39,6 @@ pub struct AudioConfig {
     /// strictly larger merged decode count with the filter.
     pub decimation_antialias_filter: bool,
 
-    /// Audio format bit depth
-    pub bit_depth: BitDepth,
-
     /// Audio processing chain configuration
     pub processing: AudioProcessingConfig,
 
@@ -65,26 +62,6 @@ pub struct AudioConfig {
     pub device_parameters: HashMap<String, String>,
 }
 
-/// Audio bit depth options
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BitDepth {
-    /// 16-bit signed integer
-    Int16,
-
-    /// 24-bit signed integer
-    Int24,
-
-    /// 32-bit signed integer
-    Int32,
-
-    /// 32-bit floating point
-    Float32,
-
-    /// 64-bit floating point
-    Float64,
-}
-
 /// Audio processing chain configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -95,9 +72,6 @@ pub struct AudioProcessingConfig {
     /// Low-pass filter cutoff frequency in Hz
     pub lowpass_cutoff: Option<f32>,
 
-    /// High-pass filter cutoff frequency in Hz
-    pub highpass_cutoff: Option<f32>,
-
     /// Bandwidth filter settings
     pub bandwidth: BandwidthConfig,
 
@@ -106,9 +80,6 @@ pub struct AudioProcessingConfig {
 
     /// Equalizer settings
     pub equalizer: EqualizerConfig,
-
-    /// Pre-emphasis/de-emphasis settings
-    pub emphasis: EmphasisConfig,
 }
 
 /// Bandwidth filter configuration
@@ -123,12 +94,6 @@ pub struct BandwidthConfig {
 
     /// Filter order
     pub order: u8,
-
-    /// Center frequency in Hz
-    pub center_frequency: f32,
-
-    /// Bandwidth in Hz
-    pub bandwidth_hz: f32,
 }
 
 /// Audio compression configuration
@@ -143,18 +108,6 @@ pub struct CompressionConfig {
 
     /// Threshold in dB
     pub threshold_db: f32,
-
-    /// Attack time in milliseconds
-    pub attack_ms: f32,
-
-    /// Release time in milliseconds
-    pub release_ms: f32,
-
-    /// Knee width in dB (0 = hard knee)
-    pub knee_width_db: f32,
-
-    /// Makeup gain in dB
-    pub makeup_gain_db: f32,
 }
 
 /// Equalizer configuration
@@ -166,9 +119,6 @@ pub struct EqualizerConfig {
 
     /// EQ bands configuration
     pub bands: Vec<EqBand>,
-
-    /// Global EQ gain in dB
-    pub global_gain_db: f32,
 }
 
 /// Individual equalizer band
@@ -210,20 +160,6 @@ pub enum EqBandType {
     Notch,
 }
 
-/// Pre-emphasis/de-emphasis configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EmphasisConfig {
-    /// Enable pre-emphasis on transmission
-    pub pre_emphasis_enabled: bool,
-
-    /// Enable de-emphasis on reception
-    pub de_emphasis_enabled: bool,
-
-    /// Time constant in microseconds (75us for FM, 50us for some systems)
-    pub time_constant_us: f32,
-}
-
 /// Noise reduction configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -237,14 +173,8 @@ pub struct NoiseReductionConfig {
     /// Noise reduction strength (0.0 to 1.0)
     pub strength: f32,
 
-    /// Noise gate threshold in dB
-    pub noise_gate_threshold_db: f32,
-
     /// Spectral subtraction parameters
     pub spectral_subtraction: SpectralSubtractionConfig,
-
-    /// Wiener filter parameters
-    pub wiener_filter: WienerFilterConfig,
 }
 
 /// Noise reduction algorithms
@@ -284,30 +214,10 @@ pub struct SpectralSubtractionConfig {
     pub overlap: f32,
 }
 
-/// Wiener filter configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WienerFilterConfig {
-    /// Noise estimation window size
-    pub estimation_window_ms: f32,
-
-    /// Smoothing factor
-    pub smoothing_factor: f32,
-
-    /// Minimum gain floor
-    pub min_gain: f32,
-}
-
 /// Audio routing configuration
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioRoutingConfig {
-    /// Input routing matrix
-    pub input_routing: Vec<AudioRoute>,
-
-    /// Output routing matrix
-    pub output_routing: Vec<AudioRoute>,
-
     /// Monitor routing
     pub monitor_routing: MonitorConfig,
 
@@ -411,14 +321,8 @@ pub struct RecordingConfig {
     /// Recording format. Not read yet.
     pub format: RecordingFormat,
 
-    /// Recording bit depth. Not read yet (recordings are always 16-bit).
-    pub bit_depth: BitDepth,
-
     /// Recording sample rate. Not read yet (recordings are always 12 kHz).
     pub sample_rate: u32,
-
-    /// Maximum recording length in minutes. Not read yet.
-    pub max_length_minutes: u32,
 
     /// Minutes of raw 48 kHz capture after each start (PAN-393): one WAV per
     /// FT8 slot of the undecimated capture stream, into `raw48/` inside
@@ -430,13 +334,6 @@ pub struct RecordingConfig {
     /// by pancetta itself (the loader never expands values); `~user` is not.
     /// Omitted or empty means `<data-dir>/recordings`.
     pub directory: String,
-
-    /// File naming pattern. Not read yet (recordings are always named
-    /// `ft8_<UTC date>_<time>[_<band>].wav`).
-    pub filename_pattern: String,
-
-    /// Compression level (0-9 for lossless formats). Not read yet.
-    pub compression_level: u8,
 }
 
 /// Recording format options
@@ -474,18 +371,6 @@ pub struct AudioLevelsConfig {
 
     /// Highest selectable TX audio drive in dB, relative to the 0.5 baseline.
     pub output_gain_ceiling_db: f32,
-
-    /// Peak level warning threshold in dB
-    pub peak_warning_db: f32,
-
-    /// Peak level clipping threshold in dB
-    pub peak_clip_db: f32,
-
-    /// RMS level target in dB
-    pub rms_target_db: f32,
-
-    /// Meter ballistics configuration
-    pub meter_ballistics: MeterBallisticsConfig,
 }
 
 /// Automatic TX drive policy. Values are applied at startup.
@@ -511,23 +396,6 @@ impl Default for AutoDriveConfig {
     }
 }
 
-/// Audio meter ballistics configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MeterBallisticsConfig {
-    /// Peak meter attack time in milliseconds
-    pub peak_attack_ms: f32,
-
-    /// Peak meter decay time in milliseconds
-    pub peak_decay_ms: f32,
-
-    /// RMS meter averaging time in milliseconds
-    pub rms_averaging_ms: f32,
-
-    /// Hold time for peak values in milliseconds
-    pub hold_time_ms: f32,
-}
-
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
@@ -538,7 +406,6 @@ impl Default for AudioConfig {
             input_channels: 2,
             output_channels: 2,
             decimation_antialias_filter: false,
-            bit_depth: BitDepth::Float32,
             processing: AudioProcessingConfig::default(),
             noise_reduction: NoiseReductionConfig::default(),
             routing: AudioRoutingConfig::default(),
@@ -555,11 +422,9 @@ impl Default for AudioProcessingConfig {
         Self {
             enabled: true,
             lowpass_cutoff: Some(3000.0),
-            highpass_cutoff: Some(300.0),
             bandwidth: BandwidthConfig::default(),
             compression: CompressionConfig::default(),
             equalizer: EqualizerConfig::default(),
-            emphasis: EmphasisConfig::default(),
         }
     }
 }
@@ -570,8 +435,6 @@ impl Default for BandwidthConfig {
             enabled: true,
             filter_type: "butterworth".to_string(),
             order: 6,
-            center_frequency: 1500.0,
-            bandwidth_hz: 2700.0,
         }
     }
 }
@@ -582,10 +445,6 @@ impl Default for CompressionConfig {
             enabled: false,
             ratio: 3.0,
             threshold_db: -20.0,
-            attack_ms: 1.0,
-            release_ms: 100.0,
-            knee_width_db: 2.0,
-            makeup_gain_db: 0.0,
         }
     }
 }
@@ -608,17 +467,6 @@ impl Default for EqualizerConfig {
                     band_type: EqBandType::LowPass,
                 },
             ],
-            global_gain_db: 0.0,
-        }
-    }
-}
-
-impl Default for EmphasisConfig {
-    fn default() -> Self {
-        Self {
-            pre_emphasis_enabled: false,
-            de_emphasis_enabled: false,
-            time_constant_us: 75.0,
         }
     }
 }
@@ -629,9 +477,7 @@ impl Default for NoiseReductionConfig {
             enabled: false,
             algorithm: NoiseReductionAlgorithm::NoiseGate,
             strength: 0.5,
-            noise_gate_threshold_db: -50.0,
             spectral_subtraction: SpectralSubtractionConfig::default(),
-            wiener_filter: WienerFilterConfig::default(),
         }
     }
 }
@@ -643,16 +489,6 @@ impl Default for SpectralSubtractionConfig {
             beta: 0.01,
             frame_size: 1024,
             overlap: 0.5,
-        }
-    }
-}
-
-impl Default for WienerFilterConfig {
-    fn default() -> Self {
-        Self {
-            estimation_window_ms: 500.0,
-            smoothing_factor: 0.98,
-            min_gain: 0.1,
         }
     }
 }
@@ -684,13 +520,9 @@ impl Default for RecordingConfig {
         Self {
             auto_record: false,
             format: RecordingFormat::Wav,
-            bit_depth: BitDepth::Int16,
             sample_rate: 44100,
-            max_length_minutes: 60,
             raw_capture_minutes: 0,
             directory: String::new(),
-            filename_pattern: "pancetta_%Y%m%d_%H%M%S".to_string(),
-            compression_level: 5,
         }
     }
 }
@@ -702,21 +534,6 @@ impl Default for AudioLevelsConfig {
             output_gain_db: 0.0,
             output_gain_floor_db: -20.0,
             output_gain_ceiling_db: 0.0,
-            peak_warning_db: -6.0,
-            peak_clip_db: -1.0,
-            rms_target_db: -20.0,
-            meter_ballistics: MeterBallisticsConfig::default(),
-        }
-    }
-}
-
-impl Default for MeterBallisticsConfig {
-    fn default() -> Self {
-        Self {
-            peak_attack_ms: 0.0,
-            peak_decay_ms: 1600.0,
-            rms_averaging_ms: 300.0,
-            hold_time_ms: 2000.0,
         }
     }
 }
@@ -845,8 +662,6 @@ impl ConfigSection for AudioConfig {
         // PAN-320: explicit assignment either way — `false` in the overlay
         // is a real operator choice (revert to subsampling), not "unset".
         self.decimation_antialias_filter = other.decimation_antialias_filter;
-
-        self.bit_depth = other.bit_depth;
 
         // Merge complex structures
         self.processing.merge_with(other.processing);

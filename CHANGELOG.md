@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 - PAN-392: A completion whose closing 73 never airs no longer reopens its QSO onto the opposite TX window. The revert re-runs the half-duplex admission check and retires the QSO as `closing 73 not sent, not logged` on a cross-side conflict; a conflict-free revert reopens as before. Automated coverage only.
+=======
+- PAN-391: An emergency stop (Shift+Q), SWR trip, WSJT-X HaltTx or band change no longer lets a QSO whose closing 73 was waiting to air reopen and call again. A Hamlib or audio crash does the same for every QSO, and a station-agent crash for remote-operated QSOs. If that 73 does not air, the QSO ends as `closing 73 not sent, not logged`; if it did air, the contact is still logged. Other crashes are not covered: a QSO-engine crash restarts the engine empty, so a close that was waiting is neither logged nor reopened, and the remaining components do not end QSOs. Automated coverage only.
+
+- PAN-410: Removed 194 config settings that never had an effect. Old configs still load and report one warning listing the removed settings.
+
+- PAN-451: an autonomous band hop no longer tears down a QSO whose partner answered just as the hop started. A reply the QSO engine applies first now holds the hop (`Band hop 20m -> 17m waiting: QSO with K1ABC in progress`), and a reply that arrives during the hop is dropped as an old-band decode. If the QSO engine stays busy for more than a second, the hop shows `Band hop 20m -> 17m waiting: QSO update in progress` and is tried again next slot.
+
+- PAN-451: Cargo Deny no longer fails on RUSTSEC-2026-0620 (curve25519-dalek AVX-512 scalar-multiplication bug, issued 2026-11-29). The 5.x copies reached through ed25519-dalek and x25519-dalek are now curve25519-dalek 5.1.0, the patched release. snow 0.10.0 pins the remaining 4.1.3 copy (`^4.1.3`, no patched 4.x exists), so `deny.toml` ignores the advisory for it with a rationale: pancetta builds on the stable toolchain with no backend cfg and no AVX-512 target features, and the 4.x AVX-512 backend is nightly-only, so it is never selected.
+>>>>>>> 037ad9018b7679f5e169ec81a5de317dfa92c809
 
 - PAN-502: QSO-completion QRZ enrichment now caches only a genuine callsign miss (`Not found` reply or an empty record). A failed login, a timeout or a network error is no longer cached for the session: it is logged at WARN (target `dx.qrz`) and the next eligible completed QSO with that station retries QRZ, so grids and states recover in the same session once QRZ does instead of staying hidden until restart. Each eligible completion retries during an outage, which can delay its upload by the existing request timeout, and a failed login is tried again on the next eligible contact; no backoff, so recovery is immediate. Automated coverage only; not yet exercised against the live QRZ service.
 

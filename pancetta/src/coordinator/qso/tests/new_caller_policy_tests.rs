@@ -479,16 +479,20 @@ async fn pan120_existing_or_recent_qso_has_no_new_caller_refusal_log() {
     }
 }
 
-struct LoopHarness {
-    coordinator: super::super::ApplicationCoordinator,
-    manager: QsoManager,
+pub(super) struct LoopHarness {
+    pub(super) coordinator: super::super::ApplicationCoordinator,
+    pub(super) manager: QsoManager,
     tui: crossbeam_channel::Receiver<ComponentMessage>,
     shutdown: Arc<AtomicBool>,
     _home: tempfile::TempDir,
 }
 
 impl LoopHarness {
-    async fn new(unattended: Option<UnattendedPolicy>, enabled: bool, last_input_ms: u64) -> Self {
+    pub(super) async fn new(
+        unattended: Option<UnattendedPolicy>,
+        enabled: bool,
+        last_input_ms: u64,
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let mut config = pancetta_config::Config::default();
         config.station.callsign = OUR.into();
@@ -539,7 +543,7 @@ impl LoopHarness {
         }
     }
 
-    fn present(&self) {
+    pub(super) fn present(&self) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -562,7 +566,7 @@ impl LoopHarness {
             .unwrap();
     }
 
-    async fn decode(&self, text: &str, slot: u64, captured_dial: u64) {
+    pub(super) async fn decode(&self, text: &str, slot: u64, captured_dial: u64) {
         // Use the existing text-parser fallback, just like compound-call decodes.
         let mut decoded = pancetta_ft8::DecodedMessage::new(
             pancetta_ft8::Ft8Message::default(),
@@ -581,7 +585,7 @@ impl LoopHarness {
     /// The false Fox echo is produced by this same FIFO consumer after all
     /// earlier decodes. Unlike a quiet-time sleep, it proves processing is done.
     /// These fixtures never enable Fox; the barrier also asserts no CQ exists.
-    async fn barrier(&self) -> Vec<ComponentMessage> {
+    pub(super) async fn barrier(&self) -> Vec<ComponentMessage> {
         assert!(!self
             .manager
             .get_active_qsos()

@@ -1,218 +1,163 @@
 //! A lexical floor for config consumers, not proof of runtime consumption:
-//! an unrelated word with the same leaf name also passes. Definitions in the
-//! config crate, integration tests, and source after the first cfg(test) are
-//! excluded. Default serialization cannot enumerate absent optional values or
-//! user-defined map entries. Existing debt is explicit and cannot grow.
+//! an unrelated word with the same leaf name also passes. Test-only syntax is
+//! excluded item by item, so live code after it remains visible. Config-crate
+//! functions called by the station count, except schema plumbing. Default
+//! serialization cannot enumerate absent optional values or map entries.
 use pancetta_config::Config;
-use std::collections::BTreeSet;
+use proc_macro2::{TokenStream, TokenTree};
+use quote::ToTokens;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use syn::visit::{self, Visit};
+use syn::visit_mut::{self, VisitMut};
 
-const WAIVERS: &[(&str, &str)] = &[
-    ("audio.bit_depth", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.meter_ballistics.hold_time_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.meter_ballistics.peak_attack_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.meter_ballistics.peak_decay_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.meter_ballistics.rms_averaging_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.peak_clip_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.peak_warning_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.levels.rms_target_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.noise_reduction.noise_gate_threshold_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.noise_reduction.wiener_filter.estimation_window_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.noise_reduction.wiener_filter.min_gain", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.noise_reduction.wiener_filter.smoothing_factor", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.bandwidth.bandwidth_hz", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.bandwidth.center_frequency", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.compression.attack_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.compression.knee_width_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.compression.makeup_gain_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.compression.release_ms", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.emphasis.de_emphasis_enabled", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.emphasis.pre_emphasis_enabled", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.emphasis.time_constant_us", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.equalizer.global_gain_db", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.processing.highpass_cutoff", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.recording.bit_depth", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.recording.compression_level", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.recording.filename_pattern", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.recording.max_length_minutes", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.routing.input_routing", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("audio.routing.output_routing", "Pre-existing audio schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("autonomous.unattended_policy", "Pre-existing autonomous schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("fox.max_streams", "Pre-existing fox schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.cqdx.authorizations_poll_interval_secs", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.dx_cluster.connection.auto_connect", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.dx_cluster.connection.keepalive_interval_seconds", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.dx_cluster.connection.reconnect_attempts", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.lotw.station_location", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.lotw.tqsl_path", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.batch_size", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.enabled_bands", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.distance.great_circle", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.exclude_cq_zones", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.exclude_dxcc", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.exclude_itu_zones", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.include_cq_zones", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.include_dxcc", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.filters.geographic.include_itu_zones", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.frequency_accuracy_hz", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.include_receives", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.include_transmits", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.max_age_hours", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.min_snr_db", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.psk_reporter.server_url", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.circuit_breaker.failure_threshold", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.circuit_breaker.success_threshold", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.connection_timeout_seconds", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.health_check.interval_seconds", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.health_check.unhealthy_threshold", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.reliability.request_timeout_seconds", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("network.remote_gateway.allow_network_exposure", "Pre-existing network schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.antenna_switching.antennas", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.antenna_switching.auto_rules", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.antenna_switching.switching_delay_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.band_switching.auto_switching", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.band_switching.switching_delay_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.frequency.memory_channels.auto_save", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.frequency.memory_channels.quick_memories", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.frequency.polling_interval_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.interface.data_bits", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.interface.flow_control", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.interface.response_timeout_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.interface.stop_bits", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.modes.filters.available_widths", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.modes.filters.custom_filters", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.modes.supported_modes", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.power_control.default_level", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.power_control.protection.max_temperature_c", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.power_control.protection.temperature_protection", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.power_control.ramping.ramp_down_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.power_control.ramping.ramp_up_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.ptt.polarity", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.ptt.tx_delay_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.ptt.tx_tail_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.ptt.vox.anti_vox", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.ptt.vox.delay_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.rig_parameters.calibration.s_meter_calibration", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.rig_parameters.calibration.swr_calibration", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.rig_parameters.extended_features", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.rig_parameters.quirks.workarounds", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.timing.command_interval_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.timing.keepalive_interval_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.timing.response_timeout_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.timing.retry_interval_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("rig.timing.status_polling_ms", "Pre-existing rig schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("station.antennas", "Pre-existing station schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("tx_placement.auto_repark", "Pre-existing tx_placement schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("tx_placement.repark_min_score_gain", "Pre-existing tx_placement schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.keyboard_navigation.focus_ring_color", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.keyboard_navigation.focus_ring_width", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.keyboard_navigation.show_focus", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.keyboard_navigation.tab_order", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.large_fonts", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.motion_sensitivity.disable_auto_scroll", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.motion_sensitivity.disable_parallax", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.motion_sensitivity.reduce_animations", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.motion_sensitivity.static_backgrounds", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.screen_reader", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.visual_indicators.change_animation", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.visual_indicators.color_coding", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.visual_indicators.highlight_active", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.visual_indicators.show_progress", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.accessibility.visual_indicators.show_status", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.duration_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.easing.button_hover", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.easing.panel_transition", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.performance.adaptive_quality", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.performance.hardware_acceleration", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.performance.max_fps", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.performance.performance_monitoring", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.transitions.color_duration_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.transitions.fade_duration_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.transitions.rotation_duration_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.transitions.scale_duration_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.animations.transitions.slide_duration_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.background.hover", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.background_noise", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.frequency_markers", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.grid_lines", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.signal_detection", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.spectrum_line", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.colors.spectrum.waterfall_gradient", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.auto_scroll", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.color_by_level", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.entry_format", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.filtering.category_filters", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.filtering.min_level", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.filtering.recent_only", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.filtering.recent_window_minutes", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.max_entries", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.show_timestamps", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.logging.timestamp_format", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.available_panels", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.default_layout", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.docking.show_guides", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.docking.snap_to_edges", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.sizing.border_width", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.sizing.splitter_width", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.sizing.tab_height", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.sizing.title_bar_height", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.visibility.auto_hide", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.visibility.auto_hide_delay_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.visibility.initial_panels", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.visibility.show_close_buttons", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.panels.visibility.show_titles", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.amplitude_axis.dynamic_range", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.amplitude_axis.reference_level", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.frequency_axis.label_format", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.frequency_axis.major_ticks", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.frequency_axis.minor_ticks", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.grid.line_style", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.grid.line_width", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.grid.major_color", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.grid.minor_color", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.markers.show_labels", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.update_rate", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.waterfall.color_mapping", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.spectrum.waterfall.scroll_speed", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.status_bar.show_progress", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.status_bar.update_interval_ms", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.customization.allow_add_remove", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.customization.allow_new_toolbars", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.customization.allow_reorder", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.customization.save_customizations", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.toolbars", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.visibility.auto_hide", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.visibility.formatting_toolbar", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.visibility.lock_positions", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.visibility.main_toolbar", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.toolbars.visibility.status_toolbar", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.font_family", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.font_size", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.monospace_font", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.monospace_size", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.rendering.antialiasing", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.rendering.hinting", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.rendering.letter_spacing", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.rendering.line_height", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.rendering.subpixel_rendering", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.scaling.button_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.scaling.log_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.scaling.menu_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.scaling.tooltip_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.typography.scaling.ui_scale", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.always_on_top", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.decorations", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.multi_monitor.preferred_monitor", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.multi_monitor.remember_placement", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.multi_monitor.span_monitors", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.resizable", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.session.auto_save_interval_minutes", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.session.restore_layouts", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("ui.window.session.restore_positions", "Pre-existing ui schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-    ("watchlist.ttl_secs", "Pre-existing watchlist schema debt or reference omitted by the conservative cfg(test) cutoff; outside PAN-303 removals"),
-];
-// PAN-303 baseline. This ceiling may only decrease.
-const MAX_WAIVERS: usize = 203;
+fn cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg")
+            && attr
+                .meta
+                .require_list()
+                .is_ok_and(|list| list.tokens.to_string() == "test")
+    })
+}
+
+fn item_is_test(item: &syn::Item) -> bool {
+    match item {
+        syn::Item::Const(x) => cfg_test(&x.attrs),
+        syn::Item::Enum(x) => cfg_test(&x.attrs),
+        syn::Item::ExternCrate(x) => cfg_test(&x.attrs),
+        syn::Item::Fn(x) => cfg_test(&x.attrs),
+        syn::Item::ForeignMod(x) => cfg_test(&x.attrs),
+        syn::Item::Impl(x) => cfg_test(&x.attrs),
+        syn::Item::Macro(x) => cfg_test(&x.attrs),
+        syn::Item::Mod(x) => cfg_test(&x.attrs),
+        syn::Item::Static(x) => cfg_test(&x.attrs),
+        syn::Item::Struct(x) => cfg_test(&x.attrs),
+        syn::Item::Trait(x) => cfg_test(&x.attrs),
+        syn::Item::TraitAlias(x) => cfg_test(&x.attrs),
+        syn::Item::Type(x) => cfg_test(&x.attrs),
+        syn::Item::Union(x) => cfg_test(&x.attrs),
+        syn::Item::Use(x) => cfg_test(&x.attrs),
+        _ => false,
+    }
+}
+
+struct StripTests;
+impl VisitMut for StripTests {
+    fn visit_file_mut(&mut self, node: &mut syn::File) {
+        node.items.retain(|x| !item_is_test(x));
+        visit_mut::visit_file_mut(self, node);
+    }
+    fn visit_item_mod_mut(&mut self, node: &mut syn::ItemMod) {
+        if let Some((_, items)) = &mut node.content {
+            items.retain(|x| !item_is_test(x));
+        }
+        visit_mut::visit_item_mod_mut(self, node);
+    }
+    fn visit_item_impl_mut(&mut self, node: &mut syn::ItemImpl) {
+        node.items.retain(|x| match x {
+            syn::ImplItem::Const(x) => !cfg_test(&x.attrs),
+            syn::ImplItem::Fn(x) => !cfg_test(&x.attrs),
+            syn::ImplItem::Type(x) => !cfg_test(&x.attrs),
+            syn::ImplItem::Macro(x) => !cfg_test(&x.attrs),
+            _ => true,
+        });
+        visit_mut::visit_item_impl_mut(self, node);
+    }
+    fn visit_item_trait_mut(&mut self, node: &mut syn::ItemTrait) {
+        node.items.retain(|x| match x {
+            syn::TraitItem::Const(x) => !cfg_test(&x.attrs),
+            syn::TraitItem::Fn(x) => !cfg_test(&x.attrs),
+            syn::TraitItem::Type(x) => !cfg_test(&x.attrs),
+            syn::TraitItem::Macro(x) => !cfg_test(&x.attrs),
+            _ => true,
+        });
+        visit_mut::visit_item_trait_mut(self, node);
+    }
+    fn visit_item_foreign_mod_mut(&mut self, node: &mut syn::ItemForeignMod) {
+        node.items.retain(|x| match x {
+            syn::ForeignItem::Fn(x) => !cfg_test(&x.attrs),
+            syn::ForeignItem::Static(x) => !cfg_test(&x.attrs),
+            syn::ForeignItem::Type(x) => !cfg_test(&x.attrs),
+            syn::ForeignItem::Macro(x) => !cfg_test(&x.attrs),
+            _ => true,
+        });
+        visit_mut::visit_item_foreign_mod_mut(self, node);
+    }
+    fn visit_block_mut(&mut self, node: &mut syn::Block) {
+        node.stmts.retain(|x| match x {
+            syn::Stmt::Local(x) => !cfg_test(&x.attrs),
+            syn::Stmt::Item(x) => !item_is_test(x),
+            syn::Stmt::Macro(x) => !cfg_test(&x.attrs),
+            _ => true,
+        });
+        visit_mut::visit_block_mut(self, node);
+    }
+    fn visit_fields_named_mut(&mut self, node: &mut syn::FieldsNamed) {
+        node.named = node
+            .named
+            .iter()
+            .filter(|x| !cfg_test(&x.attrs))
+            .cloned()
+            .collect();
+        visit_mut::visit_fields_named_mut(self, node);
+    }
+    fn visit_fields_unnamed_mut(&mut self, node: &mut syn::FieldsUnnamed) {
+        node.unnamed = node
+            .unnamed
+            .iter()
+            .filter(|x| !cfg_test(&x.attrs))
+            .cloned()
+            .collect();
+        visit_mut::visit_fields_unnamed_mut(self, node);
+    }
+    fn visit_expr_struct_mut(&mut self, node: &mut syn::ExprStruct) {
+        node.fields = node
+            .fields
+            .iter()
+            .filter(|x| !cfg_test(&x.attrs))
+            .cloned()
+            .collect();
+        visit_mut::visit_expr_struct_mut(self, node);
+    }
+    fn visit_expr_match_mut(&mut self, node: &mut syn::ExprMatch) {
+        node.arms.retain(|x| !cfg_test(&x.attrs));
+        visit_mut::visit_expr_match_mut(self, node);
+    }
+}
+
+fn stripped(source: &str) -> syn::File {
+    let mut file =
+        syn::parse_file(source).unwrap_or_else(|err| panic!("cannot parse Rust source: {err}"));
+    StripTests.visit_file_mut(&mut file);
+    file
+}
+
+fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>, literals: bool) {
+    for token in tokens {
+        match token {
+            TokenTree::Ident(ident) => {
+                words.insert(ident.to_string().trim_start_matches("r#").to_owned());
+            }
+            TokenTree::Literal(lit) if literals => {
+                words.extend(
+                    lit.to_string()
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .filter(|word| !word.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+            TokenTree::Group(group) => add_tokens(group.stream(), words, literals),
+            _ => {}
+        }
+    }
+}
+
+fn production_words(source: &str) -> BTreeSet<String> {
+    let mut words = BTreeSet::new();
+    add_tokens(stripped(source).into_token_stream(), &mut words, true);
+    words
+}
 
 fn collect_words(path: &Path, words: &mut BTreeSet<String>) {
     for entry in std::fs::read_dir(path).unwrap() {
@@ -225,16 +170,80 @@ fn collect_words(path: &Path, words: &mut BTreeSet<String>) {
                 collect_words(&path, words);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let production = text.split("#[cfg(test)]").next().unwrap();
-            words.extend(
-                production
-                    .split(|c: char| !c.is_alphanumeric() && c != '_')
-                    .filter(|word| !word.is_empty())
-                    .map(str::to_owned),
-            );
+            let source = std::fs::read_to_string(&path).unwrap();
+            // Include the path when a file cannot be parsed.
+            let parsed = std::panic::catch_unwind(|| production_words(&source))
+                .unwrap_or_else(|_| panic!("cannot read production words from {}", path.display()));
+            words.extend(parsed);
         }
     }
+}
+
+#[derive(Default)]
+struct Methods(BTreeMap<String, BTreeSet<String>>);
+impl<'ast> Visit<'ast> for Methods {
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        let mut words = BTreeSet::new();
+        add_tokens(node.block.to_token_stream(), &mut words, false);
+        self.0
+            .entry(node.sig.ident.to_string())
+            .or_default()
+            .extend(words);
+        visit::visit_item_fn(self, node);
+    }
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let mut words = BTreeSet::new();
+        add_tokens(node.block.to_token_stream(), &mut words, false);
+        self.0
+            .entry(node.sig.ident.to_string())
+            .or_default()
+            .extend(words);
+        visit::visit_impl_item_fn(self, node);
+    }
+}
+
+fn collect_methods(path: &Path, methods: &mut Methods) {
+    for entry in std::fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if !matches!(
+                path.file_name().unwrap().to_str().unwrap(),
+                "tests" | "target" | "thoughts"
+            ) {
+                collect_methods(&path, methods);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            methods.visit_file(&stripped(&source));
+        }
+    }
+}
+
+fn called_method_words(methods: &Methods, corpus: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut reached = corpus.clone();
+    loop {
+        let before = reached.len();
+        for (name, body) in &methods.0 {
+            if !matches!(
+                name.as_str(),
+                "default" | "merge_with" | "validate_section" | "validate"
+            ) && reached.contains(name)
+            {
+                reached.extend(body.iter().cloned());
+            }
+        }
+        if reached.len() == before {
+            break;
+        }
+    }
+    reached.difference(corpus).cloned().collect()
+}
+
+fn config_method_words(corpus: &BTreeSet<String>) -> BTreeSet<String> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut methods = Methods::default();
+    collect_methods(&src, &mut methods);
+    called_method_words(&methods, corpus)
 }
 
 fn leaf_paths(table: &toml::Table, prefix: &str, paths: &mut Vec<String>) {
@@ -252,50 +261,121 @@ fn leaf_paths(table: &toml::Table, prefix: &str, paths: &mut Vec<String>) {
     }
 }
 
+fn unreferenced(paths: &[String], words: &BTreeSet<String>) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| !words.contains(path.rsplit('.').next().unwrap()))
+        .cloned()
+        .collect()
+}
+
 #[test]
-fn every_serialized_key_has_a_reference_or_waiver() {
+fn a_key_without_a_reference_is_reported() {
+    let words = BTreeSet::from(["matched_leaf".to_owned()]);
+    assert_eq!(
+        unreferenced(
+            &["zz.pan410_unmatched_leaf".into(), "zz.matched_leaf".into()],
+            &words
+        ),
+        ["zz.pan410_unmatched_leaf"]
+    );
+}
+
+#[test]
+fn cfg_test_items_are_dropped_not_the_rest_of_the_file() {
+    let source = r#"
+        #[cfg(test)] #[path = "a_tests.rs"] mod a_tests;
+        fn live_after() { let retained_name = 1; }
+        #[cfg(test)] mod tests { fn hidden_module() {} }
+        struct Fields { #[cfg(test)] hidden_field: usize, live_field: usize }
+        fn block() { #[cfg(test)] let hidden_local = 1; let live_local = 2; }
+    "#;
+    let words = production_words(source);
+    for word in ["live_after", "retained_name", "live_field", "live_local"] {
+        assert!(words.contains(word), "missing {word}");
+    }
+    for word in ["a_tests", "hidden_module", "hidden_field", "hidden_local"] {
+        assert!(!words.contains(word), "test-only {word}");
+    }
+}
+
+#[test]
+fn station_called_config_methods_count_and_plumbing_does_not() {
+    let source = r#"
+        fn refusal(&self) { let polarity = self.polarity; self.helper(); }
+        fn helper(&self) {
+            let via_helper = self.via_helper;
+            Self::default(); self.merge_with(); self.validate_section(); self.validate();
+        }
+        fn default() -> Self { let default_only = 0; Self }
+        fn merge_with(&self) { let merge_only = self.merge_only; }
+        fn validate_section(&self) { let validation_only = self.validation_only; }
+        fn validate(&self) { let validate_only = self.validate_only; }
+        fn uncalled(&self) { let uncalled_only = self.uncalled_only; }
+    "#;
+    let wrapped = format!("struct C; impl C {{ {source} }}");
+    let mut methods = Methods::default();
+    methods.visit_file(&stripped(&wrapped));
+    // The station corpus names `default`, `validate` and `validate_section`,
+    // and could name `merge_with`. The first corpus names all four; the second
+    // names only `refusal`, so they are reached only through `helper`'s calls.
+    // Either way only the plumbing rule keeps their bodies' reads out.
+    let named: BTreeSet<String> = [
+        "refusal",
+        "default",
+        "merge_with",
+        "validate_section",
+        "validate",
+    ]
+    .map(str::to_owned)
+    .into();
+    let called_only = BTreeSet::from(["refusal".to_owned()]);
+    for corpus in [named, called_only] {
+        let words = called_method_words(&methods, &corpus);
+        assert!(words.contains("polarity"));
+        assert!(words.contains("via_helper"));
+        for word in [
+            "default_only",
+            "merge_only",
+            "validation_only",
+            "validate_only",
+            "uncalled_only",
+        ] {
+            assert!(
+                !words.contains(word),
+                "plumbing or uncalled {word} counted from {corpus:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_serialized_key_has_a_reference() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut words = BTreeSet::new();
     for entry in std::fs::read_dir(root).unwrap() {
         let path = entry.unwrap().path();
-        if path.file_name().unwrap() != "pancetta-config"
-            && path.join("Cargo.toml").is_file()
+        if !matches!(
+            path.file_name().unwrap().to_str().unwrap(),
+            "pancetta-config" | "pancetta-research"
+        ) && path.join("Cargo.toml").is_file()
             && path.join("src").is_dir()
         {
             collect_words(&path.join("src"), &mut words);
         }
     }
     assert!(!words.is_empty(), "runtime corpus must not be empty");
+    words.extend(config_method_words(&words));
     let table: toml::Table = Config::defaults_toml().parse().unwrap();
     let mut paths = Vec::new();
     leaf_paths(&table, "", &mut paths);
     assert!(
-        paths.len() > 400,
+        paths.len() > 250,
         "schema walker must cover the generated config"
     );
-    let missing: Vec<_> = paths
-        .iter()
-        .filter(|path| {
-            !words.contains(path.rsplit('.').next().unwrap())
-                && !WAIVERS.iter().any(|(waiver, _)| waiver == path)
-        })
-        .collect();
+    let missing = unreferenced(&paths, &words);
     assert!(
         missing.is_empty(),
-        "unconsumed keys need a runtime reference or explicit debt waiver: {missing:#?}"
+        "unconsumed keys need a runtime reference: {missing:#?}"
     );
-    for (path, reason) in WAIVERS {
-        assert!(!reason.trim().is_empty(), "{path}: missing reason");
-        assert!(paths.iter().any(|p| p == path), "stale waiver: {path}");
-    }
-}
-
-#[test]
-fn waiver_list_never_grows() {
-    assert!(
-        WAIVERS.len() <= MAX_WAIVERS,
-        "remove debt instead of expanding the waiver list"
-    );
-    let unique: BTreeSet<_> = WAIVERS.iter().map(|(path, _)| *path).collect();
-    assert_eq!(unique.len(), WAIVERS.len(), "duplicate waivers");
 }
