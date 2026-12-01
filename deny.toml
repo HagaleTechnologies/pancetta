@@ -20,14 +20,17 @@ unmaintained = "all"
 # Each ignore MUST come with a rationale comment so future-us can re-evaluate.
 # Re-check this list when bumping the affected crate's parent.
 ignore = [
-    # RUSTSEC-2026-0620 (curve25519-dalek AVX-512 scalar-multiplication bug):
-    # the only affected copy left in the graph is 4.1.3, pinned by snow 0.10.0
-    # (requires ^4.1.3; the advisory patches only >=5.1.0, so no fixed 4.x can
-    # exist). pancetta compiles curve25519-dalek on the stable toolchain with
-    # no backend cfg and no AVX-512 target features, and the 4.x AVX-512
-    # backend is nightly-only, so it is never selected. The 5.x copies are on
-    # 5.1.0 (patched). Re-check when snow allows curve25519-dalek 5.x.
-    "RUSTSEC-2026-0620",
+    # RUSTSEC-2026-0620 (curve25519-dalek AVX-512 scalar-multiplication bug).
+    # The owner accepted it for snow's copy only (PAN-525, option A,
+    # 2026-12-01). snow 0.10.0 requires curve25519-dalek ^4.1.3 and the
+    # advisory patches only >=5.1.0. In 4.1.3 the AVX-512 (IFMA) backend
+    # compiles only under cfg(nightly), which its build.rs sets only for a
+    # nightly rustc; rust-toolchain.toml pins stable 1.98.0, so that backend is
+    # never compiled. The 5.x copies are on 5.1.0 (patched). The ignore applies
+    # only when every direct dependent of an affected copy is snow 0.10.0.
+    # Remove it when the lockfile moves to snow 0.10.1 or later, which requires
+    # ^5.1, after the 4-day cooldown in .github/dependabot.yml.
+    { id = "RUSTSEC-2026-0620", allow = ["snow@0.10.0"] },
 ]
 
 [licenses]
