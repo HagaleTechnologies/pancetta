@@ -1790,12 +1790,12 @@ snow 0.10.0 pins. The owner accepted that copy on PAN-525 (option A). In 4.1.3
 the IFMA backend compiles only under `cfg(nightly)`, which its build script
 sets only for a nightly rustc, and `rust-toolchain.toml` pins stable 1.98.0.
 
-cargo-deny applies an advisory ignore to every crate the advisory names, so a
-5.0.0 copy returning through ed25519-dalek would pass with only a `patched`
-warning. A `[bans]` rule denies `curve25519-dalek:<5.1.0` with
-`wrappers = ["snow"]`, so only snow may carry an affected copy.
+A bare advisory ignore would also let an affected copy through another parent
+pass. The `allow = ["snow@0.10.0"]` on this advisory ignore requires every direct
+dependent of each affected copy to be snow 0.10.0. Cargo Deny uses the advisory
+itself to identify affected versions, including prereleases such as 5.0.0-rc.1.
 
 snow 0.10.1 (2026-11-30) and later require curve25519-dalek `^5.1`. The 4-day
 release cooldown in `.github/dependabot.yml` holds them until 2026-12-04. When
-the lockfile moves to one, delete the ignore and the bans rule together;
-cargo-deny then reports `advisory-not-detected` and `unused-wrapper` for them.
+the lockfile moves to one, delete the ignore. Cargo Deny then reports
+`advisory-not-detected` if the ignore is still present.
