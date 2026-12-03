@@ -33,7 +33,7 @@ anyhow = "1.0"
 tokio = { version = "1.50", features = ["full"] }
 
 # File system watching for hot-reload
-notify = "8.2"
+notify = "9"
 
 # Path and environment utilities
 dirs = { workspace = true }

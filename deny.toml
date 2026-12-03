@@ -89,6 +89,8 @@ skip = [
     { name = "curve25519-dalek", version = "4" },
     # blake2 0.10.6, sha1 0.10.7, sha2 0.10.9: upstream semver requirement cannot use the newer line.
     { name = "digest", version = "0.10" },
+    # shellexpand 3.1.0: upstream semver requirement cannot use the newer line.
+    { name = "dirs", version = "5" },
     # ring 0.17.14: upstream semver requirement cannot use the newer line.
     { name = "getrandom", version = "0.2" },
     # rand_core 0.9.5, snow 0.10.0, tempfile 3.27.0: upstream semver requirement cannot use the newer line.
