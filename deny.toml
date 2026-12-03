@@ -20,17 +20,6 @@ unmaintained = "all"
 # Each ignore MUST come with a rationale comment so future-us can re-evaluate.
 # Re-check this list when bumping the affected crate's parent.
 ignore = [
-    # RUSTSEC-2026-0620 (curve25519-dalek AVX-512 scalar-multiplication bug).
-    # The owner accepted it for snow's copy only (PAN-525, option A,
-    # 2026-12-01). snow 0.10.0 requires curve25519-dalek ^4.1.3 and the
-    # advisory patches only >=5.1.0. In 4.1.3 the AVX-512 (IFMA) backend
-    # compiles only under cfg(nightly), which its build.rs sets only for a
-    # nightly rustc; rust-toolchain.toml pins stable 1.98.0, so that backend is
-    # never compiled. The 5.x copies are on 5.1.0 (patched). The ignore applies
-    # only when every direct dependent of an affected copy is snow 0.10.0.
-    # Remove it when the lockfile moves to snow 0.10.1 or later, which requires
-    # ^5.1, after the 4-day cooldown in .github/dependabot.yml.
-    { id = "RUSTSEC-2026-0620", allow = ["snow@0.10.0"] },
 ]
 
 [licenses]
@@ -77,20 +66,14 @@ skip = [
     { name = "bitflags", version = "1" },
     # digest 0.10.7: upstream semver requirement cannot use the newer line.
     { name = "block-buffer", version = "0.10" },
-    # chacha20poly1305 0.10.1: upstream semver requirement cannot use the newer line.
-    { name = "chacha20", version = "0.9" },
     # system-configuration 0.7.0: upstream semver requirement cannot use the newer line.
     { name = "core-foundation", version = "0.9" },
     # aes 0.8.4, chacha20 0.9.1, curve25519-dalek 4.1.3, poly1305 0.8.0, polyval 0.6.2, sha1 0.10.7, sha2 0.10.9: upstream semver requirement cannot use the newer line.
     { name = "cpufeatures", version = "0.2" },
     # aead 0.5.2, cipher 0.4.4, digest 0.10.7, universal-hash 0.5.1: upstream semver requirement cannot use the newer line.
     { name = "crypto-common", version = "0.1" },
-    # snow 0.10.0: upstream semver requirement cannot use the newer line.
-    { name = "curve25519-dalek", version = "4" },
     # blake2 0.10.6, sha1 0.10.7, sha2 0.10.9: upstream semver requirement cannot use the newer line.
     { name = "digest", version = "0.10" },
-    # ring 0.17.14: upstream semver requirement cannot use the newer line.
-    { name = "getrandom", version = "0.2" },
     # rand_core 0.9.5, snow 0.10.0, tempfile 3.27.0: upstream semver requirement cannot use the newer line.
     { name = "getrandom", version = "0.3" },
     # hashlink 0.11.1, kasuari 0.4.12, sqlx-core 0.9.1: upstream semver requirement cannot use the newer line.
@@ -103,8 +86,6 @@ skip = [
     { name = "rand", version = "0.9" },
     # rand 0.9.5, rand_chacha 0.9.0: upstream semver requirement cannot use the newer line.
     { name = "rand_core", version = "0.9" },
-    # snow 0.10.0: upstream semver requirement cannot use the newer line.
-    { name = "sha2", version = "0.10" },
     # curve25519-dalek-derive 0.1.1, darling_core 0.23.0, darling_macro 0.23.0, derive_more-impl 2.1.1, instability 0.3.12, strum_macros 0.28.0, synstructure 0.13.2, tokio-macros 2.7.1, tracing-attributes 0.1.31, tracing-test-macro 0.2.6, visibility 0.1.1, windows-implement 0.60.2, windows-interface 0.59.3, yoke-derive 0.8.2, zerocopy-derive 0.8.55, zerofrom-derive 0.1.7, zerovec-derive 0.11.3: upstream semver requirement cannot use the newer line.
     { name = "syn", version = "2" },
     # errno 0.3.14, rustix 1.1.4, rustls-platform-verifier 0.7.0, serialport 4.10.1, tempfile 3.27.0: upstream semver requirement cannot use the newer line.
