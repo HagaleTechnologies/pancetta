@@ -413,7 +413,13 @@ impl PancettaRuntime {
     /// Check if runtime is healthy
     pub async fn is_healthy(&self) -> bool {
         let metrics = self.get_metrics().await;
+        Self::verdict_for(&metrics)
+    }
 
+    /// The health verdict over already-collected metrics, separated from
+    /// the live read so tests can exercise the thresholds without judging
+    /// the whole test process's RSS.
+    fn verdict_for(metrics: &RuntimeMetrics) -> bool {
         // Check for reasonable task execution times
         if metrics.avg_task_duration_us > 10_000.0 {
             // 10ms average is concerning
@@ -575,10 +581,19 @@ mod tests {
 
     #[test]
     fn test_runtime_health() {
-        let config = RuntimeConfig::default();
-        let runtime = PancettaRuntime::new(config).unwrap();
+        // The verdict is checked on fabricated metrics so the result does
+        // not depend on how much memory the other tests in this process
+        // hold (plain `cargo test` runs the whole lib in one process).
+        let healthy = RuntimeMetrics::default();
+        assert!(PancettaRuntime::verdict_for(&healthy));
 
-        assert!(runtime.block_on(runtime.is_healthy()));
+        let mut slow_tasks = RuntimeMetrics::default();
+        slow_tasks.avg_task_duration_us = 10_001.0;
+        assert!(!PancettaRuntime::verdict_for(&slow_tasks));
+
+        let mut over_memory = RuntimeMetrics::default();
+        over_memory.memory_usage_bytes = 1024 * 1024 * 1024 + 1;
+        assert!(!PancettaRuntime::verdict_for(&over_memory));
     }
 
     #[test]
