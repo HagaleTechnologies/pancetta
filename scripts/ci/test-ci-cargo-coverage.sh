@@ -8,11 +8,14 @@ workspace = jobs.fetch('workspace-check')
 steps = workspace.fetch('steps')
 commands = steps.filter_map { |s| s['run'] }
 all_commands = jobs.values.flat_map { |j| j.fetch('steps', []).filter_map { |s| s['run'] } }
-standalone = 'cargo test -p pancetta-ft8'
+# PAN-513: the standalone tests run through nextest's ci profile; nextest
+# runs no doctests, so the default-feature doctests keep their own command.
+standalone = 'cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast'
+standalone_doc = 'cargo test -p pancetta-ft8 --doc'
 doc = 'cargo test --doc --workspace --exclude pancetta-research --features transmit'
 no_default = 'cargo check -p pancetta-ft8 --no-default-features'
 examples = 'cargo build --workspace --exclude pancetta-research --examples'
-[standalone, doc, no_default, examples].each do |cmd|
+[standalone, standalone_doc, doc, no_default, examples].each do |cmd|
   raise "missing or repeated workspace command: #{cmd}" unless commands.count(cmd) == 1
   raise "repeated workflow command: #{cmd}" unless all_commands.count(cmd) == 1
 end
@@ -30,7 +33,8 @@ raise 'duplicate transmit test run' if all_commands.include?('cargo test --works
 raise 'FT8 job still exists' if jobs.key?('ft8-tests')
 raise 'standalone commands must precede examples and workspace doc tests' unless
   commands.index(no_default) < commands.index(standalone) &&
-  commands.index(standalone) < commands.index(examples) &&
+  commands.index(standalone) < commands.index(standalone_doc) &&
+  commands.index(standalone_doc) < commands.index(examples) &&
   commands.index(examples) < commands.index(doc)
 cache_jobs = jobs.select { |_, j| j.fetch('steps', []).any? { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') } }
 raise 'wrong cache jobs' unless cache_jobs.keys.sort == %w[clippy cross-platform-check research-check workspace-check workspace-tests]
