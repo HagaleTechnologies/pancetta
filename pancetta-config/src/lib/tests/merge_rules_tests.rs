@@ -63,7 +63,6 @@ const CAT_RULES: Rules = &[
     ("/port", SkipEmpty),
     ("/baud_rate", SkipEmpty),
     ("/timeout_ms", SkipEmpty),
-    ("/termination", SkipEmpty),
     ("/retry_count", SkipEmpty),
 ];
 
@@ -77,7 +76,6 @@ const RIG_RULES: Rules = &[
     ("/interface/port", SkipEmpty),
     ("/interface/baud_rate", SkipEmpty),
     ("/interface/timeout_ms", SkipEmpty),
-    ("/interface/termination", SkipEmpty),
     ("/interface/retry_count", SkipEmpty),
     ("/custom_commands", Extend),
 ];

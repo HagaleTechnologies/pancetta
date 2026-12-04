@@ -47,7 +47,7 @@ fn dx_cluster_client_config(
 
 /// `[network.dx_cluster.filtering]` as the client's local filter (PAN-345).
 /// Names are trimmed; bands parse after ASCII lowercasing and modes through
-/// the shared `Mode` parser. `dxcc_filters` is not applied by this path.
+/// the shared `Mode` parser.
 fn dx_cluster_filter(filtering: &pancetta_config::ClusterFilteringConfig) -> Result<ClusterFilter> {
     let bands = filtering
         .bands

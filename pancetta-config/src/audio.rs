@@ -69,9 +69,6 @@ pub struct AudioProcessingConfig {
     /// Enable/disable audio processing
     pub enabled: bool,
 
-    /// Low-pass filter cutoff frequency in Hz
-    pub lowpass_cutoff: Option<f32>,
-
     /// Bandwidth filter settings
     pub bandwidth: BandwidthConfig,
 
@@ -170,9 +167,6 @@ pub struct NoiseReductionConfig {
     /// Noise reduction algorithm
     pub algorithm: NoiseReductionAlgorithm,
 
-    /// Noise reduction strength (0.0 to 1.0)
-    pub strength: f32,
-
     /// Spectral subtraction parameters
     pub spectral_subtraction: SpectralSubtractionConfig,
 }
@@ -209,9 +203,6 @@ pub struct SpectralSubtractionConfig {
 
     /// Frame size for FFT
     pub frame_size: u32,
-
-    /// Frame overlap ratio
-    pub overlap: f32,
 }
 
 /// Audio routing configuration
@@ -310,19 +301,13 @@ pub enum SidetoneShape {
 }
 
 /// Audio recording configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecordingConfig {
     /// Write every live decode window to `directory` as a 12 kHz mono WAV
     /// (10 GB cap, oldest evicted first). Off by default; `--replay` and
     /// `--no-audio` runs never record, whatever this says (PAN-125).
     pub auto_record: bool,
-
-    /// Recording format. Not read yet.
-    pub format: RecordingFormat,
-
-    /// Recording sample rate. Not read yet (recordings are always 12 kHz).
-    pub sample_rate: u32,
 
     /// Minutes of raw 48 kHz capture after each start (PAN-393): one WAV per
     /// FT8 slot of the undecimated capture stream, into `raw48/` inside
@@ -334,26 +319,6 @@ pub struct RecordingConfig {
     /// by pancetta itself (the loader never expands values); `~user` is not.
     /// Omitted or empty means `<data-dir>/recordings`.
     pub directory: String,
-}
-
-/// Recording format options
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RecordingFormat {
-    /// WAV format
-    Wav,
-
-    /// FLAC format
-    Flac,
-
-    /// OGG Vorbis format
-    Ogg,
-
-    /// MP3 format
-    Mp3,
-
-    /// Raw PCM data
-    Raw,
 }
 
 /// Audio levels and metering configuration
@@ -421,7 +386,6 @@ impl Default for AudioProcessingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            lowpass_cutoff: Some(3000.0),
             bandwidth: BandwidthConfig::default(),
             compression: CompressionConfig::default(),
             equalizer: EqualizerConfig::default(),
@@ -476,7 +440,6 @@ impl Default for NoiseReductionConfig {
         Self {
             enabled: false,
             algorithm: NoiseReductionAlgorithm::NoiseGate,
-            strength: 0.5,
             spectral_subtraction: SpectralSubtractionConfig::default(),
         }
     }
@@ -488,7 +451,6 @@ impl Default for SpectralSubtractionConfig {
             alpha: 2.0,
             beta: 0.01,
             frame_size: 1024,
-            overlap: 0.5,
         }
     }
 }
@@ -511,18 +473,6 @@ impl Default for SidetoneConfig {
             frequency: 600.0,
             level: 0.3,
             shape: SidetoneShape::Sine,
-        }
-    }
-}
-
-impl Default for RecordingConfig {
-    fn default() -> Self {
-        Self {
-            auto_record: false,
-            format: RecordingFormat::Wav,
-            sample_rate: 44100,
-            raw_capture_minutes: 0,
-            directory: String::new(),
         }
     }
 }

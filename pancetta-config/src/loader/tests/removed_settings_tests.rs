@@ -1,6 +1,35 @@
 use super::{Config, ConfigLoader, REMOVED_SETTINGS};
 
 const OLD_DEFAULTS: &str = include_str!("fixtures/pre_pan410_defaults.toml");
+const PRE_PAN524_DEFAULTS: &str = include_str!("fixtures/pre_pan524_defaults.toml");
+
+/// The PAN-524 removals, written out independently of `REMOVED_SETTINGS`.
+const PAN524_REMOVED: [&str; 24] = [
+    "audio.noise_reduction.spectral_subtraction.overlap",
+    "audio.noise_reduction.strength",
+    "audio.processing.lowpass_cutoff",
+    "audio.recording.format",
+    "audio.recording.sample_rate",
+    "network.dx_cluster.filtering.dxcc_filters",
+    "rig.interface.termination",
+    "rig.power_control.protection.max_power_watts",
+    "rig.power_control.ramping.curve",
+    "ui.animations.easing.fade",
+    "ui.colors.primary.contrast",
+    "ui.colors.primary.dark",
+    "ui.colors.primary.light",
+    "ui.colors.secondary.contrast",
+    "ui.colors.secondary.dark",
+    "ui.colors.secondary.light",
+    "ui.colors.status.disconnected",
+    "ui.colors.text.link",
+    "ui.colors.text.placeholder",
+    "ui.panels.docking.sensitivity",
+    "ui.spectrum.averaging",
+    "ui.spectrum.waterfall.contrast",
+    "ui.typography.font_weights.heavy",
+    "ui.typography.font_weights.light",
+];
 
 fn table_at<'a>(root: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
     let mut parts = path.split('.');
@@ -26,9 +55,9 @@ fn old_defaults_warning() -> String {
         })
         .collect();
     entries.sort();
-    assert_eq!(entries.len(), 128);
+    assert_eq!(entries.len(), 152);
     format!(
-        "128 settings in your config no longer exist and have no effect. Remove them: {}",
+        "152 settings in your config no longer exist and have no effect. Remove them: {}",
         entries.join(", ")
     )
 }
@@ -84,4 +113,55 @@ fn removed_settings_are_not_in_the_schema() {
             "still in schema: {path}"
         );
     }
+}
+
+#[test]
+fn pan524_candidates_leave_schema_and_join_removed_settings() {
+    let snapshot: toml::Table = PRE_PAN524_DEFAULTS.parse().unwrap();
+    let current: toml::Table = Config::defaults_toml().parse().unwrap();
+    let mut sorted = PAN524_REMOVED;
+    sorted.sort();
+    assert_eq!(sorted, PAN524_REMOVED, "keep the PAN-524 list sorted");
+    for path in PAN524_REMOVED {
+        assert!(
+            table_at(&snapshot, path).is_some_and(|value| !value.is_table()),
+            "not a leaf in the pre-PAN-524 snapshot: {path}"
+        );
+        assert_eq!(
+            REMOVED_SETTINGS.iter().filter(|p| **p == path).count(),
+            1,
+            "listed once in REMOVED_SETTINGS: {path}"
+        );
+        assert!(
+            table_at(&current, path).is_none(),
+            "still in schema: {path}"
+        );
+    }
+}
+
+fn pre_pan524_warning() -> String {
+    format!(
+        "24 settings in your config no longer exist and have no effect. Remove them: {}",
+        PAN524_REMOVED.join(", ")
+    )
+}
+
+fn load_pre_pan524(file_name: &str, contents: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file_name);
+    std::fs::write(&path, contents).unwrap();
+    let (config, report) = Config::load_from_file_with_report(&path).unwrap();
+    config.validate().unwrap();
+    assert_eq!(report.warnings, vec![pre_pan524_warning()]);
+}
+
+#[test]
+fn pre_pan524_generated_config_loads_with_one_warning() {
+    load_pre_pan524("pre_pan524.toml", PRE_PAN524_DEFAULTS);
+}
+
+#[test]
+fn pre_pan524_generated_config_as_json_loads_with_one_warning() {
+    let raw: toml::Table = PRE_PAN524_DEFAULTS.parse().unwrap();
+    load_pre_pan524("pre_pan524.json", &serde_json::to_string(&raw).unwrap());
 }
