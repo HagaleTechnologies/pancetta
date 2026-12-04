@@ -416,13 +416,12 @@ async fn qso_completed_during_a_hung_qrz_lookup_is_queued_at_shutdown_and_sent_a
 async fn shutdown_closes_the_upload_queue_at_once_when_no_qso_is_in_flight() {
     let tmp = tempfile::tempdir().unwrap();
     let mut coordinator = clublog_coordinator(tmp.path()).await;
-    coordinator.start_qso_component().await.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    start_qso_component_and_wait_until_ready(&mut coordinator).await;
     let started = std::time::Instant::now();
     coordinator.shutdown().await.unwrap();
     let took = started.elapsed();
     assert!(
-        took < std::time::Duration::from_secs(1),
+        took < super::super::upload_outbox::OutboxTiming::PRODUCTION.shutdown_grace,
         "shutdown waited out the upload worker's grace window: {took:?}"
     );
 }
