@@ -1100,8 +1100,9 @@ feature: a cfg-gated module forces a cfg at every caller, which is how
 `#[cfg_attr(feature = "serde", ...)]` like every other derive in the crate,
 and `transmit` enables `serde`.
 
-CI's consolidated `workspace-check` job runs `cargo test -p pancetta-ft8` with default features
-(the standalone build) and checks `--no-default-features`; the `transmit`
+CI's consolidated `workspace-check` job runs the default-feature (standalone) pancetta-ft8
+tests with `cargo nextest run --profile ci -p pancetta-ft8` and their doctests with
+`cargo test -p pancetta-ft8 --doc` (PAN-513), and checks `--no-default-features`; the `transmit`
 configuration of every pancetta-ft8 test still runs in `workspace-tests`'
 `--features transmit` nextest run (PAN-314). The default-features test build had been
 broken by `examples/snr_calibration.rs` (it imports `Ft8Encoder`) without
@@ -1799,3 +1800,33 @@ snow 0.10.1 (2026-11-30) and later require curve25519-dalek `^5.1`. The 4-day
 release cooldown in `.github/dependabot.yml` holds them until 2026-12-04. When
 the lockfile moves to one, delete the ignore. Cargo Deny then reports
 `advisory-not-detected` if the ignore is still present.
+
+## The standalone FT8 lane runs through nextest's ci profile (PAN-513, 2026-12-04)
+
+Workspace Check ran the default-feature pancetta-ft8 tests with plain `cargo test`, so
+libtest ran `pan318_overlap_tests` beside the other tests in its binary, outside the
+`threads-required = "num-cpus"`, `retries = 1` override `.config/nextest.toml` gives it in
+Workspace Tests. `standard_overlap_matches_sequential_fixtures` compares two decodes under
+the 250 ms Standard budget. That budget already runs out on three of its five fixtures with
+no load, so the equality holds only while both drivers cut at equivalent points. PR #793
+changed only `pancetta-tui` and failed it on `websdr_test7.wav`, 18 against 19 decodes, the
+swing decode being `OE3UKW R7IW LN35`.
+
+- **The step runs `cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast`** after the
+  same pinned 0.9.151 install as Workspace Tests, so every ci-profile override applies in both
+  lanes. `cargo test -p pancetta-ft8 --doc` keeps the default-feature doctests, which nextest
+  does not run. `scripts/ci/test-ci-nextest.sh` rejects a return to plain
+  `cargo test -p pancetta-ft8`. Both runners selected the same 803 tests.
+- **Evidence (2-CPU container, 2026-12-04).** Pinned to two cores with a busy loop on one, the
+  plain test binary failed 4 of 15 runs at the parity assertion, with the same swing decode.
+  Without the busy loop it failed 4 of 30, at the entry-timing check. The nextest command
+  failed 0 of 15 and 0 of 30 and never retried. The parity test run alone passed 20 of 20
+  under the busy loop, so the trigger is the binary's own concurrent tests, not uniform host
+  load.
+- **Not chosen.** `--test-threads=1` serializes the whole crate, including the 23
+  `wav_decode_tests`. A test-local lock fixes one binary and repeats the isolation policy. A
+  comparison independent of where the budget runs out needs a deterministic decode clock in
+  the publishable crate.
+- **Limits.** Isolation and one retry do not shield a test from other processes on the host.
+  Local `cargo test -p pancetta-ft8` still runs the overlap tests in parallel; run
+  `cargo nextest run --profile ci -p pancetta-ft8` to match CI.
