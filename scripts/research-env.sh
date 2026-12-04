@@ -147,11 +147,20 @@ cmd_guard_ci() {
             # allowed form with a forbidden research reference (an allowed
             # check && a research test run, say) still trips the guard.
             local matches=""
-            local line content trimmed rest candidates scan_status=0
+            local line content trimmed rest candidates pattern scan_status=0
+            # Both the grep scan and the surviving-term test below match one
+            # extended regex per term. A `--bin NAME` term also covers the
+            # spellings cargo accepts for the same flag: `--bin=NAME`, a
+            # longer run of blanks, and a quoted NAME. The name stays a
+            # prefix match, so `--bin eval` still covers `--bin eval-crowded-edge`.
+            case "$term" in
+                "--bin "*) pattern="--bin[[:space:]=]+[\"']?${term#--bin }" ;;
+                *) pattern=${term//./\\.} ;;
+            esac
             # grep exit 1 (no match) is the clean case; exit 2 or more
             # means the scan itself failed, and the guard blocks the push
             # with exit 2 rather than read the error as "no match".
-            candidates=$(grep -rIn -e "$term" "${REPO_ROOT}/.github/workflows") || scan_status=$?
+            candidates=$(grep -rIn -E -e "$pattern" "${REPO_ROOT}/.github/workflows") || scan_status=$?
             if [ "$scan_status" -gt 1 ]; then
                 echo "ERROR: research guard could not scan .github/workflows for '${term}' (grep exit ${scan_status})" >&2
                 exit 2
@@ -173,7 +182,7 @@ cmd_guard_ci() {
                 rest=${rest//--exclude pancetta-research/}
                 rest=${rest//cargo check -p pancetta-research --all-targets --features research-eval/}
                 rest=${rest//cargo check -p pancetta-research --all-targets/}
-                if [[ "$rest" != *"$term"* ]]; then
+                if [[ ! "$rest" =~ $pattern ]]; then
                     continue
                 fi
                 matches+="$line"$'\n'
