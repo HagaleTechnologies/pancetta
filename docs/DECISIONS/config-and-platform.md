@@ -1228,7 +1228,7 @@ Windows 11 is the maintainer's station platform.
 
 `scripts/ci/test-ci-windows-lane.sh`, run by the `research-scan-tests` job,
 pins the Windows leg, the `ci.needs` entry, the guards and the macOS-only
-microphone test.
+microphone test. Since PAN-516 it also pins the two macOS test-target checks.
 
 ## DX-cluster reconnect backoff (PAN-288), 2026-11-10
 
@@ -1830,3 +1830,60 @@ swing decode being `OE3UKW R7IW LN35`.
 - **Limits.** Isolation and one retry do not shield a test from other processes on the host.
   Local `cargo test -p pancetta-ft8` still runs the overlap tests in parallel; run
   `cargo nextest run --profile ci -p pancetta-ft8` to match CI.
+
+## macOS compiles every test target on every code PR (PAN-516, 2026-12-04)
+
+The macOS leg of `cross-platform-check` ran `cargo check` on the default
+members and the PAN-264 microphone step, `cargo test -p pancetta --bin
+pancetta -- responsibility:: mic_access::`. That step builds the `pancetta`
+binary's whole unit-test target, and the arguments after `--` choose which of
+its tests run rather than which code compiles, so the binary's `cfg(test)`
+code was type-checked all along. What the leg never type-checked was every
+other test, example and bench target, including the `pancetta_lib` library's
+unit tests and the integration tests under `pancetta/tests/`. The
+`libc::openpty(..., &size)` call PAN-301 added to `pancetta/tests/config_cli.rs`
+landed through that gap, and PAN-501 fixed it: Linux CI stayed green while
+every Mac stopped building `cargo test --workspace --features transmit`.
+macOS's `openpty` takes `*mut winsize` where glibc's takes `*const winsize`,
+and only a check of that integration-test target sees the mismatch.
+
+- **Two compile-only steps in the existing macOS leg.**
+  `cargo check --workspace --exclude pancetta-research --all-targets --features transmit`
+  is the Windows command from PAN-286 for the host target; it compiles
+  `cfg(test)`, `tests/`, examples and benches. `cargo check -p pancetta
+  --features test-harness --test coord_sim --test tx_ptt_integration` adds the
+  two TX-worker tests that `--all-targets` skips because their required feature
+  is off; Linux compiles them in `workspace-check`. Each step carries
+  `if: runner.os == 'macOS'`.
+- **Compile-only.** Check mode type-checks every target, which catches a libc
+  signature mismatch. Crate code gets no codegen, and no test binary links or
+  runs. Build scripts and proc macros still compile and run, so a macOS
+  C-toolchain break in a build script also fails these steps. Linking and
+  running the tests on a real Mac belong to PAN-515.
+- **A step, not a job or a lane split.** A new job changes the cache-job set and
+  aggregator `needs` that `test-ci-cargo-coverage.sh` pins, joins the lane list
+  in `test-ci-merge-group-scope.sh`, and pays another runner start.
+- **The default-member `cargo check` stays.** It checks the default-feature
+  build; the new step checks `--features transmit`, which turns on
+  `pancetta-ft8/transmit`, `cpal`, `serde` and `serialport`. Neither replaces
+  the other.
+- **No `-D warnings`**, matching the Windows step.
+- **Fix, never weaken.** A macOS-only break that these steps expose is fixed in
+  the PR that exposes it, as PAN-501 did. The steps are never scoped down or
+  made non-blocking to reach green.
+- **Cost.** Over 23 successful PR runs before this change the macOS leg took a
+  median of 415 s and at most 611 s; the Windows `--all-targets` step took a
+  median of 163 s. On a 32-core Linux container the two commands took 3 min
+  8 s cold and 36 s right after it; the second re-checks `pancetta-ft8` and
+  its dependents without `transmit`, as Linux's own command does. The estimate
+  is 2 to 5 minutes more on macOS, unmeasured on a Mac when this was written. The leg finishes well before the Workspace
+  Check and Workspace Tests lanes that set the required `CI` check's time, so
+  the extra minutes are off the critical path.
+- **Cache.** rust-cache saves only on `main`, and the lane does not run on
+  `push`. PR runs build the new artifacts cold until the weekly schedule or a
+  manual `workflow_dispatch` on `main` writes the `cross-macos-latest` cache.
+
+`scripts/ci/test-ci-windows-lane.sh` and `scripts/ci/test-ci-cargo-coverage.sh`
+pin both commands with their macOS-only `if`, so deleting a step, dropping
+`--all-targets` or removing the guard fails `research-scan-tests`. The Windows
+leg still skips the two `test-harness` tests; that gap is not part of PAN-516.
