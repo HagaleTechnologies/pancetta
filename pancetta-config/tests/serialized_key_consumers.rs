@@ -1,8 +1,10 @@
 //! A lexical floor for config consumers, not proof of runtime consumption:
 //! an unrelated word with the same leaf name also passes. Test-only syntax is
 //! excluded item by item, so live code after it remains visible. Config-crate
-//! functions called by the station count, except schema plumbing. Default
-//! serialization cannot enumerate absent optional values or map entries.
+//! functions called by the station count, except schema plumbing and
+//! environment overrides. Fixture tests pin the crate, directory and plumbing
+//! exclusions. Default serialization cannot enumerate absent optional values
+//! or map entries.
 use pancetta_config::Config;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
@@ -15,10 +17,30 @@ fn cfg_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("cfg")
             && attr
-                .meta
-                .require_list()
-                .is_ok_and(|list| list.tokens.to_string() == "test")
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| only_under_test(&meta))
     })
+}
+
+fn only_under_test(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::List(list) => {
+            let members = list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .unwrap_or_else(|_| syn::punctuated::Punctuated::new());
+            if list.path.is_ident("all") {
+                members.iter().any(only_under_test)
+            } else if list.path.is_ident("any") {
+                !members.is_empty() && members.iter().all(only_under_test)
+            } else {
+                false
+            }
+        }
+        syn::Meta::NameValue(_) => false,
+    }
 }
 
 fn item_is_test(item: &syn::Item) -> bool {
@@ -133,6 +155,27 @@ fn stripped(source: &str) -> syn::File {
     file
 }
 
+fn stripped_file(path: &Path) -> syn::File {
+    let source = std::fs::read_to_string(path).unwrap();
+    let mut file = syn::parse_file(&source)
+        .unwrap_or_else(|err| panic!("cannot parse {}: {err}", path.display()));
+    StripTests.visit_file_mut(&mut file);
+    file
+}
+
+/// Crates the runtime corpus never reads: the config crate declares every
+/// key, and the research crate is a local-only harness that never ships.
+const EXCLUDED_CRATES: &[&str] = &["pancetta-config", "pancetta-research"];
+
+/// Directories the source walkers never enter: test code and build output
+/// are not runtime consumers.
+const EXCLUDED_DIRS: &[&str] = &["tests", "target", "thoughts"];
+
+fn walked(dir: &Path) -> bool {
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    !EXCLUDED_DIRS.contains(&name)
+}
+
 fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>, literals: bool) {
     for token in tokens {
         match token {
@@ -163,42 +206,41 @@ fn collect_words(path: &Path, words: &mut BTreeSet<String>) {
     for entry in std::fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            if !matches!(
-                path.file_name().unwrap().to_str().unwrap(),
-                "tests" | "target" | "thoughts"
-            ) {
+            if walked(&path) {
                 collect_words(&path, words);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let source = std::fs::read_to_string(&path).unwrap();
-            // Include the path when a file cannot be parsed.
-            let parsed = std::panic::catch_unwind(|| production_words(&source))
-                .unwrap_or_else(|_| panic!("cannot read production words from {}", path.display()));
-            words.extend(parsed);
+            add_tokens(stripped_file(&path).into_token_stream(), words, true);
         }
     }
 }
 
 #[derive(Default)]
 struct Methods(BTreeMap<String, BTreeSet<String>>);
-impl<'ast> Visit<'ast> for Methods {
-    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+impl Methods {
+    fn record(&mut self, sig: &syn::Signature, block: &syn::Block) {
         let mut words = BTreeSet::new();
-        add_tokens(node.block.to_token_stream(), &mut words, false);
+        add_tokens(block.to_token_stream(), &mut words, false);
         self.0
-            .entry(node.sig.ident.to_string())
+            .entry(sig.ident.to_string())
             .or_default()
             .extend(words);
+    }
+}
+impl<'ast> Visit<'ast> for Methods {
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        self.record(&node.sig, &node.block);
         visit::visit_item_fn(self, node);
     }
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-        let mut words = BTreeSet::new();
-        add_tokens(node.block.to_token_stream(), &mut words, false);
-        self.0
-            .entry(node.sig.ident.to_string())
-            .or_default()
-            .extend(words);
+        self.record(&node.sig, &node.block);
         visit::visit_impl_item_fn(self, node);
+    }
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        if let Some(block) = &node.default {
+            self.record(&node.sig, block);
+        }
+        visit::visit_trait_item_fn(self, node);
     }
 }
 
@@ -206,29 +248,46 @@ fn collect_methods(path: &Path, methods: &mut Methods) {
     for entry in std::fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            if !matches!(
-                path.file_name().unwrap().to_str().unwrap(),
-                "tests" | "target" | "thoughts"
-            ) {
+            if walked(&path) {
                 collect_methods(&path, methods);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let source = std::fs::read_to_string(&path).unwrap();
-            methods.visit_file(&stripped(&source));
+            methods.visit_file(&stripped_file(&path));
         }
     }
 }
+
+fn runtime_corpus(root: &Path) -> BTreeSet<String> {
+    let mut words = BTreeSet::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !EXCLUDED_CRATES.contains(&name)
+            && path.join("Cargo.toml").is_file()
+            && path.join("src").is_dir()
+        {
+            collect_words(&path.join("src"), &mut words);
+        }
+    }
+    words
+}
+
+/// Config-crate methods that default, merge, validate or override a field
+/// without consuming it, so their bodies never count as a read.
+const PLUMBING: &[&str] = &[
+    "default",
+    "merge_with",
+    "validate_section",
+    "validate",
+    "apply_environment",
+];
 
 fn called_method_words(methods: &Methods, corpus: &BTreeSet<String>) -> BTreeSet<String> {
     let mut reached = corpus.clone();
     loop {
         let before = reached.len();
         for (name, body) in &methods.0 {
-            if !matches!(
-                name.as_str(),
-                "default" | "merge_with" | "validate_section" | "validate"
-            ) && reached.contains(name)
-            {
+            if !PLUMBING.contains(&name.as_str()) && reached.contains(name) {
                 reached.extend(body.iter().cloned());
             }
         }
@@ -267,6 +326,12 @@ fn unreferenced(paths: &[String], words: &BTreeSet<String>) -> Vec<String> {
         .filter(|path| !words.contains(path.rsplit('.').next().unwrap()))
         .cloned()
         .collect()
+}
+
+fn write_fixture(root: &Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, body).unwrap();
 }
 
 #[test]
@@ -350,20 +415,207 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
 }
 
 #[test]
+fn the_corpus_leaves_out_the_config_and_research_crates() {
+    let root = tempfile::tempdir().unwrap();
+    for (crate_name, marker) in [
+        ("pancetta-config", "pan527_config_only"),
+        ("pancetta-research", "pan527_research_only"),
+        ("pan527-runtime", "pan527_runtime_read"),
+    ] {
+        write_fixture(root.path(), &format!("{crate_name}/Cargo.toml"), "");
+        write_fixture(
+            root.path(),
+            &format!("{crate_name}/src/lib.rs"),
+            &format!("fn {marker}() {{}}\n"),
+        );
+    }
+    let words = runtime_corpus(root.path());
+    assert!(
+        words.contains("pan527_runtime_read"),
+        "corpus is vacuous without the runtime crate"
+    );
+    assert!(
+        !words.contains("pan527_config_only"),
+        "pancetta-config must stay out of the corpus"
+    );
+    assert!(
+        !words.contains("pan527_research_only"),
+        "pancetta-research must stay out of the corpus"
+    );
+}
+
+#[test]
+fn the_source_walkers_skip_tests_target_and_thoughts_directories() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src");
+    write_fixture(
+        &src,
+        "lib.rs",
+        "fn pan527_live() { let pan527_live_read = 1; }\n",
+    );
+    write_fixture(
+        &src,
+        "nested/live.rs",
+        "fn pan527_nested() { let pan527_nested_read = 1; }\n",
+    );
+    for dir in ["tests", "target", "thoughts", "nested/tests"] {
+        let tag = dir.replace('/', "_");
+        write_fixture(
+            &src,
+            &format!("{dir}/helper.rs"),
+            &format!("fn pan527_{tag}_fn() {{ let pan527_{tag}_read = 1; }}\n"),
+        );
+    }
+    let mut words = BTreeSet::new();
+    collect_words(&src, &mut words);
+    for word in ["pan527_live_read", "pan527_nested_read"] {
+        assert!(words.contains(word), "missing {word}");
+    }
+    let mut methods = Methods::default();
+    collect_methods(&src, &mut methods);
+    for name in ["pan527_live", "pan527_nested"] {
+        assert!(methods.0.contains_key(name), "missing method {name}");
+    }
+    for dir in ["tests", "target", "thoughts", "nested/tests"] {
+        let tag = dir.replace('/', "_");
+        assert!(
+            !words.contains(&format!("pan527_{tag}_read")),
+            "{dir} read counted as production"
+        );
+        assert!(
+            !methods.0.contains_key(&format!("pan527_{tag}_fn")),
+            "{dir} function counted as production"
+        );
+    }
+}
+
+#[test]
+fn environment_overrides_are_plumbing() {
+    let source = r#"
+        fn load(&self) { let loaded_read = self.loaded_read; self.apply_environment(); }
+        fn apply_environment(&self, config: &mut Config) {
+            config.station.pan527_env_only = std::env::var("PANCETTA_X");
+        }
+    "#;
+    let wrapped = format!("struct Loader; impl Loader {{ {source} }}");
+    let mut methods = Methods::default();
+    methods.visit_file(&stripped(&wrapped));
+    let corpora = [
+        BTreeSet::from(["load".to_owned(), "apply_environment".to_owned()]),
+        BTreeSet::from(["load".to_owned()]),
+    ];
+    for corpus in corpora {
+        let words = called_method_words(&methods, &corpus);
+        assert!(
+            words.contains("loaded_read"),
+            "load body lost from {corpus:?}"
+        );
+        assert!(
+            !words.contains("pan527_env_only"),
+            "environment override leaked from {corpus:?}"
+        );
+    }
+}
+
+#[test]
+fn every_exclusion_names_a_real_crate_or_config_method() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for crate_name in EXCLUDED_CRATES {
+        let manifest = root.join(crate_name).join("Cargo.toml");
+        assert!(
+            manifest.is_file(),
+            "stale exclusion: {crate_name} is not a workspace crate"
+        );
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut methods = Methods::default();
+    collect_methods(&src, &mut methods);
+    for name in PLUMBING {
+        assert!(
+            methods.0.contains_key(*name),
+            "stale exclusion: {name} is not a config-crate method"
+        );
+    }
+}
+
+#[test]
+fn an_unparseable_source_file_is_named_by_both_walkers() {
+    let root = tempfile::tempdir().unwrap();
+    write_fixture(root.path(), "broken_pan527.rs", "fn oops( {\n");
+    let walked_words = std::panic::catch_unwind(|| {
+        let mut words = BTreeSet::new();
+        collect_words(root.path(), &mut words);
+    });
+    let walked_methods = std::panic::catch_unwind(|| {
+        let mut methods = Methods::default();
+        collect_methods(root.path(), &mut methods);
+    });
+    for result in [walked_words, walked_methods] {
+        let payload = result
+            .unwrap_err()
+            .downcast::<String>()
+            .expect("panic payload is a String");
+        assert!(
+            payload.contains("broken_pan527.rs"),
+            "panic must name the file: {payload}"
+        );
+    }
+}
+
+#[test]
+fn trait_provided_method_bodies_are_recorded() {
+    let source = r#"
+        trait Section {
+            fn provided(&self) { let pan527_trait_read = self.pan527_trait_read; }
+            fn required(&self);
+        }
+    "#;
+    let mut methods = Methods::default();
+    methods.visit_file(&stripped(source));
+    let words = methods
+        .0
+        .get("provided")
+        .expect("provided method must be recorded");
+    assert!(
+        words.contains("pan527_trait_read"),
+        "provided body words missing: {words:?}"
+    );
+}
+
+#[test]
+fn all_test_cfg_items_are_dropped_but_any_test_or_feature_stays() {
+    let source = r#"
+        #[cfg(all(test, unix))] mod pan527_all_test { fn pan527_hidden_a() {} }
+        #[cfg(all(unix, test))] fn pan527_hidden_b() {}
+        #[cfg(all(test, not(ft8lib_stub)))] fn pan527_hidden_c() {}
+        #[cfg(any(test, feature = "sim"))] fn pan527_live_any() {}
+        #[cfg(not(test))] fn pan527_live_not() {}
+        #[cfg(all(unix, feature = "sim"))] fn pan527_live_all() {}
+        #[cfg(unix)] fn pan527_live_unix() {}
+    "#;
+    let words = production_words(source);
+    for word in [
+        "pan527_live_any",
+        "pan527_live_not",
+        "pan527_live_all",
+        "pan527_live_unix",
+    ] {
+        assert!(words.contains(word), "missing live item {word}");
+    }
+    for word in [
+        "pan527_all_test",
+        "pan527_hidden_a",
+        "pan527_hidden_b",
+        "pan527_hidden_c",
+    ] {
+        assert!(!words.contains(word), "test-only {word} counted");
+    }
+}
+
+#[test]
 fn every_serialized_key_has_a_reference() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let mut words = BTreeSet::new();
-    for entry in std::fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if !matches!(
-            path.file_name().unwrap().to_str().unwrap(),
-            "pancetta-config" | "pancetta-research"
-        ) && path.join("Cargo.toml").is_file()
-            && path.join("src").is_dir()
-        {
-            collect_words(&path.join("src"), &mut words);
-        }
-    }
+    let mut words = runtime_corpus(root);
     assert!(!words.is_empty(), "runtime corpus must not be empty");
     words.extend(config_method_words(&words));
     let table: toml::Table = Config::defaults_toml().parse().unwrap();
