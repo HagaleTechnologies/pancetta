@@ -1803,12 +1803,18 @@ the lockfile moves to one, delete the ignore. Cargo Deny then reports
 ## macOS compiles every test target on every code PR (PAN-516, 2026-12-04)
 
 The macOS leg of `cross-platform-check` ran `cargo check` on the default
-members and two filtered microphone unit tests, so it never type-checked
-`tests/` or `cfg(test)` code. PAN-501's `libc::openpty(..., &size)` in
+members and the PAN-264 microphone step, `cargo test -p pancetta --bin
+pancetta -- responsibility:: mic_access::`. That step builds the `pancetta`
+binary's whole unit-test target, and the arguments after `--` choose which of
+its tests run rather than which code compiles, so the binary's `cfg(test)`
+code was type-checked all along. What the leg never type-checked was
+everything outside that one target: the integration tests under
+`pancetta/tests/`, the other crates' unit- and integration-test targets,
+examples and benches. PAN-501's `libc::openpty(..., &size)` in
 `pancetta/tests/config_cli.rs` landed through that gap: Linux CI stayed green
 while every Mac stopped building `cargo test --workspace --features transmit`.
 macOS's `openpty` takes `*mut winsize` where glibc's takes `*const winsize`,
-and only a check of the test target sees the mismatch.
+and only a check of that integration-test target sees the mismatch.
 
 - **Two compile-only steps in the existing macOS leg.**
   `cargo check --workspace --exclude pancetta-research --all-targets --features transmit`
