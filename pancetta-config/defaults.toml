@@ -52,17 +52,14 @@ output_gain_floor_db = -20.0
 [audio.noise_reduction]
 algorithm = "noise_gate"
 enabled = false
-strength = 0.5
 
 [audio.noise_reduction.spectral_subtraction]
 alpha = 2.0
 beta = 0.009999999776482582
 frame_size = 1024
-overlap = 0.5
 
 [audio.processing]
 enabled = true
-lowpass_cutoff = 3000.0
 
 [audio.processing.bandwidth]
 enabled = true
@@ -92,9 +89,7 @@ q_factor = 1.0
 [audio.recording]
 auto_record = false
 directory = ""
-format = "wav"
 raw_capture_minutes = 0
-sample_rate = 44100
 
 [audio.routing.monitor_routing]
 destination = "default"
@@ -221,7 +216,6 @@ timeout_seconds = 30
 [network.dx_cluster.filtering]
 bands = []
 duplicate_window_minutes = 10
-dxcc_filters = []
 modes = []
 
 [network.eqsl]
@@ -342,9 +336,6 @@ parity = "none"
 port = "/dev/ttyUSB0"
 protocol = "hamlib"
 retry_count = 3
-termination = """
-
-"""
 timeout_ms = 1000
 
 [rig.modes]
@@ -361,13 +352,11 @@ method = "none"
 [rig.power_control.protection]
 alc_overdrive_warning = true
 max_alc = 0.5
-max_power_watts = 100
 max_swr = 3.0
 swr_protection = true
 swr_trip_delay_ms = 5000
 
 [rig.power_control.ramping]
-curve = "linear"
 enabled = false
 
 [rig.ptt]
@@ -420,7 +409,6 @@ enabled = true
 
 [ui.animations.easing]
 default = "ease_in_out"
-fade = "linear"
 
 [ui.colors.background]
 input = "#ffffff"
@@ -440,19 +428,12 @@ warning = "#f59e0b"
 
 [ui.colors.primary]
 base = "#3b82f6"
-contrast = "#ffffff"
-dark = "#1d4ed8"
-light = "#60a5fa"
 
 [ui.colors.secondary]
 base = "#6b7280"
-contrast = "#ffffff"
-dark = "#374151"
-light = "#9ca3af"
 
 [ui.colors.status]
 connected = "#10b981"
-disconnected = "#6b7280"
 error = "#ef4444"
 info = "#3b82f6"
 receiving = "#10b981"
@@ -462,8 +443,6 @@ warning = "#f59e0b"
 
 [ui.colors.text]
 disabled = "#d1d5db"
-link = "#3b82f6"
-placeholder = "#9ca3af"
 primary = "#111827"
 secondary = "#6b7280"
 selected = "#1e40af"
@@ -472,14 +451,12 @@ selected = "#1e40af"
 
 [ui.panels.docking]
 enabled = true
-sensitivity = 20
 zones = []
 
 [ui.panels.sizing]
 spacing = 4
 
 [ui.spectrum]
-averaging = 0.800000011920929
 fft_size = 2048
 mode = "combined"
 
@@ -502,7 +479,6 @@ visible = true
 width = 2.0
 
 [ui.spectrum.waterfall]
-contrast = 1.0
 height = 200
 
 [ui.status_bar]
@@ -539,8 +515,6 @@ enabled = true
 
 [ui.typography.font_weights]
 bold = 600
-heavy = 700
-light = 300
 normal = 400
 
 [ui.waterfall]

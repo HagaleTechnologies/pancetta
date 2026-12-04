@@ -1,0 +1,558 @@
+# Frozen pre-PAN-524 generated config fixture (pancetta-config/defaults.toml at dbb5c06).
+# Full pancetta configuration schema with every default value — you only need the keys you change.
+# Generated from Config::default(), the runtime source of truth; any key you
+# leave out of your config keeps the default shown here. Annotated key
+# documentation: docs/CONFIG.md. (In the repo, pancetta-config/defaults.toml is
+# generated and never read by the loader; do not edit it by hand.)
+# Regenerate: PANCETTA_REGEN_DOCS=1 cargo test -p pancetta-config --test defaults_drift
+
+[alerts]
+dedupe_secs = 300
+
+[alerts.bell]
+enabled = false
+min_tier = "atno"
+
+[alerts.ntfy]
+enabled = false
+min_tier = "atno"
+server = "https://ntfy.sh"
+topic = ""
+
+[alerts.webhook]
+allow_private_targets = false
+enabled = false
+max_per_minute = 10
+min_tier = "atno"
+url = ""
+
+[audio]
+buffer_size = 512
+decimation_antialias_filter = false
+input_channels = 2
+input_device = "default"
+output_channels = 2
+output_device = "default"
+sample_rate = 48000
+
+[audio.auto_drive]
+alc_onset = 0.10000000149011612
+enabled = true
+start_db = -6.0
+step_down_db = 2.0
+step_up_db = 0.5
+
+[audio.device_parameters]
+
+[audio.levels]
+input_gain_db = 0.0
+output_gain_ceiling_db = 0.0
+output_gain_db = 0.0
+output_gain_floor_db = -20.0
+
+[audio.noise_reduction]
+algorithm = "noise_gate"
+enabled = false
+strength = 0.5
+
+[audio.noise_reduction.spectral_subtraction]
+alpha = 2.0
+beta = 0.009999999776482582
+frame_size = 1024
+overlap = 0.5
+
+[audio.processing]
+enabled = true
+lowpass_cutoff = 3000.0
+
+[audio.processing.bandwidth]
+enabled = true
+filter_type = "butterworth"
+order = 6
+
+[audio.processing.compression]
+enabled = false
+ratio = 3.0
+threshold_db = -20.0
+
+[audio.processing.equalizer]
+enabled = false
+
+[[audio.processing.equalizer.bands]]
+band_type = "highpass"
+frequency = 300.0
+gain_db = 0.0
+q_factor = 1.0
+
+[[audio.processing.equalizer.bands]]
+band_type = "lowpass"
+frequency = 3000.0
+gain_db = 0.0
+q_factor = 1.0
+
+[audio.recording]
+auto_record = false
+directory = ""
+format = "wav"
+raw_capture_minutes = 0
+sample_rate = 44100
+
+[audio.routing.monitor_routing]
+destination = "default"
+enabled = false
+level = 0.5
+source = "processed"
+
+[audio.routing.sidetone]
+enabled = true
+frequency = 600.0
+level = 0.30000001192092896
+shape = "sine"
+
+[autonomous]
+# pounce_min_tier = "atno" # Optional; supersedes numeric pounce thresholds
+band_plan = []
+cq_after_idle_cycles = 10
+cq_direction = ""
+cq_no_response_switch_after = 4
+dry_run = false
+enabled = false
+max_concurrent_qsos = 1
+min_dx_score = 0.3
+min_multi_slot_score = 0.7
+needed_means = "unworked"
+qso_stall_switch_after = 4
+recent_failure_window_secs = 1800
+slot_parity = "auto"
+tx_offset_hz = 1500.0
+unattended_policy = "off"
+
+[autonomous.band_hopping]
+enabled = false
+grey_line = true
+hop_threshold = 20
+needed_activity = true
+needed_idle_secs = 600
+
+[[autonomous.band_hopping.bands]]
+band_name = "20m"
+dial_frequency = 14074000
+priority = 1
+
+[[autonomous.band_hopping.bands]]
+band_name = "40m"
+dial_frequency = 7074000
+priority = 2
+
+[autonomous.frequency]
+center_bias_hz = 1500.0
+decode_history_cycles = 4
+dx_proximity_max_hz = 200.0
+dx_proximity_min_hz = 50.0
+min_separation_hz = 75.0
+neighbor_guard_hz = 100.0
+
+[autonomous.listen_cycle]
+backoff_interval = 5
+backoff_threshold = 5
+collision_interval = 2
+initial_interval = 3
+
+[autonomous.priorities]
+atno_bonus = 0.15
+duplicate_penalty = -0.4
+needed_dxcc = 0.35
+needed_grid = 0.2
+pota_sota = 0.15
+rarity = 0.1
+recent_failure_penalty = -0.15
+signal_strength = 0.05
+
+[database]
+adif_backup_directory = "backups"
+adif_backup_enabled = true
+adif_backup_retain_count = 7
+persist_qso_timeline = false
+
+[decoder]
+ap_eval_mode = false
+effort = "auto"
+extended_capture_window_enabled = false
+
+[duplicate_checking]
+check_frequency = true
+enabled = true
+time_window_hours = 24
+
+[fox]
+max_streams = 5
+
+[hound]
+call_max_hz = 2700.0
+call_min_hz = 1000.0
+response_max_hz = 900.0
+response_min_hz = 300.0
+
+[logging]
+attribution_comment = false
+
+[network.clublog]
+api_key = ""
+callsign = ""
+email = ""
+enabled = false
+password = ""
+
+[network.cqdx]
+authorizations_poll_interval_secs = 45
+base_url = "https://cqdx.io"
+enabled = false
+poll_interval_secs = 30
+
+[network.custom_services]
+
+[network.dx_cluster]
+enabled = false
+servers = []
+
+[network.dx_cluster.connection]
+reconnect_delay_seconds = 30
+timeout_seconds = 30
+
+[network.dx_cluster.filtering]
+bands = []
+duplicate_window_minutes = 10
+dxcc_filters = []
+modes = []
+
+[network.eqsl]
+enabled = false
+password = ""
+qth_nickname = ""
+username = ""
+
+[network.lotw]
+enabled = false
+password = ""
+station_location = ""
+tqsl_path = ""
+
+[network.psk_reporter]
+enabled = false
+max_pending_reports = 2000
+upload_interval_seconds = 300
+
+[network.psk_reporter.filters]
+enabled_modes = [
+    "PSK31",
+    "PSK63",
+    "FT8",
+    "FT4",
+    "JS8",
+]
+
+[network.psk_reporter.reporter_info]
+software_name = "Pancetta"
+software_version = "0.9.6"
+
+[network.qrz_logbook]
+api_key = ""
+enabled = false
+
+[network.qrz_xml]
+enabled = false
+password = ""
+username = ""
+
+[network.reliability.circuit_breaker]
+enabled = true
+timeout_ms = 60000
+
+[network.reliability.health_check]
+enabled = true
+timeout_seconds = 10
+
+[network.reliability.retry]
+backoff_multiplier = 2.0
+base_delay_ms = 1000
+jitter_factor = 0.10000000149011612
+max_attempts = 3
+max_delay_ms = 10000
+
+[network.remote_gateway]
+allow_network_exposure = false
+allowed_origins = []
+bind_addr = "127.0.0.1:4080"
+enabled = false
+
+[network.station_agent]
+enabled = false
+remote_tx_enabled = false
+tx_allow_list = []
+
+[network.wsjtx_udp]
+accept_decodes = false
+accept_udp_requests = false
+allow_tx_initiation = false
+allowed_request_hosts = []
+decode_listen = "127.0.0.1:2238"
+destination = "127.0.0.1:2237"
+enabled = false
+instance_id = "WSJT-X - pancetta"
+multicast_interface = ""
+multicast_ttl = 3
+
+[rig]
+mode = "FT8"
+model = "Generic"
+
+[rig.antenna_switching]
+enabled = false
+method = "none"
+
+[rig.band_switching]
+method = "none"
+
+[rig.band_switching.band_outputs]
+
+[rig.custom_commands]
+
+[rig.frequency]
+control_enabled = false
+follow_rig = true
+
+[rig.frequency.band_plan]
+edge_warnings = true
+region = 2
+
+[rig.frequency.band_plan.custom_bands]
+
+[rig.frequency.limits]
+max_frequency = 440000000
+min_frequency = 1800000
+
+[rig.frequency.limits.band_limits]
+
+[rig.frequency.memory_channels]
+enabled = false
+
+[rig.interface]
+baud_rate = 9600
+enabled = false
+parity = "none"
+port = "/dev/ttyUSB0"
+protocol = "hamlib"
+retry_count = 3
+termination = """
+
+"""
+timeout_ms = 1000
+
+[rig.modes]
+default_mode = "USB"
+
+[rig.modes.mode_settings]
+
+[rig.power_control]
+enabled = false
+method = "none"
+
+[rig.power_control.band_power]
+
+[rig.power_control.protection]
+alc_overdrive_warning = true
+max_alc = 0.5
+max_power_watts = 100
+max_swr = 3.0
+swr_protection = true
+swr_trip_delay_ms = 5000
+
+[rig.power_control.ramping]
+curve = "linear"
+enabled = false
+
+[rig.ptt]
+method = "none"
+polarity = "positive"
+timeout_seconds = 300
+
+[rig.ptt.vox]
+enabled = false
+gain = 0.5
+threshold_db = -30.0
+
+[rig.receive_overload_guard]
+enabled = false
+
+[rig.rig_parameters.calibration]
+frequency_offset = 0
+power_calibration = []
+
+[station]
+callsign = "N0CALL"
+cq_zone = 5
+dxcc_entity = 291
+grid_square = "AA00aa"
+itu_zone = 8
+power_watts = 100
+ptt_lead_ms = 80
+qth = "Unknown"
+tx_late_max_ms = 3000
+tx_self_parity = "auto"
+
+[station.custom_fields]
+
+[tx_placement]
+auto_repark = false
+repark_min_score_gain = 20.0
+
+[ui]
+layout = "standard"
+theme = "default"
+
+[ui.accessibility]
+high_contrast = false
+
+[ui.accessibility.keyboard_navigation]
+enabled = true
+
+[ui.animations]
+enabled = true
+
+[ui.animations.easing]
+default = "ease_in_out"
+fade = "linear"
+
+[ui.colors.background]
+input = "#ffffff"
+panel = "#f3f4f6"
+primary = "#ffffff"
+secondary = "#f9fafb"
+selected = "#dbeafe"
+
+[ui.colors.borders]
+error = "#ef4444"
+focus = "#3b82f6"
+normal = "#d1d5db"
+success = "#10b981"
+warning = "#f59e0b"
+
+[ui.colors.custom_colors]
+
+[ui.colors.primary]
+base = "#3b82f6"
+contrast = "#ffffff"
+dark = "#1d4ed8"
+light = "#60a5fa"
+
+[ui.colors.secondary]
+base = "#6b7280"
+contrast = "#ffffff"
+dark = "#374151"
+light = "#9ca3af"
+
+[ui.colors.status]
+connected = "#10b981"
+disconnected = "#6b7280"
+error = "#ef4444"
+info = "#3b82f6"
+receiving = "#10b981"
+success = "#10b981"
+transmitting = "#ef4444"
+warning = "#f59e0b"
+
+[ui.colors.text]
+disabled = "#d1d5db"
+link = "#3b82f6"
+placeholder = "#9ca3af"
+primary = "#111827"
+secondary = "#6b7280"
+selected = "#1e40af"
+
+[ui.custom_widgets]
+
+[ui.panels.docking]
+enabled = true
+sensitivity = 20
+zones = []
+
+[ui.panels.sizing]
+spacing = 4
+
+[ui.spectrum]
+averaging = 0.800000011920929
+fft_size = 2048
+mode = "combined"
+
+[ui.spectrum.amplitude_axis]
+scale = "logarithmic"
+units = "dbm"
+visible = true
+
+[ui.spectrum.frequency_axis]
+units = "MHZ"
+visible = true
+
+[ui.spectrum.grid]
+visible = true
+
+[ui.spectrum.markers]
+color = "#ef4444"
+style = "line"
+visible = true
+width = 2.0
+
+[ui.spectrum.waterfall]
+contrast = 1.0
+height = 200
+
+[ui.status_bar]
+position = "bottom"
+visible = true
+
+[[ui.status_bar.items]]
+alignment = "left"
+format = "{:.3} MHz"
+id = "frequency"
+item_type = "frequency"
+priority = 10
+visible = true
+width = 100
+
+[[ui.status_bar.items]]
+alignment = "left"
+id = "mode"
+item_type = "mode"
+priority = 9
+visible = true
+width = 60
+
+[[ui.status_bar.items]]
+alignment = "right"
+id = "connection"
+item_type = "connection"
+priority = 8
+visible = true
+width = 80
+
+[ui.toolbars.customization]
+enabled = true
+
+[ui.typography.font_weights]
+bold = 600
+heavy = 700
+light = 300
+normal = 400
+
+[ui.waterfall]
+gain_db = 0.0
+palette = "classic"
+
+[ui.window]
+height = 800
+state = "normal"
+width = 1200
+
+[watchlist]
+pinned = []
+ttl_secs = 150

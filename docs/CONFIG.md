@@ -130,10 +130,13 @@ returns one warning for the section: "The [audio.agc] automatic-gain setting
 no longer exists and has no effect. Remove this section from your config."
 Fresh generated configs omit it. This setting never applied automatic gain.
 
-Removed settings (PAN-410): old config files still load, but report one warning
-listing all settings that no longer exist. For example:
+Removed settings (PAN-410, PAN-524): old config files still load, but report one
+warning listing all settings that no longer exist. For example:
 `1 setting in your config no longer exists and has no effect. Remove it: audio.bit_depth`.
-Delete the listed lines.
+Delete the listed lines. PAN-524 removed 24 more settings that nothing read.
+They had passed the unused-key check only because a code word shared their
+name. An old file that sets them still loads and lists them in the same
+warning.
 
 `[audio.levels].input_gain_db` applies a fixed gain at the resampler
 input. Negative values attenuate; useful when a hot CODEC saturates the
@@ -196,8 +199,6 @@ directory = "~/.pancetta/recordings"
   per start as `raw_48khz_diagnostic.wav` (about 17 MB) in the same directory,
   whatever `raw_capture_minutes` says.
 - `--replay` and `--no-audio` runs never record, whatever this says.
-- `format` and `sample_rate` are not read. Recordings always use the format
-  above. (`raw_capture_minutes` is read; see "Raw 48 kHz capture" below.)
 - Changes take effect after a restart.
 - The startup log says which way it went: `WAV recording enabled: dir=…`
   or `WAV recording disabled -- set audio.recording.auto_record = true …`.
@@ -517,7 +518,7 @@ A bad `max_alc` stops it the same way:
 Error: Invalid configuration value: power_control.protection.max_alc = 1.5 (must be a number above 0.0 and below 1.0 while alc_overdrive_warning = true)
 ```
 
-Changes apply on restart. `max_power_watts` is not read by anything yet.
+Changes apply on restart.
 
 ### `[rig.frequency.band_plan]` — amateur band privileges (TX gate + edge warning)
 
@@ -1119,7 +1120,6 @@ own filters.
 [network.dx_cluster.filtering]
 bands = ["20m"]
 modes = ["FT8"]
-dxcc_filters = []
 min_frequency = 14000000
 max_frequency = 14350000
 duplicate_window_minutes = 10
@@ -1143,7 +1143,6 @@ kHz. An FT8 spot at 7074.0 kHz is excluded.
 - `duplicate_window_minutes` hides a repeat spot of the same call on the same
   kHz for that many minutes (default 10). `0` shows every repeat. A spot the
   filters exclude does not start this window.
-- `dxcc_filters` is not applied to cluster spots yet.
 - With the cluster enabled, an unknown band or mode name, or `min_frequency`
   above `max_frequency`, is a startup error: pancetta reports, for example,
   `Invalid DX cluster band filter "bogus"` and does not start. It does not drop
@@ -1449,7 +1448,9 @@ warning:
 Dark keeps the colours of earlier releases. Every panel and overlay, including
 the pickers and modals, follows the selected theme. `[ui.waterfall]` (below)
 sets the waterfall palette and gain. The remaining schema keys are listed in
-`defaults.toml`. Keybindings are not configurable;
+`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast` and
+the `[ui.waterfall]` palette and gain, those `[ui]` settings have no effect on
+the terminal layout or colours. Keybindings are not configurable;
 see [KEYBINDINGS.md](KEYBINDINGS.md), or press `?` in the TUI. The
 `[ui.keyboard]` section was removed in PAN-303. Old configs still load with
 one warning naming the removed section.

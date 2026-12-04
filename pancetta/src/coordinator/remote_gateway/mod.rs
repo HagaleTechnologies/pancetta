@@ -569,6 +569,11 @@ impl super::ApplicationCoordinator {
         let Ok(bind_addr) = gw_cfg.socket_addr() else {
             return Ok(());
         };
+        // Re-check the exposure opt-in at the bind site itself (PAN-99, PAN-524).
+        if let Err(e) = gw_cfg.check_bind_exposure(bind_addr) {
+            error!("remote_gateway not started: {e}");
+            return Ok(());
+        }
         let exposed = !bind_addr.ip().is_loopback();
         let state = GatewayState {
             evt_tx: feed.evt_tx.clone(),
