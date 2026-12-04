@@ -1003,27 +1003,26 @@ mod tests {
         }
     }
 
+    /// PAN-135/PAN-517: a re-key's flush_first never lets the previous
+    /// transmission's buffered samples play. The bounded 20 ms wait is
+    /// best-effort, so the test accepts both outcomes it allows: the
+    /// stand-in callback serviced the flush in time, or it was starved
+    /// (`starved` forces that) and the flush is applied late.
     #[test]
     fn queue_output_flush_first_clears_buffered_samples_before_pushing() {
-        // Mirrors test_queue_output_no_crash's setup: output_producer is Some
-        // straight from AudioManager::new(), no running stream required.
-        let manager = AudioManager::new();
-        if let Ok(mut manager) = manager {
-            manager
-                .queue_output(&[0.1, 0.2, 0.3, 0.4], 48_000, false)
-                .expect("first queue_output should succeed");
-            let occupied_before = manager.output_producer_occupied_len();
-            assert!(occupied_before > 0);
+        for starved in [false, true] {
+            let mut manager = AudioManager::new().expect("device-free construction");
+            let previous = manager
+                .queue_output_marked(&[0.1, 0.2, 0.3, 0.4], 48_000, false)
+                .expect("first queue_output should succeed")
+                .mark
+                .expect("an empty ring arms a mark");
+            assert_eq!(manager.output_producer_occupied_len(), 4);
 
-            // queue_output's flush_first path only *requests* the flush and
-            // waits (bounded) for the consumer side to service it — in
-            // production that's the real cpal output callback (stream.rs)
-            // calling AudioConsumer::drain_pending_flush() on the *output*
-            // ring buffer's consumer half on every poll. That half is never
-            // exposed outside stream.rs in production (it's moved into the
-            // callback), so pull it out via the test-only
-            // `take_output_consumer` and stand in for the callback with a
-            // background thread doing the same polling+draining.
+            // Production services the flush from the cpal output callback
+            // (stream.rs), which owns the output consumer. Take it via the
+            // test-only accessor and stand in for the callback with a
+            // background thread polling drain_pending_flush().
             let mut output_consumer = manager
                 .stream
                 .as_mut()
@@ -1034,22 +1033,54 @@ mod tests {
             let stop_bg = stop.clone();
             let bg = std::thread::spawn(move || {
                 while !stop_bg.load(Ordering::Relaxed) {
-                    output_consumer.drain_pending_flush();
+                    if !starved {
+                        output_consumer.drain_pending_flush();
+                    }
                     std::thread::sleep(Duration::from_micros(200));
                 }
+                output_consumer
             });
 
-            manager
-                .queue_output(&[0.9, 0.9], 48_000, true)
+            let flush_completed = manager
+                .queue_output_confirming_flush(&[0.9, 0.9], 48_000, true)
                 .expect("flush_first queue_output should succeed");
 
             stop.store(true, Ordering::Relaxed);
-            bg.join().expect("drain thread should not panic");
+            let mut output_consumer = bg.join().expect("drain thread should not panic");
 
-            // The flush handshake completes synchronously inside queue_output
-            // when flush_first is set, so by the time this call returns the
-            // buffer holds only the new 2 samples, not 4+2.
-            assert_eq!(manager.output_producer_occupied_len(), 2);
+            if starved {
+                assert!(
+                    !flush_completed,
+                    "a starved callback cannot complete the flush"
+                );
+            }
+            if flush_completed {
+                // Serviced inside the bounded wait: only the new samples remain.
+                assert_eq!(manager.output_producer_occupied_len(), 2);
+            } else {
+                // Bounded wait timed out (PAN-135) and the new samples were
+                // pushed anyway. The next callback applies the flush to
+                // whatever is buffered then.
+                output_consumer.drain_pending_flush();
+            }
+            assert_eq!(
+                manager.output_mark_state(previous),
+                OutputMarkState::Discarded,
+                "starved={starved}: the previous transmission must be discarded, not played"
+            );
+            let mut remaining = [0.0f32; 8];
+            let popped = output_consumer.pop_audio_slice(&mut remaining);
+            let remaining = &remaining[..popped];
+            if flush_completed {
+                assert_eq!(remaining, [0.9, 0.9]);
+            } else {
+                // The late flush lands before or after the push, so it leaves
+                // either the new samples or nothing.
+                assert!(
+                    remaining.is_empty() || remaining == [0.9, 0.9],
+                    "starved={starved}: a pre-flush sample survived the flush: {remaining:?}"
+                );
+            }
         }
     }
 
