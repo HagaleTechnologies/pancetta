@@ -15,7 +15,8 @@ filter = "package(=pancetta-ft8) & binary(=wav_decode_tests) & test(=test_decode
 test-group = "real-time-budget"
 retries = 1
 
-# Wall-clock decode results: these tests run alone on the runner.
+# Wall-clock decode results: these tests run alone on the runner, in both
+# workspace-tests and workspace-check's standalone FT8 step (PAN-513).
 # `pan318_overlap_tests` decodes under the 250 ms Standard budget and
 # compares overlapped vs sequential entry timings by design.
 # `station_max_preset_decodes_like_the_station` (no DecodeBudget) and
