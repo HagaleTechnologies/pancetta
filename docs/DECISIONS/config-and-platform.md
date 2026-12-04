@@ -1887,3 +1887,27 @@ and only a check of that integration-test target sees the mismatch.
 pin both commands with their macOS-only `if`, so deleting a step, dropping
 `--all-targets` or removing the guard fails `research-scan-tests`. The Windows
 leg still skips the two `test-harness` tests; that gap is not part of PAN-516.
+
+## Consumer guard exclusions are pinned (PAN-527, 2026-12-04)
+
+- The serialized-key guard (`pancetta-config/tests/serialized_key_consumers.rs`) names its
+  exclusions in `EXCLUDED_CRATES` (`pancetta-config`, `pancetta-research`), `EXCLUDED_DIRS`
+  (`tests`, `target`, `thoughts`) and `PLUMBING`. Each exclusion can only shrink the corpus,
+  so the real-tree test cannot notice one being removed. Fixture tests over a temporary
+  workspace fail when any entry is removed, and
+  `every_exclusion_names_a_real_crate_or_config_method` fails when an entry names a crate or
+  config method that no longer exists.
+- `ConfigLoader::apply_environment` joined `PLUMBING` because assigning a field from a
+  `PANCETTA_*` variable writes it without consuming it. When measured on 2026-12-04 it
+  admitted no key that nothing else reads. All nine names it assigns are runtime
+  identifiers elsewhere, and the unreferenced set was the same with and without it under
+  both the literal and the identifier-only rule. With those nine names removed from the
+  runtime corpus, `station.power_watts`, `audio.sample_rate` and `audio.recording.sample_rate`
+  passed only through it.
+- `known_top_level_keys` and the `warn_unknown_*` methods name only `default`, `format` and
+  `items`, each read elsewhere, so they stay off the list.
+- The guard also records trait default method bodies, names the file on a parse failure in
+  both walkers, and treats `#[cfg(all(test, ..))]` items as test-only.
+  `#[cfg(any(test, feature = ".."))]` stays live.
+- Bare-name method keying is unchanged. Calls are untyped in a lexical guard, and the
+  name-level plumbing list is the remedy.
