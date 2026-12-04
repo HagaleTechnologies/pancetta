@@ -735,8 +735,10 @@ jobs:
 
   # Cross-platform compile check. Pancetta targets Linux/macOS/Windows
   # (development on Mac, production on Windows MiniPC), so a Linux-only
-  # CI lane silently lets platform regressions land. Check-only plus scoped microphone identity tests
-  # to keep wall-clock manageable. PR + weekly cron + manual dispatch
+  # CI lane silently lets platform regressions land. Both legs type-check
+  # every test target (Windows since PAN-286, macOS since PAN-516); macOS
+  # adds the scoped microphone identity tests. Check-only keeps wall-clock
+  # manageable. PR + weekly cron + manual dispatch
   # (skipped on direct human push to main; macos minutes are 10x cost).
   # Both legs are in the `ci` aggregator's needs, so either one failing
   # fails the required CI check (PAN-286).
@@ -807,6 +809,20 @@ jobs:
       - name: Check workspace (default members)
         if: runner.os != 'Windows'
         run: cargo check
+
+      # PAN-516: the macOS counterpart of the Windows step below. Type-checks
+      # every test target (cfg(test), tests/, examples, benches) for the host
+      # target, so a macOS-only libc signature break in a test file (PAN-501)
+      # fails the PR. Check-only: no test binary links or runs. No -D warnings.
+      - name: Check workspace test targets on macOS (PAN-516)
+        if: runner.os == 'macOS'
+        run: cargo check --workspace --exclude pancetta-research --all-targets --features transmit
+
+      # --all-targets skips targets whose required-features are off. Linux
+      # compiles these two in workspace-check; macOS should too (PAN-516).
+      - name: Check feature-gated pancetta test targets on macOS (PAN-516)
+        if: runner.os == 'macOS'
+        run: cargo check -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration
 
       # PAN-286: the maintainer's station platform. --all-targets also compiles
       # cfg(test), tests/, examples and benches; pancetta-research never builds

@@ -48,7 +48,10 @@ platform = jobs.fetch('cross-platform-check').fetch('steps')
 {
   'cargo check' => "runner.os != 'Windows'",
   'cargo check --target ${{ matrix.target }} --workspace --exclude pancetta-research --all-targets --features transmit' => "runner.os == 'Windows'",
-  'cargo test -p pancetta --bin pancetta -- responsibility:: mic_access::' => "runner.os == 'macOS'"
+  'cargo test -p pancetta --bin pancetta -- responsibility:: mic_access::' => "runner.os == 'macOS'",
+  # PAN-516: macOS type-checks every test target, including the two test-harness ones.
+  'cargo check --workspace --exclude pancetta-research --all-targets --features transmit' => "runner.os == 'macOS'",
+  'cargo check -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration' => "runner.os == 'macOS'"
 }.each do |cmd, condition|
   raise "platform coverage changed: #{cmd}" unless platform.any? { |s| s['run'] == cmd && s['if'] == condition }
 end
