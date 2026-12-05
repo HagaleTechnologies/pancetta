@@ -141,7 +141,7 @@ mod timing {
         /// True on the window count that should emit the debug distribution
         /// line (every [`EMIT_EVERY_WINDOWS`] windows).
         pub(super) fn should_emit(&self) -> bool {
-            self.windows > 0 && self.windows % EMIT_EVERY_WINDOWS == 0
+            self.windows > 0 && self.windows.is_multiple_of(EMIT_EVERY_WINDOWS)
         }
 
         /// One debug line covering all three distributions.
@@ -813,6 +813,36 @@ async fn refresh_hound_receive_context(
     !foxes.is_empty()
 }
 
+/// Admit only active QSO partners as external hash identities. This also
+/// refreshes a rebuilt decoder before its first receive window.
+async fn seed_active_compound_partners(
+    native: &mut Ft8Decoder,
+    reference: &mut Ft8Decoder,
+    managers: &tokio::sync::watch::Receiver<Option<pancetta_qso::QsoManager>>,
+) {
+    let manager = managers.borrow().clone();
+    if let Some(manager) = manager {
+        for (_, progress) in manager.get_active_qsos().await {
+            let partner = progress
+                .metadata
+                .their_callsign
+                .as_deref()
+                .filter(|call| call.contains('/'))
+                .or_else(|| progress.state.their_callsign());
+            if let Some(call) = partner {
+                if call.contains('/')
+                    && !call.ends_with("/P")
+                    && !call.ends_with("/R")
+                    && pancetta_core::callsign::is_callsign_token(call)
+                {
+                    native.seed_hash_callsign(call);
+                    reference.seed_hash_callsign(call);
+                }
+            }
+        }
+    }
+}
+
 impl super::ApplicationCoordinator {
     /// Start FT8 decoder with point-to-point channels.
     pub(crate) async fn start_ft8_pipeline(&mut self) -> Result<()> {
@@ -1152,6 +1182,11 @@ impl super::ApplicationCoordinator {
                                 e
                             );
                         }
+                        rt.block_on(seed_active_compound_partners(
+                            &mut decoder,
+                            &mut reference_decoder,
+                            &qso_manager_rx,
+                        ));
                         // Reapply after rebuilds and manager supervisor restarts.
                         let hound_active = rt
                             .block_on(refresh_hound_receive_context(&mut decoder, &qso_manager_rx));
@@ -1762,7 +1797,7 @@ impl super::ApplicationCoordinator {
                             }
                         }
                         let waterfall_us = waterfall_start.elapsed().as_micros() as u64;
-                        let waterfall_ms = (waterfall_us / 1_000) as u64;
+                        let waterfall_ms = waterfall_us / 1_000;
 
                         // Merge: start with ft8_lib results, add any native-only
                         // decodes (e.g. from AP injection) that ft8_lib missed.
@@ -3035,8 +3070,8 @@ mod pan318_overlap_lifecycle_tests {
             reference_finished.load(Ordering::Acquire),
             "reference branch outlived the window — orphaned work"
         );
-        assert_eq!(outcome.reference.as_deref(), Some("slow-reference"));
-        assert_eq!(outcome.native.as_deref(), Some("native-done"));
+        assert_eq!(outcome.reference, Some("slow-reference"));
+        assert_eq!(outcome.native, Some("native-done"));
     }
 }
 
@@ -3708,3 +3743,7 @@ mod fp_filter_poison_tests;
 #[cfg(test)]
 #[path = "ft8/tests/window_slot_tests.rs"]
 mod window_slot_tests;
+
+#[cfg(test)]
+#[path = "ft8/tests/compound_partner_seed_tests.rs"]
+mod compound_partner_seed_tests;

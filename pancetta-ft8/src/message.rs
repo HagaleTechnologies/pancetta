@@ -596,6 +596,7 @@ impl Ft8Message {
             // -30..+20, but allow margin for intentionally extreme tests).
             StandardMessageType::Report | StandardMessageType::ReportWithR => {
                 match self.signal_report {
+                    Some(r) if self.uses_hash_calls => (-50..=50).contains(&r),
                     Some(r) => (-50..=49).contains(&r),
                     None => false,
                 }
@@ -1744,9 +1745,6 @@ pub(crate) fn pack58(callsign: &str) -> Option<u64> {
         let j = HASH_CALL_CHARSET.iter().position(|&c| c == b)?;
         n58 = n58 * 38 + j as u64;
     }
-    for _ in bytes.len()..11 {
-        n58 *= 38;
-    }
     Some(n58)
 }
 
@@ -1757,6 +1755,11 @@ pub(crate) fn pack58(callsign: &str) -> Option<u64> {
 /// receiver just can't reverse it back to text — it renders `<...>`).
 pub(crate) fn hash12(callsign: &str) -> u32 {
     HashTable::calculate_n22(callsign) >> 10
+}
+
+/// Full 22-bit callsign hash for a directed standard frame.
+pub(crate) fn hash22(callsign: &str) -> u32 {
+    HashTable::calculate_n22(callsign)
 }
 
 /// Compute the 10-bit hash of a callsign (WSJT-X `ihashcall(c, 10)`), the
@@ -1912,10 +1915,12 @@ impl MessageParser {
         let ipa = (n29a & 1) as u8;
         let n28b = n29b >> 1;
         let ipb = (n29b & 1) as u8;
+        message.uses_hash_calls = (2_063_592..2_063_592 + 4_194_304).contains(&n28a)
+            || (2_063_592..2_063_592 + 4_194_304).contains(&n28b);
 
         // Decode callsigns, appending /P suffix when ip=1
-        let call_a = self.unpack28(n28a);
-        let call_b = self.unpack28(n28b);
+        let call_a = self.unpack28_standard(n28a);
+        let call_b = self.unpack28_standard(n28b);
 
         // Helper to apply suffix: ip=1 means /R or /P — indistinguishable
         // in protocol bits. Batch 35 (hb-219): default to /P. jt9's
@@ -1939,7 +1944,16 @@ impl MessageParser {
         };
 
         // Decode grid/report/token
-        let (grid, report, token) = Self::unpackgrid(igrid4, ir);
+        let (grid, mut report, token) = Self::unpackgrid(igrid4, ir);
+        // pack77_1 folds reports -50..-31 into the otherwise unused
+        // +51..+70 range. Keep the legacy two-exact-call interpretation.
+        if message.uses_hash_calls {
+            if let Some(value) = report.as_mut() {
+                if *value > 50 && *value <= 70 {
+                    *value -= 101;
+                }
+            }
+        }
 
         // Determine message subtype and populate fields
         let is_cq = matches!(&call_a, CallsignField::Cq(..));
@@ -2009,7 +2023,7 @@ impl MessageParser {
             // No grid, no report, no token — blank exchange
             message.standard_type = Some(StandardMessageType::Reply);
             message.to_callsign = call_a_str;
-            message.from_callsign = call_b.to_callsign();
+            message.from_callsign = call_b_str;
         }
 
         Ok(())
@@ -2262,6 +2276,19 @@ impl MessageParser {
                 }
             }
         }
+    }
+
+    /// Resolve hash22 only for standard type 1/2 fields. Other message
+    /// formats sharing unpack28 retain their existing interpretation.
+    fn unpack28_standard(&self, n28: u32) -> CallsignField {
+        const NTOKENS: u32 = 2_063_592;
+        const MAX22: u32 = 4_194_304;
+        if (NTOKENS..NTOKENS + MAX22).contains(&n28) {
+            if let Some(call) = self.hash_table.lookup_22bit_hash(n28 - NTOKENS) {
+                return CallsignField::Callsign(format!("<{call}>"));
+            }
+        }
+        self.unpack28(n28)
     }
 
     /// Decode a standard callsign from its mixed-radix value.
@@ -2758,6 +2785,10 @@ pub fn verify_crc14(message_bits: &BitSlice) -> bool {
 
     received_crc == calculated_crc
 }
+
+#[cfg(test)]
+#[path = "message/tests/compound_hash22_tests.rs"]
+mod compound_hash22_tests;
 
 #[cfg(test)]
 mod tests {

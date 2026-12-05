@@ -1764,8 +1764,15 @@ pub fn ft8_message_to_qso_type(
     use pancetta_ft8::message::StandardMessageType;
     use pancetta_qso::states::MessageType as Mt;
 
-    let from = || message.from_callsign.clone().unwrap_or_default();
-    let to = || message.to_callsign.clone().unwrap_or_default();
+    let call = |value: &Option<String>| {
+        value
+            .as_deref()
+            .and_then(pancetta_core::callsign::resolve_hash_render)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let from = || call(&message.from_callsign);
+    let to = || call(&message.to_callsign);
     let grid = || message.grid_square.clone();
     let report = || message.signal_report.unwrap_or_default();
 

@@ -2626,7 +2626,7 @@ async fn genuinely_unresolvable_caller_hash_retires_fast_not_a_hang() {
 /// hash field fine), so this specifically exercises the NEW
 /// report-stage check, not the pre-existing wire-representability one.
 #[tokio::test]
-async fn report_stage_watchdog_retires_compound_partner() {
+async fn report_stage_watchdog_allows_one_compound_callsign() {
     let mut config = test_config();
     config.timeouts.manual_call_max_calls = 1000;
     config.timeouts.manual_call_watchdog_minutes = 60;
@@ -2655,13 +2655,39 @@ async fn report_stage_watchdog_retires_compound_partner() {
         .check_timeouts_at(start + SignedDuration::from_secs(1))
         .await;
 
-    assert!(
-        matches!(
-            manager.get_qso(qso_id).await,
-            Err(QsoManagerError::QsoNotFound { .. })
-        ),
-        "a report-bearing rung against a compound-callsign partner must retire fast"
-    );
+    assert!(manager.get_qso(qso_id).await.is_ok());
+}
+
+#[tokio::test]
+async fn report_stage_watchdog_retires_two_compound_callsigns() {
+    let mut config = test_config();
+    config.our_callsign = "VP2/W1XYZ".into();
+    config.timeouts.manual_call_max_calls = 1000;
+    config.timeouts.manual_call_watchdog_minutes = 60;
+    config.timeouts.repetitive_tx_timeout_secs = 100_000;
+    let manager = QsoManager::new(config);
+    let qso_id = manager
+        .respond_to_cq_manual("YS/WE9G".into(), 14074000.0, None)
+        .await
+        .unwrap();
+    let start = manager.get_qso(qso_id).await.unwrap().metadata.start_time;
+    {
+        let mut qsos = manager.qsos.write().await;
+        qsos.get_mut(&qso_id).unwrap().state = QsoState::SendingReport {
+            their_callsign: "YS/WE9G".into(),
+            their_report: Some(-10),
+            our_report: -10,
+            frequency: 14074000.0,
+            started_at: start,
+        };
+    }
+    manager
+        .check_timeouts_at(start + SignedDuration::from_secs(1))
+        .await;
+    assert!(matches!(
+        manager.get_qso(qso_id).await,
+        Err(QsoManagerError::QsoNotFound { .. })
+    ));
 }
 
 /// The report-stage watchdog must NOT trip for a perfectly ordinary

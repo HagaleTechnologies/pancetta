@@ -1131,26 +1131,42 @@ unsafe fn decode_candidates_from_waterfall(
 
             let is_dxpedition = ((msg.payload[9] >> 3) & 7) == 0
                 && (((msg.payload[8] & 1) << 2) | (msg.payload[9] >> 6)) == 1;
-            let dxpedition_message = if is_dxpedition {
-                let Some(parser) = parser else {
-                    continue;
-                };
+            if is_dxpedition && parser.is_none() {
+                continue;
+            }
+            let typed_message = if let Some(parser) = parser {
                 let bits: bitvec::vec::BitVec = (0..77)
                     .map(|i| msg.payload[i / 8] & (0x80 >> (i % 8)) != 0)
                     .collect();
-                let Ok(decoded) = parser.parse_payload(&bits) else {
-                    continue;
+                let i3 = msg.payload[9] >> 3 & 7;
+                let hash22_slot = if i3 == 1 || i3 == 2 {
+                    let field = |start: usize| -> u32 {
+                        (start..start + 28).fold(0, |n, bit| (n << 1) | u32::from(bits[bit]))
+                    };
+                    let range = 2_063_592..2_063_592 + 4_194_304;
+                    range.contains(&field(0)) || range.contains(&field(29))
+                } else {
+                    false
                 };
-                if !parser.is_plausible(&decoded) {
-                    continue;
+                if is_dxpedition || hash22_slot || i3 == 4 {
+                    parser.parse_payload(&bits).ok().filter(|decoded| {
+                        parser.is_plausible(decoded)
+                            && (is_dxpedition
+                                || (decoded.to_string().contains('<')
+                                    && !decoded.to_string().contains("<...")))
+                    })
+                } else {
+                    None
                 }
-                Some(decoded)
             } else {
                 None
             };
+            if is_dxpedition && typed_message.is_none() {
+                continue;
+            }
 
-            if rc == ftx_message_rc_t::FTX_MESSAGE_RC_OK || dxpedition_message.is_some() {
-                let text = if let Some(message) = &dxpedition_message {
+            if rc == ftx_message_rc_t::FTX_MESSAGE_RC_OK || typed_message.is_some() {
+                let text = if let Some(message) = &typed_message {
                     message.to_string()
                 } else {
                     match cstr_from_fixed_buf(&text_buf) {
@@ -1205,7 +1221,7 @@ unsafe fn decode_candidates_from_waterfall(
                         time_sec,
                         status.ldpc_errors,
                         snr_db,
-                        dxpedition_message,
+                        typed_message,
                     ));
                 }
             }
@@ -1640,7 +1656,7 @@ mod display_capture_tests {
             );
             let grid = grid.expect("real build returns a display grid");
             let wf = grid.to_waterfall_data(samples.len());
-            let bin_width = wf.frequency_bins[1] - wf.frequency_bins[0];
+            let _bin_width = wf.frequency_bins[1] - wf.frequency_bins[0];
             // Peak bin of the loudest row must sit within one source
             // frequency step (3.125 Hz) + one display bin (2.93 Hz) of the
             // tone; 10 Hz covers both with margin.
@@ -1759,6 +1775,6 @@ mod capture_signature_tests {
         // messages and must not panic — that is the shared contract.
         let (messages, grid) = f(&[], ftx_protocol_t::FTX_PROTOCOL_FT8, None);
         assert!(messages.is_empty());
-        assert!(grid.as_ref().map_or(true, |g| g.num_blocks == 0));
+        assert!(grid.as_ref().is_none_or(|g| g.num_blocks == 0));
     }
 }
