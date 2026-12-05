@@ -185,9 +185,6 @@ pub struct CatInterfaceConfig {
     /// CAT protocol type
     pub protocol: CatProtocol,
 
-    /// Command termination character
-    pub termination: String,
-
     /// Retry count for failed commands
     pub retry_count: u8,
 }
@@ -689,33 +686,17 @@ pub enum PowerControlMethod {
 }
 
 /// Power ramping configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PowerRampingConfig {
     /// Enable power ramping
     pub enabled: bool,
-
-    /// Ramping curve (linear, exponential, etc.)
-    pub curve: RampingCurve,
-}
-
-/// Power ramping curve types
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RampingCurve {
-    Linear,
-    Exponential,
-    Logarithmic,
-    Smooth,
 }
 
 /// Power protection configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PowerProtectionConfig {
-    /// Maximum power limit (watts)
-    pub max_power_watts: u16,
-
     /// Halt all TX on a high SWR reading while keyed (PAN-251). Needs CAT rig control.
     pub swr_protection: bool,
 
@@ -835,7 +816,6 @@ impl Default for CatInterfaceConfig {
             timeout_ms: 1000,
             enabled: false,
             protocol: CatProtocol::Hamlib,
-            termination: "\n".to_string(),
             retry_count: 3,
         }
     }
@@ -927,15 +907,6 @@ impl Default for PowerControlConfig {
     }
 }
 
-impl Default for PowerRampingConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            curve: RampingCurve::Linear,
-        }
-    }
-}
-
 /// PAN-262: default time SWR must stay high before TX halts.
 pub const DEFAULT_SWR_TRIP_DELAY_MS: u32 = 5_000;
 
@@ -948,7 +919,6 @@ pub const MAX_SWR_TRIP_DELAY_MS: u32 = 30_000;
 impl Default for PowerProtectionConfig {
     fn default() -> Self {
         Self {
-            max_power_watts: 100,
             swr_protection: true,
             max_swr: 3.0,
             swr_trip_delay_ms: DEFAULT_SWR_TRIP_DELAY_MS,
@@ -1215,9 +1185,6 @@ impl CatInterfaceConfig {
         }
         self.enabled = other.enabled;
         self.protocol = other.protocol;
-        if !other.termination.is_empty() {
-            self.termination = other.termination;
-        }
         if other.retry_count != 0 {
             self.retry_count = other.retry_count;
         }

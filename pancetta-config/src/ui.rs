@@ -269,12 +269,6 @@ pub struct FontWeightConfig {
 
     /// Bold text weight
     pub bold: u16,
-
-    /// Light text weight
-    pub light: u16,
-
-    /// Heavy text weight
-    pub heavy: u16,
 }
 
 /// Color scheme configuration
@@ -310,15 +304,6 @@ pub struct ColorSchemeConfig {
 pub struct ColorPalette {
     /// Base color
     pub base: String,
-
-    /// Light variant
-    pub light: String,
-
-    /// Dark variant
-    pub dark: String,
-
-    /// Contrast color
-    pub contrast: String,
 }
 
 /// Background color configuration
@@ -354,14 +339,8 @@ pub struct TextColors {
     /// Disabled text color
     pub disabled: String,
 
-    /// Link text color
-    pub link: String,
-
     /// Selected text color
     pub selected: String,
-
-    /// Placeholder text color
-    pub placeholder: String,
 }
 
 /// Border color configuration
@@ -402,9 +381,6 @@ pub struct StatusColors {
 
     /// Connected status
     pub connected: String,
-
-    /// Disconnected status
-    pub disconnected: String,
 
     /// Transmitting status
     pub transmitting: String,
@@ -540,9 +516,6 @@ pub struct DockingConfig {
     /// Enable panel docking
     pub enabled: bool,
 
-    /// Docking sensitivity in pixels
-    pub sensitivity: u32,
-
     /// Docking zones
     pub zones: Vec<DockingZone>,
 }
@@ -654,9 +627,6 @@ pub struct AnimationConfig {
 pub struct EasingConfig {
     /// Default easing function
     pub default: EasingFunction,
-
-    /// Fade in/out easing
-    pub fade: EasingFunction,
 }
 
 /// Easing function types
@@ -858,9 +828,6 @@ pub struct SpectrumDisplayConfig {
     /// FFT size
     pub fft_size: u32,
 
-    /// Averaging factor
-    pub averaging: f32,
-
     /// Waterfall settings
     pub waterfall: WaterfallConfig,
 
@@ -900,9 +867,6 @@ pub enum SpectrumMode {
 pub struct WaterfallConfig {
     /// Waterfall height in pixels
     pub height: u32,
-
-    /// Contrast adjustment
-    pub contrast: f32,
 }
 
 /// Color mapping for waterfall
@@ -1093,8 +1057,6 @@ impl Default for FontWeightConfig {
         Self {
             normal: 400,
             bold: 600,
-            light: 300,
-            heavy: 700,
         }
     }
 }
@@ -1105,9 +1067,6 @@ impl Default for ColorSchemeConfig {
             primary: ColorPalette::default(),
             secondary: ColorPalette {
                 base: "#6b7280".to_string(),
-                light: "#9ca3af".to_string(),
-                dark: "#374151".to_string(),
-                contrast: "#ffffff".to_string(),
             },
             background: BackgroundColors::default(),
             text: TextColors::default(),
@@ -1122,9 +1081,6 @@ impl Default for ColorPalette {
     fn default() -> Self {
         Self {
             base: "#3b82f6".to_string(),
-            light: "#60a5fa".to_string(),
-            dark: "#1d4ed8".to_string(),
-            contrast: "#ffffff".to_string(),
         }
     }
 }
@@ -1147,9 +1103,7 @@ impl Default for TextColors {
             primary: "#111827".to_string(),
             secondary: "#6b7280".to_string(),
             disabled: "#d1d5db".to_string(),
-            link: "#3b82f6".to_string(),
             selected: "#1e40af".to_string(),
-            placeholder: "#9ca3af".to_string(),
         }
     }
 }
@@ -1174,7 +1128,6 @@ impl Default for StatusColors {
             error: "#ef4444".to_string(),
             info: "#3b82f6".to_string(),
             connected: "#10b981".to_string(),
-            disconnected: "#6b7280".to_string(),
             transmitting: "#ef4444".to_string(),
             receiving: "#10b981".to_string(),
         }
@@ -1185,7 +1138,6 @@ impl Default for DockingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            sensitivity: 20,
             zones: vec![],
         }
     }
@@ -1216,7 +1168,6 @@ impl Default for EasingConfig {
     fn default() -> Self {
         Self {
             default: EasingFunction::EaseInOut,
-            fade: EasingFunction::Linear,
         }
     }
 }
@@ -1270,7 +1221,6 @@ impl Default for SpectrumDisplayConfig {
         Self {
             mode: SpectrumMode::Combined,
             fft_size: 2048,
-            averaging: 0.8,
             waterfall: WaterfallConfig::default(),
             frequency_axis: FrequencyAxisConfig::default(),
             amplitude_axis: AmplitudeAxisConfig::default(),
@@ -1282,10 +1232,7 @@ impl Default for SpectrumDisplayConfig {
 
 impl Default for WaterfallConfig {
     fn default() -> Self {
-        Self {
-            height: 200,
-            contrast: 1.0,
-        }
+        Self { height: 200 }
     }
 }
 
@@ -1340,13 +1287,6 @@ impl ConfigSection for UiConfig {
             return Err(ConfigError::InvalidValue {
                 field: "spectrum.fft_size".to_string(),
                 value: self.spectrum.fft_size.to_string(),
-            });
-        }
-
-        if self.spectrum.averaging < 0.0 || self.spectrum.averaging > 1.0 {
-            return Err(ConfigError::InvalidValue {
-                field: "spectrum.averaging".to_string(),
-                value: self.spectrum.averaging.to_string(),
             });
         }
 
@@ -1558,11 +1498,6 @@ mod tests {
 
         // Invalid FFT size (not power of 2)
         config.spectrum.fft_size = 2000;
-        assert!(config.validate_section().is_err());
-
-        // Invalid averaging
-        config.spectrum.fft_size = 2048; // Reset to valid
-        config.spectrum.averaging = 1.5;
         assert!(config.validate_section().is_err());
     }
 

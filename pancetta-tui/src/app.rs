@@ -21,8 +21,8 @@ pub const TX_METER_LIVE_SECS: i64 = 2;
 /// markers), NOT to bound where we choose to transmit (that's a separate,
 /// narrower concern already handled downstream by the coordinator's TX
 /// de-conflict logic). Matches the audio passband bound already established
-/// elsewhere in this project (`pancetta-config`'s `hound.rs` validation range
-/// and `audio.rs`'s `lowpass_cutoff: 3000.0`) — NOT the previous (200, 2500)
+/// elsewhere in this project (`pancetta-config`'s `hound.rs` validation
+/// range) — NOT the previous (200, 2500)
 /// clamp here, which was narrower than the real passband and silently
 /// truncated genuine high-frequency decodes (e.g. a station consistently
 /// operating at 2846.9 Hz got truncated to exactly 2500 Hz), corrupting the
@@ -9804,8 +9804,8 @@ mod tests {
     /// even the widened 100 Hz established-QSO tolerance and was silently
     /// dropped, so the QSO never advanced automatically. The FT8 passband
     /// legitimately extends to ~3000 Hz (matches `hound.rs`'s
-    /// `AUDIO_MIN`/`AUDIO_MAX` validation range and `audio.rs`'s
-    /// `lowpass_cutoff: 3000.0`), so 2500 Hz was simply the wrong upper bound.
+    /// `AUDIO_MIN`/`AUDIO_MAX` validation range), so 2500 Hz was simply the
+    /// wrong upper bound.
     #[tokio::test]
     async fn get_selected_station_band_activity_high_passband_frequency_not_truncated() {
         let mut app = fixture_app().await;
