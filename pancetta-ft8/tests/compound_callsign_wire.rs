@@ -12,6 +12,8 @@ unsafe extern "C" fn lookup_dx(kind: i32, hash: u32, out: *mut c_char) -> bool {
         return false;
     }
     let bytes = b"VP2V/WE9G\0";
+    // SAFETY: ft8_lib passes a writable 12-byte callsign buffer, and the
+    // NUL-terminated literal fits without overlapping it.
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), out, bytes.len()) };
     true
 }
@@ -23,14 +25,19 @@ fn c_decode_with_dx(payload: [u8; 10]) -> String {
         lookup_hash: Some(lookup_dx),
         save_hash: Some(save_hash),
     };
-    let mut text = [0 as c_char; 35];
-    // SAFETY: the C decoder receives live C-layout values and a 35-byte output.
-    let mut offsets = unsafe { std::mem::zeroed() };
+    let mut text = [0u8; 35];
+    let mut offsets = ft8_lib_ffi::ftx_message_offsets_t {
+        types: [0; 3],
+        offsets: [0; 3],
+    };
+    // SAFETY: the decoder receives live C-layout values and a writable
+    // 35-byte output buffer. Both callbacks are valid for the call.
     let result = unsafe {
-        ft8_lib_ffi::ftx_message_decode(&msg, &mut hash_if, text.as_mut_ptr(), &mut offsets)
+        ft8_lib_ffi::ftx_message_decode(&msg, &mut hash_if, text.as_mut_ptr().cast(), &mut offsets)
     };
     assert_eq!(result as i32, 0);
-    unsafe { CStr::from_ptr(text.as_ptr()) }
+    CStr::from_bytes_until_nul(&text)
+        .unwrap()
         .to_str()
         .unwrap()
         .to_string()

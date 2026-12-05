@@ -2458,7 +2458,11 @@ async fn resolved_hash_render_reply_latches_plain_callsign_not_bracketed() {
     manager
         .check_timeouts_at(start + SignedDuration::from_secs(1))
         .await;
-    assert!(manager.get_qso(qso_id).await.is_ok());
+    assert_eq!(
+        manager.get_qso(qso_id).await.unwrap().state,
+        progress.state,
+        "the watchdog must preserve the report exchange with K1DEF"
+    );
     while let Ok(ev) = events.try_recv() {
         assert!(
             !matches!(ev, QsoEvent::QsoFailed { qso_id: id, .. } if id == qso_id),
@@ -2577,15 +2581,8 @@ async fn genuinely_unresolvable_caller_hash_retires_fast_not_a_hang() {
     );
 }
 
-/// PAN-17 round 3 (Codex re-review of #248, finding 1): a QSO that
-/// reaches a report-bearing rung (here, `SendingReport`) against a
-/// still-compound partner must retire immediately with
-/// `MessageUnencodable`, instead of re-arming an encode that
-/// `try_encode_nonstandard` (pancetta-ft8) will always refuse — the
-/// original PAN-17 symptom relocated to the report stage. `YS/WE9G`
-/// alone passes `callsign_is_wire_representable` (it fits the 58-bit
-/// hash field fine), so this specifically exercises the NEW
-/// report-stage check, not the pre-existing wire-representability one.
+/// PAN-529: a report to a single compound partner fits a type 1 frame,
+/// so the watchdog keeps the QSO active in `SendingReport`.
 #[tokio::test]
 async fn report_stage_watchdog_allows_one_compound_callsign() {
     let mut config = test_config();
