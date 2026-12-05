@@ -666,11 +666,26 @@ jobs:
       - name: Check FT8 (no default features)
         run: cargo check -p pancetta-ft8 --no-default-features
 
+      # PAN-513: the standalone tests run through nextest's ci profile, as
+      # workspace-tests does, so the `.config/nextest.toml` overrides run
+      # pan318_overlap_tests and the other wall-clock decode tests alone, with
+      # one retry. Under plain `cargo test`, libtest ran them beside the rest
+      # of their binary and the 250 ms parity check failed unrelated PRs.
+      - name: Install nextest
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.151/cargo-nextest-0.9.151-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$HOME/.cargo/bin" cargo-nextest
+          cargo nextest --version
+
       - name: Run FT8 tests (default features, the standalone build)
         # The configuration manta and other programs build (PAN-176,
         # PAN-331). `transmit` adds only the audio/PTT transmitter; its tests
         # run in workspace-tests with `--features transmit`.
-        run: cargo test -p pancetta-ft8
+        run: cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast
+
+      # nextest runs no doctests; this keeps the default-feature doctests
+      # that `cargo test -p pancetta-ft8` ran before PAN-513.
+      - name: Run FT8 doc tests (default features, the standalone build)
+        run: cargo test -p pancetta-ft8 --doc
 
       # PAN-384: pancetta-core and pancetta-ft8 must stay publishable together,
       # with the ft8_lib C sources inside and each .crate under crates.io's
@@ -735,8 +750,10 @@ jobs:
 
   # Cross-platform compile check. Pancetta targets Linux/macOS/Windows
   # (development on Mac, production on Windows MiniPC), so a Linux-only
-  # CI lane silently lets platform regressions land. Check-only plus scoped microphone identity tests
-  # to keep wall-clock manageable. PR + weekly cron + manual dispatch
+  # CI lane silently lets platform regressions land. Both legs type-check
+  # every test target (Windows since PAN-286, macOS since PAN-516); macOS
+  # adds the scoped microphone identity tests. Check-only keeps wall-clock
+  # manageable. PR + weekly cron + manual dispatch
   # (skipped on direct human push to main; macos minutes are 10x cost).
   # Both legs are in the `ci` aggregator's needs, so either one failing
   # fails the required CI check (PAN-286).
@@ -807,6 +824,20 @@ jobs:
       - name: Check workspace (default members)
         if: runner.os != 'Windows'
         run: cargo check
+
+      # PAN-516: the macOS counterpart of the Windows step below. Type-checks
+      # every test target (cfg(test), tests/, examples, benches) for the host
+      # target, so a macOS-only libc signature break in a test file (PAN-501)
+      # fails the PR. Check-only: no test binary links or runs. No -D warnings.
+      - name: Check workspace test targets on macOS (PAN-516)
+        if: runner.os == 'macOS'
+        run: cargo check --workspace --exclude pancetta-research --all-targets --features transmit
+
+      # --all-targets skips targets whose required-features are off. Linux
+      # compiles these two in workspace-check; macOS should too (PAN-516).
+      - name: Check feature-gated pancetta test targets on macOS (PAN-516)
+        if: runner.os == 'macOS'
+        run: cargo check -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration
 
       # PAN-286: the maintainer's station platform. --all-targets also compiles
       # cfg(test), tests/, examples and benches; pancetta-research never builds

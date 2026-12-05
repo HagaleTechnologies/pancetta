@@ -36,7 +36,18 @@ commands = check_steps.map { |s| s['run'] }.compact
   'cargo test -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration',
   'cargo clippy -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration'
 ].each { |cmd| raise cmd unless commands.include?(cmd) }
-raise 'standalone' unless commands.include?('cargo test -p pancetta-ft8')
+# PAN-513: the default-feature FT8 lane runs through the same ci profile and
+# nextest pin as workspace-tests, so the overrides isolate its wall-clock
+# decode tests too; nextest runs no doctests, so they keep a cargo step.
+standalone = 'cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast'
+standalone_doc = 'cargo test -p pancetta-ft8 --doc'
+raise 'standalone' unless commands.include?(standalone) && commands.include?(standalone_doc)
+raise 'standalone libtest run' if commands.include?('cargo test -p pancetta-ft8')
+standalone_step = check_steps.find { |s| s['run'] == standalone }
+raise 'standalone step name' unless standalone_step['name'] == 'Run FT8 tests (default features, the standalone build)'
+check_install = check_steps.find { |s| s['name'] == 'Install nextest' }
+raise 'standalone nextest pin' unless check_install && check_install['run'] == install
+raise 'standalone nextest order' unless check_steps.index(check_install) < check_steps.index(standalone_step)
 raise 'old workspace run' if commands.include?('cargo test --workspace --exclude pancetta-research --features transmit')
 filters = jobs['changes']['steps'].find { |s| s['id'] == 'filter' }['with']['filters']
 raise 'paths' unless YAML.safe_load(filters).fetch('code').include?('.config/nextest.toml')

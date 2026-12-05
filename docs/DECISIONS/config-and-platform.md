@@ -1100,8 +1100,9 @@ feature: a cfg-gated module forces a cfg at every caller, which is how
 `#[cfg_attr(feature = "serde", ...)]` like every other derive in the crate,
 and `transmit` enables `serde`.
 
-CI's consolidated `workspace-check` job runs `cargo test -p pancetta-ft8` with default features
-(the standalone build) and checks `--no-default-features`; the `transmit`
+CI's consolidated `workspace-check` job runs the default-feature (standalone) pancetta-ft8
+tests with `cargo nextest run --profile ci -p pancetta-ft8` and their doctests with
+`cargo test -p pancetta-ft8 --doc` (PAN-513), and checks `--no-default-features`; the `transmit`
 configuration of every pancetta-ft8 test still runs in `workspace-tests`'
 `--features transmit` nextest run (PAN-314). The default-features test build had been
 broken by `examples/snr_calibration.rs` (it imports `Ft8Encoder`) without
@@ -1227,7 +1228,7 @@ Windows 11 is the maintainer's station platform.
 
 `scripts/ci/test-ci-windows-lane.sh`, run by the `research-scan-tests` job,
 pins the Windows leg, the `ci.needs` entry, the guards and the macOS-only
-microphone test.
+microphone test. Since PAN-516 it also pins the two macOS test-target checks.
 
 ## DX-cluster reconnect backoff (PAN-288), 2026-11-10
 
@@ -1831,3 +1832,114 @@ snow 0.10.1 (2026-11-30) and later require curve25519-dalek `^5.1`. The 4-day
 release cooldown in `.github/dependabot.yml` holds them until 2026-12-04. When
 the lockfile moves to one, delete the ignore. Cargo Deny then reports
 `advisory-not-detected` if the ignore is still present.
+
+## The standalone FT8 lane runs through nextest's ci profile (PAN-513, 2026-12-04)
+
+Workspace Check ran the default-feature pancetta-ft8 tests with plain `cargo test`, so
+libtest ran `pan318_overlap_tests` beside the other tests in its binary, outside the
+`threads-required = "num-cpus"`, `retries = 1` override `.config/nextest.toml` gives it in
+Workspace Tests. `standard_overlap_matches_sequential_fixtures` compares two decodes under
+the 250 ms Standard budget. That budget already runs out on three of its five fixtures with
+no load, so the equality holds only while both drivers cut at equivalent points. PR #793
+changed only `pancetta-tui` and failed it on `websdr_test7.wav`, 18 against 19 decodes, the
+swing decode being `OE3UKW R7IW LN35`.
+
+- **The step runs `cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast`** after the
+  same pinned 0.9.151 install as Workspace Tests, so every ci-profile override applies in both
+  lanes. `cargo test -p pancetta-ft8 --doc` keeps the default-feature doctests, which nextest
+  does not run. `scripts/ci/test-ci-nextest.sh` rejects a return to plain
+  `cargo test -p pancetta-ft8`. Both runners selected the same 803 tests.
+- **Evidence (2-CPU container, 2026-12-04).** Pinned to two cores with a busy loop on one, the
+  plain test binary failed 4 of 15 runs at the parity assertion, with the same swing decode.
+  Without the busy loop it failed 4 of 30, at the entry-timing check. The nextest command
+  failed 0 of 15 and 0 of 30 and never retried. The parity test run alone passed 20 of 20
+  under the busy loop, so the trigger is the binary's own concurrent tests, not uniform host
+  load.
+- **Not chosen.** `--test-threads=1` serializes the whole crate, including the 23
+  `wav_decode_tests`. A test-local lock fixes one binary and repeats the isolation policy. A
+  comparison independent of where the budget runs out needs a deterministic decode clock in
+  the publishable crate.
+- **Limits.** Isolation and one retry do not shield a test from other processes on the host.
+  Local `cargo test -p pancetta-ft8` still runs the overlap tests in parallel; run
+  `cargo nextest run --profile ci -p pancetta-ft8` to match CI.
+
+## macOS compiles every test target on every code PR (PAN-516, 2026-12-04)
+
+The macOS leg of `cross-platform-check` ran `cargo check` on the default
+members and the PAN-264 microphone step, `cargo test -p pancetta --bin
+pancetta -- responsibility:: mic_access::`. That step builds the `pancetta`
+binary's whole unit-test target, and the arguments after `--` choose which of
+its tests run rather than which code compiles, so the binary's `cfg(test)`
+code was type-checked all along. What the leg never type-checked was every
+other test, example and bench target, including the `pancetta_lib` library's
+unit tests and the integration tests under `pancetta/tests/`. The
+`libc::openpty(..., &size)` call PAN-301 added to `pancetta/tests/config_cli.rs`
+landed through that gap, and PAN-501 fixed it: Linux CI stayed green while
+every Mac stopped building `cargo test --workspace --features transmit`.
+macOS's `openpty` takes `*mut winsize` where glibc's takes `*const winsize`,
+and only a check of that integration-test target sees the mismatch.
+
+- **Two compile-only steps in the existing macOS leg.**
+  `cargo check --workspace --exclude pancetta-research --all-targets --features transmit`
+  is the Windows command from PAN-286 for the host target; it compiles
+  `cfg(test)`, `tests/`, examples and benches. `cargo check -p pancetta
+  --features test-harness --test coord_sim --test tx_ptt_integration` adds the
+  two TX-worker tests that `--all-targets` skips because their required feature
+  is off; Linux compiles them in `workspace-check`. Each step carries
+  `if: runner.os == 'macOS'`.
+- **Compile-only.** Check mode type-checks every target, which catches a libc
+  signature mismatch. Crate code gets no codegen, and no test binary links or
+  runs. Build scripts and proc macros still compile and run, so a macOS
+  C-toolchain break in a build script also fails these steps. Linking and
+  running the tests on a real Mac belong to PAN-515.
+- **A step, not a job or a lane split.** A new job changes the cache-job set and
+  aggregator `needs` that `test-ci-cargo-coverage.sh` pins, joins the lane list
+  in `test-ci-merge-group-scope.sh`, and pays another runner start.
+- **The default-member `cargo check` stays.** It checks the default-feature
+  build; the new step checks `--features transmit`, which turns on
+  `pancetta-ft8/transmit`, `cpal`, `serde` and `serialport`. Neither replaces
+  the other.
+- **No `-D warnings`**, matching the Windows step.
+- **Fix, never weaken.** A macOS-only break that these steps expose is fixed in
+  the PR that exposes it, as PAN-501 did. The steps are never scoped down or
+  made non-blocking to reach green.
+- **Cost.** Over 23 successful PR runs before this change the macOS leg took a
+  median of 415 s and at most 611 s; the Windows `--all-targets` step took a
+  median of 163 s. On a 32-core Linux container the two commands took 3 min
+  8 s cold and 36 s right after it; the second re-checks `pancetta-ft8` and
+  its dependents without `transmit`, as Linux's own command does. The estimate
+  is 2 to 5 minutes more on macOS, unmeasured on a Mac when this was written. The leg finishes well before the Workspace
+  Check and Workspace Tests lanes that set the required `CI` check's time, so
+  the extra minutes are off the critical path.
+- **Cache.** rust-cache saves only on `main`, and the lane does not run on
+  `push`. PR runs build the new artifacts cold until the weekly schedule or a
+  manual `workflow_dispatch` on `main` writes the `cross-macos-latest` cache.
+
+`scripts/ci/test-ci-windows-lane.sh` and `scripts/ci/test-ci-cargo-coverage.sh`
+pin both commands with their macOS-only `if`, so deleting a step, dropping
+`--all-targets` or removing the guard fails `research-scan-tests`. The Windows
+leg still skips the two `test-harness` tests; that gap is not part of PAN-516.
+
+## Consumer guard exclusions are pinned (PAN-527, 2026-12-04)
+
+- The serialized-key guard (`pancetta-config/tests/serialized_key_consumers.rs`) names its
+  exclusions in `EXCLUDED_CRATES` (`pancetta-config`, `pancetta-research`), `EXCLUDED_DIRS`
+  (`tests`, `target`, `thoughts`) and `PLUMBING`. Each exclusion can only shrink the corpus,
+  so the real-tree test cannot notice one being removed. Fixture tests over a temporary
+  workspace fail when any entry is removed, and
+  `every_exclusion_names_a_real_crate_or_config_method` fails when an entry names a crate or
+  config method that no longer exists.
+- `ConfigLoader::apply_environment` joined `PLUMBING` because assigning a field from a
+  `PANCETTA_*` variable writes it without consuming it. When measured on 2026-12-04 it
+  admitted no key that nothing else reads. All nine names it assigns are runtime
+  identifiers elsewhere, and the unreferenced set was the same with and without it under
+  both the literal and the identifier-only rule. With those nine names removed from the
+  runtime corpus, `station.power_watts`, `audio.sample_rate` and `audio.recording.sample_rate`
+  passed only through it.
+- `known_top_level_keys` and the `warn_unknown_*` methods name only `default`, `format` and
+  `items`, each read elsewhere, so they stay off the list.
+- The guard also records trait default method bodies, names the file on a parse failure in
+  both walkers, and treats `#[cfg(all(test, ..))]` items as test-only.
+  `#[cfg(any(test, feature = ".."))]` stays live.
+- Bare-name method keying is unchanged. Calls are untyped in a lexical guard, and the
+  name-level plumbing list is the remedy.

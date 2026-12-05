@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # PAN-286: every code PR compiles x86_64-pc-windows-gnu, and a failure blocks the required CI check.
+# PAN-516: the macOS leg also type-checks every test target, in macOS-only steps.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 ruby -ryaml <<'RUBY'
@@ -23,5 +24,12 @@ check = runs.find { |r| r.include?('cargo check --target ${{ matrix.target }}') 
 raise 'windows check must exclude pancetta-research' unless check.include?('--exclude pancetta-research')
 mic = steps.find { |s| s['run'].to_s.include?('mic_access::') } || raise('mic test step missing')
 raise 'mic test must be macOS-only' unless mic['if'] == "runner.os == 'macOS'"
-puts 'PASS: windows-gnu PR lane (PAN-286)'
+[
+  'cargo check --workspace --exclude pancetta-research --all-targets --features transmit',
+  'cargo check -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration'
+].each do |cmd|
+  step = steps.find { |s| s['run'] == cmd } || raise("no macOS test-target check: #{cmd}")
+  raise "macOS test-target check must be macOS-only: #{cmd}" unless step['if'] == "runner.os == 'macOS'"
+end
+puts 'PASS: windows-gnu PR lane (PAN-286) and macOS test-target checks (PAN-516)'
 RUBY

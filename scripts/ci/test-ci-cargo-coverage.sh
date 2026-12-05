@@ -8,11 +8,14 @@ workspace = jobs.fetch('workspace-check')
 steps = workspace.fetch('steps')
 commands = steps.filter_map { |s| s['run'] }
 all_commands = jobs.values.flat_map { |j| j.fetch('steps', []).filter_map { |s| s['run'] } }
-standalone = 'cargo test -p pancetta-ft8'
+# PAN-513: the standalone tests run through nextest's ci profile; nextest
+# runs no doctests, so the default-feature doctests keep their own command.
+standalone = 'cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast'
+standalone_doc = 'cargo test -p pancetta-ft8 --doc'
 doc = 'cargo test --doc --workspace --exclude pancetta-research --features transmit'
 no_default = 'cargo check -p pancetta-ft8 --no-default-features'
 examples = 'cargo build --workspace --exclude pancetta-research --examples'
-[standalone, doc, no_default, examples].each do |cmd|
+[standalone, standalone_doc, doc, no_default, examples].each do |cmd|
   raise "missing or repeated workspace command: #{cmd}" unless commands.count(cmd) == 1
   raise "repeated workflow command: #{cmd}" unless all_commands.count(cmd) == 1
 end
@@ -30,7 +33,8 @@ raise 'duplicate transmit test run' if all_commands.include?('cargo test --works
 raise 'FT8 job still exists' if jobs.key?('ft8-tests')
 raise 'standalone commands must precede examples and workspace doc tests' unless
   commands.index(no_default) < commands.index(standalone) &&
-  commands.index(standalone) < commands.index(examples) &&
+  commands.index(standalone) < commands.index(standalone_doc) &&
+  commands.index(standalone_doc) < commands.index(examples) &&
   commands.index(examples) < commands.index(doc)
 cache_jobs = jobs.select { |_, j| j.fetch('steps', []).any? { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') } }
 raise 'wrong cache jobs' unless cache_jobs.keys.sort == %w[clippy cross-platform-check research-check workspace-check workspace-tests]
@@ -48,7 +52,10 @@ platform = jobs.fetch('cross-platform-check').fetch('steps')
 {
   'cargo check' => "runner.os != 'Windows'",
   'cargo check --target ${{ matrix.target }} --workspace --exclude pancetta-research --all-targets --features transmit' => "runner.os == 'Windows'",
-  'cargo test -p pancetta --bin pancetta -- responsibility:: mic_access::' => "runner.os == 'macOS'"
+  'cargo test -p pancetta --bin pancetta -- responsibility:: mic_access::' => "runner.os == 'macOS'",
+  # PAN-516: macOS type-checks every test target, including the two test-harness ones.
+  'cargo check --workspace --exclude pancetta-research --all-targets --features transmit' => "runner.os == 'macOS'",
+  'cargo check -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration' => "runner.os == 'macOS'"
 }.each do |cmd, condition|
   raise "platform coverage changed: #{cmd}" unless platform.any? { |s| s['run'] == cmd && s['if'] == condition }
 end
@@ -110,7 +117,7 @@ mkdir -p "$guard_repo/.github/workflows"
 # exit 2 (an unknown subcommand, say) cannot pass. An optional third
 # argument is a directory put first on PATH for the run.
 guard_case() {
-    local expect=$1 line=$2 path_prefix=${3:-} out status=0 got
+    local expect=$1 line=$2 path_prefix=${3:-} err_term=${4:-} out status=0 got
     printf '%s\n' "$line" > "$guard_repo/.github/workflows/ci.yml"
     out=$(cd "$guard_repo" && PATH="${path_prefix:+$path_prefix:}$PATH" bash "$repo_root/scripts/research-env.sh" --guard-ci 2>&1) || status=$?
     case "$status" in
@@ -122,6 +129,11 @@ guard_case() {
     esac
     if [ "$got" = error ] && [[ "$out" != *"ERROR: research guard could not scan"* ]]; then
         echo "FAIL: guard verdict was 'error' but its output had no scan-error line: $line" >&2
+        printf '%s\n' "$out" >&2
+        exit 1
+    fi
+    if [ "$got" = error ] && [ -n "$err_term" ] && [[ "$out" != *"for '${err_term}'"* ]]; then
+        echo "FAIL: guard verdict was 'error' but its output did not name '${err_term}': $line" >&2
         printf '%s\n' "$out" >&2
         exit 1
     fi
@@ -161,6 +173,26 @@ guard_case reject "        run: cat research/baselines/x.md"
 guard_case reject "        run: cat research/corpus/x.md"
 # A whole-line comment naming a research bin stays allowed.
 guard_case accept "          # cargo run --bin eval is local only"
+# PAN-505: cargo accepts `--bin NAME`, `--bin=NAME`, a longer run of blanks
+# and a quoted NAME as the same flag, so every `--bin <name>` term must match
+# all of those spellings; the name stays a prefix match.
+guard_case reject "        run: cargo run --release --bin=eval"
+guard_case reject "        run: cargo run --release --bin  eval"
+guard_case reject "        run: cargo run --release --bin	eval"
+guard_case reject "        run: cargo run --release --bin \"eval\""
+guard_case reject "        run: cargo run --release --bin='eval'"
+guard_case reject "        run: cargo run --bin=compare"
+guard_case reject "        run: cargo run --bin=leaderboard"
+guard_case reject "        run: cargo run --bin=curate"
+guard_case reject "        run: cargo run --bin=baseline"
+guard_case reject "        run: cargo run --bin=eval-crowded-edge"
+guard_case reject "        run: cargo check -p pancetta-research --all-targets && cargo run --bin=eval"
+# Non-research bins, the real workflow `--bin` line, a whole-line comment and
+# a non-misspelled term keep their verdicts.
+guard_case accept "        run: cargo run --bin=pancetta"
+guard_case accept "        run: cargo test -p pancetta --bin pancetta -- responsibility:: mic_access::"
+guard_case accept "          # cargo run --bin=eval is local only"
+guard_case accept "        run: echo research-envXsh"
 # A scan error must block the push, whether the line would otherwise be
 # accepted or rejected. The stub grep fails the way real grep does on an
 # unreadable file or a bad option: a diagnostic on stderr and exit 2. It
@@ -171,4 +203,43 @@ printf '#!/bin/sh\necho "grep: simulated scan failure" >&2\nexit 2\n' > "$stub_d
 chmod +x "$stub_dir/grep"
 guard_case error "        run: cargo check -p pancetta-research --all-targets" "$stub_dir"
 guard_case error "        run: cargo run --bin eval" "$stub_dir"
+# PAN-505: a grep failure on ANY term's scan must fail closed and name that
+# term. Each stub fails only when one argument mentions the term's name and
+# otherwise execs the real grep, so one row proves one term. The key is a
+# regex-free name fragment because the guard passes a pattern, not the label,
+# to grep, and the real grep is resolved before the stub dir goes on PATH.
+# `type -P` returns a path even when grep is also a shell function, so the stub
+# can never exec itself in a loop.
+real_grep=$(type -P grep)
+case "$real_grep" in
+    /*) ;;
+    *) echo "FAIL: could not resolve an absolute path for grep" >&2; exit 1 ;;
+esac
+scan_error_case() {
+    local key=$1 term=$2
+    local stub="$guard_repo/stub-$key"
+    mkdir -p "$stub"
+    cat > "$stub/grep" <<STUB
+#!/bin/sh
+for a in "\$@"; do
+    case "\$a" in
+        *$key*) exit 2 ;;
+    esac
+done
+exec "$real_grep" "\$@"
+STUB
+    chmod +x "$stub/grep"
+    guard_case error "        run: cargo build --release" "$stub" "$term"
+}
+scan_error_case pancetta-research "pancetta-research"
+scan_error_case research-env "research-env.sh"
+scan_error_case eval "--bin eval"
+scan_error_case compare "--bin compare"
+scan_error_case leaderboard "--bin leaderboard"
+scan_error_case curate "--bin curate"
+scan_error_case baseline "--bin baseline"
+scan_error_case scorecards "research/scorecards"
+scan_error_case experiments "research/experiments"
+scan_error_case baselines "research/baselines"
+scan_error_case corpus "research/corpus"
 echo "PASS: research guard allowances are occurrence-scoped, every forbidden term is caught, and scan errors fail closed"
