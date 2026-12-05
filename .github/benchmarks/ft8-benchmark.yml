@@ -1,12 +1,15 @@
 name: Weekly FT8 benchmark
 
+# INACTIVE REFERENCE (PAN-462): outside .github/workflows, so public Actions
+# cannot schedule or dispatch this job. See docs/RUNBOOK.md for local use and
+# host disconnection. A future private setup may adapt this recipe.
 # PAN-369: run `cargo bench -p pancetta-ft8` weekly on one dedicated
 # self-hosted host and fail when any benchmark mean is more than 15 % above
 # the reference stored on that host. The reference lives outside the checkout,
 # in the runner service user's state directory, namespaced by rustc version
 # and BASELINE_REVISION. Only a manual dispatch with seed_baseline=true writes
-# it, and only when none exists. Procedure: docs/RUNBOOK.md, "Weekly FT8
-# benchmark (PAN-369)".
+# it, and only when none exists. Procedure: docs/RUNBOOK.md, "Local FT8
+# benchmark (PAN-369, PAN-462)".
 
 on:
   schedule:
@@ -83,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -e $BASELINE_DIR ]] && { [[ ! -d $BASELINE_DIR ]] || [[ -n $(find "$BASELINE_DIR" -mindepth 1 -print -quit) ]]; }; then
-            echo "::error::a baseline already exists at $BASELINE_DIR; refusing to overwrite it. To rebaseline, bump BASELINE_REVISION in .github/workflows/ft8-benchmark.yml and reseed (docs/RUNBOOK.md)."
+            echo "::error::a baseline already exists at $BASELINE_DIR; refusing to overwrite it. To rebaseline, bump BASELINE_REVISION in .github/benchmarks/ft8-benchmark.yml and reseed (docs/RUNBOOK.md)."
             exit 1
           fi
           # The new suite must itself be complete and valid before it is stored.
@@ -103,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ ! -d $BASELINE_DIR ]]; then
-            echo "::error::no FT8 benchmark baseline at $BASELINE_DIR. To seed it: dispatch Weekly FT8 benchmark with seed_baseline=true; see docs/RUNBOOK.md"
+            echo "::error::no FT8 benchmark baseline at $BASELINE_DIR. Seed locally on the bench host; see docs/RUNBOOK.md"
             exit 1
           fi
           bash scripts/ci/check-criterion-regression.sh "$BASELINE_DIR" "$CRITERION_HOME" 15
