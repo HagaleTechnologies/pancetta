@@ -395,6 +395,16 @@ impl RemoteGatewayConfig {
         )))
     }
 
+    /// Refuses a non-loopback `addr` unless `allow_network_exposure` is set.
+    /// Config validation and the gateway's bind path both call this, so the
+    /// opt-in and its refusal text live in one place (PAN-99, PAN-524).
+    pub fn check_bind_exposure(&self, addr: std::net::SocketAddr) -> ConfigResult<()> {
+        if !addr.ip().is_loopback() && !self.allow_network_exposure {
+            return Err(ConfigError::Validation(format!("network.remote_gateway.bind_addr {addr} is not a loopback address, so station and contact data would be served unencrypted to the network; bind to 127.0.0.1 or [::1], or set network.remote_gateway.allow_network_exposure = true to accept that")));
+        }
+        Ok(())
+    }
+
     /// Checks one `allowed_origins` entry against what a browser actually
     /// sends. Returns `Ok(())` for an entry that is already a canonical
     /// `http://` or `https://` origin (ASCII case aside, since matching is
@@ -445,9 +455,7 @@ impl ConfigSection for RemoteGatewayConfig {
         }) {
             return Err(ConfigError::Validation("network.remote_gateway.auth_token must be set to a secret of at least 32 characters with no whitespace when the gateway is enabled (generate one with: openssl rand -hex 32)".into()));
         }
-        if !addr.ip().is_loopback() && !self.allow_network_exposure {
-            return Err(ConfigError::Validation(format!("network.remote_gateway.bind_addr {addr} is not a loopback address, so station and contact data would be served unencrypted to the network; bind to 127.0.0.1 or [::1], or set network.remote_gateway.allow_network_exposure = true to accept that")));
-        }
+        self.check_bind_exposure(addr)?;
         for origin in &self.allowed_origins {
             if let Err(hint) = Self::check_origin(origin) {
                 let hint = hint
@@ -780,9 +788,6 @@ pub struct ClusterFilteringConfig {
     /// Mode filters
     pub modes: Vec<String>,
 
-    /// DXCC filters
-    pub dxcc_filters: Vec<u16>,
-
     /// Minimum frequency
     pub min_frequency: Option<u64>,
 
@@ -984,7 +989,6 @@ impl Default for ClusterFilteringConfig {
         Self {
             bands: vec![],
             modes: vec![],
-            dxcc_filters: vec![],
             min_frequency: None,
             max_frequency: None,
             duplicate_window_minutes: 10,
@@ -2420,3 +2424,7 @@ mod wsjtx_decode_ingest_tests;
 #[cfg(test)]
 #[path = "network/tests/debug_redaction_tests.rs"]
 mod debug_redaction_tests;
+
+#[cfg(test)]
+#[path = "network/tests/remote_gateway_exposure_tests.rs"]
+mod remote_gateway_exposure_tests;

@@ -1,15 +1,18 @@
 //! A lexical floor for config consumers, not proof of runtime consumption:
-//! an unrelated word with the same leaf name also passes. Test-only syntax is
-//! excluded item by item, so live code after it remains visible. Config-crate
-//! functions called by the station count, except schema plumbing and
-//! environment overrides. Fixture tests pin the crate, directory and plumbing
+//! an unrelated identifier with the same leaf name also passes. Only Rust
+//! identifiers count; words in string literals and doc comments do not
+//! (PAN-524). Test-only syntax is excluded item by item, so live code after it
+//! remains visible, and a file reached only through test-only `mod`
+//! declarations is left out whole. Config-crate functions called by the
+//! station count, except schema plumbing, environment overrides and
+//! `Debug::fmt`. Fixture tests pin the crate, directory and plumbing
 //! exclusions. Default serialization cannot enumerate absent optional values
 //! or map entries.
 use pancetta_config::Config;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use syn::visit::{self, Visit};
 use syn::visit_mut::{self, VisitMut};
 
@@ -155,14 +158,6 @@ fn stripped(source: &str) -> syn::File {
     file
 }
 
-fn stripped_file(path: &Path) -> syn::File {
-    let source = std::fs::read_to_string(path).unwrap();
-    let mut file = syn::parse_file(&source)
-        .unwrap_or_else(|err| panic!("cannot parse {}: {err}", path.display()));
-    StripTests.visit_file_mut(&mut file);
-    file
-}
-
 /// Crates the runtime corpus never reads: the config crate declares every
 /// key, and the research crate is a local-only harness that never ships.
 const EXCLUDED_CRATES: &[&str] = &["pancetta-config", "pancetta-research"];
@@ -176,21 +171,14 @@ fn walked(dir: &Path) -> bool {
     !EXCLUDED_DIRS.contains(&name)
 }
 
-fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>, literals: bool) {
+fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>) {
     for token in tokens {
         match token {
             TokenTree::Ident(ident) => {
                 words.insert(ident.to_string().trim_start_matches("r#").to_owned());
             }
-            TokenTree::Literal(lit) if literals => {
-                words.extend(
-                    lit.to_string()
-                        .split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .filter(|word| !word.is_empty())
-                        .map(str::to_owned),
-                );
-            }
-            TokenTree::Group(group) => add_tokens(group.stream(), words, literals),
+            TokenTree::Group(group) => add_tokens(group.stream(), words),
+            // String literals and doc comments (`#[doc = "..."]`) name nothing.
             _ => {}
         }
     }
@@ -198,20 +186,191 @@ fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>, literals: bool)
 
 fn production_words(source: &str) -> BTreeSet<String> {
     let mut words = BTreeSet::new();
-    add_tokens(stripped(source).into_token_stream(), &mut words, true);
+    add_tokens(stripped(source).into_token_stream(), &mut words);
     words
 }
 
-fn collect_words(path: &Path, words: &mut BTreeSet<String>) {
+fn rust_files(path: &Path, files: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
             if walked(&path) {
-                collect_words(&path, words);
+                rust_files(&path, files);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            add_tokens(stripped_file(&path).into_token_stream(), words, true);
+            files.push(path);
         }
+    }
+}
+
+/// Lexically resolves `.` and `..` so two spellings of one file compare equal.
+fn normalized(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
+    attrs.iter().find_map(|attr| match &attr.meta {
+        syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) => Some(s.value()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// One out-of-line `mod name;` declaration: the files it can name, and whether
+/// it (or an enclosing inline module) is `#[cfg(test)]`.
+struct ModDecl {
+    targets: Vec<PathBuf>,
+    test_only: bool,
+}
+
+/// Collects the out-of-line module declarations of `file`, which lives at
+/// `path`, resolving default and `#[path]` targets as rustc does.
+fn mod_decls(path: &Path, file: &syn::File) -> Vec<ModDecl> {
+    let parent = path.parent().unwrap().to_path_buf();
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    // `src/bin/<name>.rs` is a binary crate root; a `bin` directory elsewhere
+    // is an ordinary module directory.
+    let mod_rs = matches!(stem, "lib" | "main" | "mod")
+        || (parent.file_name().is_some_and(|dir| dir == "bin")
+            && parent
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|dir| dir == "src"));
+    let children = if mod_rs {
+        parent.clone()
+    } else {
+        parent.join(stem)
+    };
+    let mut decls = Vec::new();
+    walk_mod_decls(&file.items, &parent, &children, false, false, &mut decls);
+    decls
+}
+
+fn walk_mod_decls(
+    items: &[syn::Item],
+    file_dir: &Path,
+    module_dir: &Path,
+    inline: bool,
+    test_only: bool,
+    decls: &mut Vec<ModDecl>,
+) {
+    for item in items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        let test_only = test_only || cfg_test(&module.attrs);
+        let name = module.ident.to_string();
+        let name = name.trim_start_matches("r#");
+        let explicit = path_attr(&module.attrs);
+        match &module.content {
+            None => {
+                let targets = match explicit {
+                    // Outside inline modules `#[path]` is relative to the
+                    // declaring file's directory; inside them, to the module
+                    // directory plus the inline components.
+                    Some(rel) if inline => vec![module_dir.join(rel)],
+                    Some(rel) => vec![file_dir.join(rel)],
+                    None => vec![
+                        module_dir.join(format!("{name}.rs")),
+                        module_dir.join(name).join("mod.rs"),
+                    ],
+                };
+                decls.push(ModDecl {
+                    targets: targets.iter().map(|t| normalized(t)).collect(),
+                    test_only,
+                });
+            }
+            Some((_, nested)) => {
+                let nested_dir = match &explicit {
+                    Some(rel) => module_dir.join(rel),
+                    None => module_dir.join(name),
+                };
+                walk_mod_decls(nested, file_dir, &nested_dir, true, test_only, decls);
+            }
+        }
+    }
+}
+
+/// Parses every Rust file under `src` and drops each file reached only through
+/// test-only module declarations, or only from such files, then strips the
+/// remaining files' test-only items. A file no declaration names (a crate root)
+/// stays; a file a live declaration names stays even if a test also names it.
+fn runtime_sources(src: &Path) -> Vec<(PathBuf, syn::File)> {
+    let mut files = Vec::new();
+    rust_files(src, &mut files);
+    let parsed: BTreeMap<PathBuf, (PathBuf, syn::File)> = files
+        .into_iter()
+        .map(|path| {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let file = syn::parse_file(&source)
+                .unwrap_or_else(|err| panic!("cannot parse {}: {err}", path.display()));
+            (normalized(&path), (path, file))
+        })
+        .collect();
+    // Edges from declaring file to declared file, flagged by test-onlyness.
+    let mut incoming: BTreeMap<&Path, Vec<(&Path, bool)>> = BTreeMap::new();
+    for (key, (path, file)) in &parsed {
+        for decl in mod_decls(path, file) {
+            if let Some((target, _)) = decl
+                .targets
+                .iter()
+                .find_map(|t| parsed.get_key_value(t.as_path()))
+            {
+                incoming
+                    .entry(target.as_path())
+                    .or_default()
+                    .push((key.as_path(), decl.test_only));
+            }
+        }
+    }
+    let mut live: BTreeSet<&Path> = parsed
+        .keys()
+        .map(PathBuf::as_path)
+        .filter(|key| !incoming.contains_key(key))
+        .collect();
+    loop {
+        let before = live.len();
+        for (target, from) in &incoming {
+            if from
+                .iter()
+                .any(|(declarer, test_only)| !test_only && live.contains(declarer))
+            {
+                live.insert(target);
+            }
+        }
+        if live.len() == before {
+            break;
+        }
+    }
+    parsed
+        .iter()
+        .filter(|(key, _)| live.contains(key.as_path()))
+        .map(|(_, (path, file))| {
+            let mut file = file.clone();
+            StripTests.visit_file_mut(&mut file);
+            (path.clone(), file)
+        })
+        .collect()
+}
+
+fn collect_words(src: &Path, words: &mut BTreeSet<String>) {
+    for (_, file) in runtime_sources(src) {
+        add_tokens(file.into_token_stream(), words);
     }
 }
 
@@ -220,7 +379,7 @@ struct Methods(BTreeMap<String, BTreeSet<String>>);
 impl Methods {
     fn record(&mut self, sig: &syn::Signature, block: &syn::Block) {
         let mut words = BTreeSet::new();
-        add_tokens(block.to_token_stream(), &mut words, false);
+        add_tokens(block.to_token_stream(), &mut words);
         self.0
             .entry(sig.ident.to_string())
             .or_default()
@@ -244,16 +403,9 @@ impl<'ast> Visit<'ast> for Methods {
     }
 }
 
-fn collect_methods(path: &Path, methods: &mut Methods) {
-    for entry in std::fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if walked(&path) {
-                collect_methods(&path, methods);
-            }
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            methods.visit_file(&stripped_file(&path));
-        }
+fn collect_methods(src: &Path, methods: &mut Methods) {
+    for (_, file) in runtime_sources(src) {
+        methods.visit_file(&file);
     }
 }
 
@@ -272,14 +424,15 @@ fn runtime_corpus(root: &Path) -> BTreeSet<String> {
     words
 }
 
-/// Config-crate methods that default, merge, validate or override a field
-/// without consuming it, so their bodies never count as a read.
+/// Config-crate methods that default, merge, validate, override or format a
+/// field without consuming it, so their bodies never count as a read.
 const PLUMBING: &[&str] = &[
     "default",
     "merge_with",
     "validate_section",
     "validate",
     "apply_environment",
+    "fmt",
 ];
 
 fn called_method_words(methods: &Methods, corpus: &BTreeSet<String>) -> BTreeSet<String> {
@@ -371,7 +524,9 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
         fn helper(&self) {
             let via_helper = self.via_helper;
             Self::default(); self.merge_with(); self.validate_section(); self.validate();
+            self.fmt();
         }
+        fn fmt(&self) { let debug_only = self.debug_only; }
         fn default() -> Self { let default_only = 0; Self }
         fn merge_with(&self) { let merge_only = self.merge_only; }
         fn validate_section(&self) { let validation_only = self.validation_only; }
@@ -381,16 +536,17 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
     let wrapped = format!("struct C; impl C {{ {source} }}");
     let mut methods = Methods::default();
     methods.visit_file(&stripped(&wrapped));
-    // The station corpus names `default`, `validate` and `validate_section`,
-    // and could name `merge_with`. The first corpus names all four; the second
-    // names only `refusal`, so they are reached only through `helper`'s calls.
-    // Either way only the plumbing rule keeps their bodies' reads out.
+    // The station corpus names `default`, `validate`, `validate_section` and
+    // `fmt`, and could name `merge_with`. The first corpus names all five; the
+    // second names only `refusal`, so they are reached only through `helper`'s
+    // calls. Either way only the plumbing rule keeps their bodies' reads out.
     let named: BTreeSet<String> = [
         "refusal",
         "default",
         "merge_with",
         "validate_section",
         "validate",
+        "fmt",
     ]
     .map(str::to_owned)
     .into();
@@ -404,6 +560,7 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
             "merge_only",
             "validation_only",
             "validate_only",
+            "debug_only",
             "uncalled_only",
         ] {
             assert!(
@@ -412,6 +569,42 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
             );
         }
     }
+}
+
+#[test]
+fn literal_and_doc_only_keys_are_unreferenced() {
+    let table: toml::Table = r#"
+        [zz]
+        pan524_literal_key = 1
+        pan524_raw_key = 2
+        pan524_doc_key = 3
+        pan524_macro_key = 4
+        pan524_ident_key = 5
+    "#
+    .parse()
+    .unwrap();
+    let mut paths = Vec::new();
+    leaf_paths(&table, "", &mut paths);
+    let source = r##"
+        /// Prose that mentions pan524_doc_key.
+        fn live() {
+            let text = "a pan524_literal_key in a string";
+            let raw = r#"pan524_raw_key"#;
+            tracing::info!("logged pan524_macro_key {}", text);
+            let pan524_ident_key = raw;
+        }
+    "##;
+    let mut missing = unreferenced(&paths, &production_words(source));
+    missing.sort();
+    assert_eq!(
+        missing,
+        [
+            "zz.pan524_doc_key",
+            "zz.pan524_literal_key",
+            "zz.pan524_macro_key",
+            "zz.pan524_raw_key",
+        ]
+    );
 }
 
 #[test]
@@ -441,6 +634,74 @@ fn the_corpus_leaves_out_the_config_and_research_crates() {
     assert!(
         !words.contains("pan527_research_only"),
         "pancetta-research must stay out of the corpus"
+    );
+}
+
+#[test]
+fn out_of_line_test_module_identifiers_are_excluded() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    let write = |rel: &str, body: &str| {
+        let path = src.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    write(
+        "lib.rs",
+        r#"
+        mod live;
+        #[cfg(test)] mod helper;
+        fn live_below() { let pan524_below_test_decl = 1; }
+        #[cfg(test)] #[path = "fixtures_dir/explicit.rs"] mod explicit;
+        #[cfg(test)] #[path = "./shared.rs"] mod shared_for_tests;
+        mod shared;
+        #[cfg(test)] mod inline_tests { mod inline_child; }
+        "#,
+    );
+    write("helper.rs", "fn pan524_helper_only() {} mod nested;");
+    write("helper/nested.rs", "fn pan524_nested_only() {}");
+    write("fixtures_dir/explicit.rs", "fn pan524_explicit_only() {}");
+    write("shared.rs", "fn pan524_shared_word() {}");
+    write(
+        "inline_tests/inline_child.rs",
+        "fn pan524_inline_child() {}",
+    );
+    write(
+        "live.rs",
+        r#"
+        mod child;
+        #[cfg(test)] mod live_tests;
+        #[cfg(test)] #[path = "../helper.rs"] mod helper_alias;
+        fn pan524_live_word() {}
+        "#,
+    );
+    write("live/child.rs", "fn pan524_live_child() {}");
+    write("live/live_tests.rs", "fn pan524_live_tests_only() {}");
+
+    let mut words = BTreeSet::new();
+    collect_words(&src, &mut words);
+    let paths: Vec<String> = [
+        "pan524_below_test_decl",
+        "pan524_explicit_only",
+        "pan524_helper_only",
+        "pan524_inline_child",
+        "pan524_live_child",
+        "pan524_live_tests_only",
+        "pan524_live_word",
+        "pan524_nested_only",
+        "pan524_shared_word",
+    ]
+    .map(|leaf| format!("zz.{leaf}"))
+    .into();
+    assert_eq!(
+        unreferenced(&paths, &words),
+        [
+            "zz.pan524_explicit_only",
+            "zz.pan524_helper_only",
+            "zz.pan524_inline_child",
+            "zz.pan524_live_tests_only",
+            "zz.pan524_nested_only",
+        ]
     );
 }
 

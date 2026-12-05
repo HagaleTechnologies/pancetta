@@ -1782,6 +1782,38 @@ tracks the stricter identifier-only guard and other collisions. Optional values
 absent from generated defaults and user-defined map entries remain outside
 enumeration.
 
+## PAN-524: identifier-only consumer guard and 24 more removals
+
+The consumer guard now counts a schema leaf as read only when it appears as a
+Rust identifier in runtime code. Words in string literals and doc comments no
+longer count. Files reached only through an out-of-line `#[cfg(test)] mod x;`
+declaration are excluded. The guard resolves those files from the
+declarations themselves, including `#[path = "..."]`, not from file names.
+`fmt` joins `default`, `merge_with`, `validate_section` and `validate` as
+plumbing, so a hand-written `Debug` impl that names every field is not a read.
+
+`network.remote_gateway.allow_network_exposure` now has a real station read.
+`RemoteGatewayConfig::check_bind_exposure(addr)` holds the loopback-or-opt-in
+rule. `validate_section` and the coordinator's gateway start both call it, the
+second just before `TcpListener::bind`. The guard reaches the setting through
+that station call, and the bind site enforces the policy itself instead of
+trusting that validation ran.
+
+The 24 removed settings reuse the PAN-410 removed-settings warning.
+`REMOVED_SETTINGS` grows from 128 to 152 entries, and an old file still loads
+and validates with one warning listing them. Four of them,
+`audio.noise_reduction.strength`, `rig.power_control.protection.max_power_watts`,
+`audio.recording.format` and `audio.recording.sample_rate`, share their leaf
+name with a real identifier elsewhere in runtime code. No lexical rule can
+catch that kind of collision.
+
+Follow-up finding: a typed probe marked every schema field `#[deprecated]` and
+read the compiler warnings. It found 104 more settings that runtime code never
+reads, beyond these 24: audio 23, network 5, rig 20, station 4, ui 52. One is
+`rig.ptt.timeout_seconds`. It looks like a PTT safety setting, but nothing
+reads it; the Hamlib watchdog uses the constant `PTT_SAFETY_TIMEOUT_SECS`.
+These need a separate typed audit, not another lexical guard rule.
+
 ## RUSTSEC-2026-0620 accepted for snow's curve25519-dalek only (PAN-523, 2026-12-01)
 
 RUSTSEC-2026-0620 (issued 2026-11-29) covers curve25519-dalek's AVX-512
