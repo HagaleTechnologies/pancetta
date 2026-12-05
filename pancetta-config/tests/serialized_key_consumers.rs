@@ -1,20 +1,13 @@
 //! A lexical floor for config consumers, not proof of runtime consumption:
-<<<<<<< HEAD
 //! an unrelated identifier with the same leaf name also passes. Only Rust
 //! identifiers count; words in string literals and doc comments do not
 //! (PAN-524). Test-only syntax is excluded item by item, so live code after it
 //! remains visible, and a file reached only through test-only `mod`
 //! declarations is left out whole. Config-crate functions called by the
-//! station count, except schema plumbing and `Debug::fmt`. Default
-//! serialization cannot enumerate absent optional values or map entries.
-=======
-//! an unrelated word with the same leaf name also passes. Test-only syntax is
-//! excluded item by item, so live code after it remains visible. Config-crate
-//! functions called by the station count, except schema plumbing and
-//! environment overrides. Fixture tests pin the crate, directory and plumbing
+//! station count, except schema plumbing, environment overrides and
+//! `Debug::fmt`. Fixture tests pin the crate, directory and plumbing
 //! exclusions. Default serialization cannot enumerate absent optional values
 //! or map entries.
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
 use pancetta_config::Config;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
@@ -165,17 +158,6 @@ fn stripped(source: &str) -> syn::File {
     file
 }
 
-<<<<<<< HEAD
-fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>) {
-=======
-fn stripped_file(path: &Path) -> syn::File {
-    let source = std::fs::read_to_string(path).unwrap();
-    let mut file = syn::parse_file(&source)
-        .unwrap_or_else(|err| panic!("cannot parse {}: {err}", path.display()));
-    StripTests.visit_file_mut(&mut file);
-    file
-}
-
 /// Crates the runtime corpus never reads: the config crate declares every
 /// key, and the research crate is a local-only harness that never ships.
 const EXCLUDED_CRATES: &[&str] = &["pancetta-config", "pancetta-research"];
@@ -189,8 +171,7 @@ fn walked(dir: &Path) -> bool {
     !EXCLUDED_DIRS.contains(&name)
 }
 
-fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>, literals: bool) {
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
+fn add_tokens(tokens: TokenStream, words: &mut BTreeSet<String>) {
     for token in tokens {
         match token {
             TokenTree::Ident(ident) => {
@@ -213,22 +194,11 @@ fn rust_files(path: &Path, files: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-<<<<<<< HEAD
-            if !matches!(
-                path.file_name().unwrap().to_str().unwrap(),
-                "tests" | "target" | "thoughts"
-            ) {
+            if walked(&path) {
                 rust_files(&path, files);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             files.push(path);
-=======
-            if walked(&path) {
-                collect_words(&path, words);
-            }
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            add_tokens(stripped_file(&path).into_token_stream(), words, true);
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
         }
     }
 }
@@ -409,11 +379,7 @@ struct Methods(BTreeMap<String, BTreeSet<String>>);
 impl Methods {
     fn record(&mut self, sig: &syn::Signature, block: &syn::Block) {
         let mut words = BTreeSet::new();
-<<<<<<< HEAD
-        add_tokens(node.block.to_token_stream(), &mut words);
-=======
-        add_tokens(block.to_token_stream(), &mut words, false);
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
+        add_tokens(block.to_token_stream(), &mut words);
         self.0
             .entry(sig.ident.to_string())
             .or_default()
@@ -426,16 +392,7 @@ impl<'ast> Visit<'ast> for Methods {
         visit::visit_item_fn(self, node);
     }
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-<<<<<<< HEAD
-        let mut words = BTreeSet::new();
-        add_tokens(node.block.to_token_stream(), &mut words);
-        self.0
-            .entry(node.sig.ident.to_string())
-            .or_default()
-            .extend(words);
-=======
         self.record(&node.sig, &node.block);
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
         visit::visit_impl_item_fn(self, node);
     }
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
@@ -446,22 +403,9 @@ impl<'ast> Visit<'ast> for Methods {
     }
 }
 
-<<<<<<< HEAD
 fn collect_methods(src: &Path, methods: &mut Methods) {
     for (_, file) in runtime_sources(src) {
         methods.visit_file(&file);
-=======
-fn collect_methods(path: &Path, methods: &mut Methods) {
-    for entry in std::fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if walked(&path) {
-                collect_methods(&path, methods);
-            }
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            methods.visit_file(&stripped_file(&path));
-        }
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
     }
 }
 
@@ -480,14 +424,15 @@ fn runtime_corpus(root: &Path) -> BTreeSet<String> {
     words
 }
 
-/// Config-crate methods that default, merge, validate or override a field
-/// without consuming it, so their bodies never count as a read.
+/// Config-crate methods that default, merge, validate, override or format a
+/// field without consuming it, so their bodies never count as a read.
 const PLUMBING: &[&str] = &[
     "default",
     "merge_with",
     "validate_section",
     "validate",
     "apply_environment",
+    "fmt",
 ];
 
 fn called_method_words(methods: &Methods, corpus: &BTreeSet<String>) -> BTreeSet<String> {
@@ -495,15 +440,7 @@ fn called_method_words(methods: &Methods, corpus: &BTreeSet<String>) -> BTreeSet
     loop {
         let before = reached.len();
         for (name, body) in &methods.0 {
-<<<<<<< HEAD
-            if !matches!(
-                name.as_str(),
-                "default" | "merge_with" | "validate_section" | "validate" | "fmt"
-            ) && reached.contains(name)
-            {
-=======
             if !PLUMBING.contains(&name.as_str()) && reached.contains(name) {
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
                 reached.extend(body.iter().cloned());
             }
         }
@@ -635,7 +572,6 @@ fn station_called_config_methods_count_and_plumbing_does_not() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn literal_and_doc_only_keys_are_unreferenced() {
     let table: toml::Table = r#"
         [zz]
@@ -668,7 +604,10 @@ fn literal_and_doc_only_keys_are_unreferenced() {
             "zz.pan524_macro_key",
             "zz.pan524_raw_key",
         ]
-=======
+    );
+}
+
+#[test]
 fn the_corpus_leaves_out_the_config_and_research_crates() {
     let root = tempfile::tempdir().unwrap();
     for (crate_name, marker) in [
@@ -695,12 +634,10 @@ fn the_corpus_leaves_out_the_config_and_research_crates() {
     assert!(
         !words.contains("pan527_research_only"),
         "pancetta-research must stay out of the corpus"
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
     );
 }
 
 #[test]
-<<<<<<< HEAD
 fn out_of_line_test_module_identifiers_are_excluded() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -765,7 +702,10 @@ fn out_of_line_test_module_identifiers_are_excluded() {
             "zz.pan524_live_tests_only",
             "zz.pan524_nested_only",
         ]
-=======
+    );
+}
+
+#[test]
 fn the_source_walkers_skip_tests_target_and_thoughts_directories() {
     let root = tempfile::tempdir().unwrap();
     let src = root.path().join("src");
@@ -900,13 +840,10 @@ fn trait_provided_method_bodies_are_recorded() {
     assert!(
         words.contains("pan527_trait_read"),
         "provided body words missing: {words:?}"
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
     );
 }
 
 #[test]
-<<<<<<< HEAD
-=======
 fn all_test_cfg_items_are_dropped_but_any_test_or_feature_stays() {
     let source = r#"
         #[cfg(all(test, unix))] mod pan527_all_test { fn pan527_hidden_a() {} }
@@ -937,7 +874,6 @@ fn all_test_cfg_items_are_dropped_but_any_test_or_feature_stays() {
 }
 
 #[test]
->>>>>>> b0963729f3823dcbb52f86fa46f372335daaf455
 fn every_serialized_key_has_a_reference() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut words = runtime_corpus(root);
