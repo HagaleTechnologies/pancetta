@@ -16,7 +16,8 @@
 
 use crate::ldpc::{binary_to_gray, binary_to_gray_4fsk, LdpcEncoder};
 use crate::message::{
-    calculate_crc14, dxpedition_report_to_r5, hash10, hash12, pack58, CRC_BITS, PAYLOAD_BITS,
+    calculate_crc14, dxpedition_report_to_r5, hash10, hash12, hash22, pack58, CRC_BITS,
+    PAYLOAD_BITS,
 };
 use crate::protocol::ProtocolParams;
 use crate::{Ft8Error, Ft8Result, NUM_SYMBOLS};
@@ -100,27 +101,8 @@ impl Ft8Encoder {
         let text = text.trim();
 
         // Try standard message encoding first
-        if let Ok(payload) = self.try_encode_standard(text) {
-            return self.payload_to_symbols(&payload);
-        }
-
-        // PAN-17: fall back to the i3=4 nonstandard-callsign path for
-        // compound prefix/homecall forms (e.g. "YS/WE9G") that `pack28`
-        // can't represent, before giving up to free text (which has a
-        // 13-char cap most "<call> <call> <grid>" exchanges blow past).
-        if let Ok(payload) = self.try_encode_nonstandard(text) {
-            return self.payload_to_symbols(&payload);
-        }
-
-        // Fall back to free text encoding
-        if let Ok(payload) = self.encode_free_text(text) {
-            return self.payload_to_symbols(&payload);
-        }
-
-        Err(Ft8Error::MessageDecodingError(format!(
-            "Cannot encode message: '{}'",
-            message_text
-        )))
+        self.select_payload(text)
+            .and_then(|p| self.payload_to_symbols(&p))
     }
 
     /// Encode standard CQ message: "CQ [DX] <callsign> <grid>"
@@ -216,21 +198,33 @@ impl Ft8Encoder {
         let text = message_text.to_uppercase();
         let text = text.trim();
 
-        if let Ok(payload) = self.try_encode_standard(text) {
-            return self.payload_to_symbols_protocol(&payload);
-        }
-        // PAN-17: see `encode_message`'s matching fallback for rationale.
-        if let Ok(payload) = self.try_encode_nonstandard(text) {
-            return self.payload_to_symbols_protocol(&payload);
-        }
-        if let Ok(payload) = self.encode_free_text(text) {
-            return self.payload_to_symbols_protocol(&payload);
-        }
+        self.select_payload(text)
+            .and_then(|p| self.payload_to_symbols_protocol(&p))
+    }
 
-        Err(Ft8Error::MessageDecodingError(format!(
-            "Cannot encode message: '{}'",
-            message_text
-        )))
+    fn select_payload(&self, text: &str) -> Ft8Result<[u8; 10]> {
+        // Explicit brackets are instructions, not a request to guess a different
+        // frame when an exchange field is malformed.
+        if text.contains('<') || text.contains('>') {
+            if text.split_whitespace().any(|part| {
+                (part.contains('<') || part.contains('>'))
+                    && !(part.starts_with('<')
+                        && part.ends_with('>')
+                        && part.bytes().filter(|&b| b == b'<').count() == 1
+                        && part.bytes().filter(|&b| b == b'>').count() == 1
+                        && part.len() > 2)
+            }) {
+                return Err(Ft8Error::MessageDecodingError(
+                    "Malformed bracketed callsign".into(),
+                ));
+            }
+            return self
+                .try_encode_standard(text)
+                .or_else(|_| self.try_encode_nonstandard(text));
+        }
+        self.try_encode_standard(text)
+            .or_else(|_| self.try_encode_nonstandard(text))
+            .or_else(|_| self.encode_free_text(text))
     }
 
     /// Convert 77-bit payload to transmission symbols (protocol-aware, returns Vec)
@@ -399,11 +393,37 @@ impl Ft8Encoder {
         let (call_to, call_de, extra) = self.parse_standard_message(&parts)?;
 
         // Pack callsigns
-        let (n28a, ipa) = pack28(&call_to)?;
-        let (n28b, ipb) = pack28(&call_de)?;
+        let to_hash = is_hash22_call(&call_to);
+        let de_hash = is_hash22_call(&call_de);
+        if to_hash && de_hash {
+            return Err(Ft8Error::MessageDecodingError(
+                "Two hashed calls cannot carry a report".into(),
+            ));
+        }
+        // A compound sender's gridless pairing and closing frames use type 4.
+        if !call_to.starts_with('<')
+            && !call_de.starts_with('<')
+            && ((!to_hash && de_hash && !extra_is_numeric_report(&extra))
+                || (to_hash && !de_hash && is_close(&extra)))
+        {
+            return Err(Ft8Error::MessageDecodingError(
+                "Use type 4 for this exchange".into(),
+            ));
+        }
+        if call_to.starts_with('<') && !to_hash || call_de.starts_with('<') && !de_hash {
+            return Err(Ft8Error::MessageDecodingError(
+                "Invalid bracketed callsign".into(),
+            ));
+        }
+        let (n28a, ipa) = pack28_or_hash(&call_to)?;
+        let (n28b, ipb) = pack28_or_hash(&call_de)?;
 
         // Pack grid/report/token
-        let igrid4 = packgrid(&extra);
+        let igrid4 = if to_hash || de_hash {
+            pack_hash_exchange(&extra)?
+        } else {
+            packgrid(&extra)
+        };
 
         // i3=1 for all standard messages (including /R and /P suffixes)
         let i3: u8 = 1;
@@ -502,11 +522,7 @@ impl Ft8Encoder {
 
     /// Try to encode as a nonstandard-callsign message (Type 4, i3=4).
     ///
-    /// `pack28` (the i3=1 standard path) can only represent callsigns that
-    /// fit its fixed 6-character mixed-radix scheme plus a bare `/R` or `/P`
-    /// suffix flag — it has no path for an arbitrary compound prefix/homecall
-    /// form (e.g. `YS/WE9G`, `3E40CDW`, `8G81PA`). Those need i3=4: one
-    /// callsign is packed exactly into a 58-bit base-38 field (up to 11
+    /// In type 4, one callsign is packed exactly into a 58-bit base-38 field (up to 11
     /// characters, charset `HASH_CALL_CHARSET`), the other is represented by
     /// a lossy 12-bit hash (recoverable by the receiver only if it has
     /// previously seen that callsign's plain text — true in practice, since
@@ -515,23 +531,10 @@ impl Ft8Encoder {
     /// (message.rs) — same bit layout: n12(12) + n58(58) + iflip(1) +
     /// nrpt(2) + icq(1) + i3(3) = 77 bits.
     ///
-    /// PAN-17: the 2-bit `nrpt` field only has room for four values — blank,
-    /// RRR, RR73, 73 — there is no bit budget left for a grid square or a
-    /// numeric dB report once one callsign already needs the compound-call
-    /// slot. A grid-shaped `extra` (the CqResponse reply-to-CQ step) is
-    /// degraded to blank rather than failing the whole message: dropping a
-    /// grid still produces a valid, distinct "bare pairing" frame, and an
-    /// FT8 QSO can complete without ever exchanging a grid with a
-    /// compound-call station. A *report*-shaped `extra` (a numeric dB value,
-    /// with or without an `R` prefix — the SignalReport/ReportAck steps) is
-    /// NOT degraded: blanking it would produce a DIFFERENT, misleading
-    /// message (indistinguishable on the wire from a bare pairing frame),
-    /// which is worse than an honest encode failure — PAN-17 round 2 (Codex
-    /// review). Callers must not schedule a report/ack TX to a compound-call
-    /// partner expecting it to silently degrade; see
-    /// `pancetta-qso::qso_manager::callsign_is_wire_representable`'s
-    /// report-aware watchdog check, which retires such a QSO instead of
-    /// looping on this Err.
+    /// The 2-bit `nrpt` field carries only blank, RRR, RR73 and 73. A
+    /// directed standard-to-compound grid or numeric report uses type 1
+    /// with the compound call in its 22-bit hash slot. This type 4 path
+    /// still handles compound CQs and closing frames.
     fn try_encode_nonstandard(&self, text: &str) -> Ft8Result<[u8; 10]> {
         let parts: Vec<&str> = text.split_whitespace().collect();
         if parts.is_empty() {
@@ -621,8 +624,14 @@ impl Ft8Encoder {
                 "Nonstandard message needs at least 2 callsigns".to_string(),
             ));
         }
-        let call_to = parts[0];
-        let call_de = parts[1];
+        let call_to = parts[0]
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(parts[0]);
+        let call_de = parts[1]
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .unwrap_or(parts[1]);
         let extra = parts.get(2).copied().unwrap_or("");
 
         // This path is only for actual compound callsigns, not arbitrary
@@ -1006,6 +1015,64 @@ pub fn pack28(callsign: &str) -> Ft8Result<(u32, u8)> {
         "Cannot encode callsign: '{}'",
         callsign
     )))
+}
+
+fn is_close(extra: &str) -> bool {
+    matches!(extra, "RRR" | "RR73" | "73")
+}
+
+fn is_hash22_call(call: &str) -> bool {
+    let inner = call
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(call);
+    pack28(inner).is_err() && looks_like_callsign(inner) && pack58(inner).is_some()
+}
+
+fn pack28_or_hash(call: &str) -> Ft8Result<(u32, u8)> {
+    if let Some(inner) = call.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+        if !is_hash22_call(inner) {
+            return Err(Ft8Error::MessageDecodingError(format!(
+                "Invalid hash callsign: {call}"
+            )));
+        }
+        return Ok((NTOKENS + hash22(inner), 0));
+    }
+    if is_hash22_call(call) {
+        return Ok((NTOKENS + hash22(call), 0));
+    }
+    pack28(call)
+}
+
+fn pack_hash_exchange(extra: &str) -> Ft8Result<u16> {
+    if is_close(extra) {
+        return try_packgrid(extra)
+            .ok_or_else(|| Ft8Error::MessageDecodingError("Invalid close".into()));
+    }
+    if extra.len() >= 4 && extra_is_grid_locator_or_extended(extra) {
+        return try_packgrid(&extra[..4])
+            .ok_or_else(|| Ft8Error::MessageDecodingError("Invalid grid".into()));
+    }
+    if let Some(value) = try_packgrid(extra) {
+        if !extra_is_numeric_report(extra) {
+            return Ok(value);
+        }
+    }
+    let (report, ack) = if let Some(rest) = extra.strip_prefix('R') {
+        (rest, true)
+    } else {
+        (extra, false)
+    };
+    let db = parse_report(report)
+        .ok_or_else(|| Ft8Error::MessageDecodingError(format!("Invalid exchange: {extra}")))?;
+    if !(-50..=50).contains(&db) {
+        return Err(Ft8Error::MessageDecodingError(format!(
+            "Report out of range: {extra}"
+        )));
+    }
+    let dd = if db < -30 { db + 101 } else { db };
+    let encoded = MAXGRID4 + (35 + dd) as u16;
+    Ok(encoded | if ack { 0x8000 } else { 0 })
 }
 
 /// Pack a standard base callsign into a 28-bit value.
@@ -2454,16 +2521,44 @@ mod tests {
     }
 
     #[test]
-    fn test_encode_message_report_to_compound_call_fails_cleanly_overall() {
-        // The full encode_message fallback chain: standard fails (compound
-        // call), nonstandard now correctly refuses the report, and free
-        // text also fails (too long / contains characters outside its
-        // charset is irrelevant here — length is the blocker: "YS/WE9G
-        // K5ARH -12" is 17 chars, over the 13-char free-text cap). The
-        // overall result must be an honest Err, never a silently-wrong TX.
+    fn test_encode_message_report_to_compound_call_uses_hash22() {
         let mut encoder = Ft8Encoder::new();
         let result = encoder.encode_message("YS/WE9G K5ARH -12", None);
-        assert!(result.is_err());
+        assert!(result.is_ok());
+        assert_eq!(
+            encoder.try_encode_standard("YS/WE9G K5ARH -12").unwrap()[9] & 0x18,
+            0x08
+        );
+    }
+
+    #[test]
+    fn compound_reference_payloads_match_selected_wire_format() {
+        let encoder = Ft8Encoder::new();
+        for row in include_str!("../tests/fixtures/compound_callsign_wire.tsv")
+            .lines()
+            .skip(1)
+        {
+            let mut fields = row.split('\t');
+            let text = fields.next().unwrap();
+            let _type = fields.next().unwrap();
+            let hex = fields.next().unwrap();
+            let payload = encoder.select_payload(text).unwrap();
+            let actual: String = payload.iter().map(|byte| format!("{byte:02x}")).collect();
+            assert_eq!(actual, hex, "{text}");
+            let mut api = Ft8Encoder::new();
+            assert_eq!(
+                api.encode_message_protocol(text, None).unwrap(),
+                api.encode_message(text, None).unwrap().to_vec(),
+                "protocol entry point diverged for {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_bracketed_call_never_falls_back_to_type4() {
+        let mut encoder = Ft8Encoder::new();
+        assert!(encoder.encode_message("VP2V/WE9G <W5AU 73", None).is_err());
+        assert!(encoder.encode_message("VP2V/WE9G W5AU> 73", None).is_err());
     }
 
     #[test]

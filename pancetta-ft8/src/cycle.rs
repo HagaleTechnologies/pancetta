@@ -153,7 +153,9 @@ impl CycleDecoder {
 
         // Pass 1: ft8_lib C reference decoder (protocol-aware, so the same
         // call covers FT4 cycles).
-        let ft8lib_messages = Ft8Decoder::decode_window_ft8lib_protocol(&cycle, self.protocol);
+        let ft8lib_messages = self
+            .decoder
+            .decode_window_ft8lib_with_context(&cycle, self.protocol);
 
         // Pass 2: native AP decoder with the neutral context —
         // `ApContext::default()`, no narrow filter, and an unlimited budget
