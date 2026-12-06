@@ -666,13 +666,17 @@ mod remote_decode_dial_hz_tests {
 // ── Integration test ─────────────────────────────────────────────────────────
 
 #[cfg(test)]
+#[path = "tests/qso_logged_tests.rs"]
+mod qso_logged_tests;
+
+#[cfg(test)]
 mod server_tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
     use pancetta_core::TxPolicy;
     use pancetta_protocol::{ClientFrame, Hello, PROTOCOL_VERSION};
 
-    fn empty_snapshot() -> StateSnapshot {
+    pub(super) fn empty_snapshot() -> StateSnapshot {
         StateSnapshot {
             frequency_hz: 14_074_000,
             split_tx_hz: 0,
@@ -690,10 +694,10 @@ mod server_tests {
         self, client::IntoClientRequest, protocol::frame::coding::CloseCode,
         Message as ClientMessage,
     };
-    type WsStream = tokio_tungstenite::WebSocketStream<
+    pub(super) type WsStream = tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >;
-    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    pub(super) const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
 
     async fn spawn_gateway(
         snapshot: StateSnapshot,
@@ -710,7 +714,7 @@ mod server_tests {
 
     /// [`spawn_gateway`] over an already-shared snapshot, so a test can keep
     /// pumping bus messages into the same state a later Welcome reads.
-    async fn spawn_gateway_shared(
+    pub(super) async fn spawn_gateway_shared(
         snapshot: Arc<RwLock<StateSnapshot>>,
         allowed_origins: &[&str],
         hello_timeout: Duration,
@@ -738,7 +742,7 @@ mod server_tests {
         (addr, evt_tx)
     }
 
-    fn hello_text(token: Option<&str>) -> String {
+    pub(super) fn hello_text(token: Option<&str>) -> String {
         serde_json::to_string(&ClientFrame::hello(Hello {
             protocol_version: PROTOCOL_VERSION,
             client_name: "test".into(),
@@ -748,7 +752,7 @@ mod server_tests {
         .unwrap()
     }
 
-    async fn connect(
+    pub(super) async fn connect(
         addr: SocketAddr,
         origin: Option<&str>,
     ) -> Result<(WsStream, tungstenite::handshake::client::Response), tungstenite::Error> {
@@ -766,7 +770,9 @@ mod server_tests {
         .expect("connect deadline")
     }
 
-    async fn next_message(ws: &mut WsStream) -> Option<Result<ClientMessage, tungstenite::Error>> {
+    pub(super) async fn next_message(
+        ws: &mut WsStream,
+    ) -> Option<Result<ClientMessage, tungstenite::Error>> {
         tokio::time::timeout(Duration::from_secs(5), ws.next())
             .await
             .expect("read deadline")

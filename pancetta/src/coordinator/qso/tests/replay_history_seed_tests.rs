@@ -391,6 +391,7 @@ async fn qso_completed_during_a_hung_qrz_lookup_is_queued_at_shutdown_and_sent_a
         None,
         shutdown.clone(),
         None,
+        None,
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while transport.0.lock().unwrap().is_empty() {

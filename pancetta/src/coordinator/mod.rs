@@ -41,6 +41,7 @@ mod ptt_line;
 pub use ptt_line::{open_serial_rts_port, ptt_route, resolves_to_cat_port, PttRoute, RigctldPtt};
 mod qrz_lookup;
 mod qso;
+mod qso_logged;
 mod service_notify;
 #[doc(hidden)]
 pub use qso::{prepare_local_qso_index, LocalIndex};
@@ -1788,6 +1789,7 @@ pub struct ApplicationCoordinator {
     /// registered at completion and updated by the upload worker's result
     /// paths. Snapshotted by the TUI relay on its health tick.
     pub(crate) qso_upload_statuses: qso_upload_status::SharedUploadStatusRegistry,
+    qso_logged: qso_logged::QsoLoggedRelay,
     /// PAN-274: every ADIF subscriber this process started, and the signal that
     /// asks them to finish. Shared with each Qso start, so a supervisor restart
     /// registers with the same holder. `shutdown` stops and waits for them.
@@ -2275,6 +2277,7 @@ impl ApplicationCoordinator {
                     &config.network.station_agent,
                     &config.network.cqdx,
                 ));
+        let display_feed_enabled = Arc::new(AtomicBool::new(display_feed_enabled_init));
         // Snapshot the wsjtx_udp enabled flag before `config` is moved into
         // the Arc<RwLock> — mirrors `display_feed_enabled_init` above.
         let wsjtx_enabled_init = config.network.wsjtx_udp.enabled;
@@ -2491,7 +2494,7 @@ impl ApplicationCoordinator {
         let coordinator = Self {
             id,
             config,
-            message_bus,
+            message_bus: message_bus.clone(),
             tui_failure: Arc::new(std::sync::Mutex::new(None)),
             named_task_handles: Vec::new(),
             decode_handles: None,
@@ -2613,7 +2616,7 @@ impl ApplicationCoordinator {
             decode_last_budget_exhausted: Arc::new(AtomicBool::new(false)),
             current_decode_effort,
             resolved_hardware_tier,
-            display_feed_enabled: Arc::new(AtomicBool::new(display_feed_enabled_init)),
+            display_feed_enabled: display_feed_enabled.clone(),
             display_feed: None,
             wsjtx_enabled: Arc::new(AtomicBool::new(wsjtx_enabled_init)),
             fox_mode: Arc::new(AtomicBool::new(false)),
@@ -2681,6 +2684,7 @@ impl ApplicationCoordinator {
             upload_outbox: None,
             upload_outbox_task: None,
             qso_upload_statuses: qso_upload_status::UploadStatusRegistry::shared(),
+            qso_logged: qso_logged::QsoLoggedRelay::new(message_bus.clone(), display_feed_enabled),
             adif_subscribers: qso::AdifSubscribers::new(),
             upload_health: Arc::new(std::sync::Mutex::new(Default::default())),
             audio_reopen_tx: None,

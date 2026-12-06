@@ -5058,7 +5058,12 @@ impl Ft8Decoder {
             .into_iter()
             .flatten()
             {
-                if call != "CQ" && call != "DE" && call != "QRZ" && !call.starts_with("CQ ") {
+                if call != "CQ"
+                    && call != "DE"
+                    && call != "QRZ"
+                    && !call.starts_with("CQ ")
+                    && !call.starts_with('<')
+                {
                     self.message_parser.add_callsign(call);
                 }
             }

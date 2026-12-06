@@ -36,6 +36,7 @@ async fn cqdx_acceptance_persists_remote_id() {
                 None,
                 Arc::new(AtomicBool::new(false)),
                 None,
+                None,
             )
             .0;
             handle
