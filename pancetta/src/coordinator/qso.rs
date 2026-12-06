@@ -5867,28 +5867,23 @@ impl super::ApplicationCoordinator {
                                             // opposite-parity calls for up to the full 10-minute
                                             // queue TTL. Reject it here instead, before it ever
                                             // occupies a slot.
-                                            if callsign == "<...>" {
+                                            let Some(callsign) = pancetta_core::callsign::resolve_hash_render(&callsign).map(str::to_owned) else {
                                                 warn!(
                                                     target: "qso.security",
-                                                    "Refusing RespondToCaller for the unresolved \
-                                                     hash placeholder \"<...>\"",
+                                                    "Refusing RespondToCaller for unresolved hash {}", callsign,
                                                 );
                                                 crate::coordinator::tx::emit_diagnostic_full(
                                                     &message_bus,
                                                     ComponentId::Qso,
                                                     "qso.security",
                                                     pancetta_core::DiagnosticLevel::Warn,
-                                                    "Refusing RespondToCaller for the unresolved \
-                                                     hash placeholder \"<...>\" — it carries no \
-                                                     identity information and can never be \
-                                                     transmitted"
-                                                        .to_string(),
+                                                    format!("Refusing RespondToCaller for unresolved hash {callsign}: no station identity"),
                                                     None,
                                                     Some(&callsign),
                                                 )
                                                 .await;
                                                 continue;
-                                            }
+                                            };
                                             info!(
                                                 "Responding to caller {} on {} Hz at step {:?} \
                                                  (manual)",

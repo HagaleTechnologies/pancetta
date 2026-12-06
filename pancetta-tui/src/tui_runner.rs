@@ -2984,6 +2984,9 @@ impl TuiRunner {
                             Some(call) if app.is_engaged(&call) => {
                                 format!("{} already has an active QSO — cancel it first", call)
                             }
+                            _ if app.has_unresolved_caller_hash() => {
+                                "Callsign hash unresolved".to_string()
+                            }
                             _ => "No station selected".to_string(),
                         };
                         app.set_local_status(text, pancetta_core::DiagnosticLevel::Warn);
@@ -3042,7 +3045,12 @@ impl TuiRunner {
                     };
                 } else {
                     {
-                        let text = "No caller selected".to_string();
+                        let text = if app.has_unresolved_caller_hash() {
+                            "Callsign hash unresolved"
+                        } else {
+                            "No caller selected"
+                        }
+                        .to_string();
                         app.set_local_status(text, pancetta_core::DiagnosticLevel::Warn);
                     };
                 }
@@ -10418,3 +10426,7 @@ mod external_reply_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/drawn_focus_tests.rs"]
 mod drawn_focus_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/caller_hash_reply_tests.rs"]
+mod caller_hash_reply_tests;

@@ -66,6 +66,10 @@ pub fn base_callsign(callsign: &str) -> String {
         .unwrap_or(upper)
 }
 
+#[cfg(test)]
+#[path = "callsign/tests/hash_identity_tests.rs"]
+mod hash_identity_tests;
+
 /// Are two (possibly compound) callsigns the **same station**?
 ///
 /// Catalog C18 / peer D4: a station may appear as a compound callsign
@@ -115,8 +119,8 @@ pub fn callsigns_match(a: &str, b: &str) -> bool {
 /// Resolve an i3=4 hash-render token to the plain callsign it represents.
 /// Returns the input unchanged for a normal (non-bracketed) callsign,
 /// `Some(inner)` for a resolved render (`"<K5ARH>"` -> `"K5ARH"`), and
-/// `None` for the unresolved hash-miss placeholder `"<...>"` (or any other
-/// bracketed form that isn't a real resolved callsign) — callers must treat
+/// `None` for unresolved hash-miss placeholders such as `"<...>"` and
+/// `"<...1011>"`. Callers must treat
 /// `None` as "cannot match" / "not a real callsign".
 ///
 /// Used by [`callsigns_match`] for QSO-partner/self-call identity, and
@@ -130,7 +134,11 @@ pub fn callsigns_match(a: &str, b: &str) -> bool {
 /// contract) — callers normalize before calling.
 pub fn resolve_hash_render(call: &str) -> Option<&str> {
     match call.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
-        Some(inner) if inner.is_empty() || inner.bytes().all(|b| b == b'.') => None,
+        Some(inner)
+            if inner.is_empty() || inner.starts_with("...") || inner.bytes().all(|b| b == b'.') =>
+        {
+            None
+        }
         Some(inner) => Some(inner),
         None => Some(call),
     }

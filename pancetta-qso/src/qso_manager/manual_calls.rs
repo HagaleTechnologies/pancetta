@@ -363,24 +363,14 @@ impl QsoManager {
     ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
         use pancetta_core::ResponseStep;
 
-        // PAN-23: refuse FT8's literal unresolved-hash placeholder "<...>"
-        // up front, before branching on `step`. This is the exact failure
-        // mode observed on-air (production logs 2026-08-20..22): an
-        // operator selected "<...>" from the TUI Callers panel at step
-        // ReportAck, pancetta queued/started the QSO, and the eventual
-        // encode attempt failed with "callsign '<...>' cannot be
-        // represented in any FT8 message format". The `step == Grid` branch
-        // below would also be caught by the identical guard in
-        // `respond_to_cq_with`, but checking here first (a) covers every
-        // other step (Report/ReportAck/Rr73/SeventyThree) that bypasses
-        // `respond_to_cq_with` entirely, and (b) fails fast before any
-        // logging/queueing work happens. Defense in depth: the TUI already
-        // filters "<...>" out of the Callers list an operator can select
-        // from (PAN-16/PAN-23); this guards any other path — present or
-        // future — that might route a `RespondToCaller` command here.
-        if target == "<...>" {
-            return Err(QsoManagerError::InvalidCallsign { callsign: target });
-        }
+        // Resolve the decoder's bracketed spelling before Grid delegation,
+        // existing-QSO lookup, metadata storage or frame construction. A
+        // hash miss has no station identity and cannot open a manual QSO.
+        let target = pancetta_core::callsign::resolve_hash_render(&target)
+            .ok_or_else(|| QsoManagerError::InvalidCallsign {
+                callsign: target.clone(),
+            })?
+            .to_string();
 
         // Grid is exactly the historical manual-call behavior; route through
         // the existing path so there is a single source of truth for it.

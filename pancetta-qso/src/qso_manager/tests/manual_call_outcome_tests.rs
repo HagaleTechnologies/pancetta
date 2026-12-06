@@ -10,6 +10,101 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 const DX: &str = "K9ZZ";
 const FREQ: f64 = 1500.0;
 
+#[tokio::test]
+async fn unresolved_hash_cannot_open_a_manual_reply() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let mut rx = manager.subscribe();
+    for call in ["<...>", "<...1011>"] {
+        for step in [ResponseStep::Grid, ResponseStep::ReportAck] {
+            let result = manager
+                .respond_to_caller_with_outcome(
+                    call.into(),
+                    FREQ,
+                    Some(SlotParity::Even),
+                    step,
+                    None,
+                    None,
+                    None,
+                    false,
+                    None,
+                )
+                .await;
+            assert!(matches!(
+                result,
+                Err(QsoManagerError::InvalidCallsign { .. })
+            ));
+        }
+    }
+    assert_eq!(sends(&mut rx), 0);
+}
+
+#[tokio::test]
+async fn resolved_hash_reply_reuses_plain_identity() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let mut rx = manager.subscribe();
+    let (first, _) = manager
+        .respond_to_caller_with_outcome(
+            "<VP2V/WE9G>".into(),
+            FREQ,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let qso = manager.get_qso(first).await.unwrap();
+    assert_eq!(qso.metadata.their_callsign.as_deref(), Some("VP2V/WE9G"));
+    let (again, _) = manager
+        .respond_to_caller_with_outcome(
+            "VP2V/WE9G".into(),
+            FREQ,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first, again);
+    assert!(sends(&mut rx) > 0);
+}
+
+#[tokio::test]
+async fn resolved_hash_grid_reply_uses_plain_identity() {
+    let manager = manager(Arc::new(AtomicBool::new(true)));
+    let (id, _) = manager
+        .respond_to_caller_with_outcome(
+            "<VP2V/WE9G>".into(),
+            FREQ,
+            Some(SlotParity::Even),
+            ResponseStep::Grid,
+            None,
+            None,
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        manager
+            .get_qso(id)
+            .await
+            .unwrap()
+            .metadata
+            .their_callsign
+            .as_deref(),
+        Some("VP2V/WE9G")
+    );
+}
+
 fn manager(permitted: Arc<AtomicBool>) -> QsoManager {
     let mut manager = QsoManager::new(QsoManagerConfig {
         our_callsign: "K5ARH".into(),
