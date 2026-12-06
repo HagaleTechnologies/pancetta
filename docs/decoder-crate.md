@@ -23,7 +23,7 @@ A Cargo dependency declaration (not pancetta config):
 <!-- docs-snippets: skip -->
 ```toml
 [dependencies]
-pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.7" }
+pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.8" }
 ```
 
 Default features only. The default build includes the encoder and modulator
@@ -33,6 +33,8 @@ transmitter, `Ft8Transmitter`, turns on the `serde` feature, and pulls `cpal`, `
 `parking_lot`, `tokio`, `serde`, `serde_json`, `sha2`), `gpio` (`rppal`), `benchmark` (`hound`, `serde`, `serde_json`,
 `sha2`), `ft2`, `ffi`, `debug-decode`, `serde`. Default is `std` +
 `neural_osd`.
+
+The FT8 conformance baseline follows dispensa `contracts/decoder/ftx-cycle.vectors.v1.json` (DSP-10, Q-0092). `pancetta-ft8/tests/dispensa_vectors_test.rs` checks the vendored expectations against four repository WAV recordings in CI.
 
 ## Inputs
 

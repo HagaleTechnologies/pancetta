@@ -50,7 +50,17 @@ raise 'standalone nextest pin' unless check_install && check_install['run'] == i
 raise 'standalone nextest order' unless check_steps.index(check_install) < check_steps.index(standalone_step)
 raise 'old workspace run' if commands.include?('cargo test --workspace --exclude pancetta-research --features transmit')
 filters = jobs['changes']['steps'].find { |s| s['id'] == 'filter' }['with']['filters']
-raise 'paths' unless YAML.safe_load(filters).fetch('code').include?('.config/nextest.toml')
+code_paths = YAML.safe_load(filters).fetch('code')
+conformance_paths = %w[
+  .config/nextest.toml
+  pancetta-ft8/tests/fixtures/dispensa/ftx-cycle.vectors.v1.json
+  pancetta-ft8/tests/fixtures/wav/wsjt/181201_180245.wav
+  pancetta-ft8/tests/fixtures/wav/wsjt/210703_133430.wav
+  pancetta-ft8/tests/fixtures/wav/jtdx/190227_155815.wav
+  pancetta-ft8/tests/fixtures/wav/generated/ft8_cq.wav
+  docs/decoder-crate.md
+]
+conformance_paths.each { |path| raise "paths #{path}" unless code_paths.include?(path) }
 ci = jobs.fetch('ci')
 %w[workspace-check workspace-tests].each { |lane| raise lane unless ci['needs'].include?(lane) }
 raise 'aggregator always' unless ci['if'] == 'always()'

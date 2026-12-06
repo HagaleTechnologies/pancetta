@@ -24,7 +24,7 @@ To pin the git tag instead of the registry version:
 
 ```toml
 [dependencies]
-pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.7" }
+pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.8" }
 ```
 
 ## Using the decoder from another program
@@ -171,7 +171,7 @@ station exactly; SNR may differ by at most 1.0 dB and DT by at most 0.15 s
 not). DT is slot-boundary-relative: sample 0 of the cycle is the slot
 boundary, so no lead subtraction is needed. The full contract, including
 window geometry and the feature table, is
-[`docs/decoder-crate.md`](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.7/docs/decoder-crate.md).
+[`docs/decoder-crate.md`](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.8/docs/decoder-crate.md).
 
 ## Implementation Provenance
 
@@ -182,7 +182,7 @@ MIT/Apache-2.0 crate is fully permitted — the only obligation is to retain its
 copyright notice, which we do here and in `THIRD-PARTY-NOTICES.md`. No GPL
 source (WSJT-X, JTDX, MSHV, JS8Call) is read, ported, or copied anywhere in this
 crate; GPL-peer *techniques* are adopted only via the clean-room spec firewall
-described in [`docs/PROVENANCE.md`](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.7/docs/PROVENANCE.md). The split:
+described in [`docs/PROVENANCE.md`](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.8/docs/PROVENANCE.md). The split:
 
 - **Vendored, used via FFI** — `vendor/ft8_lib/` holds the unmodified
   C sources the build compiles, from [kgoba/ft8_lib](https://github.com/kgoba/ft8_lib) (MIT,
@@ -226,7 +226,7 @@ this crate, for the full license texts.
 ## Features
 
 ### Core Capabilities
-- **Decode performance**: Measured decode performance (shipped pipeline and native-only curves): [docs/decoder-comparison.md](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.7/docs/decoder-comparison.md)
+- **Decode performance**: Measured decode performance (shipped pipeline and native-only curves): [docs/decoder-comparison.md](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.8/docs/decoder-comparison.md)
 - **Real-Time Processing**: 12.64-second window processing with sub-second latency
 - **Parallel Processing**: Support for 50+ simultaneous decode candidates
 - **Zero-Allocation Hot Path**: Memory-efficient processing for real-time constraints
@@ -341,7 +341,7 @@ let decoder = Ft8Decoder::with_message_handler(
 - **Real-time Factor**: ~0.1x (processes 12.64s audio in ~1.3s on modern hardware)
 - **Memory Usage**: <10MB peak memory for complex scenarios
 - **Decode Throughput**: 50+ simultaneous candidates
-- **Weak Signal Performance**: Measured decode performance (shipped pipeline and native-only curves): [docs/decoder-comparison.md](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.7/docs/decoder-comparison.md)
+- **Weak Signal Performance**: Measured decode performance (shipped pipeline and native-only curves): [docs/decoder-comparison.md](https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.8/docs/decoder-comparison.md)
 
 ### Optimization Features
 
