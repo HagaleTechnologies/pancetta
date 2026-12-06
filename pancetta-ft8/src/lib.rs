@@ -1,6 +1,6 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 // Crate-level warn overrides command-line -D, so Clippy must also deny here.
-#![cfg_attr(clippy, deny(clippy::undocumented_unsafe_blocks))]
+#![deny(clippy::undocumented_unsafe_blocks)]
 // rust-version is a promise to registry users (PAN-384)
 #![deny(clippy::incompatible_msrv)]
 //! # pancetta-ft8
@@ -11,7 +11,7 @@
 //!
 //! This crate provides a complete FT8 implementation with:
 //! - Measured decode performance (shipped pipeline and native-only curves):
-//!   <https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.7/docs/decoder-comparison.md>
+//!   <https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v0.9.8/docs/decoder-comparison.md>
 //! - 12.64 second processing windows
 //! - Support for 50+ simultaneous decodes
 //! - Zero-allocation hot path
@@ -50,7 +50,7 @@
 //! ```toml
 //! [dependencies]
 //! pancetta-ft8 = "0.9"
-//! # pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.7" }
+//! # pancetta-ft8 = { git = "https://github.com/HagaleTechnologies/pancetta", tag = "pancetta-ft8-v0.9.8" }
 //! ```
 //!
 //! ```rust
