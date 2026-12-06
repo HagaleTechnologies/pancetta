@@ -144,31 +144,46 @@ does not hold the worker before its final band-plan check. Keep these event
 boundaries when changing the tests; a settling sleep cannot establish either
 ordering.
 
-PTT-method gotcha (PAN-357): `[rig.ptt].method` changes how TX is keyed only
-for `serial_rts`. `none` (the default) and `cat` key through rigctld with
-`T 1`/`T 0`. Under `serial_rts`, the Hamlib component's rig is
-`ptt_line::LineKeyedRig` wrapping the rig it built. Its `set_ptt` drives the
-RTS line of `rig.ptt.device` and never sends CAT `T 1`, so every key-down and
-unkey path (TX frames, bundles, tune, manual PTT, halts, teardown) moves the
-line, while rigctld still sets frequency and reads meters. `get_ptt` reports
-On while the line may be asserted. The coordinator's one `PttLine` is opened
-once, reconciled at each Hamlib start, and lowered and latched by shutdown
-alongside the drain. While `rig.interface.enabled` is true, validation refuses
-`serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a `serial_rts`
-with no device or with the CAT port as its device, and `polarity = "negative"`
-under `serial_rts`, so the station does not start. With rig control off
-nothing is checked. Managed rigctld is still spawned without a PTT option.
-CM108, DTR and RTS on the CAT port are refused and tracked in PAN-476; there
-is no CM108 variant. `test-rig --ptt` (PAN-339) uses the existing daemon for
-link checks and CAT PTT, and pulses RTS on `rig.ptt.device` for `serial_rts`.
-Link-only testing never opens a serial device. Both pulses require fresh
+PTT-method gotcha (PAN-357, PAN-476): while rig control is on,
+`ptt_line::ptt_route` maps `[rig.ptt]` to one of three keying routes. `none`
+(the default) and `cat` key through rigctld with CAT `T 1`/`T 0`. `serial_rts`
+on a port other than the CAT port keys pancetta's own RTS line: the Hamlib
+component's rig is `ptt_line::LineKeyedRig` wrapping the rig it built. Its
+`set_ptt` drives the RTS line of `rig.ptt.device` and never sends CAT `T 1`,
+so every key-down and unkey path (TX frames, bundles, tune, manual PTT, halts,
+teardown) moves the line, while rigctld still sets frequency and reads meters.
+`get_ptt` reports On while the line may be asserted. `cm108`, `serial_dtr`,
+and `serial_rts` whose device is or resolves to the CAT port key through
+managed rigctld. Pancetta spawns it with `-P CM108|DTR|RTS -p <device>` (the
+CAT port string when the port is shared), and the rig stays a plain
+`RigctldClient` sending `T 1`/`T 0`. Pancetta cannot set the PTT type of a
+rigctld it did not start. So unless the rigctld it talks to is its live
+managed child spawned with those arguments, `RigctldClient::with_ptt_refusal`
+refuses every key-down with the stated reason, and the Hamlib start reports
+that reason as a `PTT:` rig error. This catches an external daemon,
+`RIGCTLD_HOST` and an orphan from a killed pancetta. The check runs once per
+Hamlib start, and unkeys still send `T 0`. The coordinator's one `PttLine` is
+opened once and lowered and latched by shutdown alongside the drain. A Hamlib
+start reconciles it before spawning rigctld, so pancetta releases a port
+before rigctld opens it. While `rig.interface.enabled` is true, validation
+refuses `serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a
+`serial_rts`, `serial_dtr` or `cm108` with no device or with
+`polarity = "negative"`, and a `cm108` with the CAT port as its device, so the
+station does not start. With rig control off nothing is checked.
+`test-rig --ptt` (PAN-339) uses the existing daemon for link checks and CAT
+PTT, and pulses RTS on `rig.ptt.device` for `serial_rts` on a separate port.
+For `cm108`, `serial_dtr` and `serial_rts` on the CAT port it keys the running
+rigctld with `T 1`/`T 0` and prints that it cannot check that daemon's `-P`.
+Link-only testing never opens a serial device. Every pulse requires fresh
 split-aware band admission. Unknown split state refuses PTT even with edge
 warnings disabled. PTT setters require `RPRT 0`, and the diagnostic attempts
 unkey after key-down errors or Ctrl+C. Mock-daemon tests in
-`pancetta/tests/test_rig_cli.rs` and the fake line in
-`pancetta/src/coordinator/ptt_line/tests/` prove protocol behavior, not
+`pancetta/tests/test_rig_cli.rs`, and the fake line and stand-in rigctld in
+`pancetta/src/coordinator/ptt_line/tests/`, prove protocol behavior, not
 physical rig operation. See
-[the decision](../../docs/DECISIONS/tx-scheduling.md#the-ptt-method-selects-the-keying-path-pan-357-2026-11-22).
+[the PAN-357 decision](../../docs/DECISIONS/tx-scheduling.md#the-ptt-method-selects-the-keying-path-pan-357-2026-11-22)
+and
+[the PAN-476 decision](../../docs/DECISIONS/tx-scheduling.md#managed-rigctld-keys-cm108-dtr-and-single-port-rts-pan-476-2026-12-05).
 
 Supersede gotcha (PAN-322): a supersede that arrives in the PTT lead, after
 key-down and before the target slot starts (Step 6), is always `NotViable`.

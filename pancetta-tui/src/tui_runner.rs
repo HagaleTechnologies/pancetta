@@ -5752,6 +5752,8 @@ mod key_tests {
             (Vox, "VOX"),
             (Network, "network"),
             (SerialRts, "serial RTS"),
+            (SerialDtr, "serial DTR"),
+            (Cm108, "CM108"),
         ] {
             state.selected_ptt_idx = usize::MAX;
             state.live_ptt_method = method.clone();

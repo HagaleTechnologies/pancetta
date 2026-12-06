@@ -79,6 +79,10 @@ pub struct RigctldClient {
     mode_epoch: u64,
     transaction: Mutex<()>,
     data_mode: Option<(DataModePolicy, DataModeReadiness)>,
+    /// PAN-476: when set, every key-down (`On`, `OnMic`, `OnData`) fails
+    /// with this reason before anything is written; an unkey still sends
+    /// `T 0`.
+    ptt_refusal: Option<String>,
     /// Persistent connection (reader + writer)
     conn: Arc<Mutex<Option<RigctldConnection>>>,
     /// Internal state
@@ -108,6 +112,7 @@ impl RigctldClient {
             mode_epoch: 0,
             transaction: Mutex::new(()),
             data_mode: None,
+            ptt_refusal: None,
             conn: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(RigctldState {
                 connected: false,
@@ -124,6 +129,14 @@ impl RigctldClient {
         readiness.configure(true);
         self.mode_epoch = readiness.epoch();
         self.data_mode = Some((policy, readiness));
+        self
+    }
+
+    /// PAN-476: refuse every key-down with `reason` (the daemon this client
+    /// talks to cannot key the configured PTT line). `None` keys normally.
+    /// Unkeys are never refused.
+    pub fn with_ptt_refusal(mut self, reason: Option<String>) -> Self {
+        self.ptt_refusal = reason;
         self
     }
 
@@ -737,6 +750,14 @@ impl RigctldClient {
                 verb
             ));
         }
+        // PAN-476: a raw key-down must not bypass the PTT refusal.
+        if let Some(reason) = &self.ptt_refusal {
+            let mut tokens = cmd.split_whitespace();
+            let verb = tokens.next().unwrap_or("");
+            if matches!(verb, "T" | "\\set_ptt") && tokens.last() != Some("0") {
+                return Err(anyhow!("{reason}"));
+            }
+        }
         let _transaction = self.managed_lock().await;
         if self.data_mode.is_some() {
             // Raw commands must not bypass the generation or keyed-state gates.
@@ -1195,6 +1216,11 @@ impl RigControl for RigctldClient {
 
     #[instrument(skip(self))]
     async fn set_ptt(&self, _vfo: Vfo, state: PttState) -> Result<()> {
+        if state != PttState::Off {
+            if let Some(reason) = &self.ptt_refusal {
+                return Err(anyhow!("{reason}"));
+            }
+        }
         let _transaction = self.managed_lock().await;
         if self.data_mode.is_some() && state != PttState::Off {
             if !self.mode_ready() {
@@ -3187,3 +3213,7 @@ mod vfo_restore_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "rigctld/tests/ptt_refusal_tests.rs"]
+mod ptt_refusal_tests;

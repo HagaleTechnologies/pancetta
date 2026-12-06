@@ -1,0 +1,528 @@
+//! PAN-476: `cm108`, `serial_dtr` and `serial_rts` on the CAT port key
+//! through the rigctld pancetta spawns with `-P`/`-p`, and refuse key-downs
+//! when the rigctld pancetta talks to is not that child.
+//!
+//! The real Hamlib start spawns a stand-in `rigctld` (a shell script on
+//! `PATH` that records its argv), and a fake daemon binds `RIGCTLD_PORT`
+//! only once that script ran, so the start's presence probe finds nothing.
+//! Every test changes `PATH`, `RIGCTLD_PORT` and `RIGCTLD_HOST`, so each runs
+//! its body in a child process of the test binary.
+
+use super::ptt_line_tests::{FakeLines, LineEvent};
+use super::*;
+use crate::coordinator::ApplicationCoordinator;
+use crate::message_bus::{ComponentId, ComponentMessage, MessageType, TxOrigin};
+use pancetta_config::Config;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+const CHILD: &str = "PAN476_MANAGED_RIGCTLD_CHILD";
+const CAT: &str = "/dev/ttyUSB0";
+
+/// In the parent, re-run test `name` in a child process with [`CHILD`] set,
+/// assert it passed, and return `true` (the caller returns). In the child,
+/// return `false` so the caller runs the body.
+fn ran_in_child(name: &str) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("coordinator::ptt_line::managed_rigctld_ptt_tests::{name}"),
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+/// A stand-in `rigctld` on `PATH` that appends its argv to `args_file` and
+/// sleeps, plus a free `RIGCTLD_PORT` on 127.0.0.1.
+struct StandIn {
+    _dir: tempfile::TempDir,
+    args_file: PathBuf,
+    port: u16,
+}
+
+impl StandIn {
+    fn install() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("rigctld");
+        let args_file = dir.path().join("args");
+        std::fs::write(
+            &shim,
+            "#!/bin/sh\necho \"$@\" >> \"$PAN476_ARGS_FILE\"\nexec sleep 120\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut paths = vec![dir.path().to_path_buf()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        std::env::set_var("PAN476_ARGS_FILE", &args_file);
+        std::env::remove_var("PANCETTA_MOCK_RIG");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        std::env::set_var("RIGCTLD_PORT", port.to_string());
+        std::env::set_var("RIGCTLD_HOST", "127.0.0.1");
+        Self {
+            _dir: dir,
+            args_file,
+            port,
+        }
+    }
+
+    /// One line per spawn of the stand-in.
+    fn spawns(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.args_file)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// A fake rigctld: answers the reads the Hamlib loop and TX worker make and
+/// records every command.
+#[derive(Clone, Default)]
+struct FakeRigctld {
+    commands: Arc<Mutex<Vec<String>>>,
+    keyed: Arc<AtomicBool>,
+}
+
+impl FakeRigctld {
+    /// Binds `port` once the stand-in wrote `args_file`, then serves. Runs
+    /// `on_spawn` first, at the moment the stand-in is seen to have run.
+    fn after_spawn(
+        args_file: PathBuf,
+        port: u16,
+        on_spawn: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let fake = Self::default();
+        let server = fake.clone();
+        std::thread::spawn(move || {
+            while !std::fs::read_to_string(&args_file).is_ok_and(|s| s.ends_with('\n')) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            on_spawn();
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            server.serve(listener);
+        });
+        fake
+    }
+
+    /// Binds `port` at once: a rigctld pancetta did not start.
+    fn listening_now(port: u16) -> Self {
+        let fake = Self::default();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let server = fake.clone();
+        std::thread::spawn(move || server.serve(listener));
+        fake
+    }
+
+    fn serve(&self, listener: std::net::TcpListener) {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let server = self.clone();
+            std::thread::spawn(move || server.connection(stream));
+        }
+    }
+
+    fn connection(&self, stream: std::net::TcpStream) {
+        let mut writer = stream.try_clone().unwrap();
+        let reader = std::io::BufReader::new(stream);
+        for line in reader.lines() {
+            let Ok(line) = line else { return };
+            let command = line.trim().to_string();
+            self.commands.lock().unwrap().push(command.clone());
+            let keyed = if self.keyed.load(Ordering::Acquire) {
+                "1"
+            } else {
+                "0"
+            };
+            let reply = match command.as_str() {
+                "f" | "i" => "14074000\n".to_string(),
+                "s" => "0\nVFOA\n".to_string(),
+                "m" | "\\get_mode" => "PKTUSB\n3000\n".to_string(),
+                "v" | "\\get_vfo" => "VFOA\n".to_string(),
+                "\\get_level STRENGTH" | "l STRENGTH" => "-20\n".to_string(),
+                "T 1" => {
+                    self.keyed.store(true, Ordering::Release);
+                    "RPRT 0\n".to_string()
+                }
+                "T 0" => {
+                    self.keyed.store(false, Ordering::Release);
+                    "RPRT 0\n".to_string()
+                }
+                c if c == "t" || c.starts_with("\\get_ptt") => format!("{keyed}\n"),
+                _ => "RPRT -11\n".to_string(),
+            };
+            if writer.write_all(reply.as_bytes()).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Every `T 1`/`T 0` received, in order.
+    fn ptt_commands(&self) -> Vec<String> {
+        self.commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "T 1" || *c == "T 0")
+            .cloned()
+            .collect()
+    }
+
+    fn key_downs(&self) -> usize {
+        self.ptt_commands().iter().filter(|c| *c == "T 1").count()
+    }
+
+    /// Waits until `ptt_commands()` has more than `seen` entries and the
+    /// newest is `command`; returns when it was seen.
+    async fn wait_for(&self, command: &str, seen: usize, budget: Duration) -> Instant {
+        let deadline = Instant::now() + budget;
+        loop {
+            let commands = self.ptt_commands();
+            if commands.len() > seen && commands[seen..].iter().any(|c| c == command) {
+                return Instant::now();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {command} after {seen} PTT commands, got {commands:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+fn config_with(method: PttMethod, device: Option<&str>) -> Config {
+    let mut config = Config::default();
+    config.rig.interface.enabled = true;
+    config.rig.model = "IC-7300".into();
+    config.rig.interface.port = CAT.into();
+    config.rig.ptt.method = method;
+    config.rig.ptt.device = device.map(str::to_string);
+    config
+}
+
+async fn new_coordinator(config: Config, scratch: &Path) -> ApplicationCoordinator {
+    ApplicationCoordinator::new(
+        config,
+        None,
+        true,
+        true,
+        None,
+        None,
+        None,
+        1500.0,
+        Arc::new(AtomicBool::new(false)),
+        Vec::new(),
+        scratch.join("config.toml"),
+        true,
+        Some(scratch.to_path_buf()),
+    )
+    .await
+    .unwrap()
+}
+
+type TuiRx = crossbeam_channel::Receiver<ComponentMessage>;
+
+/// Starts the Hamlib component and waits for its command loop.
+async fn start_hamlib(c: &mut ApplicationCoordinator) {
+    c.start_hamlib_component().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !c.hamlib_command_loop_ready.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "Hamlib command loop ready");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Every Hamlib rig error the TUI channel has received so far.
+fn rig_errors(tui: &TuiRx) -> Vec<String> {
+    let mut errors = Vec::new();
+    while let Ok(message) = tui.try_recv() {
+        if let MessageType::Error {
+            component_id: ComponentId::Hamlib,
+            error_message,
+            ..
+        } = message.message_type
+        {
+            errors.push(error_message);
+        }
+    }
+    errors
+}
+
+fn assert_no_ptt_error(errors: &[String]) {
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.starts_with("PTT:") || e.starts_with("Serial PTT:")),
+        "no PTT rig error expected, got {errors:?}"
+    );
+}
+
+fn manual_ptt(c: &ApplicationCoordinator, on: bool) {
+    let outcome =
+        crate::coordinator::tx::send_ptt_command(&c.message_bus, ComponentId::Tui, on, || true);
+    assert_eq!(outcome, crate::message_bus::SendIfOutcome::Enqueued);
+}
+
+/// The argv the managed spawn must use for `ptt`.
+fn expected_argv(port: u16, ptt: &str) -> String {
+    format!("-m 3073 -r {CAT} -s 9600 -t {port} -T 127.0.0.1 {ptt}")
+}
+
+/// A started station whose managed rigctld is the stand-in, for `config`.
+async fn started(
+    config: Config,
+    scratch: &Path,
+) -> (ApplicationCoordinator, StandIn, FakeRigctld, TuiRx) {
+    let stand_in = StandIn::install();
+    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, || {});
+    let mut c = new_coordinator(config, scratch).await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    start_hamlib(&mut c).await;
+    (c, stand_in, fake, tui)
+}
+
+/// A manual key-down and unkey send `T 1` then `T 0`.
+async fn manual_key_cycle(c: &ApplicationCoordinator, fake: &FakeRigctld) {
+    let seen = fake.ptt_commands().len();
+    manual_ptt(c, true);
+    fake.wait_for("T 1", seen, Duration::from_secs(5)).await;
+    let seen = fake.ptt_commands().len();
+    manual_ptt(c, false);
+    fake.wait_for("T 0", seen, Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn cm108_frame_keys_through_managed_rigctld() {
+    if ran_in_child("cm108_frame_keys_through_managed_rigctld") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
+    let (mut c, stand_in, fake, tui) = started(config, scratch.path()).await;
+    assert_eq!(
+        stand_in.spawns(),
+        [expected_argv(stand_in.port, "-P CM108 -p /dev/hidraw0")]
+    );
+    assert!(!c.ptt_line.has_device(), "pancetta opens no PTT device");
+
+    for component in [
+        ComponentId::Autonomous,
+        ComponentId::Qso,
+        ComponentId::Audio,
+    ] {
+        c.message_bus
+            .get_or_create_channel(component)
+            .await
+            .unwrap();
+    }
+    c.start_transmitter_component().await.unwrap();
+    let before = fake.ptt_commands().len();
+    assert_eq!(fake.key_downs(), 0, "no key-down before the frame");
+    c.message_bus
+        .send_message(ComponentMessage::new(
+            ComponentId::Autonomous,
+            ComponentId::Ft8Transmitter,
+            MessageType::TransmitRequest {
+                attempt_id: None,
+                message_text: "CQ N0CALL FN20".into(),
+                frequency_offset: 1500.0,
+                qso_id: None,
+                tx_parity: None,
+                origin: TxOrigin::Local,
+                remote_client_key_id: None,
+            },
+            Instant::now(),
+        ))
+        .await
+        .unwrap();
+
+    let keyed_at = fake.wait_for("T 1", before, Duration::from_secs(45)).await;
+    let after_key = fake.ptt_commands().len();
+    let unkeyed_at = fake
+        .wait_for("T 0", after_key, Duration::from_secs(30))
+        .await;
+    let held = unkeyed_at - keyed_at;
+    assert!(
+        held >= Duration::from_secs(12),
+        "the frame must hold PTT for the 12.64 s FT8 frame, held {held:?}"
+    );
+    assert_eq!(fake.key_downs(), 1, "one key-down for one frame");
+    assert_no_ptt_error(&rig_errors(&tui));
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn serial_dtr_starts_unkeyed_and_keys_through_managed_rigctld() {
+    if ran_in_child("serial_dtr_starts_unkeyed_and_keys_through_managed_rigctld") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1"));
+    let (c, stand_in, fake, tui) = started(config, scratch.path()).await;
+    let spawns = stand_in.spawns();
+    assert_eq!(spawns.len(), 1, "{spawns:?}");
+    assert!(spawns[0].ends_with("-P DTR -p /dev/ttyUSB1"), "{spawns:?}");
+    assert!(
+        !c.ptt_line.has_device(),
+        "pancetta opens no PTT port of its own; only rigctld opens it"
+    );
+    fake.wait_for("T 0", 0, Duration::from_secs(5)).await;
+    assert_eq!(
+        fake.key_downs(),
+        0,
+        "startup never keys: {:?}",
+        fake.ptt_commands()
+    );
+    manual_key_cycle(&c, &fake).await;
+    assert_eq!(fake.key_downs(), 1);
+    assert_no_ptt_error(&rig_errors(&tui));
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shared_port_serial_rts_keys_through_managed_rigctld() {
+    if ran_in_child("shared_port_serial_rts_keys_through_managed_rigctld") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::SerialRts, Some(CAT));
+    assert!(config.validate().is_ok(), "{:?}", config.validate());
+    let (c, stand_in, fake, tui) = started(config, scratch.path()).await;
+    assert_eq!(
+        stand_in.spawns(),
+        [expected_argv(stand_in.port, "-P RTS -p /dev/ttyUSB0")]
+    );
+    assert!(!c.ptt_line.has_device(), "pancetta opens no PTT line");
+    manual_key_cycle(&c, &fake).await;
+    assert_no_ptt_error(&rig_errors(&tui));
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn existing_rigctld_refuses_rigctld_keyed_ptt() {
+    if ran_in_child("existing_rigctld_refuses_rigctld_keyed_ptt") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let fake = FakeRigctld::listening_now(stand_in.port);
+    let mut c = new_coordinator(
+        config_with(PttMethod::Cm108, Some("/dev/hidraw0")),
+        scratch.path(),
+    )
+    .await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    start_hamlib(&mut c).await;
+    assert!(stand_in.spawns().is_empty(), "nothing is spawned");
+    let errors = rig_errors(&tui);
+    let expected = format!(
+        "PTT: rig.ptt.method = \"cm108\" keys through a rigctld that pancetta starts with -P \
+         CM108 -p /dev/hidraw0, but the rigctld listening on 127.0.0.1:{} was not started that \
+         way by this pancetta. TX will not key. Stop that rigctld and restart pancetta, or set \
+         rig.ptt.method = \"cat\" to key through that rigctld's own PTT settings.",
+        stand_in.port
+    );
+    assert!(errors.contains(&expected), "{errors:?}");
+
+    manual_ptt(&c, true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        fake.key_downs(),
+        0,
+        "a refused key-down sends nothing: {:?}",
+        fake.ptt_commands()
+    );
+    let seen = fake.ptt_commands().len();
+    manual_ptt(&c, false);
+    fake.wait_for("T 0", seen, Duration::from_secs(5)).await;
+    assert_eq!(fake.key_downs(), 0);
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn hamlib_restart_keeps_keying_through_the_live_managed_rigctld() {
+    if ran_in_child("hamlib_restart_keeps_keying_through_the_live_managed_rigctld") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
+    let (mut c, stand_in, fake, tui) = started(config, scratch.path()).await;
+    manual_key_cycle(&c, &fake).await;
+    assert_no_ptt_error(&rig_errors(&tui));
+
+    // The supervisor restart path: Hamlib is restarted by calling
+    // `start_hamlib_component` again while the managed child is alive.
+    c.teardown_hamlib().await;
+    start_hamlib(&mut c).await;
+    assert_eq!(stand_in.spawns().len(), 1, "the live child is reused");
+    assert_no_ptt_error(&rig_errors(&tui));
+    let key_downs = fake.key_downs();
+    manual_key_cycle(&c, &fake).await;
+    assert_eq!(fake.key_downs(), key_downs + 1, "still keys with T 1");
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn switching_the_line_device_to_dtr_releases_it_before_rigctld_spawns() {
+    if ran_in_child("switching_the_line_device_to_dtr_releases_it_before_rigctld_spawns") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let lines = FakeLines::default();
+    let snapshot: Arc<Mutex<Option<Vec<LineEvent>>>> = Arc::default();
+    let fake = {
+        let lines = lines.clone();
+        let snapshot = snapshot.clone();
+        FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, move || {
+            *snapshot.lock().unwrap() = Some(lines.events());
+        })
+    };
+    let mut c = new_coordinator(
+        config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1")),
+        scratch.path(),
+    )
+    .await;
+    // As after a `serial_rts` start on /dev/ttyUSB1: pancetta holds the port.
+    c.ptt_line = lines.line();
+    c.ptt_line
+        .configure(Some("/dev/ttyUSB1".into()), CAT)
+        .await
+        .unwrap();
+    assert!(c.ptt_line.has_device());
+    start_hamlib(&mut c).await;
+    let seen = snapshot.lock().unwrap().clone().expect("the stand-in ran");
+    assert!(
+        seen.contains(&LineEvent::Close("/dev/ttyUSB1".into())),
+        "pancetta's line must close before rigctld spawns: {seen:?}"
+    );
+    assert!(!c.ptt_line.has_device());
+    manual_key_cycle(&c, &fake).await;
+    c.shutdown().await.unwrap();
+}

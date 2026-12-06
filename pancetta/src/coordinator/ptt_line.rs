@@ -1,4 +1,10 @@
-//! PAN-357: key the rig by asserting RTS on a separate serial port.
+//! PAN-357: key the rig by asserting RTS on a separate serial port, and
+//! PAN-476: map `rig.ptt` to its keying path ([`ptt_route`]).
+//!
+//! [`ptt_route`] is the one mapping from `rig.ptt` to a keying path: CAT
+//! (`T 1`/`T 0` to rigctld), pancetta's own RTS line on a separate port
+//! (below), or managed rigctld spawned with `-P CM108|DTR|RTS -p <device>`
+//! ([`RigctldPtt`]), which then keys the line itself on `T 1`/`T 0`.
 //!
 //! With `rig.ptt.method = "serial_rts"` the Hamlib component wraps its rig in
 //! [`LineKeyedRig`]. Every `set_ptt` the Hamlib loop makes (TX frames,
@@ -105,19 +111,143 @@ pub fn open_serial_rts_port(device: &str) -> Result<Box<dyn serialport::SerialPo
     open_port_raw(device).with_context(|| format!("cannot open serial PTT port {device}"))
 }
 
-/// The PTT port the Hamlib component must key, or `None` when the rig keys
-/// through CAT. Only a live rig (`rig_enabled`: interface on, not
-/// `PANCETTA_MOCK_RIG`) with `serial_rts` and a non-blank device has a line.
+/// The PTT port pancetta itself must key, or `None` when something else keys
+/// the rig (CAT or managed rigctld). Only a live rig (`rig_enabled`:
+/// interface on, not `PANCETTA_MOCK_RIG`) with `serial_rts` on a non-blank
+/// device that is not the CAT port has a line ([`PttRoute::Line`]).
 pub(crate) fn line_target(rig: &RigConfig, rig_enabled: bool) -> Option<String> {
-    if !rig_enabled || rig.ptt.method != PttMethod::SerialRts {
+    match ptt_route(rig, rig_enabled) {
+        PttRoute::Line(device) => Some(device),
+        _ => None,
+    }
+}
+
+/// PAN-476: the `-P <TYPE> -p <device>` pair managed rigctld is spawned with
+/// so that it keys a hardware line on `T 1`/`T 0`. Only [`ptt_route`] builds
+/// one, so the type is always one of `CM108`, `DTR`, `RTS` (Hamlib matches
+/// them case-sensitively) and `-p` never appears without `-P` (Hamlib would
+/// default to RTS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RigctldPtt {
+    ptt_type: &'static str,
+    device: String,
+}
+
+impl RigctldPtt {
+    /// The `-P` value: `CM108`, `DTR` or `RTS`.
+    pub fn ptt_type(&self) -> &'static str {
+        self.ptt_type
+    }
+
+    /// The `-p` value: the PTT device (the CAT port string when shared).
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+}
+
+impl std::fmt::Display for RigctldPtt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "-P {} -p {}", self.ptt_type, self.device)
+    }
+}
+
+/// PAN-476: which path keys the rig for a `rig.ptt` setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PttRoute {
+    /// `T 1`/`T 0` to rigctld, which keys with its own PTT settings (or the
+    /// mock rig while rig control is off).
+    Cat,
+    /// Pancetta asserts RTS on this separate serial port (PAN-357).
+    Line(String),
+    /// Managed rigctld keys the line; spawn it with these arguments.
+    Rigctld(RigctldPtt),
+    /// These settings cannot key the rig; the sentence says why.
+    Refused(String),
+}
+
+/// PAN-476: the one mapping from `rig.ptt` to a keying path. While
+/// `rig_enabled` is false every method routes to [`PttRoute::Cat`] (the mock
+/// rig keys nothing). Otherwise a setting [`PttConfig::refusal`] rejects is
+/// [`PttRoute::Refused`] even when the caller skipped validation; `none` and
+/// `cat` are `Cat`; `serial_rts` on a separate port is `Line`; and
+/// `serial_rts` on (or linked to) the CAT port, `serial_dtr` and `cm108` are
+/// `Rigctld`. A shared port passes the CAT port string to `-p`, because Hamlib
+/// reuses the CAT descriptor only when the two paths are equal by `strcmp`.
+///
+/// [`PttConfig::refusal`]: pancetta_config::rig::PttConfig::refusal
+pub fn ptt_route(rig: &RigConfig, rig_enabled: bool) -> PttRoute {
+    if !rig_enabled {
+        return PttRoute::Cat;
+    }
+    let mut live_interface = rig.interface.clone();
+    live_interface.enabled = true;
+    if let Some(reason) = rig.ptt.refusal(&live_interface) {
+        return PttRoute::Refused(reason);
+    }
+    let device = rig.ptt.device.as_deref().map(str::trim).unwrap_or("");
+    let cat = rig.interface.port.trim();
+    let rigctld = |ptt_type: &'static str, device: &str| {
+        PttRoute::Rigctld(RigctldPtt {
+            ptt_type,
+            device: device.to_string(),
+        })
+    };
+    match rig.ptt.method {
+        PttMethod::None | PttMethod::Cat => PttRoute::Cat,
+        PttMethod::SerialRts => {
+            if resolves_to_cat_port(device, cat) {
+                rigctld("RTS", cat)
+            } else {
+                PttRoute::Line(device.to_string())
+            }
+        }
+        PttMethod::SerialDtr => {
+            if resolves_to_cat_port(device, cat) {
+                rigctld("DTR", cat)
+            } else {
+                rigctld("DTR", device)
+            }
+        }
+        PttMethod::Cm108 => rigctld("CM108", device),
+        // Unreachable after `refusal`, but never falls back to CAT.
+        ref other => PttRoute::Refused(format!(
+            "rig.ptt.method = \"{}\" has no keying path.",
+            other.config_name()
+        )),
+    }
+}
+
+/// PAN-476: why a rigctld-keyed PTT method must not key, or `None` when the
+/// rigctld pancetta talks to is its own live managed child spawned with the
+/// wanted `-P`/`-p` pair. `managed` is that child's recorded pair (`None`
+/// when there is no live managed child), and `daemon_listening` says whether
+/// a rigctld was already listening on `endpoint` when the Hamlib start
+/// probed it.
+pub(crate) fn rigctld_ptt_refusal(
+    method: &PttMethod,
+    wanted: &RigctldPtt,
+    managed: Option<&RigctldPtt>,
+    daemon_listening: bool,
+    endpoint: &str,
+) -> Option<String> {
+    if managed == Some(wanted) {
         return None;
     }
-    rig.ptt
-        .device
-        .as_deref()
-        .map(str::trim)
-        .filter(|device| !device.is_empty())
-        .map(str::to_string)
+    let name = method.config_name();
+    if daemon_listening {
+        Some(format!(
+            "PTT: rig.ptt.method = \"{name}\" keys through a rigctld that pancetta starts with \
+             {wanted}, but the rigctld listening on {endpoint} was not started that way by this \
+             pancetta. TX will not key. Stop that rigctld and restart pancetta, or set \
+             rig.ptt.method = \"cat\" to key through that rigctld's own PTT settings."
+        ))
+    } else {
+        Some(format!(
+            "PTT: rig.ptt.method = \"{name}\" keys through a rigctld that pancetta starts with \
+             {wanted}, but that rigctld is not running (it failed to start or exited). TX will \
+             not key; check the rigctld lines in the log and restart pancetta."
+        ))
+    }
 }
 
 type Opener = Arc<dyn Fn(&str) -> Result<Box<dyn RtsLine>> + Send + Sync>;
@@ -673,3 +803,11 @@ mod ptt_line_tests;
 #[cfg(test)]
 #[path = "ptt_line/tests/tx_frame_rts_tests.rs"]
 mod tx_frame_rts_tests;
+
+#[cfg(test)]
+#[path = "ptt_line/tests/ptt_route_tests.rs"]
+mod ptt_route_tests;
+
+#[cfg(all(test, unix))]
+#[path = "ptt_line/tests/managed_rigctld_ptt_tests.rs"]
+mod managed_rigctld_ptt_tests;
