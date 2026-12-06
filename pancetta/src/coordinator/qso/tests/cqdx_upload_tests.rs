@@ -49,7 +49,7 @@ fn upload_off_when_disabled_even_with_token() {
     assert!(!cqdx_logbook_upload_enabled(&cfg));
 }
 
-fn metadata_with_call(call: Option<&str>) -> QsoMetadata {
+pub(super) fn metadata_with_call(call: Option<&str>) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
         qso_id: pancetta_qso::QsoId::new_v4(),
@@ -178,6 +178,7 @@ async fn pan300_lotw_only_completion_is_queued_once() {
         None,
         shutdown.clone(),
         Some(statuses.clone()),
+        None,
     );
     let (tx, rx) = tokio::sync::broadcast::channel(4);
     super::start_qso_upload_subscriber(
@@ -190,6 +191,7 @@ async fn pan300_lotw_only_completion_is_queued_once() {
         Arc::new(crate::priority_evaluator::CachedStationLookup::new()),
         None,
         statuses.clone(),
+        None,
     );
     let metadata = metadata_with_call(Some("K1ABC"));
     let uuid = metadata.qso_id;
@@ -275,6 +277,7 @@ async fn pan298_upload_payloads_follow_attribution_setting() {
             None,
             shutdown.clone(),
             Some(statuses.clone()),
+            None,
         );
         let (tx, rx) = tokio::sync::broadcast::channel(4);
         super::start_qso_upload_subscriber(
@@ -287,6 +290,7 @@ async fn pan298_upload_payloads_follow_attribution_setting() {
             Arc::new(crate::priority_evaluator::CachedStationLookup::new()),
             None,
             statuses,
+            None,
         );
         let metadata = metadata_with_call(Some("K1ABC"));
         tx.send(pancetta_qso::QsoEvent::QsoCompleted {
@@ -358,6 +362,7 @@ async fn pan344_subscriber_missing_payload_and_closed_worker() {
             None,
             shutdown.clone(),
             Some(statuses.clone()),
+            None,
         );
         if closed {
             task.abort();
@@ -376,6 +381,7 @@ async fn pan344_subscriber_missing_payload_and_closed_worker() {
             Arc::new(crate::priority_evaluator::CachedStationLookup::new()),
             None,
             statuses.clone(),
+            None,
         );
         let metadata = metadata_with_call(if closed { Some("K1ABC") } else { None });
         let uuid = metadata.qso_id;

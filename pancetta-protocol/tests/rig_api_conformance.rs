@@ -8,13 +8,15 @@ use pancetta_core::time::UtcTimestamp;
 use pancetta_core::{slot::SlotParity, ResponseStep, TxPolicy};
 use pancetta_protocol::{
     ClientCommand as C, ClientFrame, DecodedView, DxRow, Hello, PendingCall, Placement,
-    PlacementSlice, QsoProgress, ServerEvent as E, ServerFrame, Spectrum, StateSnapshot, Welcome,
-    PROTOCOL_VERSION,
+    PlacementSlice, QsoLoggedState, QsoProgress, ServerEvent as E, ServerFrame, Spectrum,
+    StateSnapshot, Welcome, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 const RAW: &str = include_str!("fixtures/rig-api.v1.schema.json");
+// Branch D: qsoLogged precedes the currently vendored v1.4 fixture. PAN-535 re-vendors v1.5.
+const AHEAD_OF_FIXTURE_EVENTS: &[&str] = &["qsoLogged"];
 fn schema() -> Value {
     serde_json::from_str(RAW).unwrap()
 }
@@ -92,6 +94,34 @@ fn pending(dx_parity: Option<SlotParity>) -> PendingCall {
 }
 fn events() -> Vec<E> {
     vec![
+        E::QsoLogged {
+            qso_id: "q1".into(),
+            destination: "cqdx".into(),
+            state: QsoLoggedState::Queued,
+            remote_id: None,
+            at: stamp(),
+        },
+        E::QsoLogged {
+            qso_id: "q1".into(),
+            destination: "cqdx".into(),
+            state: QsoLoggedState::Uploaded,
+            remote_id: Some("qso-8842".into()),
+            at: stamp(),
+        },
+        E::QsoLogged {
+            qso_id: "q1".into(),
+            destination: "cqdx".into(),
+            state: QsoLoggedState::Duplicate,
+            remote_id: None,
+            at: stamp(),
+        },
+        E::QsoLogged {
+            qso_id: "q1".into(),
+            destination: "cqdx".into(),
+            state: QsoLoggedState::Held,
+            remote_id: None,
+            at: stamp(),
+        },
         E::Decoded {
             decoded: decoded(Some(SlotParity::Even)),
         },
@@ -230,6 +260,7 @@ fn commands() -> Vec<C> {
 fn event_tag(e: &E) -> &'static str {
     match e {
         E::Decoded { .. } => "decoded",
+        E::QsoLogged { .. } => "qsoLogged",
         E::DxHunter { .. } => "dxHunter",
         E::ActiveQsos { .. } => "activeQsos",
         E::Frequency { .. } => "frequency",
@@ -300,6 +331,7 @@ fn check_schema(
     family: &str,
     tag_key: &str,
     samples: &[(String, Value, Value)],
+    ahead: &[&str],
 ) -> Result<(), String> {
     let branches = branches(s, family, tag_key)?;
     let mut by_tag: BTreeMap<&str, Vec<_>> = BTreeMap::new();
@@ -308,11 +340,15 @@ fn check_schema(
     }
     let sample_tags: BTreeSet<_> = by_tag.keys().copied().collect();
     let schema_tags: BTreeSet<_> = branches.keys().copied().collect();
-    if sample_tags != schema_tags {
+    let expected_tags: BTreeSet<_> = schema_tags
+        .union(&ahead.iter().copied().collect())
+        .copied()
+        .collect();
+    if sample_tags != expected_tags {
         return Err(format!(
             "{family} tag drift: missing samples {:?}; surplus samples {:?}",
-            schema_tags.difference(&sample_tags).collect::<Vec<_>>(),
-            sample_tags.difference(&schema_tags).collect::<Vec<_>>()
+            expected_tags.difference(&sample_tags).collect::<Vec<_>>(),
+            sample_tags.difference(&expected_tags).collect::<Vec<_>>()
         ));
     }
     let id = s["$id"].as_str().ok_or("missing $id")?;
@@ -333,6 +369,9 @@ fn check_schema(
         .compile(&format!("{id}#/$defs/{frame_family}"), &mut schemas)
         .map_err(|e| e.to_string())?;
     for (tag, samples) in by_tag {
+        if ahead.contains(&tag) {
+            continue;
+        }
         let (position, branch) = branches[tag];
         let branch_schema = compiler
             .compile(
@@ -503,6 +542,17 @@ fn command_samples() -> Vec<(String, Value, Value)> {
         .collect()
 }
 #[test]
+fn ahead_of_fixture_events_are_absent_from_fixture() {
+    let fixture = schema();
+    let members = branches(&fixture, "serverEvent", "event").unwrap();
+    for tag in AHEAD_OF_FIXTURE_EVENTS {
+        assert!(
+            !members.contains_key(tag),
+            "{tag} is now vendored; remove Branch D exemption"
+        );
+    }
+}
+#[test]
 fn vendored_schema_is_v1_4() {
     assert_eq!(
         schema()["x-status"]
@@ -515,11 +565,18 @@ fn vendored_schema_is_v1_4() {
 }
 #[test]
 fn server_events_conform_and_round_trip() {
-    check_schema(&schema(), "serverEvent", "event", &event_samples()).unwrap();
+    check_schema(
+        &schema(),
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap();
 }
 #[test]
 fn client_commands_conform_and_round_trip() {
-    check_schema(&schema(), "clientCommand", "cmd", &command_samples()).unwrap();
+    check_schema(&schema(), "clientCommand", "cmd", &command_samples(), &[]).unwrap();
 }
 #[test]
 fn handshake_frames_conform_and_round_trip() {
@@ -605,7 +662,14 @@ fn rename(s: &mut Value, family: &str, key: &str, tag: &str, old: &str, new: &st
 fn required_field_rename_reports_variant_and_fields() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(&s, "serverEvent", "event", &event_samples()).unwrap();
+    check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap();
     rename(
         &mut s,
         "serverEvent",
@@ -615,7 +679,14 @@ fn required_field_rename_reports_variant_and_fields() {
         "freqHz",
         true,
     );
-    let e = check_schema(&s, "serverEvent", "event", &event_samples()).unwrap_err();
+    let e = check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap_err();
     for part in ["frequency", "frequencyHz", "freqHz"] {
         assert!(e.contains(part), "{e}");
     }
@@ -624,7 +695,7 @@ fn required_field_rename_reports_variant_and_fields() {
 fn optional_field_rename_reports_variant_and_fields() {
     let mut s = schema();
     reference_union_member(&mut s, "clientCommand", "cmd", "callStation");
-    check_schema(&s, "clientCommand", "cmd", &command_samples()).unwrap();
+    check_schema(&s, "clientCommand", "cmd", &command_samples(), &[]).unwrap();
     let (index, branch) = branches(&s, "clientCommand", "cmd").unwrap()["callStation"];
     assert!(!branch["required"]
         .as_array()
@@ -659,7 +730,7 @@ fn optional_field_rename_reports_variant_and_fields() {
         schemas.validate(&call.1, index).is_ok(),
         "Boon alone must accept an optional rename in an open branch"
     );
-    let e = check_schema(&s, "clientCommand", "cmd", &command_samples()).unwrap_err();
+    let e = check_schema(&s, "clientCommand", "cmd", &command_samples(), &[]).unwrap_err();
     for part in ["callStation", "dxParity", "slotParity"] {
         assert!(e.contains(part), "{e}");
     }
@@ -668,14 +739,28 @@ fn optional_field_rename_reports_variant_and_fields() {
 fn renamed_discriminator_reports_tag_drift() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(&s, "serverEvent", "event", &event_samples()).unwrap();
+    check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap();
     let (index, _) = branches(&s, "serverEvent", "event").unwrap()["frequency"];
     let b = branch_mut(&mut s, "serverEvent", index)
         .pointer_mut("/properties/event/const")
         .unwrap();
     assert_eq!(b, "frequency");
     *b = json!("dialFrequency");
-    let e = check_schema(&s, "serverEvent", "event", &event_samples()).unwrap_err();
+    let e = check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap_err();
     assert!(
         e.contains("frequency") && e.contains("dialFrequency"),
         "{e}"
@@ -716,7 +801,14 @@ fn nested_event_samples_cover_both_parities_and_null() {
 fn union_members_can_use_local_references() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(&s, "serverEvent", "event", &event_samples()).unwrap();
+    check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -731,7 +823,14 @@ fn discriminator_field_rename_reports_variant_and_fields() {
         "kind",
         true,
     );
-    let error = check_schema(&s, "serverEvent", "event", &event_samples()).unwrap_err();
+    let error = check_schema(
+        &s,
+        "serverEvent",
+        "event",
+        &event_samples(),
+        AHEAD_OF_FIXTURE_EVENTS,
+    )
+    .unwrap_err();
     for part in ["\"frequency\"", "\"event\"", "\"kind\""] {
         assert!(error.contains(part), "{error}");
     }
@@ -751,7 +850,7 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("dxParity")
         .is_some());
     frame["command"] = payload.clone();
-    let command_result = check_schema(&s, "clientCommand", "cmd", &commands);
+    let command_result = check_schema(&s, "clientCommand", "cmd", &commands, &[]);
 
     let mut events = event_samples();
     let (_, payload, frame) = events
@@ -764,7 +863,7 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("slotParity")
         .is_some());
     frame["event"] = payload.clone();
-    let event_result = check_schema(&s, "serverEvent", "event", &events);
+    let event_result = check_schema(&s, "serverEvent", "event", &events, AHEAD_OF_FIXTURE_EVENTS);
     assert!(
         command_result.is_ok() && event_result.is_ok(),
         "{command_result:?}; {event_result:?}"
@@ -780,7 +879,8 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("callSign")
         .is_some());
     frame["event"] = payload.clone();
-    let error = check_schema(&s, "serverEvent", "event", &events).unwrap_err();
+    let error =
+        check_schema(&s, "serverEvent", "event", &events, AHEAD_OF_FIXTURE_EVENTS).unwrap_err();
     assert!(
         error.contains("/rows/0: missing required callSign"),
         "{error}"

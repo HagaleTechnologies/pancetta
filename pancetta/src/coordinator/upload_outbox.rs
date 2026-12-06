@@ -43,8 +43,10 @@ use tokio::sync::{mpsc, watch};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use super::qso_logged::{QsoLoggedChange, QsoLoggedRelay};
 use super::tx::emit_diagnostic_full;
 use crate::message_bus::{ComponentId, DiagnosticLevel, MessageBus};
+use pancetta_protocol::QsoLoggedState;
 
 /// Longest failure text in a Diagnostics row or a readiness detail.
 pub(crate) const UPLOAD_TEXT_MAX_CHARS: usize = 160;
@@ -513,6 +515,7 @@ pub(crate) fn start_upload_outbox<T: OutboxTransport>(
     bus: Option<MessageBus>,
     shutdown: Arc<AtomicBool>,
     statuses: Option<crate::coordinator::qso_upload_status::SharedUploadStatusRegistry>,
+    logged: Option<QsoLoggedRelay>,
 ) -> (UploadOutboxHandle, tokio::task::JoinHandle<()>) {
     spawn_upload_outbox(
         path,
@@ -524,6 +527,7 @@ pub(crate) fn start_upload_outbox<T: OutboxTransport>(
         bus,
         shutdown,
         statuses,
+        logged,
     )
 }
 
@@ -578,6 +582,7 @@ fn spawn_upload_outbox<T: OutboxTransport>(
     bus: Option<MessageBus>,
     shutdown: Arc<AtomicBool>,
     statuses: Option<crate::coordinator::qso_upload_status::SharedUploadStatusRegistry>,
+    logged: Option<QsoLoggedRelay>,
 ) -> (UploadOutboxHandle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel(256);
     let destinations: Arc<[UploadDestination]> = transport.destinations().into();
@@ -594,6 +599,8 @@ fn spawn_upload_outbox<T: OutboxTransport>(
         bus,
         shutdown,
         statuses,
+        logged,
+        logged_pending: Vec::new(),
         stop: stop_rx,
         lanes: HashMap::new(),
         refused_full: 0,
@@ -632,6 +639,8 @@ struct Worker<T: OutboxTransport> {
     /// on the result paths BEFORE an accepted entry is deleted, under no
     /// other lock, never across I/O.
     statuses: Option<crate::coordinator::qso_upload_status::SharedUploadStatusRegistry>,
+    logged: Option<QsoLoggedRelay>,
+    logged_pending: Vec<QsoLoggedChange>,
     /// The stop request [`stop_upload_outbox`] sends; starts the shutdown
     /// backstop.
     stop: watch::Receiver<bool>,
@@ -836,8 +845,18 @@ impl<T: OutboxTransport> Worker<T> {
         d: UploadDestination,
         state: pancetta_tui::upload_status::UploadState,
         reason: &str,
+        logged_pending: &mut Vec<QsoLoggedChange>,
+        wire: Option<(QsoLoggedState, Option<String>)>,
     ) {
         use super::qso_upload_status::upload_target_for_destination;
+        if let (Some(uuid), Some((wire_state, remote_id))) = (qso_id, wire) {
+            logged_pending.push(QsoLoggedChange::new(
+                uuid.to_string(),
+                d,
+                wire_state,
+                remote_id,
+            ));
+        }
         if let (Some(registry), Some(uuid)) = (statuses.as_ref(), qso_id) {
             registry
                 .lock()
@@ -882,6 +901,8 @@ impl<T: OutboxTransport> Worker<T> {
                     destination,
                     pancetta_tui::upload_status::UploadState::Failed,
                     "upload queue full",
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Held, None)),
                 );
             } else if self
                 .lanes
@@ -894,10 +915,13 @@ impl<T: OutboxTransport> Worker<T> {
                     destination,
                     pancetta_tui::upload_status::UploadState::Rejected,
                     "login rejected · restart after fixing credentials",
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Held, None)),
                 );
             }
         }
         self.publish(store);
+        self.flush_logged().await;
     }
 
     async fn on_result(&mut self, store: &mut OutboxStore, (id, d, delivery): DeliveryResult) {
@@ -931,6 +955,19 @@ impl<T: OutboxTransport> Worker<T> {
                     } else {
                         ""
                     },
+                    &mut self.logged_pending,
+                    Some((
+                        if duplicate {
+                            QsoLoggedState::Duplicate
+                        } else {
+                            QsoLoggedState::Uploaded
+                        },
+                        if d == UploadDestination::Cqdx {
+                            remote_id.clone()
+                        } else {
+                            None
+                        },
+                    )),
                 );
                 store.accept(id, remote_id, UtcTimestamp::now());
                 let recovered = lane.delivered(now, self.timing.drain_spacing);
@@ -964,6 +1001,8 @@ impl<T: OutboxTransport> Worker<T> {
                     d,
                     UploadState::Pending,
                     "retrying · temporary service failure",
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Queued, None)),
                 );
                 let was_slow = lane.is_retrying_slowly();
                 match lane.failed(now, &self.schedule, jitter_unit()) {
@@ -1033,6 +1072,8 @@ impl<T: OutboxTransport> Worker<T> {
                         d,
                         UploadState::Rejected,
                         reason,
+                        &mut self.logged_pending,
+                        Some((QsoLoggedState::Held, None)),
                     );
                 }
                 Self::record_status(
@@ -1041,6 +1082,8 @@ impl<T: OutboxTransport> Worker<T> {
                     d,
                     UploadState::Rejected,
                     reason,
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Held, None)),
                 );
                 row = Some((
                     DiagnosticLevel::Warn,
@@ -1070,6 +1113,8 @@ impl<T: OutboxTransport> Worker<T> {
                     d,
                     UploadState::Rejected,
                     "record rejected · service refused record",
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Held, None)),
                 );
                 row = Some((
                     DiagnosticLevel::Warn,
@@ -1084,6 +1129,17 @@ impl<T: OutboxTransport> Worker<T> {
         self.publish(store);
         if let Some((level, text)) = row {
             self.diag(level, text, Some((qso_id, call))).await;
+        }
+        self.flush_logged().await;
+    }
+
+    async fn flush_logged(&mut self) {
+        if let Some(relay) = &self.logged {
+            for change in std::mem::take(&mut self.logged_pending) {
+                relay.send(change).await;
+            }
+        } else {
+            self.logged_pending.clear();
         }
     }
 
@@ -1106,8 +1162,11 @@ impl<T: OutboxTransport> Worker<T> {
                     entry.destination,
                     pancetta_tui::upload_status::UploadState::Pending,
                     "waiting for queue save",
+                    &mut self.logged_pending,
+                    Some((QsoLoggedState::Queued, None)),
                 );
             }
+            self.flush_logged().await;
             return;
         }
         let path = store.path().to_path_buf();
@@ -1143,6 +1202,7 @@ impl<T: OutboxTransport> Worker<T> {
                 )
                 .await;
             }
+            self.flush_logged().await;
             return;
         };
         self.persist_failures = self.persist_failures.saturating_add(1);
@@ -1177,6 +1237,8 @@ impl<T: OutboxTransport> Worker<T> {
                 destination,
                 pancetta_tui::upload_status::UploadState::Pending,
                 "waiting for queue save",
+                &mut self.logged_pending,
+                Some((QsoLoggedState::Queued, None)),
             );
         }
         if !self.persist_error_reported {
@@ -1191,6 +1253,7 @@ impl<T: OutboxTransport> Worker<T> {
             )
             .await;
         }
+        self.flush_logged().await;
     }
 
     /// Publish the readiness view of the queue.
@@ -1257,6 +1320,10 @@ pub(crate) fn clip(text: &str) -> String {
 mod cqdx_receipt_tests;
 
 #[cfg(test)]
+#[path = "upload_outbox/tests/qso_logged_tests.rs"]
+mod qso_logged_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use pancetta_dx::upload_outbox::{EntryState, OUTBOX_FILE_NAME};
@@ -1269,9 +1336,9 @@ mod tests {
     #[cfg(unix)]
     struct LotwRig {
         path: PathBuf,
-        handle: UploadOutboxHandle,
-        task: tokio::task::JoinHandle<()>,
-        shutdown: Arc<AtomicBool>,
+        pub(super) handle: UploadOutboxHandle,
+        pub(super) task: tokio::task::JoinHandle<()>,
+        pub(super) shutdown: Arc<AtomicBool>,
         statuses: crate::coordinator::qso_upload_status::SharedUploadStatusRegistry,
     }
 
@@ -1303,6 +1370,7 @@ mod tests {
                 None,
                 shutdown.clone(),
                 Some(statuses.clone()),
+                None,
             );
             Self {
                 path,
@@ -1312,7 +1380,7 @@ mod tests {
                 statuses,
             }
         }
-        fn entries(&self) -> Vec<pancetta_dx::upload_outbox::OutboxEntry> {
+        pub(super) fn entries(&self) -> Vec<pancetta_dx::upload_outbox::OutboxEntry> {
             OutboxStore::open(self.path.clone()).0.entries().to_vec()
         }
         async fn enqueue(&self) -> Uuid {
@@ -1544,7 +1612,7 @@ mod tests {
     type Call = (UploadDestination, String, Instant);
 
     #[derive(Default)]
-    struct FakeTransport {
+    pub(super) struct FakeTransport {
         enabled: Vec<UploadDestination>,
         script: Mutex<HashMap<UploadDestination, VecDeque<Delivery>>>,
         /// Per-payload scripts take precedence over the per-destination one.
@@ -1555,24 +1623,24 @@ mod tests {
     }
 
     impl FakeTransport {
-        fn new(enabled: &[UploadDestination]) -> Self {
+        pub(super) fn new(enabled: &[UploadDestination]) -> Self {
             Self {
                 enabled: enabled.to_vec(),
                 ..Self::default()
             }
         }
-        fn script(self, d: UploadDestination, s: Vec<Delivery>) -> Self {
+        pub(super) fn script(self, d: UploadDestination, s: Vec<Delivery>) -> Self {
             self.script.lock().unwrap().insert(d, s.into());
             self
         }
-        fn always(self, d: UploadDestination, r: Delivery) -> Self {
+        pub(super) fn always(self, d: UploadDestination, r: Delivery) -> Self {
             self.fallback.lock().unwrap().insert(d, r);
             self
         }
-        fn calls(&self) -> Vec<Call> {
+        pub(super) fn calls(&self) -> Vec<Call> {
             self.calls.lock().unwrap().clone()
         }
-        fn calls_to(&self, d: UploadDestination) -> usize {
+        pub(super) fn calls_to(&self, d: UploadDestination) -> usize {
             self.calls().iter().filter(|c| c.0 == d).count()
         }
     }
@@ -1614,26 +1682,26 @@ mod tests {
         }
     }
 
-    fn transient() -> Delivery {
+    pub(super) fn transient() -> Delivery {
         Delivery::Failed {
             class: UploadFailureClass::Transient,
             text: "ClubLog upload failed: HTTP 503 Service Unavailable — ".to_string(),
         }
     }
-    fn login() -> Delivery {
+    pub(super) fn login() -> Delivery {
         Delivery::Failed {
             class: UploadFailureClass::LoginRejected,
             text: "QRZ Logbook insert rejected: invalid or insufficient API key (RESULT=AUTH)"
                 .to_string(),
         }
     }
-    fn record_rejected() -> Delivery {
+    pub(super) fn record_rejected() -> Delivery {
         Delivery::Failed {
             class: UploadFailureClass::RecordRejected,
             text: "eQSL upload failed: HTTP 400 Bad Request — bad date".to_string(),
         }
     }
-    fn ok() -> Delivery {
+    pub(super) fn ok() -> Delivery {
         Delivery::Accepted {
             duplicate: false,
             remote_id: None,
@@ -1653,20 +1721,20 @@ mod tests {
         RetrySchedule::new(3, 10, 40, 2.0, 0.0, TIMING.slow_retry)
     }
 
-    struct Rig {
-        _dir: tempfile::TempDir,
-        path: PathBuf,
-        transport: Arc<FakeTransport>,
-        handle: UploadOutboxHandle,
-        task: tokio::task::JoinHandle<()>,
+    pub(super) struct Rig {
+        pub(super) _dir: tempfile::TempDir,
+        pub(super) path: PathBuf,
+        pub(super) transport: Arc<FakeTransport>,
+        pub(super) handle: UploadOutboxHandle,
+        pub(super) task: tokio::task::JoinHandle<()>,
         health: Arc<std::sync::Mutex<UploadHealth>>,
-        shutdown: Arc<AtomicBool>,
+        pub(super) shutdown: Arc<AtomicBool>,
         /// PAN-344: the registry this rig's worker reports into.
         statuses: crate::coordinator::qso_upload_status::SharedUploadStatusRegistry,
     }
 
     impl Rig {
-        fn entries(&self) -> Vec<pancetta_dx::upload_outbox::OutboxEntry> {
+        pub(super) fn entries(&self) -> Vec<pancetta_dx::upload_outbox::OutboxEntry> {
             OutboxStore::open(self.path.clone()).0.entries().to_vec()
         }
         fn health(&self) -> UploadHealth {
@@ -1674,11 +1742,15 @@ mod tests {
         }
     }
 
-    fn start_in(dir: tempfile::TempDir, transport: FakeTransport, bus: Option<MessageBus>) -> Rig {
+    pub(super) fn start_in(
+        dir: tempfile::TempDir,
+        transport: FakeTransport,
+        bus: Option<MessageBus>,
+    ) -> Rig {
         start_with_capacity(dir, OUTBOX_MAX_ENTRIES, transport, bus)
     }
 
-    fn start_with_capacity(
+    pub(super) fn start_with_capacity(
         dir: tempfile::TempDir,
         capacity: usize,
         transport: FakeTransport,
@@ -1699,6 +1771,7 @@ mod tests {
             bus,
             shutdown.clone(),
             Some(statuses.clone()),
+            None,
         );
         Rig {
             _dir: dir,
@@ -1712,11 +1785,54 @@ mod tests {
         }
     }
 
-    fn start(transport: FakeTransport) -> Rig {
+    pub(super) fn start_logged(
+        dir: tempfile::TempDir,
+        transport: FakeTransport,
+        relay: QsoLoggedRelay,
+    ) -> Rig {
+        start_logged_with_capacity(dir, OUTBOX_MAX_ENTRIES, transport, relay)
+    }
+
+    pub(super) fn start_logged_with_capacity(
+        dir: tempfile::TempDir,
+        capacity: usize,
+        transport: FakeTransport,
+        relay: QsoLoggedRelay,
+    ) -> Rig {
+        let path = dir.path().join(OUTBOX_FILE_NAME);
+        let transport = Arc::new(transport);
+        let health = Arc::new(std::sync::Mutex::new(UploadHealth::default()));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let statuses = crate::coordinator::qso_upload_status::UploadStatusRegistry::shared();
+        let (handle, task) = spawn_upload_outbox(
+            path.clone(),
+            capacity,
+            transport.clone(),
+            schedule(),
+            TIMING,
+            health.clone(),
+            None,
+            shutdown.clone(),
+            Some(statuses.clone()),
+            Some(relay),
+        );
+        Rig {
+            _dir: dir,
+            path,
+            transport,
+            handle,
+            task,
+            health,
+            shutdown,
+            statuses,
+        }
+    }
+
+    pub(super) fn start(transport: FakeTransport) -> Rig {
         start_in(tempfile::tempdir().unwrap(), transport, None)
     }
 
-    fn upload(d: UploadDestination, call: &str) -> NewUpload {
+    pub(super) fn upload(d: UploadDestination, call: &str) -> NewUpload {
         NewUpload {
             qso_id: Uuid::new_v4(),
             destination: d,
@@ -2139,7 +2255,7 @@ mod tests {
         }
     }
 
-    fn seed(path: &std::path::Path, uploads: Vec<NewUpload>, hold: usize) {
+    pub(super) fn seed(path: &std::path::Path, uploads: Vec<NewUpload>, hold: usize) {
         let (mut store, _) = OutboxStore::open(path.to_path_buf());
         store.add(uploads, UtcTimestamp::now());
         let ids: Vec<Uuid> = store.entries().iter().map(|e| e.id).collect();
@@ -2634,6 +2750,7 @@ mod tests {
             bus,
             shutdown.clone(),
             Some(statuses.clone()),
+            None,
         );
         let rig = Rig {
             _dir: dir,
@@ -2943,6 +3060,7 @@ mod tests {
             None,
             Arc::new(AtomicBool::new(false)),
             None,
+            None,
         )
         .0;
         handle
@@ -2991,6 +3109,7 @@ mod tests {
             Arc::new(std::sync::Mutex::new(UploadHealth::default())),
             None,
             Arc::new(AtomicBool::new(false)),
+            None,
             None,
         )
         .0;

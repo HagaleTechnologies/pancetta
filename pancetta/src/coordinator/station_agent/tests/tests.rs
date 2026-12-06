@@ -15,10 +15,10 @@ const AGENT_KEY_ID: &str = "agentKeyId000000";
 /// the same key as [`client_key`]), so tokens, grants and `clientSig`
 /// fixtures stay coherent with an identity a handshake can PROVE (PAN-95).
 /// Pinned by `test_device_constants_match_their_keys`.
-const CLIENT_KEY_ID: &str = "dE82zKZ-sZEssoLgjoa9L-DQkASijPbnxr1Wzda_Zao";
+pub(super) const CLIENT_KEY_ID: &str = "dE82zKZ-sZEssoLgjoa9L-DQkASijPbnxr1Wzda_Zao";
 const IDP_KID: &str = "idp-kid-1";
 const OPERATOR: &str = "K5ARH";
-const NOW: i64 = 1_700_000_000_000;
+pub(super) const NOW: i64 = 1_700_000_000_000;
 
 /// One shared monotonic origin for every test timeline.
 fn mono_base() -> std::time::Instant {
@@ -155,7 +155,7 @@ fn arm_action(jti: &str) -> ControlAction {
 
 impl PeerCtx {
     /// Test helper: an established peer holding `scopes` until `exp_ms`.
-    fn authorized_until(scopes: Vec<String>, exp_ms: i64) -> Self {
+    pub(super) fn authorized_until(scopes: Vec<String>, exp_ms: i64) -> Self {
         Self {
             auth: Some(PeerAuth {
                 scopes,
@@ -3562,7 +3562,7 @@ use pancetta_agent::relay::{parse_frame, RelayError, RelayFrame, WsConn};
 /// A scripted mock WS: a shared queue of inbound frames (pushable) + captured
 /// outbound frames.
 #[derive(Clone)]
-struct MockWs {
+pub(super) struct MockWs {
     inbound: Arc<Mutex<std::collections::VecDeque<String>>>,
     outbound: Arc<Mutex<Vec<String>>>,
 }
@@ -4035,7 +4035,7 @@ async fn relay_admitted_peer_not_in_allow_list_is_refused() {
 /// `AgentIdentity`. No fixed IDP/agent-key constants tied to it (unlike
 /// `ctx_with`) — used by the Task 6 read-stream tests, which only care
 /// about peer establishment + the display feed, never about arming.
-fn fresh_ctx(agent_kid: &str, allow: HashSet<String>) -> ArmContext {
+pub(super) fn fresh_ctx(agent_kid: &str, allow: HashSet<String>) -> ArmContext {
     // Read-stream/peer-establishment tests only — arming is never
     // exercised through this helper, so the TX-arm-eligible set mirrors
     // the admission set.
@@ -4072,7 +4072,7 @@ fn fresh_ctx(agent_kid: &str, allow: HashSet<String>) -> ArmContext {
 
 /// The test client device: Ed25519 seed 0x22 (== [`client_key`], so every
 /// `clientSig` fixture stays valid) + X25519 secret 0x23.
-fn client_device() -> AgentIdentity {
+pub(super) fn client_device() -> AgentIdentity {
     AgentIdentity::from_secret_bytes([0x22; 32], [0x23; 32])
 }
 
@@ -4173,7 +4173,7 @@ fn client_encrypt(t: &mut snow::TransportState, plaintext: &[u8]) -> Vec<u8> {
 }
 
 /// Client-side transport decrypt into JSON.
-fn client_decrypt_json(t: &mut snow::TransportState, ct: &[u8]) -> Value {
+pub(super) fn client_decrypt_json(t: &mut snow::TransportState, ct: &[u8]) -> Value {
     let mut buf = vec![0u8; ct.len().max(1)];
     let n = t.read_message(ct, &mut buf).unwrap();
     buf.truncate(n);
@@ -4181,7 +4181,7 @@ fn client_decrypt_json(t: &mut snow::TransportState, ct: &[u8]) -> Value {
 }
 
 /// Every env payload addressed to `peer` in `out`, in wire order.
-fn envs_to(out: &[String], peer: &str) -> Vec<Vec<u8>> {
+pub(super) fn envs_to(out: &[String], peer: &str) -> Vec<Vec<u8>> {
     out.iter()
         .filter_map(|s| match parse_frame(s).unwrap() {
             RelayFrame::Env { dst, payload, .. } if dst == peer => Some(
@@ -4234,7 +4234,7 @@ async fn run_one_session_refuses_relay_keyed_impersonation() {
 /// A hand-driven `MultiPeerSession` over the clonable `MockWs` with each of
 /// `devices` established (real handshakes with identity proofs) and its
 /// client transport completed. `ctx.peers` is left for the caller to set.
-fn hand_session<'a>(
+pub(super) fn hand_session<'a>(
     identity: &'a AgentIdentity,
     devices: &[&AgentIdentity],
 ) -> (

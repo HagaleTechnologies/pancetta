@@ -137,6 +137,14 @@ pub const AUDIO_RUNTIME_ERROR_CODE: u32 = 1;
 /// Message types that can be sent between components
 #[derive(Debug, Clone)]
 pub enum MessageType {
+    /// Live upload observation for the remote display feed only (PAN-530).
+    QsoUploadState {
+        qso_id: String,
+        destination: pancetta_dx::upload_outbox::UploadDestination,
+        state: pancetta_protocol::QsoLoggedState,
+        remote_id: Option<String>,
+        at: pancetta_core::time::UtcTimestamp,
+    },
     /// Raw audio samples from input device
     AudioData(Vec<f32>),
 
