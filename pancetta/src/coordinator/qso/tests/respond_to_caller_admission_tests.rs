@@ -1205,6 +1205,11 @@ fn ever_queued_placeholder(messages: &[ComponentMessage]) -> bool {
 
 #[tokio::test]
 async fn respond_to_caller_placeholder_rejected_at_admission_not_queued() {
+    reject_hash_at_admission("<...>").await;
+    reject_hash_at_admission("<...1011>").await;
+}
+
+async fn reject_hash_at_admission(hash: &str) {
     let mut coordinator = test_coordinator().await;
     coordinator.config.write().await.station.callsign = "K1TEST".to_string();
 
@@ -1245,7 +1250,7 @@ async fn respond_to_caller_placeholder_rejected_at_admission_not_queued() {
         ComponentId::Tui,
         ComponentId::Qso,
         MessageType::QsoMessage(QsoMessage::RespondToCaller {
-            callsign: "<...>".to_string(),
+            callsign: hash.to_string(),
             frequency: 2000,
             dx_parity: Some(SlotParity::Odd),
             step: ResponseStep::ReportAck,
@@ -1262,12 +1267,12 @@ async fn respond_to_caller_placeholder_rejected_at_admission_not_queued() {
     // assertion can miss a message the other one consumed.
     let messages = drain_all(&tui_rx, 200, 5).await;
     assert!(
-        rejects_placeholder_at_admission(&messages),
+        messages.iter().any(|m| matches!(&m.message_type, MessageType::DiagnosticEvent { target, callsign, .. } if *target == "qso.security" && callsign.as_deref() == Some(hash))),
         "expected a qso.security DiagnosticEvent refusing the unresolved \
          hash placeholder at admission time; observed: {messages:?}"
     );
     assert!(
-        !ever_queued_placeholder(&messages),
+        !messages.iter().any(|m| matches!(&m.message_type, MessageType::StatusUpdate { text, .. } if text.contains("Queued") && text.contains(hash))),
         "the unresolved hash placeholder must never be queued — even \
          when the opposite-parity gate would otherwise defer the call — \
          or it would repeatedly hold the parity slot against legitimate \
@@ -1279,6 +1284,82 @@ async fn respond_to_caller_placeholder_rejected_at_admission_not_queued() {
     let _ = manager
         .fail_qso(priming_id, pancetta_qso::QsoFailureReason::UserCancelled)
         .await;
+}
+
+#[tokio::test]
+async fn resolved_hash_reply_promotes_with_plain_identity() {
+    let mut coordinator = test_coordinator().await;
+    coordinator.config.write().await.station.callsign = "K1TEST".to_string();
+    let (_tui_tx, tui_rx) = coordinator
+        .message_bus
+        .create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    let (_tx, _tx_rx) = coordinator
+        .message_bus
+        .create_channel(ComponentId::Ft8Transmitter)
+        .await
+        .unwrap();
+    coordinator.start_qso_component().await.unwrap();
+    let mut manager = coordinator.qso_manager_for_supervisor.clone().unwrap();
+    manager.attach_database(Arc::new(
+        pancetta_qso::async_database::QsoDatabase::new_in_memory()
+            .await
+            .unwrap(),
+    ));
+    manager.set_dial_frequency_source(Arc::new(std::sync::atomic::AtomicU64::new(14_074_000)));
+    let priming_id = manager
+        .respond_to_cq("K9RDY".into(), 1500.0, Some(SlotParity::Even))
+        .await
+        .unwrap();
+    assert_eq!(manager.current_tx_side().await, Some(SlotParity::Odd));
+    coordinator
+        .message_bus
+        .send_message(ComponentMessage::new(
+            ComponentId::Tui,
+            ComponentId::Qso,
+            MessageType::QsoMessage(QsoMessage::RespondToCaller {
+                callsign: "<VP2V/WE9G>".into(),
+                frequency: 2000,
+                dx_parity: Some(SlotParity::Odd),
+                step: ResponseStep::ReportAck,
+                snr: Some(-8.0),
+                remote_origin: false,
+                remote_client_key_id: None,
+            }),
+            Instant::now(),
+        ))
+        .await
+        .unwrap();
+    let messages = drain_all(&tui_rx, 200, 5).await;
+    assert!(messages.iter().any(|m| matches!(&m.message_type, MessageType::StatusUpdate { text, .. } if text.contains("Queued") && text.contains("VP2V/WE9G") && !text.contains("<VP2V/WE9G>"))), "{messages:?}");
+    manager
+        .fail_qso(priming_id, pancetta_qso::QsoFailureReason::UserCancelled)
+        .await
+        .unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let active = manager.get_active_qsos().await;
+        if active
+            .iter()
+            .any(|(_, q)| q.metadata.their_callsign.as_deref() == Some("VP2V/WE9G"))
+        {
+            assert_eq!(active.len(), 1);
+            assert!(matches!(
+                active[0].1.state,
+                pancetta_qso::QsoState::SendingReport { .. }
+            ));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "resolved caller did not promote: {active:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    coordinator
+        .shutdown_signal
+        .store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// PAN-23 round-2 (Codex review of #283, second finding): the SAME bug

@@ -1221,6 +1221,16 @@ fn test_six_char_grid_encodes_standard_callgrid() {
 /// then exchanges a report and logs only after the closing transmission airs.
 #[tokio::test]
 async fn test_loopback_compound_callsign_qso_advances_state_machine() {
+    compound_qso_exchange("9310020503a751524520", "0c11e27010286d9fa908", -15).await;
+}
+
+#[tokio::test]
+async fn test_loopback_compound_qso_accepts_hashed_sender_rr73() {
+    compound_qso_exchange("0c11e27010286d9fa4c8", "0c11e27010286d9fa908", -15).await;
+    compound_qso_exchange("0c11e27010286d9f9d48", "0c11e27010286d9fa908", -15).await;
+}
+
+async fn compound_qso_exchange(close_payload: &str, report_payload: &str, their_report: i8) {
     use pancetta_qso::{utils, QsoManager};
 
     let freq = 500.0;
@@ -1273,8 +1283,11 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         ..Default::default()
     };
 
-    let manager_dx = QsoManager::new(config_dx);
-    let manager_us = QsoManager::new(config_us);
+    let mut manager_dx = QsoManager::new(config_dx);
+    let mut manager_us = QsoManager::new(config_us);
+    let dial = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(10_136_000));
+    manager_dx.set_dial_frequency_source(dial.clone());
+    manager_us.set_dial_frequency_source(dial);
     manager_dx.start().await.unwrap();
     manager_us.start().await.unwrap();
 
@@ -1357,16 +1370,17 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         progress_dx.state
     );
 
-    let report_audio = reference_audio("0c11e27010286d9faa48", freq);
+    let report_audio = reference_audio(report_payload, freq);
     let reports = us_codec.decode(&report_audio);
     let report = reports
         .iter()
-        .find(|m| m.text.contains("VP2V/WE9G") && m.text.contains("-10"))
+        .find(|m| m.text.contains("VP2V/WE9G") && m.text.contains(&their_report.to_string()))
         .expect("we must decode the DX report with its compound identity");
+    assert_eq!(report.text, format!("W5AU <VP2V/WE9G> {their_report}"));
     let parsed_report = ft8_message_to_qso_type(&report.message, &report.text, "W5AU");
     assert!(
-        matches!(&parsed_report, MessageType::SignalReport { from_station, report: -10, .. }
-        if from_station == "VP2V/WE9G")
+        matches!(&parsed_report, MessageType::SignalReport { from_station, report, .. }
+        if from_station == "VP2V/WE9G" && *report == their_report)
     );
     manager_us
         .process_message(parsed_report, report.text.clone(), freq, Some(-10.0))
@@ -1374,9 +1388,10 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         .unwrap();
     assert!(manager_us.get_qso(qso_id_us).await.is_ok());
     let report_progress = manager_us.get_qso(qso_id_us).await.unwrap();
+    assert_eq!(manager_us.active_qso_count().await, 1);
     assert!(matches!(
         report_progress.state,
-        QsoState::SendingReport { .. }
+        QsoState::SendingReport { their_report: Some(r), our_report: -10, .. } if r == their_report
     ));
     manager_us
         .check_timeouts_at(report_progress.metadata.start_time + SignedDuration::from_secs(1))
@@ -1389,17 +1404,49 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         .iter()
         .any(|m| m.text == "<VP2V/WE9G> W5AU R-10"));
 
-    let close_audio = reference_audio("9310020503a751524520", freq);
+    manager_us
+        .process_message(
+            MessageType::FinalConfirmation {
+                to_station: "W5AU".into(),
+                from_station: "K9ZZ".into(),
+            },
+            "W5AU K9ZZ RR73".into(),
+            freq,
+            Some(-10.0),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        manager_us.get_qso(qso_id_us).await.unwrap().state,
+        QsoState::SendingReport { .. }
+    ));
+    assert_eq!(manager_us.active_qso_count().await, 1);
+
+    let close_audio = reference_audio(close_payload, freq);
     let closes = us_codec.decode(&close_audio);
     let close = closes
         .iter()
         .find(|m| m.text.contains("RR73"))
         .expect("we must decode the DX closing acknowledgement");
+    let expected_close = if close_payload == "9310020503a751524520" {
+        "<W5AU> VP2V/WE9G RR73"
+    } else {
+        "W5AU <VP2V/WE9G> RR73"
+    };
+    assert_eq!(close.text, expected_close);
     let parsed_close = ft8_message_to_qso_type(&close.message, &close.text, "W5AU");
+    assert!(
+        matches!(&parsed_close, MessageType::FinalConfirmation { from_station, .. } if from_station == "VP2V/WE9G")
+    );
     manager_us
         .process_message(parsed_close, close.text.clone(), freq, Some(-10.0))
         .await
         .unwrap();
+    assert!(manager_us
+        .get_active_qsos()
+        .await
+        .iter()
+        .all(|(id, _)| *id == qso_id_us));
 
     let mut events = Vec::new();
     while let Ok(event) = rx_us.try_recv() {
@@ -1408,8 +1455,8 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, QsoEvent::MessageToSend { message, .. }
-        if utils::generate_ft8_message(message, "W5AU").is_ok_and(|s| s == "VP2V/WE9G W5AU R-10")))
+            .any(|e| matches!(e, QsoEvent::MessageToSend { qso_id, message, .. }
+        if *qso_id == qso_id_us && utils::generate_ft8_message(message, "W5AU").is_ok_and(|s| s == "VP2V/WE9G W5AU R-10")))
     );
     assert!(!events
         .iter()
@@ -1460,6 +1507,76 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
     let qso = processor.qso_to_adif(&completed[0], None);
     let record = processor.generate_record(&qso).unwrap();
     assert!(record.contains("<CALL:9>VP2V/WE9G"), "{record}");
+}
+
+#[tokio::test]
+async fn test_loopback_manual_answer_to_resolved_hash_caller() {
+    use pancetta_core::{slot::SlotParity, ResponseStep};
+    use pancetta_qso::{utils, QsoManager};
+    let mut us = Station::new("W5AU", "EM10");
+    let mut dx = Station::new("VP2V/WE9G", "EM10");
+    us.decoder.seed_hash_callsign("VP2V/WE9G");
+    dx.decoder.seed_hash_callsign("VP2V/WE9G");
+    let decoded = us.decode(&reference_audio("0c11e27010286d9fa908", 500.0));
+    let report = decoded
+        .iter()
+        .find(|m| m.text == "W5AU <VP2V/WE9G> -15")
+        .unwrap();
+    let manager = QsoManager::new(QsoManagerConfig {
+        our_callsign: "W5AU".into(),
+        our_grid: Some("EM10".into()),
+        ..Default::default()
+    });
+    let mut rx = manager.subscribe();
+    let id = manager
+        .respond_to_caller(
+            "<VP2V/WE9G>".into(),
+            500.0,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let qso = manager.get_qso(id).await.unwrap();
+    assert_eq!(qso.metadata.their_callsign.as_deref(), Some("VP2V/WE9G"));
+    assert_eq!(report.text, "W5AU <VP2V/WE9G> -15");
+    let text = std::iter::from_fn(|| rx.try_recv().ok())
+        .find_map(|ev| match ev {
+            QsoEvent::MessageToSend {
+                qso_id, message, ..
+            } if qso_id == id => Some(utils::generate_ft8_message(&message, "W5AU").unwrap()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text, "VP2V/WE9G W5AU R-10");
+    assert!(dx
+        .decode(&us.encode_and_modulate(&text, 500.0))
+        .iter()
+        .any(|m| m.text.contains("R-10")));
+    manager
+        .check_timeouts_at(qso.metadata.start_time + SignedDuration::from_secs(1))
+        .await;
+    assert!(manager.get_qso(id).await.is_ok());
+    let again = manager
+        .respond_to_caller(
+            "VP2V/WE9G".into(),
+            500.0,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(again, id);
 }
 
 /// PAN-49: real encode -> modulate -> decode -> classify -> advance loopback

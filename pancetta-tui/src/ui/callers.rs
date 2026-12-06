@@ -115,7 +115,12 @@ pub(super) fn visible_columns(width: u16) -> Vec<CallersColumn> {
 
 pub fn render_callers(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<()> {
     let is_active = matches!(app.active_panel, ActivePanel::Callers);
-    let block = create_panel_block("Callers", is_active, app);
+    let title = if app.has_unresolved_caller_hash() {
+        "Callers (hash unresolved)"
+    } else {
+        "Callers"
+    };
+    let block = create_panel_block(title, is_active, app);
 
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -308,7 +313,7 @@ fn caller_row<'a>(msg: &'a DecodedMessageView, app: &App, columns: &[CallersColu
 mod tests {
     use super::*;
 
-    fn caller_fixture(call: &str) -> DecodedMessageView {
+    pub(super) fn caller_fixture(call: &str) -> DecodedMessageView {
         DecodedMessageView {
             timestamp: UtcTimestamp::now(),
             frequency: 14_074_000.0,
@@ -513,3 +518,7 @@ mod tests {
         assert!("BUSY MINE".len() as u16 <= CallersColumn::Flags.min_width());
     }
 }
+
+#[cfg(test)]
+#[path = "callers/tests/caller_hash_render_tests.rs"]
+mod caller_hash_render_tests;
