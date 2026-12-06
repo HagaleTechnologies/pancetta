@@ -491,8 +491,17 @@ impl Ft8Message {
                 // Both callsigns having /R suffix is extremely rare in real
                 // traffic but common in CRC-14 collisions on noise (the
                 // packed encoding makes /R a low-cost bit pattern).
+                // PAN-529: a `/` inside a hash render (`<VP2V/WE9G>`) is
+                // part of the resolved compound call, not a packed portable
+                // suffix; only a suffix outside the brackets counts.
                 if calls.len() == 2 {
-                    let both_portable = calls.iter().all(|c| c.contains('/'));
+                    let packed_portable = |c: &&str| match c.strip_prefix('<') {
+                        Some(hashed) => {
+                            hashed.split_once('>').is_some_and(|(_, s)| s.contains('/'))
+                        }
+                        None => c.contains('/'),
+                    };
+                    let both_portable = calls.iter().all(packed_portable);
                     if both_portable {
                         return false;
                     }

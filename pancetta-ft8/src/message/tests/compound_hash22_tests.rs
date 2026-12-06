@@ -73,3 +73,33 @@ fn wrapped_hash_report_preserves_signed_value() {
         assert!(parser.is_plausible(&message));
     }
 }
+
+fn set_field(bits: &mut BitVec, start: usize, width: usize, value: u32) {
+    for i in 0..width {
+        bits.set(start + i, value & (1 << (width - 1 - i)) != 0);
+    }
+}
+
+#[test]
+fn resolved_compound_hash_with_portable_partner_is_plausible() {
+    let mut parser = MessageParser::new();
+    parser.add_callsign("VP2V/WE9G");
+    let mut vector = payload("02050db0608f13883688");
+    vector.set(57, true); // ipb: W5AU -> W5AU/P
+    let message = parser.parse_payload(&vector).unwrap();
+    assert_eq!(message.to_string(), "<VP2V/WE9G> W5AU/P EM10");
+    assert!(parser.is_plausible(&message));
+}
+
+#[test]
+fn two_packed_portable_calls_stay_implausible() {
+    let parser = MessageParser::new();
+    let mut vector = payload("02050db0608f13883688");
+    let (k1abc, _) = crate::encoder::pack28("K1ABC").unwrap();
+    set_field(&mut vector, 0, 28, k1abc);
+    vector.set(28, true); // ipa
+    vector.set(57, true); // ipb
+    let message = parser.parse_payload(&vector).unwrap();
+    assert_eq!(message.to_string(), "K1ABC/P W5AU/P EM10");
+    assert!(!parser.is_plausible(&message));
+}
