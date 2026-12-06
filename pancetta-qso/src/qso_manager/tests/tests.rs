@@ -2451,58 +2451,23 @@ async fn resolved_hash_render_reply_latches_plain_callsign_not_bracketed() {
         progress.state
     );
 
-    // The QSO has landed directly on a report-bearing rung
-    // (WaitingForReport) needing a numeric report addressed to OUR
-    // OWN compound callsign -- symmetric to finding 1, that
-    // genuinely cannot be encoded via real FT8 regardless of which
-    // side is compound, so round 3's report-stage check correctly
-    // retires it. What this test isolates is WHY: the failure reason
-    // must be the report-stage wording (proving K1DEF already passed
-    // the plain wire-representability check first) and must NOT
-    // mention invalid characters or contain the raw "<" / ">"
-    // brackets -- if normalization had NOT happened, the round-2
-    // wire-representability check (which runs BEFORE the round-3
-    // report-stage check) would have rejected "<K1DEF>" outright on
-    // its invalid characters instead.
+    // A report with only our callsign compound is representable as type 1.
+    // The normalized K1DEF identity remains in the active QSO after the
+    // watchdog pass; a literal bracketed render would fail representability.
     let mut events = manager.subscribe();
     manager
         .check_timeouts_at(start + SignedDuration::from_secs(1))
         .await;
-    assert!(matches!(
-        manager.get_qso(qso_id).await,
-        Err(QsoManagerError::QsoNotFound { .. })
-    ));
-
-    let mut reason = None;
+    assert_eq!(
+        manager.get_qso(qso_id).await.unwrap().state,
+        progress.state,
+        "the watchdog must preserve the report exchange with K1DEF"
+    );
     while let Ok(ev) = events.try_recv() {
-        if let QsoEvent::QsoFailed {
-            qso_id: id,
-            reason: r,
-            ..
-        } = ev
-        {
-            if id == qso_id {
-                reason = Some(r);
-            }
-        }
-    }
-    match reason {
-        Some(QsoFailureReason::MessageUnencodable(detail)) => {
-            assert!(
-                detail.contains("numeric report"),
-                "expected the report-stage reason, got: {detail}"
-            );
-            assert!(
-                !detail.contains('<') && !detail.contains('>'),
-                "failure reason must reference the plain callsign, not a \
-                 bracketed hash render: {detail}"
-            );
-            assert!(
-                detail.contains("K1DEF") && !detail.contains("<K1DEF>"),
-                "failure reason must name the plain 'K1DEF', not '<K1DEF>': {detail}"
-            );
-        }
-        other => panic!("expected MessageUnencodable, got {:?}", other),
+        assert!(
+            !matches!(ev, QsoEvent::QsoFailed { qso_id: id, .. } if id == qso_id),
+            "a one-compound report must not fail the QSO"
+        );
     }
 }
 
@@ -2613,54 +2578,6 @@ async fn genuinely_unresolvable_caller_hash_retires_fast_not_a_hang() {
         matches!(reason, Some(QsoFailureReason::MessageUnencodable(_))),
         "expected a fast, distinct MessageUnencodable retirement, got {:?}",
         reason
-    );
-}
-
-/// PAN-17 round 3 (Codex re-review of #248, finding 1): a QSO that
-/// reaches a report-bearing rung (here, `SendingReport`) against a
-/// still-compound partner must retire immediately with
-/// `MessageUnencodable`, instead of re-arming an encode that
-/// `try_encode_nonstandard` (pancetta-ft8) will always refuse — the
-/// original PAN-17 symptom relocated to the report stage. `YS/WE9G`
-/// alone passes `callsign_is_wire_representable` (it fits the 58-bit
-/// hash field fine), so this specifically exercises the NEW
-/// report-stage check, not the pre-existing wire-representability one.
-#[tokio::test]
-async fn report_stage_watchdog_retires_compound_partner() {
-    let mut config = test_config();
-    config.timeouts.manual_call_max_calls = 1000;
-    config.timeouts.manual_call_watchdog_minutes = 60;
-    config.timeouts.repetitive_tx_timeout_secs = 100_000;
-    let manager = QsoManager::new(config);
-
-    let qso_id = manager
-        .respond_to_cq_manual("YS/WE9G".to_string(), 14074000.0, None)
-        .await
-        .unwrap();
-    let start = manager.get_qso(qso_id).await.unwrap().metadata.start_time;
-
-    {
-        let mut qsos = manager.qsos.write().await;
-        let progress = qsos.get_mut(&qso_id).unwrap();
-        progress.state = QsoState::SendingReport {
-            their_callsign: "YS/WE9G".to_string(),
-            their_report: Some(-10),
-            our_report: -10,
-            frequency: 14074000.0,
-            started_at: start,
-        };
-    }
-
-    manager
-        .check_timeouts_at(start + SignedDuration::from_secs(1))
-        .await;
-
-    assert!(
-        matches!(
-            manager.get_qso(qso_id).await,
-            Err(QsoManagerError::QsoNotFound { .. })
-        ),
-        "a report-bearing rung against a compound-callsign partner must retire fast"
     );
 }
 

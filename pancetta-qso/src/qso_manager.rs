@@ -5140,5 +5140,9 @@ mod completed_close_tests;
 mod clock_step_watchdog_tests;
 
 #[cfg(test)]
+#[path = "qso_manager/tests/compound_report_watchdog_tests.rs"]
+mod compound_report_watchdog_tests;
+
+#[cfg(test)]
 #[path = "qso_manager/tests/recheck_repro_tests.rs"]
 mod recheck_repro_tests;

@@ -4,6 +4,26 @@ fn base_message() -> pancetta_ft8::Ft8Message {
     pancetta_ft8::Ft8Message::default()
 }
 
+#[test]
+fn resolved_hash22_report_routes_as_plain_compound_call() {
+    let msg = pancetta_ft8::Ft8Message {
+        standard_type: Some(pancetta_ft8::message::StandardMessageType::Report),
+        to_callsign: Some("W5AU".into()),
+        from_callsign: Some("<VP2V/WE9G>".into()),
+        signal_report: Some(-10),
+        ..base_message()
+    };
+    let result = ft8_message_to_qso_type(&msg, "W5AU <VP2V/WE9G> -10", "W5AU");
+    assert_eq!(
+        result,
+        pancetta_qso::states::MessageType::SignalReport {
+            to_station: "W5AU".into(),
+            from_station: "VP2V/WE9G".into(),
+            report: -10,
+        }
+    );
+}
+
 /// PR #344 round-2 Codex P2: a native i3=1/2 decode with an UNRESOLVED
 /// 12-bit hash callsign (unpack28 renders "<...N>", literal dots --
 /// distinct from a RESOLVED render like "<K5ARH>") must not be routed
@@ -114,8 +134,7 @@ fn unresolved_hash_to_callsign_falls_back_to_non_standard() {
 
 /// Companion: a RESOLVED hash render ("<K5ARH>", no dots) is a real,
 /// routable callsign (PAN-17) and must NOT hit the unresolved-hash
-/// guard -- it takes the ordinary typed-field path like any other
-/// callsign.
+/// guard. The typed QSO field carries the plain callsign.
 #[test]
 fn resolved_hash_callsign_is_not_treated_as_unresolved() {
     let msg = pancetta_ft8::Ft8Message {
@@ -129,7 +148,7 @@ fn resolved_hash_callsign_is_not_treated_as_unresolved() {
     assert_eq!(
         result,
         pancetta_qso::states::MessageType::SignalReport {
-            to_station: "<K5ARH>".to_string(),
+            to_station: "K5ARH".to_string(),
             from_station: "W1ABC".to_string(),
             report: -10,
         }
