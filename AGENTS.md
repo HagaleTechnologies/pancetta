@@ -34,6 +34,7 @@ Pancetta is an autonomous FT8 ham radio station written in Rust. The goal is a f
 LoTW outbox retries, optional certificate passwords and duplicate tqsl exits 8/9 are integration-tested with fake tqsl, unreleased; live-account qualification remains pending.
 
 Operator-facing capability state: README.md § Capability status — keep both consistent.
+Console QSO upload events (PAN-530) are implemented, unreleased: connected local-gateway and relay clients receive live `qsoLogged` state changes per destination; held uploads retry at station restart, with no console retry. Rig-api v1.5 schema re-vendor and live cqdx console/relay qualification are pending.
 ADIF entity enrichment (PAN-306) is implemented, unreleased: offline COUNTRY/DXCC/CQZ/ITUZ with token zone overrides, stored-field precedence and unknown omission, including export-time enrichment. Automated coverage only; live qualification pending.
 Silent audio-output stall recovery (PAN-295) is implemented, unreleased: output-watchdog forced reopens capped at 3 per rolling 10 min (input-stale and processing-error recovery unchanged), TX muted until callbacks resume, limit shown on the readiness strip; hardware qualification pending.
 N1MM contactinfo UDP (PAN-382) is implemented, unreleased: opt-in `[logging] n1mm_udp`, one datagram per logged QSO built from the ADIF record, suppressed under `--replay`; docs/INTEROP.md holds the logger compatibility table, every row unverified.

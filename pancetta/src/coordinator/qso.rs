@@ -3347,6 +3347,7 @@ impl super::ApplicationCoordinator {
                 Some(self.message_bus.clone()),
                 self.shutdown_signal.clone(),
                 Some(self.qso_upload_statuses.clone()),
+                Some(self.qso_logged.clone()),
             );
             self.upload_outbox = Some(handle);
             self.upload_outbox_task = Some(task);
@@ -3680,6 +3681,7 @@ impl super::ApplicationCoordinator {
             // PAN-344: the per-QSO upload-status registry the upload
             // subscriber registers completions into.
             let qso_upload_statuses_for_subscriber = self.qso_upload_statuses.clone();
+            let qso_logged_for_subscriber = self.qso_logged.clone();
 
             let autonomous_cq_attempts = self.autonomous_cq_attempts.clone();
             let autonomous_config_enabled = self.autonomous_config_enabled.clone();
@@ -3761,6 +3763,7 @@ impl super::ApplicationCoordinator {
                         qso_lookup.clone(),
                         qrz_xml_base_url.clone(),
                         qso_upload_statuses_for_subscriber.clone(),
+                        Some(qso_logged_for_subscriber.clone()),
                     );
                 }
 
@@ -7515,6 +7518,7 @@ fn start_qso_upload_subscriber(
     station_lookup: std::sync::Arc<crate::priority_evaluator::CachedStationLookup>,
     qrz_xml_base_url: Option<String>,
     upload_statuses: super::qso_upload_status::SharedUploadStatusRegistry,
+    logged: Option<super::qso_logged::QsoLoggedRelay>,
 ) {
     use std::sync::Arc;
 
@@ -7631,6 +7635,22 @@ fn start_qso_upload_subscriber(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .register(&metadata.qso_id.to_string(), &their_for_registry, targets);
                     }
+                    if let (Some(relay), Some(outbox)) = (&logged, &outbox) {
+                        let queued = super::qso_logged::wire_state(
+                            pancetta_tui::upload_status::UploadState::Pending,
+                        )
+                        .expect("pending upload has a wire state");
+                        for destination in outbox.destinations() {
+                            relay
+                                .send(super::qso_logged::QsoLoggedChange::new(
+                                    metadata.qso_id.to_string(),
+                                    *destination,
+                                    queued,
+                                    None,
+                                ))
+                                .await;
+                        }
+                    }
                     // Best-effort QRZ XML enrichment: fill a MISSING their-grid
                     // (and name/dxcc in notes for logging) before rendering the
                     // ADIF record. No-op when the client is disabled or the grid
@@ -7683,6 +7703,18 @@ fn start_qso_upload_subscriber(
                                     pancetta_tui::upload_status::UploadState::Failed,
                                     "upload skipped: ADIF render failed",
                                 );
+                            if let (Some(relay), Some(outbox)) = (&logged, &outbox) {
+                                for destination in outbox.destinations() {
+                                    relay
+                                        .send(super::qso_logged::QsoLoggedChange::new(
+                                            metadata.qso_id.to_string(),
+                                            *destination,
+                                            pancetta_protocol::QsoLoggedState::Held,
+                                            None,
+                                        ))
+                                        .await;
+                                }
+                            }
                             continue;
                         }
                     };
@@ -7722,6 +7754,16 @@ fn start_qso_upload_subscriber(
                                         pancetta_tui::upload_status::UploadState::Failed,
                                         "cqdx record unavailable",
                                     );
+                                if let Some(relay) = &logged {
+                                    relay
+                                        .send(super::qso_logged::QsoLoggedChange::new(
+                                            metadata.qso_id.to_string(),
+                                            pancetta_dx::upload_outbox::UploadDestination::Cqdx,
+                                            pancetta_protocol::QsoLoggedState::Held,
+                                            None,
+                                        ))
+                                        .await;
+                                }
                             }
                             payload
                         } else {
@@ -7739,18 +7781,32 @@ fn start_qso_upload_subscriber(
                         // PAN-344: a closed worker channel is a local refusal
                         // for every targeted destination — never silence.
                         if !queued {
-                            let mut registry = upload_statuses
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            for destination in outbox.destinations() {
-                                registry.record(
-                                    &metadata.qso_id.to_string(),
-                                    super::qso_upload_status::upload_target_for_destination(
-                                        *destination,
-                                    ),
-                                    pancetta_tui::upload_status::UploadState::Failed,
-                                    "upload queue is closed",
-                                );
+                            {
+                                let mut registry = upload_statuses
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                for destination in outbox.destinations() {
+                                    registry.record(
+                                        &metadata.qso_id.to_string(),
+                                        super::qso_upload_status::upload_target_for_destination(
+                                            *destination,
+                                        ),
+                                        pancetta_tui::upload_status::UploadState::Failed,
+                                        "upload queue is closed",
+                                    );
+                                }
+                            }
+                            if let Some(relay) = &logged {
+                                for destination in outbox.destinations() {
+                                    relay
+                                        .send(super::qso_logged::QsoLoggedChange::new(
+                                            metadata.qso_id.to_string(),
+                                            *destination,
+                                            pancetta_protocol::QsoLoggedState::Held,
+                                            None,
+                                        ))
+                                        .await;
+                                }
                             }
                         }
                     }
@@ -8247,6 +8303,10 @@ mod adif_subscriber_tests;
 #[cfg(test)]
 #[path = "qso/tests/cqdx_upload_tests.rs"]
 mod cqdx_upload_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/qso_logged_subscriber_tests.rs"]
+mod qso_logged_subscriber_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/qrz_enrichment_tests.rs"]

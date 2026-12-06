@@ -1287,6 +1287,51 @@ in `rig_api_conformance.rs`, and run `cargo test --locked -p pancetta-protocol
 --test rig_api_conformance`. The existing Workspace Tests CI lane runs this
 suite, including for a change to the vendored schema alone.
 
+## rig-api v1.5 qsoLogged (PAN-530)
+
+The QSO upload subscriber and outbox worker send a live `qsoLogged` event for
+each enabled destination: `clublog`, `qrz`, `eqsl`, `cqdx`, or `lotw`. The event
+carries the same string `qsoId` as `activeQsos`, plus `destination`, `state`,
+nullable `remoteId`, and a UTC `at` timestamp. A contact with no enabled upload
+destination sends no event. These events are absent from the Welcome snapshot;
+a client that connects later does not receive past events. They use the existing
+display feed for authenticated local-gateway clients and relay peers with a
+valid `status` capability. `--replay` starts neither the feed nor the outbox.
+
+| Station result | Wire state | `remoteId` | Station action |
+|---|---|---|---|
+| Upload scheduled | `queued` | `null` | Send the record |
+| Temporary failure or queue-save delay | `queued` | `null` | Retry with the outbox backoff |
+| Service accepted | `uploaded` | cqdx receipt ID, otherwise `null` | No more attempts |
+| Service already has the contact | `duplicate` | cqdx receipt ID, otherwise `null` | No more attempts |
+| Record rejected or login rejected | `held` | `null` | Retry on the next station start |
+| Queue full, queue closed, or record cannot be built | `held` | `null` | No automatic retry; contact remains in `qsos.adi` |
+
+The event follows the same PAN-344 status writes as the TUI: pending maps to
+`queued`; accepted maps to `uploaded` or `duplicate`; rejected and failed map
+to `held`; unknown sends nothing. Local failures use `held` because no upload
+is scheduled. This is dispensa Q-0096 option 2: there is no console retry
+command. Record-held entries and login-held destination lanes are released
+only when a new station worker starts.
+
+`remoteId` is always serialized, including as `null`; only a cqdx acceptance
+receipt supplies a string. The timestamp is recorded when the state changes.
+One event is sent per state change for a `(qsoId, destination)` pair. The
+coordinator keeps the most recent 1,000 pairs in oldest-first eviction order,
+including across a QSO-component restart. The subscriber sends its initial
+`queued` state before enqueueing; the worker sends later changes in recorded
+order. Releasing held entries at startup sends nothing until a new delivery
+result exists. Delivery is live and may drop under the display feed's existing
+bounds. The feed is additive to the TUI and does not change TUI messages.
+No `qsoLifecycle` capability is advertised here; console controls and
+`qsoEnded` belong to PAN-534.
+
+The vendored rig-api.v1 fixture is still v1.4 because dispensa's v1.5 bytes
+were unavailable to this ticket-scoped worker. The protocol tests pin the
+v1.5 wire shape and mark `qsoLogged` as ahead of the fixture. Byte-level
+schema validation requires a follow-up re-vendor from dispensa. This change
+implements an existing contract and makes no dispensa proposal.
+
 ## Two trust roots (PAN-362)
 
 Decision (Tony, 2026-11-07): keep zero-touch admission under cqdx

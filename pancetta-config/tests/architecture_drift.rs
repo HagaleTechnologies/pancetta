@@ -40,7 +40,7 @@ fn coordinator_dir() -> PathBuf {
 /// One concise, accurate role per immediate coordinator module. Keys are
 /// names without the directory suffix. Keep in sync with the module docs.
 fn roles() -> BTreeMap<&'static str, &'static str> {
-    let entries: [(&str, &str); 53] = [
+    let entries: [(&str, &str); 54] = [
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
@@ -123,6 +123,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         (
             "qso_filter",
             "QSO partner band-collapse filtering (hb-229).",
+        ),
+        (
+            "qso_logged",
+            "Live per-destination QSO upload events for rig-api v1.5 (PAN-530).",
         ),
         (
             "qso_upload_status",

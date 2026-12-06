@@ -22,5 +22,5 @@ pub(crate) mod wire_serde;
 
 pub use command::ClientCommand;
 pub use dto::{DecodedView, DxRow, PendingCall, Placement, PlacementSlice, QsoProgress, Spectrum};
-pub use event::ServerEvent;
+pub use event::{QsoLoggedState, ServerEvent};
 pub use session::{ClientFrame, Hello, ServerFrame, StateSnapshot, Welcome};
