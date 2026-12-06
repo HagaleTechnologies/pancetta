@@ -303,6 +303,34 @@ async fn started(
     (c, stand_in, fake, tui)
 }
 
+/// Waits for the TX worker's startup gates after Hamlib publishes command
+/// loop readiness. The worker consumes a request it refuses and never retries it.
+async fn wait_until_tx_unmuted(c: &ApplicationCoordinator) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let reason = crate::coordinator::tx::tx_hard_mute_reason(
+            &c.tx_policy,
+            &c.tx_restart_inhibit,
+            &c.hamlib_command_loop_ready,
+            &c.hamlib_pending_frequency,
+            &c.hamlib_pending_split,
+            &c.hamlib_command_in_flight,
+            &c.rig_conn_state,
+            &c.audio_output_alive,
+            &c.message_bus.receive_gain,
+            &c.message_bus.data_mode,
+        );
+        let Some(reason) = reason else {
+            return;
+        };
+        assert!(
+            Instant::now() < deadline,
+            "TX still hard-muted before the frame: {reason}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// A manual key-down and unkey send `T 1` then `T 0`.
 async fn manual_key_cycle(c: &ApplicationCoordinator, fake: &FakeRigctld) {
     let seen = fake.ptt_commands().len();
@@ -338,6 +366,7 @@ async fn cm108_frame_keys_through_managed_rigctld() {
             .unwrap();
     }
     c.start_transmitter_component().await.unwrap();
+    wait_until_tx_unmuted(&c).await;
     let before = fake.ptt_commands().len();
     assert_eq!(fake.key_downs(), 0, "no key-down before the frame");
     c.message_bus
