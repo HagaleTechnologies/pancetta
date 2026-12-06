@@ -992,8 +992,43 @@ const VOX_PTT_CONFIG: &str = "[rig]\nmodel = \"Generic\"\n\n[rig.interface]\nena
 port = \"/dev/ttyUSB0\"\nbaud_rate = 38400\n\n[rig.ptt]\nmethod = \"vox\"\n";
 
 const VOX_REFUSAL: &str = "rig.ptt.method = \"vox\" is not implemented. Use \"cat\" or \"none\" \
-to key through rigctld, or \"serial_rts\" with rig.ptt.device to key the RTS line of a separate \
-serial port.";
+to key through rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a serial \
+line, or \"cm108\" with rig.ptt.device to key a CM108 GPIO.";
+
+/// PAN-476: the three ticket configs (`cm108`, `serial_dtr`, and
+/// `serial_rts` on the CAT port) validate, so managed rigctld can key them.
+#[test]
+fn validate_accepts_the_rigctld_keyed_ptt_methods() {
+    let s = Scratch::new();
+    for (name, ptt) in [
+        (
+            "cm108.toml",
+            "method = \"cm108\"\ndevice = \"/dev/hidraw0\"\n",
+        ),
+        (
+            "serial_dtr.toml",
+            "method = \"serial_dtr\"\ndevice = \"/dev/ttyUSB1\"\n",
+        ),
+        (
+            "serial_rts.toml",
+            "method = \"serial_rts\"\ndevice = \"/dev/ttyUSB0\"\n",
+        ),
+    ] {
+        let config = format!(
+            "[rig]\nmodel = \"Generic\"\n\n[rig.interface]\nenabled = true\n\
+             port = \"/dev/ttyUSB0\"\nbaud_rate = 38400\n\n[rig.ptt]\n{ptt}"
+        );
+        let path = s.write_file(name, &config);
+        let out = s.validate(Some(&path));
+        let so = stdout(&out);
+        let all = format!("{so}{}", stderr(&out));
+        assert_eq!(out.status.code(), Some(0), "{name}: {all}");
+        assert!(
+            so.contains("Configuration validation: PASS"),
+            "{name}: {all}"
+        );
+    }
+}
 
 /// PAN-357 scenario 2: `config --validate` tells the operator the method is
 /// not implemented instead of passing a config that would key through CAT.

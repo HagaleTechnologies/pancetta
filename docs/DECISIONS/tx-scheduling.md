@@ -1411,6 +1411,8 @@ opens `rig.ptt.device` for `serial_rts` and refuses `serial` as untestable.
   programs would drive one line. Validation compares trimmed strings. `PttLine::configure` also
   refuses a device that canonicalizes to the CAT port, which catches `/dev/serial/by-id` symlinks.
   There is no path-shape check, because by-id paths are the recommended Linux form.
+  Superseded by PAN-476 below for a device that is or resolves to the CAT port: managed
+  rigctld keys that port's RTS line instead.
 - **`polarity = "negative"` is refused for `serial_rts`.** Linux lowers RTS when the port closes
   (HUPCL) or the process exits, so an inverted line would key the rig whenever pancetta is not
   running.
@@ -1447,7 +1449,7 @@ opens `rig.ptt.device` for `serial_rts` and refuses `serial` as untestable.
   Hamlib start as a rig error (`Serial PTT: cannot open serial PTT port …`), and each key-down
   retries it.
 - **CM108, DTR and RTS on the CAT port are refused, tracked in PAN-476.** CM108 needs a HID path,
-  DTR glitches at open on Linux, and both fit rigctld's `-P` better.
+  DTR glitches at open on Linux, and both fit rigctld's `-P` better. Superseded by PAN-476 below.
 - **The picker and the wizard offer None, CAT and Serial RTS.** The relay checks the candidate PTT
   settings before writing, so `serial_rts` without a device is refused with `Rig not applied:
   <reason>`, and an operator with a device set can switch live. The wizard prompts for the device
@@ -1463,6 +1465,85 @@ Linux, HUPCL lowers RTS when the port closes or the process exits, including aft
 These statements come from reading serialport 4.10.1 and Linux tty behavior, not from a device. A
 pty has no modem lines, so tests drive a fake line through `PttLine::with_opener`. Hardware
 qualification is pending.
+
+## Managed rigctld keys CM108, DTR and single-port RTS (PAN-476, 2026-12-05)
+
+PAN-357 refused CM108, DTR and RTS on the CAT port. Now `rig.ptt.method = "cm108"`,
+`"serial_dtr"` (alias `serial-dtr`) and `"serial_rts"` whose device is or resolves to the CAT port
+key through the rigctld pancetta spawns, started with `-P CM108|DTR|RTS -p <device>`. The rig
+stays a plain `RigctldClient`, so its existing `T 1`/`T 0` keys the line. `ptt_line::ptt_route`
+(`pancetta/src/coordinator/ptt_line.rs`) is the one mapping from `rig.ptt` to a keying path. It
+returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused`.
+
+1. **Key the three new cases through managed rigctld's `-P`/`-p`.** `RigctldClient` already sends
+   `T 1`/`T 0`, so `PttGuard`, the `SetPtt` arm and the PAN-322 abort golden do not change. CM108
+   needs no HID code in pancetta.
+2. **`serial_rts` on a separate port keeps PAN-357's line.** It works with an external rigctld and
+   drops RTS through HUPCL when pancetta dies. Exactly one path owns each line: `ptt_route` sends
+   a shared or linked port to rigctld and a separate port to `PttLine`.
+3. **DTR goes to rigctld too.** A pancetta-owned open pulses DTR on Linux as much as rigctld's
+   does (serialport 4.10.1), so owning the line buys nothing against the open pulse.
+4. **New variants `Cm108` (`cm108`) and `SerialDtr` (`serial_dtr`, alias `serial-dtr`).** Both
+   need a non-blank device and refuse negative polarity, because rigctld has no inverted setting
+   for DTR or CM108. `cm108` refuses the CAT port by trimmed string, since a `hidraw` node is not a
+   serial port.
+5. **`serial_rts` and `serial_dtr` accept the CAT port.** When the device equals the CAT port, or
+   `resolves_to_cat_port` says it is a link to it, `-p` gets the CAT port string. Hamlib shares
+   the CAT descriptor only when the two strings are equal.
+6. **One route function, also applied at runtime.** `ptt_route` first applies
+   `PttConfig::refusal` with rig control treated as on, so a config that skipped validation never
+   keys. Only configs that already fail validation change behaviour: they are refused instead of
+   keying by CAT.
+7. **`RigctldPtt` has private fields.** Only `ptt_route` builds it, so `-P` is always `CM108`,
+   `DTR` or `RTS`, never copied from config, and `-p` never appears without `-P`.
+8. **Bind key-down permission to the startup connection.** After opening the startup socket,
+   Hamlib checks that pancetta's managed child is alive and that its saved endpoint and PTT
+   arguments match. Only that socket can send key-downs. A CAT redial can read the rig and send
+   `T 0`. It cannot send a key-down. A Hamlib restart checks the child again and can resume
+   keying on a new startup socket.
+9. **The refusal lives in `RigctldClient`, not in a wrapper.** `with_ptt_refusal(Some(reason))`
+   makes every key-down return the reason before any socket write. A wrapper would have to
+   forward every `RigControl` method, as `LineKeyedRig` does. Unkeys still send `T 0`, so nothing
+   blocks an unkey.
+10. **No new TX hard-mute cause.** As in PAN-357, a refused key-down logs `Failed to set PTT`, and
+    the Hamlib start reports the reason as a rig error. A mute cause would touch the PAN-89 parity
+    test and every `tx_hard_mute_reason` caller.
+11. **Hamlib checks the CAT port before reconciling `PttLine`.** A live switch from `serial_rts`
+    to `serial_dtr` on the same port closes pancetta's handle before rigctld opens it. If lowering
+    the old RTS line fails, Hamlib skips the spawn and retains the unkey path.
+12. **The DTR criterion covers what software can prove.** Tests show that pancetta opens no PTT
+    device of its own, that startup sends only `T 0`, and that a key-down sends `T 1`. The open
+    pulse itself is hardware-only.
+13. **No CM108 pin option and no OS gate for `cm108`.** Hamlib keys GPIO3, which the common
+    interfaces use. A field mapped to `--set-conf ptt_bitnum=N` can follow if an operator needs
+    another pin. Hamlib's `cm108_open` opens the path on every OS. A failed open fails `rig_open`,
+    so CAT polling fails and TX is already muted.
+14. **No path-shape check on `-p`.** PAN-357 keeps by-id paths valid, and `device_path_looks_safe`
+    rejects them. The value is one argv element with no shell. The CAT port, which `-p` repeats
+    for a shared port, is still checked by `device_path_looks_safe`.
+15. **`test-rig --ptt` keys rigctld-routed methods through the daemon it connects to.** It never
+    spawns rigctld, so it says it cannot check that daemon's `-P`. The operator asks for the 1 s
+    pulse explicitly.
+16. **The picker and the wizard offer all five methods.** The relay checks the candidate with
+    `refusal` before writing. The PAN-59 live switch kills the managed child, so the next start
+    spawns it with the new `-P`.
+17. **One PR.** Validation alone would let `cm108` validate while it still keyed by CAT.
+
+Hamlib facts. These come from reading Hamlib `master` sources (`tests/rigctld.c`, `src/rig.c`,
+`src/cm108.c`), not from running a daemon or checking the Hamlib version operators run. `-P`
+matches its value case-sensitively with `strcmp`, and an unknown value exits 2. `-p` without `-P`
+defaults to RTS. In `rig_open`, a PTT path equal to the CAT path by `strcmp` reuses the CAT
+descriptor and drives only the PTT line low, so a shared port must pass the CAT port string to
+`-p`. A separate DTR or RTS port is opened, driven low and closed again in `rig_open`. The first
+key-down reopens it and holds it. So on Linux a separate DTR port pulses DTR once at rigctld start
+and once at the first key-down, where the rig is being keyed anyway. CM108 keys GPIO3
+(`DEFAULT_CM108_PTT_BITNUM 2`) on every OS.
+
+Tests. In `pancetta/src/coordinator/ptt_line/tests/`, `ptt_route_tests.rs` covers the route, the
+argv and the refusal decision, and `managed_rigctld_ptt_tests.rs` runs the real Hamlib start
+against a stand-in `rigctld` script on `PATH` and a fake daemon.
+`pancetta-hamlib/src/rigctld/tests/ptt_refusal_tests.rs` covers the client refusal. The DTR open pulse is hardware-only, and no automated test covers it.
+Hardware qualification is pending.
 
 ## Shutdown unkeys through the Hamlib loop (PAN-277, 2026-11-10)
 

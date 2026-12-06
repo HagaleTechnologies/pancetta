@@ -1056,17 +1056,25 @@ pub const RIG_BAUD_RATES: [u32; 6] = [4800, 9600, 19200, 38400, 57600, 115200];
 const NOT_ENUMERATED: usize = usize::MAX;
 
 /// The PTT methods the picker offers: the ones that have a keying path
-/// (PAN-357), the same three the setup wizard offers (`setup_ptt` in
-/// `pancetta/src/main.rs`). `None` and `Cat` key through rigctld and
-/// `SerialRts` keys the RTS line of a separate serial port; every other
-/// method is refused by validation while rig control is on. A live method
-/// outside this list still shows and is kept on apply ([`NOT_ENUMERATED`]);
-/// a bookmark that stores one is refused on load.
+/// (PAN-357, PAN-476), the same five the setup wizard offers (`setup_ptt`
+/// in `pancetta/src/main.rs`). `None` and `Cat` key through rigctld,
+/// `SerialRts` keys the RTS line of a separate serial port (or, on the CAT
+/// port, through managed rigctld), and `SerialDtr` and `Cm108` key through
+/// managed rigctld's `-P`; every other method is refused by validation while
+/// rig control is on. New entries are appended so existing indexes keep
+/// their meaning. A live method outside this list still shows and is kept on
+/// apply ([`NOT_ENUMERATED`]); a bookmark that stores one is refused on load.
 /// Deliberately a function, not a `const` array: `PttMethod` doesn't derive
 /// `Copy`.
-pub fn rig_ptt_methods() -> [pancetta_config::rig::PttMethod; 3] {
+pub fn rig_ptt_methods() -> [pancetta_config::rig::PttMethod; 5] {
     use pancetta_config::rig::PttMethod;
-    [PttMethod::None, PttMethod::Cat, PttMethod::SerialRts]
+    [
+        PttMethod::None,
+        PttMethod::Cat,
+        PttMethod::SerialRts,
+        PttMethod::SerialDtr,
+        PttMethod::Cm108,
+    ]
 }
 
 /// State for the live rig-config picker modal (`i` key, PAN-59). Mirrors
@@ -10304,10 +10312,16 @@ mod tests {
         let methods = rig_ptt_methods();
         assert_eq!(
             methods,
-            [PttMethod::None, PttMethod::Cat, PttMethod::SerialRts]
+            [
+                PttMethod::None,
+                PttMethod::Cat,
+                PttMethod::SerialRts,
+                PttMethod::SerialDtr,
+                PttMethod::Cm108,
+            ]
         );
         let labels: Vec<&str> = methods.iter().map(crate::presentation::ptt_label).collect();
-        assert_eq!(labels, ["none", "CAT", "serial RTS"]);
+        assert_eq!(labels, ["none", "CAT", "serial RTS", "serial DTR", "CM108"]);
     }
 
     /// PAN-357: `serial` and `vox` left the picker's choices, so a

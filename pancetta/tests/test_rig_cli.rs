@@ -434,18 +434,18 @@ fn serial_rts_ptt_opens_the_ptt_device() {
     assert!(!log.iter().any(|(c, _)| c.starts_with("T ")));
 }
 
-/// PAN-357 review: a `rig.ptt.device` that is a link to the CAT port passes
-/// the by-name rule, so `test-rig --ptt` resolves both paths before it opens
-/// anything and never pulses RTS on the CAT port.
+/// PAN-357 review, PAN-476: a `rig.ptt.device` that is a link to the CAT
+/// port is keyed by rigctld (`-P RTS -p <CAT port>`), so `test-rig --ptt`
+/// keys it with `T 1`/`T 0` and never opens or pulses the port itself.
 #[cfg(unix)]
 #[test]
-fn serial_rts_ptt_refuses_a_link_to_the_cat_port() {
+fn serial_rts_on_a_link_to_the_cat_port_keys_through_rigctld() {
     let links = tempfile::tempdir().unwrap();
     let cat = links.path().join("cat-port");
     std::fs::write(&cat, "").unwrap();
     let link = links.path().join("by-id-link");
     std::os::unix::fs::symlink(&cat, &link).unwrap();
-    let d = Daemon::start("14074000", "0\nVFOA", "", "", "");
+    let d = Daemon::start("14074000", "0\nVFOA", "", "RPRT 0", "RPRT 0");
     let (dir, raw) = raw_command(
         d.port,
         true,
@@ -467,12 +467,79 @@ fn serial_rts_ptt_refuses_a_link_to_the_cat_port() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(out.status.code(), Some(1), "{all}");
-    assert!(all.contains("resolves to the CAT port"), "{all}");
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(
+        all.contains(&format!(
+            "Keyed by rigctld: this command cannot check that it runs with -P RTS -p {}",
+            cat.display()
+        )),
+        "{all}"
+    );
     assert!(!all.contains("RTS ON"), "{all}");
     assert!(!all.contains("cannot open serial PTT port"), "{all}");
     let log = d.finish();
-    assert!(!log.iter().any(|(c, _)| c.starts_with("T ")));
+    let ptt: Vec<&str> = log
+        .iter()
+        .filter(|(c, _)| c.starts_with("T "))
+        .map(|(c, _)| c.as_str())
+        .collect();
+    assert_eq!(ptt, ["T 1", "T 0"], "{all}");
+}
+
+/// PAN-476: `cm108`, `serial_dtr` and `serial_rts` on the CAT port are keyed
+/// by rigctld's own PTT type, so `test-rig --ptt` keys the daemon it talks to
+/// with `T 1`/`T 0` and says it cannot check that daemon's `-P`.
+#[test]
+fn rigctld_keyed_ptt_methods_key_through_the_daemon() {
+    for (method, extra, device_line, ptt_args) in [
+        (
+            "cm108",
+            "device = '/dev/hidraw0'",
+            "PTT device: /dev/hidraw0",
+            "-P CM108 -p /dev/hidraw0",
+        ),
+        (
+            "serial_dtr",
+            "device = '/nonexistent/pan476-dtr'",
+            "PTT port:   /nonexistent/pan476-dtr",
+            "-P DTR -p /nonexistent/pan476-dtr",
+        ),
+        (
+            "serial_rts",
+            "device = '/nonexistent/pan339'",
+            "PTT port:   /nonexistent/pan339",
+            "-P RTS -p /nonexistent/pan339",
+        ),
+    ] {
+        let d = Daemon::start("14074000", "0\nVFOA", "", "RPRT 0", "RPRT 0");
+        let (_dir, mut cmd) = command(d.port, true, method, extra, true);
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let all = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{method}: {all}");
+        assert!(stdout.contains(device_line), "{method}: {all}");
+        assert!(
+            stdout.contains(&format!(
+                "Keyed by rigctld: this command cannot check that it runs with {ptt_args}"
+            )),
+            "{method}: {all}"
+        );
+        assert!(stdout.contains("PTT ON for 1 second"), "{method}: {all}");
+        assert!(stdout.contains("Rig test complete."), "{method}: {all}");
+        assert!(!all.contains("RTS ON"), "{method}: {all}");
+        let log = d.finish();
+        let ptt: Vec<&(String, Instant)> =
+            log.iter().filter(|(c, _)| c.starts_with("T ")).collect();
+        assert_eq!(
+            ptt.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(),
+            ["T 1", "T 0"],
+            "{method}: {all}"
+        );
+        assert!(
+            ptt[1].1 - ptt[0].1 >= Duration::from_secs(1),
+            "{method}: the pulse holds for 1 s"
+        );
+    }
 }
 
 #[test]

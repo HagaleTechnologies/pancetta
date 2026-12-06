@@ -1,5 +1,6 @@
-//! PAN-357: `rig.ptt.method` is refused at validation unless it has a keying
-//! path, and `serial_rts` needs a separate, positive-polarity PTT port.
+//! PAN-357, PAN-476: `rig.ptt.method` is refused at validation unless it has
+//! a keying path. `serial_rts`, `serial_dtr` and `cm108` need a device and
+//! positive polarity; only `cm108` refuses the CAT port.
 
 use super::*;
 
@@ -21,12 +22,12 @@ fn validation_message(rig: &RigConfig) -> String {
 fn unimplemented_sentence(name: &str) -> String {
     format!(
         "rig.ptt.method = \"{name}\" is not implemented. Use \"cat\" or \"none\" to key through \
-         rigctld, or \"serial_rts\" with rig.ptt.device to key the RTS line of a separate serial \
-         port."
+         rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a serial line, or \
+         \"cm108\" with rig.ptt.device to key a CM108 GPIO."
     )
 }
 
-const ALL_METHODS: [PttMethod; 9] = [
+const ALL_METHODS: [PttMethod; 11] = [
     PttMethod::None,
     PttMethod::Cat,
     PttMethod::Serial,
@@ -36,6 +37,8 @@ const ALL_METHODS: [PttMethod; 9] = [
     PttMethod::Vox,
     PttMethod::Network,
     PttMethod::SerialRts,
+    PttMethod::SerialDtr,
+    PttMethod::Cm108,
 ];
 
 #[test]
@@ -67,7 +70,7 @@ fn plain_serial_is_refused_and_points_to_serial_rts() {
     assert_eq!(
         validation_message(&rig),
         "rig.ptt.method = \"serial\" is not implemented: it does not say which line keys the \
-         rig. Use \"serial_rts\" with rig.ptt.device."
+         rig. Use \"serial_rts\" or \"serial_dtr\" with rig.ptt.device."
     );
 }
 
@@ -125,14 +128,23 @@ fn serial_rts_needs_a_device() {
 }
 
 #[test]
-fn serial_rts_refuses_the_cat_port() {
+fn serial_rts_accepts_the_cat_port() {
     let mut rig = rig_with(PttMethod::SerialRts, true);
     rig.ptt.device = Some(" /dev/ttyUSB0 ".to_string());
-    assert_eq!(
-        validation_message(&rig),
-        "rig.ptt.device = \"/dev/ttyUSB0\" is the CAT port (rig.interface.port). rigctld owns \
-         that port; serial_rts needs a separate PTT port."
+    rig.interface.port = " /dev/ttyUSB0".to_string();
+    assert!(
+        rig.validate_section().is_ok(),
+        "serial_rts on the CAT port must validate (PAN-476): {:?}",
+        rig.validate_section()
     );
+    assert_eq!(rig.ptt.refusal(&rig.interface), None);
+
+    // A blank device and negative polarity are still refused.
+    rig.ptt.device = Some("  ".to_string());
+    assert!(validation_message(&rig).contains("needs rig.ptt.device"));
+    rig.ptt.device = Some("/dev/ttyUSB0".to_string());
+    rig.ptt.polarity = PttPolarity::Negative;
+    assert!(validation_message(&rig).contains("\"negative\" is not implemented for serial_rts"));
 }
 
 #[test]
@@ -157,4 +169,110 @@ fn serial_rts_with_a_separate_device_validates() {
         rig.validate_section()
     );
     assert_eq!(rig.ptt.refusal(&rig.interface), None);
+}
+
+#[test]
+fn cm108_and_serial_dtr_parse_and_write_snake_case() {
+    for (spelling, method, name) in [
+        ("cm108", PttMethod::Cm108, "cm108"),
+        ("serial_dtr", PttMethod::SerialDtr, "serial_dtr"),
+        ("serial-dtr", PttMethod::SerialDtr, "serial_dtr"),
+    ] {
+        let ptt: PttConfig = toml::from_str(&format!(
+            "method = \"{spelling}\"\ndevice = \"/dev/hidraw0\"\n"
+        ))
+        .unwrap_or_else(|e| panic!("{spelling} must parse: {e}"));
+        assert_eq!(ptt.method, method, "{spelling}");
+        let written = toml::to_string(&ptt).expect("PttConfig serializes");
+        assert!(
+            written.contains(&format!("method = \"{name}\"")),
+            "a save writes the snake_case name {name}, got:\n{written}"
+        );
+        assert!(!written.contains("serial-dtr"), "{written}");
+        assert_eq!(method.config_name(), name);
+    }
+}
+
+#[test]
+fn cm108_needs_a_hid_device() {
+    let sentence = "rig.ptt.method = \"cm108\" needs rig.ptt.device, the CM108 HID device whose \
+                    GPIO keys the rig (for example /dev/hidraw0).";
+    for device in [None, Some(""), Some("   ")] {
+        let mut rig = rig_with(PttMethod::Cm108, true);
+        rig.ptt.device = device.map(str::to_string);
+        assert_eq!(validation_message(&rig), sentence, "device {device:?}");
+    }
+}
+
+#[test]
+fn serial_dtr_needs_a_device() {
+    let sentence = "rig.ptt.method = \"serial_dtr\" needs rig.ptt.device, the serial port whose \
+                    DTR line keys the rig.";
+    for device in [None, Some(""), Some("   ")] {
+        let mut rig = rig_with(PttMethod::SerialDtr, true);
+        rig.ptt.device = device.map(str::to_string);
+        assert_eq!(validation_message(&rig), sentence, "device {device:?}");
+    }
+}
+
+#[test]
+fn cm108_refuses_the_cat_port() {
+    let mut rig = rig_with(PttMethod::Cm108, true);
+    rig.ptt.device = Some(" /dev/ttyUSB0 ".to_string());
+    assert_eq!(
+        validation_message(&rig),
+        "rig.ptt.device = \"/dev/ttyUSB0\" is the CAT port (rig.interface.port). cm108 needs \
+         the CM108 HID device (for example /dev/hidraw0), not a serial port."
+    );
+}
+
+#[test]
+fn serial_dtr_accepts_the_cat_port() {
+    let mut rig = rig_with(PttMethod::SerialDtr, true);
+    rig.ptt.device = Some(" /dev/ttyUSB0 ".to_string());
+    assert!(
+        rig.validate_section().is_ok(),
+        "serial_dtr on the CAT port must validate: {:?}",
+        rig.validate_section()
+    );
+}
+
+#[test]
+fn rigctld_keyed_methods_refuse_negative_polarity() {
+    for (method, device, sentence) in [
+        (
+            PttMethod::SerialDtr,
+            "/dev/ttyUSB1",
+            "rig.ptt.polarity = \"negative\" is not implemented for serial_dtr: rigctld raises \
+             DTR to transmit and has no setting for an inverted line.",
+        ),
+        (
+            PttMethod::Cm108,
+            "/dev/hidraw0",
+            "rig.ptt.polarity = \"negative\" is not implemented for cm108: rigctld drives the \
+             CM108 GPIO high to transmit and has no setting for an inverted pin.",
+        ),
+    ] {
+        let mut rig = rig_with(method.clone(), true);
+        rig.ptt.device = Some(device.to_string());
+        rig.ptt.polarity = PttPolarity::Negative;
+        assert_eq!(validation_message(&rig), sentence, "{method:?}");
+    }
+}
+
+#[test]
+fn cm108_and_serial_dtr_with_a_device_validate() {
+    for (method, device) in [
+        (PttMethod::Cm108, "/dev/hidraw0"),
+        (PttMethod::SerialDtr, "/dev/ttyUSB1"),
+    ] {
+        let mut rig = rig_with(method.clone(), true);
+        rig.ptt.device = Some(device.to_string());
+        assert!(
+            rig.validate_section().is_ok(),
+            "{method:?} on {device}: {:?}",
+            rig.validate_section()
+        );
+        assert_eq!(rig.ptt.refusal(&rig.interface), None);
+    }
 }

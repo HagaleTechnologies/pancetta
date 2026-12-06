@@ -3108,8 +3108,9 @@ fn setup_rig(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
-/// PAN-357: the PTT methods the wizard offers, each one with a keying path.
-fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 3] {
+/// PAN-357, PAN-476: the PTT methods the wizard offers, each one with a
+/// keying path.
+fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 5] {
     use pancetta_config::rig::PttMethod;
     [
         (
@@ -3119,9 +3120,41 @@ fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 3] 
         (PttMethod::Cat, "CAT (key through rigctld)"),
         (
             PttMethod::SerialRts,
-            "Serial RTS (the RTS line of a separate serial port keys the rig)",
+            "Serial RTS (a serial port's RTS line keys the rig; may be the CAT port)",
+        ),
+        (
+            PttMethod::SerialDtr,
+            "Serial DTR (a serial port's DTR line keys the rig; may be the CAT port)",
+        ),
+        (
+            PttMethod::Cm108,
+            "CM108 (a CM108 sound card's GPIO keys the rig)",
         ),
     ]
+}
+
+/// PAN-476: the wizard's device prompt for a PTT method that needs
+/// `rig.ptt.device`, or `None` when the method needs no device.
+fn wizard_ptt_device_prompt(method: &pancetta_config::rig::PttMethod) -> Option<&'static str> {
+    use pancetta_config::rig::PttMethod;
+    match method {
+        PttMethod::SerialRts => Some("Serial PTT port, whose RTS line keys the rig"),
+        PttMethod::SerialDtr => Some("Serial PTT port, whose DTR line keys the rig"),
+        PttMethod::Cm108 => Some("CM108 HID device, for example /dev/hidraw0"),
+        _ => None,
+    }
+}
+
+/// PAN-476: the note the wizard prints after a PTT choice that managed
+/// rigctld keys, or `None` for one CAT or pancetta's own line keys.
+fn wizard_rigctld_note(config: &Config) -> Option<String> {
+    match pancetta_lib::coordinator::ptt_route(&config.rig, true) {
+        pancetta_lib::coordinator::PttRoute::Rigctld(ptt) => Some(format!(
+            "Pancetta keys this through the rigctld it starts ({ptt}). Stop any other rigctld \
+             on that port first."
+        )),
+        _ => None,
+    }
 }
 
 /// PAN-357: `config` with the wizard's PTT method and device applied, or the
@@ -3140,10 +3173,10 @@ fn apply_wizard_ptt_choice(
     }
 }
 
-/// The PTT method as the wizard summaries show it; serial RTS names its port.
+/// The PTT method as the wizard summaries show it; a method with a PTT
+/// device (serial RTS, serial DTR, CM108) names it.
 fn wizard_ptt_summary(ptt: &pancetta_config::rig::PttConfig) -> String {
-    use pancetta_config::rig::PttMethod;
-    if ptt.method == PttMethod::SerialRts {
+    if wizard_ptt_device_prompt(&ptt.method).is_some() {
         let device = ptt.device.as_deref().map(str::trim).unwrap_or("");
         let device = if device.is_empty() { "not set" } else { device };
         format!("{:?} ({device})", ptt.method)
@@ -3153,8 +3186,6 @@ fn wizard_ptt_summary(ptt: &pancetta_config::rig::PttConfig) -> String {
 }
 
 fn setup_ptt(config: &mut Config) -> Result<()> {
-    use pancetta_config::rig::PttMethod;
-
     println!("--- PTT Control ---");
     println!();
 
@@ -3171,23 +3202,26 @@ fn setup_ptt(config: &mut Config) -> Result<()> {
     )? {
         let method = methods[choice - 1].0.clone();
         let mut device = config.rig.ptt.device.clone();
-        if method == PttMethod::SerialRts {
+        if let Some(prompt) = wizard_ptt_device_prompt(&method) {
             let current = device.as_deref().map(str::trim).unwrap_or("");
             let current = if current.is_empty() {
                 "not set"
             } else {
                 current
             };
-            let input = prompt_line(&format!(
-                "  Serial PTT port, whose RTS line keys the rig [current: {current}]: "
-            ))?;
+            let input = prompt_line(&format!("  {prompt} [current: {current}]: "))?;
             // An empty answer keeps the current device.
             if !input.is_empty() {
                 device = Some(input);
             }
         }
         match apply_wizard_ptt_choice(config, method, device) {
-            Ok(updated) => config.rig.ptt = updated.rig.ptt,
+            Ok(updated) => {
+                if let Some(note) = wizard_rigctld_note(&updated) {
+                    println!("  {note}");
+                }
+                config.rig.ptt = updated.rig.ptt;
+            }
             Err(reason) => {
                 println!("  {reason}");
                 println!("  PTT method left as {previous:?}.");
@@ -3455,7 +3489,7 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
     println!("Rig model:  {}", config.rig.model);
     println!("rigctld:    {address}");
     println!("PTT method: {:?}", config.rig.ptt.method);
-    // PAN-357: serial_rts keys a separate port, never `rig.interface.port`.
+    // PAN-357, PAN-476: the serial methods name a port, CM108 a HID device.
     let ptt_device = config
         .rig
         .ptt
@@ -3463,13 +3497,15 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
         .as_deref()
         .map(str::trim)
         .unwrap_or("");
-    if config.rig.ptt.method == PttMethod::SerialRts {
-        let shown = if ptt_device.is_empty() {
-            "not set"
-        } else {
-            ptt_device
-        };
-        println!("PTT port:   {shown}");
+    let shown = if ptt_device.is_empty() {
+        "not set"
+    } else {
+        ptt_device
+    };
+    match config.rig.ptt.method {
+        PttMethod::SerialRts | PttMethod::SerialDtr => println!("PTT port:   {shown}"),
+        PttMethod::Cm108 => println!("PTT device: {shown}"),
+        _ => {}
     }
     let rig = RigctldClient::new(endpoint);
     print!("[1/3] Connecting to rigctld... ");
@@ -3491,7 +3527,10 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
     println!("OK ({frequency} Hz)");
     if args.ptt {
         anyhow::ensure!(
-            matches!(config.rig.ptt.method, PttMethod::Cat | PttMethod::SerialRts),
+            matches!(
+                config.rig.ptt.method,
+                PttMethod::Cat | PttMethod::SerialRts | PttMethod::SerialDtr | PttMethod::Cm108
+            ),
             "PTT method {:?} cannot be tested by this command",
             config.rig.ptt.method
         );
@@ -3536,49 +3575,56 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
             }
             _ = std::future::ready(()) => {}
         }
-        match config.rig.ptt.method {
-            PttMethod::Cat => {
-                let on = rig.set_ptt(Vfo::Current, PttState::On).await;
-                let pulse = if on.is_ok() {
-                    // Closed output must never unwind past the unkey below.
-                    let _ = writeln!(std::io::stdout(), "       PTT ON for 1 second");
-                    std::io::stdout().flush().ok();
-                    test_rig_hold(&mut interrupted).await
-                } else {
-                    Ok(())
-                };
-                // The client command timeout bounds this cleanup, including after an
-                // ambiguous key-down failure or an interrupt.
-                let off = rig.set_ptt(Vfo::Current, PttState::Off).await;
-                test_rig_pulse_result("PTT", on, off, pulse)?;
-                println!("       PTT OFF");
-            }
-            PttMethod::SerialRts => {
-                // The refusal above rules out a blank device and the CAT
-                // port by name; also refuse a link that resolves to it.
-                anyhow::ensure!(
-                    !pancetta_lib::coordinator::resolves_to_cat_port(
-                        ptt_device,
-                        config.rig.interface.port.trim()
-                    ),
-                    "rig.ptt.device = \"{ptt_device}\" resolves to the CAT port \
-                     (rig.interface.port). rigctld owns that port; serial_rts needs a \
-                     separate PTT port."
-                );
+        // PAN-476: the same route the station uses picks the keying path.
+        use pancetta_lib::coordinator::PttRoute;
+        match pancetta_lib::coordinator::ptt_route(&config.rig, true) {
+            PttRoute::Cat => test_rig_cat_pulse(&rig, &mut interrupted).await?,
+            PttRoute::Line(device) => {
                 // Opens with RTS low.
-                let mut port = pancetta_lib::coordinator::open_serial_rts_port(ptt_device)?;
+                let mut port = pancetta_lib::coordinator::open_serial_rts_port(&device)?;
                 test_rig_rts_pulse(
                     |on| port.write_request_to_send(on).map_err(Into::into),
                     &mut interrupted,
                 )
                 .await?;
             }
-            _ => unreachable!("PTT method checked above"),
+            PttRoute::Rigctld(ptt) => {
+                println!(
+                    "       Keyed by rigctld: this command cannot check that it runs with {ptt}"
+                );
+                test_rig_cat_pulse(&rig, &mut interrupted).await?;
+            }
+            PttRoute::Refused(reason) => anyhow::bail!("{reason}"),
         }
     } else {
         println!("[3/3] PTT test: skipped (use --ptt to test)");
     }
     println!("Rig test complete.");
+    Ok(())
+}
+
+/// `test-rig --ptt`: key through rigctld with `T 1`, hold for 1 s, and unkey
+/// with `T 0`, whatever happened in between.
+async fn test_rig_cat_pulse(
+    rig: &pancetta_hamlib::RigctldClient,
+    interrupted: impl std::future::Future<Output = std::io::Result<()>>,
+) -> Result<()> {
+    use pancetta_hamlib::{PttState, RigControl, Vfo};
+    use std::io::Write;
+    let on = rig.set_ptt(Vfo::Current, PttState::On).await;
+    let pulse = if on.is_ok() {
+        // Closed output must never unwind past the unkey below.
+        let _ = writeln!(std::io::stdout(), "       PTT ON for 1 second");
+        std::io::stdout().flush().ok();
+        test_rig_hold(interrupted).await
+    } else {
+        Ok(())
+    };
+    // The client command timeout bounds this cleanup, including after an
+    // ambiguous key-down failure or an interrupt.
+    let off = rig.set_ptt(Vfo::Current, PttState::Off).await;
+    test_rig_pulse_result("PTT", on, off, pulse)?;
+    println!("       PTT OFF");
     Ok(())
 }
 
@@ -4924,16 +4970,24 @@ mod wizard_validation_tests {
                 (PttMethod::Cat, "CAT (key through rigctld)"),
                 (
                     PttMethod::SerialRts,
-                    "Serial RTS (the RTS line of a separate serial port keys the rig)"
+                    "Serial RTS (a serial port's RTS line keys the rig; may be the CAT port)"
+                ),
+                (
+                    PttMethod::SerialDtr,
+                    "Serial DTR (a serial port's DTR line keys the rig; may be the CAT port)"
+                ),
+                (
+                    PttMethod::Cm108,
+                    "CM108 (a CM108 sound card's GPIO keys the rig)"
                 ),
             ]
         );
     }
 
-    /// PAN-357 AC11: a Serial RTS choice without a separate PTT port is not
-    /// kept; one with a separate port is.
+    /// PAN-357 AC11, PAN-476: a Serial RTS choice without a PTT port is not
+    /// kept; one on the CAT port or a separate port is.
     #[test]
-    fn wizard_serial_rts_choice_needs_a_separate_port() {
+    fn wizard_serial_rts_choice_accepts_the_cat_port() {
         use pancetta_config::rig::PttMethod;
         let mut cfg = Config::default();
         cfg.rig.interface.enabled = true;
@@ -4947,12 +5001,10 @@ mod wizard_validation_tests {
                 "device {device:?}"
             );
         }
-        assert_eq!(
+        let shared =
             apply_wizard_ptt_choice(&cfg, PttMethod::SerialRts, Some("/dev/ttyUSB0".to_string()))
-                .unwrap_err(),
-            "rig.ptt.device = \"/dev/ttyUSB0\" is the CAT port (rig.interface.port). rigctld \
-             owns that port; serial_rts needs a separate PTT port."
-        );
+                .expect("serial_rts on the CAT port is kept (PAN-476)");
+        assert_eq!(shared.rig.ptt.device.as_deref(), Some("/dev/ttyUSB0"));
         let chosen =
             apply_wizard_ptt_choice(&cfg, PttMethod::SerialRts, Some("/dev/ttyUSB1".to_string()))
                 .unwrap();
@@ -4963,6 +5015,110 @@ mod wizard_validation_tests {
             "SerialRts (/dev/ttyUSB1)"
         );
         assert_eq!(wizard_ptt_summary(&cfg.rig.ptt), "None");
+    }
+
+    /// PAN-476: CM108 and Serial DTR need a device; CM108 refuses the CAT
+    /// port, and both name their device in the summary.
+    #[test]
+    fn wizard_cm108_and_dtr_choices_need_a_device() {
+        use pancetta_config::rig::PttMethod;
+        let mut cfg = Config::default();
+        cfg.rig.interface.enabled = true;
+        cfg.rig.interface.port = "/dev/ttyUSB0".to_string();
+        for device in [None, Some(String::new()), Some("   ".to_string())] {
+            assert_eq!(
+                apply_wizard_ptt_choice(&cfg, PttMethod::Cm108, device.clone()).unwrap_err(),
+                "rig.ptt.method = \"cm108\" needs rig.ptt.device, the CM108 HID device whose \
+                 GPIO keys the rig (for example /dev/hidraw0).",
+                "device {device:?}"
+            );
+            assert_eq!(
+                apply_wizard_ptt_choice(&cfg, PttMethod::SerialDtr, device.clone()).unwrap_err(),
+                "rig.ptt.method = \"serial_dtr\" needs rig.ptt.device, the serial port whose \
+                 DTR line keys the rig.",
+                "device {device:?}"
+            );
+        }
+        assert_eq!(
+            apply_wizard_ptt_choice(&cfg, PttMethod::Cm108, Some("/dev/ttyUSB0".to_string()))
+                .unwrap_err(),
+            "rig.ptt.device = \"/dev/ttyUSB0\" is the CAT port (rig.interface.port). cm108 \
+             needs the CM108 HID device (for example /dev/hidraw0), not a serial port."
+        );
+        let cm108 =
+            apply_wizard_ptt_choice(&cfg, PttMethod::Cm108, Some("/dev/hidraw0".to_string()))
+                .unwrap();
+        assert_eq!(wizard_ptt_summary(&cm108.rig.ptt), "Cm108 (/dev/hidraw0)");
+        let dtr =
+            apply_wizard_ptt_choice(&cfg, PttMethod::SerialDtr, Some("/dev/ttyUSB1".to_string()))
+                .unwrap();
+        assert_eq!(wizard_ptt_summary(&dtr.rig.ptt), "SerialDtr (/dev/ttyUSB1)");
+        assert!(
+            apply_wizard_ptt_choice(&cfg, PttMethod::SerialDtr, Some("/dev/ttyUSB0".to_string()))
+                .is_ok(),
+            "serial_dtr may use the CAT port"
+        );
+    }
+
+    /// PAN-476: the device prompt follows the method, and the rigctld note
+    /// prints only for choices managed rigctld keys.
+    #[test]
+    fn wizard_device_prompt_and_rigctld_note_follow_the_method() {
+        use pancetta_config::rig::PttMethod;
+        assert_eq!(
+            wizard_ptt_device_prompt(&PttMethod::SerialRts),
+            Some("Serial PTT port, whose RTS line keys the rig")
+        );
+        assert_eq!(
+            wizard_ptt_device_prompt(&PttMethod::SerialDtr),
+            Some("Serial PTT port, whose DTR line keys the rig")
+        );
+        assert_eq!(
+            wizard_ptt_device_prompt(&PttMethod::Cm108),
+            Some("CM108 HID device, for example /dev/hidraw0")
+        );
+        for method in [PttMethod::None, PttMethod::Cat] {
+            assert_eq!(wizard_ptt_device_prompt(&method), None, "{method:?}");
+        }
+
+        let mut cfg = Config::default();
+        cfg.rig.interface.enabled = true;
+        cfg.rig.interface.port = "/dev/ttyUSB0".to_string();
+        let with = |method: PttMethod, device: Option<&str>| {
+            apply_wizard_ptt_choice(&cfg, method, device.map(str::to_string)).unwrap()
+        };
+        assert_eq!(
+            wizard_rigctld_note(&with(PttMethod::Cm108, Some("/dev/hidraw0"))).as_deref(),
+            Some(
+                "Pancetta keys this through the rigctld it starts (-P CM108 -p /dev/hidraw0). \
+                 Stop any other rigctld on that port first."
+            )
+        );
+        assert_eq!(
+            wizard_rigctld_note(&with(PttMethod::SerialDtr, Some("/dev/ttyUSB1"))).as_deref(),
+            Some(
+                "Pancetta keys this through the rigctld it starts (-P DTR -p /dev/ttyUSB1). \
+                 Stop any other rigctld on that port first."
+            )
+        );
+        assert_eq!(
+            wizard_rigctld_note(&with(PttMethod::SerialRts, Some("/dev/ttyUSB0"))).as_deref(),
+            Some(
+                "Pancetta keys this through the rigctld it starts (-P RTS -p /dev/ttyUSB0). \
+                 Stop any other rigctld on that port first."
+            )
+        );
+        for (method, device) in [
+            (PttMethod::SerialRts, Some("/dev/ttyUSB1")),
+            (PttMethod::Cat, None),
+            (PttMethod::None, None),
+        ] {
+            assert_eq!(
+                wizard_rigctld_note(&with(method.clone(), device)),
+                None,
+                "{method:?}"
+            );
+        }
     }
 }
 

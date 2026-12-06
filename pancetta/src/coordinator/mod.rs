@@ -38,7 +38,7 @@ mod n1mm_udp;
 mod pipeline;
 mod psk_reporter;
 mod ptt_line;
-pub use ptt_line::{open_serial_rts_port, resolves_to_cat_port};
+pub use ptt_line::{open_serial_rts_port, ptt_route, resolves_to_cat_port, PttRoute, RigctldPtt};
 mod qrz_lookup;
 mod qso;
 mod qso_logged;
@@ -982,6 +982,8 @@ pub struct ApplicationCoordinator {
 
     /// Managed rigctld child process (killed on shutdown)
     rigctld_process: Option<std::process::Child>,
+    /// PAN-476: PTT arguments and host/port of the child in `rigctld_process`.
+    rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
     /// PAN-357: the serial PTT line, opened once and held for the session.
     /// `start_hamlib_component` reconciles it with `rig.ptt` and wraps the rig
@@ -2634,6 +2636,7 @@ impl ApplicationCoordinator {
             // C9 dedup anchor — no pancetta-initiated frequency command yet.
             last_freq_command: Arc::new(std::sync::Mutex::new(None)),
             rigctld_process: None,
+            rigctld_spawned_ptt: None,
             rig_handle: None,
             ptt_line: Arc::new(ptt_line::PttLine::serial()),
             #[cfg(test)]
