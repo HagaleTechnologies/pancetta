@@ -157,15 +157,12 @@ and `serial_rts` whose device is or resolves to the CAT port key through
 managed rigctld. Pancetta spawns it with `-P CM108|DTR|RTS -p <device>` (the
 CAT port string when the port is shared), and the rig stays a plain
 `RigctldClient` sending `T 1`/`T 0`. Pancetta cannot set the PTT type of a
-rigctld it did not start. So unless the rigctld it talks to is its live
-managed child spawned with those arguments, `RigctldClient::with_ptt_refusal`
-refuses every key-down with the stated reason, and the Hamlib start reports
-that reason as a `PTT:` rig error. This catches an external daemon,
-`RIGCTLD_HOST` and an orphan from a killed pancetta. The check runs once per
-Hamlib start, and unkeys still send `T 0`. The coordinator's one `PttLine` is
-opened once and lowered and latched by shutdown alongside the drain. A Hamlib
-start reconciles it before spawning rigctld, so pancetta releases a port
-before rigctld opens it. While `rig.interface.enabled` is true, validation
+rigctld it did not start. Hamlib checks that the managed child is alive
+and that its endpoint and PTT arguments match after opening the startup
+socket. Only that socket can send key-downs. A CAT redial can still send
+`T 0`. Hamlib checks the CAT port before opening a separate RTS device. If
+it cannot confirm release of an old RTS line, it skips spawning rigctld and
+keeps the old line's unkey path. While `rig.interface.enabled` is true, validation
 refuses `serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a
 `serial_rts`, `serial_dtr` or `cm108` with no device or with
 `polarity = "negative"`, and a `cm108` with the CAT port as its device, so the

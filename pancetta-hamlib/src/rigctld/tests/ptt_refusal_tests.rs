@@ -19,6 +19,7 @@ async fn connected(client: RigctldClient) -> (Arc<RigctldClient>, TcpStream) {
     *client.conn.lock().await = Some(RigctldConnection {
         reader: BufReader::new(reader),
         writer,
+        managed_ptt: false,
     });
     client.state.write().await.connected = true;
     (client, server_stream)
@@ -42,7 +43,7 @@ async fn refused_key_down_sends_nothing() {
             .expect_err("a refused key-down must fail");
         assert_eq!(err.to_string(), REASON, "{state:?}");
     }
-    for raw in ["T 1", "\\set_ptt VFOA 1"] {
+    for raw in ["T 1", "T 1 0", "\\set_ptt VFOA 1"] {
         let err = client
             .send_raw_command(raw)
             .await

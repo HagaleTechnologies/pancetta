@@ -982,10 +982,8 @@ pub struct ApplicationCoordinator {
 
     /// Managed rigctld child process (killed on shutdown)
     rigctld_process: Option<std::process::Child>,
-    /// PAN-476: the `-P`/`-p` pair the child in `rigctld_process` was spawned
-    /// with; read only while `rigctld_process` is `Some`, and overwritten at
-    /// every spawn.
-    rigctld_spawned_ptt: Option<ptt_line::RigctldPtt>,
+    /// PAN-476: PTT arguments and host/port of the child in `rigctld_process`.
+    rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
     /// PAN-357: the serial PTT line, opened once and held for the session.
     /// `start_hamlib_component` reconciles it with `rig.ptt` and wraps the rig

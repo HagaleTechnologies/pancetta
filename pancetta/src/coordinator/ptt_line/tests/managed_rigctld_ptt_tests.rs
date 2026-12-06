@@ -555,3 +555,95 @@ async fn switching_the_line_device_to_dtr_releases_it_before_rigctld_spawns() {
     manual_key_cycle(&c, &fake).await;
     c.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn reconnect_after_managed_child_exit_refuses_key_down_and_allows_unkey() {
+    use pancetta_hamlib::{PttState, Vfo};
+
+    if ran_in_child("reconnect_after_managed_child_exit_refuses_key_down_and_allows_unkey") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
+    let (mut c, _stand_in, fake, _tui) = started(config, scratch.path()).await;
+    manual_key_cycle(&c, &fake).await;
+
+    // The TCP stand-in is independent of the spawned process. Once the
+    // child is reaped, a new socket to this endpoint is a foreign connection.
+    let child = c.rigctld_process.as_mut().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let rig = c.rig_handle.as_ref().unwrap();
+    rig.disconnect().await.unwrap();
+    rig.connect().await.unwrap();
+
+    let seen = fake.ptt_commands().len();
+    let key_down = rig.set_ptt(Vfo::Current, PttState::On).await;
+    rig.set_ptt(Vfo::Current, PttState::Off).await.unwrap();
+    let commands = fake.ptt_commands();
+    c.shutdown().await.unwrap();
+    assert!(
+        key_down.is_err(),
+        "the replacement connection accepted key-down"
+    );
+    assert_eq!(&commands[seen..], ["T 0"]);
+}
+
+#[tokio::test]
+async fn failed_rts_release_blocks_managed_spawn_and_keeps_unkey_path() {
+    use pancetta_hamlib::{PttState, Vfo};
+
+    if ran_in_child("failed_rts_release_blocks_managed_spawn_and_keeps_unkey_path") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let lines = FakeLines::default();
+    let mut c = new_coordinator(
+        config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1")),
+        scratch.path(),
+    )
+    .await;
+    c.ptt_line = lines.line();
+    c.ptt_line
+        .configure(Some("/dev/ttyUSB1".into()), CAT)
+        .await
+        .unwrap();
+    c.ptt_line.set(true).await.unwrap();
+    lines.fail_writes.store(1, Ordering::Release);
+    lines.fail_opens.store(1, Ordering::Release);
+    c.start_hamlib_component().await.unwrap();
+
+    let spawned = c.rigctld_process.is_some();
+    let _fake = FakeRigctld::listening_now(stand_in.port);
+    let rig = c.rig_handle.as_ref().unwrap();
+    rig.set_ptt(Vfo::Current, PttState::Off).await.unwrap();
+    assert!(
+        !c.ptt_line.has_device(),
+        "an unkey applies the pending release"
+    );
+    c.shutdown().await.unwrap();
+    assert!(!spawned, "rigctld started before RTS was confirmed low");
+    assert!(stand_in.spawns().is_empty());
+}
+
+#[tokio::test]
+async fn rejected_cat_port_leaves_the_separate_rts_device_unopened() {
+    if ran_in_child("rejected_cat_port_leaves_the_separate_rts_device_unopened") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let _stand_in = StandIn::install();
+    let lines = FakeLines::default();
+    let mut config = config_with(PttMethod::SerialRts, Some("/dev/ttyUSB1"));
+    config.rig.interface.port = "/tmp/not-a-cat-port".into();
+    let mut c = new_coordinator(config, scratch.path()).await;
+    c.ptt_line = lines.line();
+    c.start_hamlib_component().await.unwrap();
+    let events = lines.events();
+    c.shutdown().await.unwrap();
+    assert!(
+        events.is_empty(),
+        "rejected CAT config touched RTS: {events:?}"
+    );
+}

@@ -350,8 +350,11 @@ Under `"cm108"`, Hamlib keys GPIO3 of the CM108, its default `ptt_bitnum`.
 On Linux, `/dev/hidraw*` is usually readable by root only, so rigctld needs a
 udev rule such as
 `SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", MODE="0660", GROUP="plugdev"`.
-Linux raises DTR and RTS for a moment whenever rigctld opens a serial PTT port.
-That pulse is a hardware-qualification item: it has not been checked on a rig.
+For these three managed PTT routes, a CAT redial can still unkey the rig.
+Restart pancetta to restore key-down permission after losing the startup connection.
+
+Linux can raise DTR and RTS briefly when rigctld opens a serial PTT port.
+The effect on a transmitter still needs a hardware check.
 
 ### `[rig.receive_overload_guard]` receive overload protection
 

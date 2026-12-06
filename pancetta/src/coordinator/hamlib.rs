@@ -1986,46 +1986,6 @@ impl super::ApplicationCoordinator {
             );
         }
 
-        // PAN-476: `ptt_line::ptt_route` is the one mapping from `rig.ptt`
-        // to a keying path: CAT, pancetta's own RTS line on a separate port
-        // (PAN-357), or managed rigctld spawned with `-P`/`-p`.
-        let ptt_route = super::ptt_line::ptt_route(&rig_config, rig_enabled);
-        let wanted_rigctld_ptt = match &ptt_route {
-            super::ptt_line::PttRoute::Rigctld(ptt) => Some(ptt.clone()),
-            _ => None,
-        };
-        // PAN-357: `rig.ptt.method = "serial_rts"` on a separate port keys
-        // the RTS line of `rig.ptt.device` instead of CAT. Reconcile the
-        // coordinator's single line with this start's target, then (below)
-        // wrap the rig so every `set_ptt` (command loop, watchdog, teardown,
-        // overload guard) drives the line and every other call still reaches
-        // rigctld. PAN-476: this runs before any rigctld spawn, so a port
-        // pancetta held is released before rigctld opens it.
-        let ptt_line_target = match &ptt_route {
-            super::ptt_line::PttRoute::Line(device) => Some(device.clone()),
-            _ => None,
-        };
-        #[cfg(test)]
-        let ptt_line_target = self.test_ptt_line_device.clone().or(ptt_line_target);
-        if let Err(e) = self
-            .ptt_line
-            .configure(ptt_line_target.clone(), &rig_config.interface.port)
-            .await
-        {
-            warn!("Serial PTT: {e:#}");
-            let consequence = if self.ptt_line.has_device() {
-                "TX will not key until the port opens; each key-down retries it."
-            } else {
-                "TX will not key until rig.ptt.device names a separate port."
-            };
-            report_rig_error(
-                &self.message_bus,
-                format!("Serial PTT: {e:#}. {consequence}"),
-            )
-            .await;
-        }
-
-        let mut daemon_listening = false;
         if rig_enabled {
             // SECURITY (I-10): rig_config.interface.port is interpolated into
             // the rigctld -r argument and identifies the serial device the
@@ -2057,19 +2017,62 @@ impl super::ApplicationCoordinator {
                 .await;
                 return Ok(());
             }
+        }
 
-            // Check if rigctld is already running
-            let already_running =
-                tokio::net::TcpStream::connect(format!("{}:{}", rigctld_host, rigctld_port))
-                    .await
-                    .is_ok();
-            daemon_listening = already_running;
+        // PAN-476: `ptt_line::ptt_route` is the one mapping from `rig.ptt`
+        // to a keying path: CAT, pancetta's own RTS line on a separate port
+        // (PAN-357), or managed rigctld spawned with `-P`/`-p`.
+        let ptt_route = super::ptt_line::ptt_route(&rig_config, rig_enabled);
+        let wanted_rigctld_ptt = match &ptt_route {
+            super::ptt_line::PttRoute::Rigctld(ptt) => Some(ptt.clone()),
+            _ => None,
+        };
+        // PAN-357: `rig.ptt.method = "serial_rts"` on a separate port keys
+        // the RTS line of `rig.ptt.device` instead of CAT. Reconcile the
+        // coordinator's single line with this start's target, then (below)
+        // wrap the rig so every `set_ptt` (command loop, watchdog, teardown,
+        // overload guard) drives the line and every other call still reaches
+        // rigctld. PAN-476: this runs before any rigctld spawn, so a port
+        // pancetta held is released before rigctld opens it.
+        let ptt_line_target = match &ptt_route {
+            super::ptt_line::PttRoute::Line(device) => Some(device.clone()),
+            _ => None,
+        };
+        #[cfg(test)]
+        let ptt_line_target = self.test_ptt_line_device.clone().or(ptt_line_target);
+        let mut line_release_failed = false;
+        if let Err(e) = self
+            .ptt_line
+            .configure(ptt_line_target.clone(), &rig_config.interface.port)
+            .await
+        {
+            warn!("Serial PTT: {e:#}");
+            line_release_failed = ptt_line_target.is_none() || self.ptt_line.is_asserted();
+            let consequence = if line_release_failed {
+                "Managed rigctld startup is blocked until the previous PTT line is confirmed low."
+            } else if self.ptt_line.has_device() {
+                "TX will not key until the port opens; each key-down retries it."
+            } else {
+                "TX will not key until rig.ptt.device names a separate port."
+            };
+            report_rig_error(
+                &self.message_bus,
+                format!("Serial PTT: {e:#}. {consequence}"),
+            )
+            .await;
+        }
 
-            if already_running {
+        let endpoint = (rigctld_host.as_str(), rigctld_port);
+        let mut listening_stream = None;
+        if rig_enabled {
+            listening_stream = tokio::net::TcpStream::connect(endpoint).await.ok();
+            if listening_stream.is_some() {
                 info!(
                     "rigctld already running on {}:{}",
                     rigctld_host, rigctld_port
                 );
+            } else if line_release_failed {
+                warn!("Skipping managed rigctld startup until the previous PTT line is released");
             } else if let Ok(model_id) = pancetta_hamlib::resolve_model(&rig_config.model) {
                 // rigctld knows the correct serial parameters (stop bits, parity,
                 // flow control) for each rig model -- we only need to specify
@@ -2104,7 +2107,9 @@ impl super::ApplicationCoordinator {
                             tokio::task::spawn_blocking(move || drain_child_stderr_to_warn(stderr));
                         }
                         self.rigctld_process = Some(child);
-                        self.rigctld_spawned_ptt = wanted_rigctld_ptt.clone();
+                        self.rigctld_spawned_ptt = wanted_rigctld_ptt
+                            .clone()
+                            .map(|ptt| (ptt, rigctld_host.clone(), rigctld_port));
                         // Give rigctld time to bind the port and open the serial device
                         tokio::time::sleep(Duration::from_secs(2)).await;
                         if self
@@ -2114,6 +2119,14 @@ impl super::ApplicationCoordinator {
                         {
                             warn!("rigctld exited during startup");
                             self.rigctld_process = None;
+                        } else if wanted_rigctld_ptt.is_some() {
+                            listening_stream = tokio::time::timeout(
+                                Duration::from_secs(5),
+                                tokio::net::TcpStream::connect(endpoint),
+                            )
+                            .await
+                            .ok()
+                            .and_then(|result| result.ok());
                         }
                     }
                     Err(e) => {
@@ -2155,15 +2168,21 @@ impl super::ApplicationCoordinator {
             }
         }
 
-        // PAN-476: a rigctld-keyed method keys only through pancetta's own
-        // live managed child spawned with the wanted `-P`/`-p`; anything else
-        // (an external daemon, `RIGCTLD_HOST`, an orphan, a child for another
-        // method, a child that died in the startup wait) refuses key-downs.
-        let managed_rigctld_ptt = if self.rigctld_process.is_some() {
-            self.rigctld_spawned_ptt.as_ref()
-        } else {
-            None
-        };
+        // Keep the socket opened during the managed-child check. A redial
+        // can reach a different daemon even at the same host and port.
+        let daemon_listening = listening_stream.is_some();
+        let managed_rigctld_ptt = self
+            .rigctld_spawned_ptt
+            .as_ref()
+            .filter(|(_, host, port)| (host.as_str(), *port) == endpoint)
+            .filter(|_| {
+                daemon_listening
+                    && self
+                        .rigctld_process
+                        .as_mut()
+                        .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+            })
+            .map(|(ptt, _, _)| ptt);
         let ptt_refusal = match &ptt_route {
             super::ptt_line::PttRoute::Refused(reason) => Some(format!("PTT: {reason}")),
             super::ptt_line::PttRoute::Rigctld(ptt) => {
@@ -2189,6 +2208,8 @@ impl super::ApplicationCoordinator {
             report_rig_error(&self.message_bus, reason.clone()).await;
         }
 
+        let managed_ptt_stream =
+            listening_stream.filter(|_| wanted_rigctld_ptt.is_some() && ptt_refusal.is_none());
         let rig: Arc<dyn pancetta_hamlib::RigControl + Send + Sync> = if !rig_enabled {
             info!("Rig control disabled, using mock rig");
             self.rig_control_disabled_rig()
@@ -2199,7 +2220,11 @@ impl super::ApplicationCoordinator {
                 port: rigctld_port,
                 ..Default::default()
             })
-            .with_ptt_refusal(ptt_refusal.clone());
+            .with_ptt_refusal(ptt_refusal);
+            let client = match managed_ptt_stream {
+                Some(stream) => client.with_managed_ptt_stream(stream),
+                None => client,
+            };
             let client = match data_mode_policy {
                 Some(policy) => client.with_data_mode(policy, self.message_bus.data_mode.clone()),
                 None => client,
