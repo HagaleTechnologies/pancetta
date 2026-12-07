@@ -251,29 +251,66 @@ fn rigctld_ptt_refusal_needs_the_matching_managed_child() {
                        starts with -P CM108 -p /dev/hidraw0, but that rigctld is not running \
                        (it failed to start or exited). TX will not key; check the rigctld lines \
                        in the log and restart pancetta.";
+    let not_listening = "PTT: Managed rigctld was still not listening after 8 s at \
+                         127.0.0.1:4532. TX will not key. Check the rigctld log, then restart \
+                         pancetta or reselect the rig.";
+    let wait = Some(Duration::from_secs(8));
     let method = PttMethod::Cm108;
     for listening in [true, false] {
+        for bind_timeout in [None, wait] {
+            assert_eq!(
+                rigctld_ptt_refusal(
+                    &method,
+                    &wanted,
+                    Some(&wanted),
+                    listening,
+                    bind_timeout,
+                    endpoint
+                ),
+                None,
+                "the matching managed child keys (listening {listening}, {bind_timeout:?})"
+            );
+        }
+    }
+    for bind_timeout in [None, wait] {
         assert_eq!(
-            rigctld_ptt_refusal(&method, &wanted, Some(&wanted), listening, endpoint),
-            None,
-            "the matching managed child keys (listening {listening})"
+            rigctld_ptt_refusal(&method, &wanted, None, true, bind_timeout, endpoint).as_deref(),
+            Some(not_started),
+            "an external listener keeps its refusal ({bind_timeout:?})"
+        );
+        assert_eq!(
+            rigctld_ptt_refusal(&method, &wanted, Some(&other), true, bind_timeout, endpoint)
+                .as_deref(),
+            Some(not_started),
+            "a managed child spawned for another method is not this one"
         );
     }
     assert_eq!(
-        rigctld_ptt_refusal(&method, &wanted, None, true, endpoint).as_deref(),
-        Some(not_started)
-    );
-    assert_eq!(
-        rigctld_ptt_refusal(&method, &wanted, Some(&other), true, endpoint).as_deref(),
-        Some(not_started),
-        "a managed child spawned for another method is not this one"
-    );
-    assert_eq!(
-        rigctld_ptt_refusal(&method, &wanted, None, false, endpoint).as_deref(),
+        rigctld_ptt_refusal(&method, &wanted, None, false, None, endpoint).as_deref(),
         Some(not_running)
     );
     assert_eq!(
-        rigctld_ptt_refusal(&method, &wanted, Some(&other), false, endpoint).as_deref(),
+        rigctld_ptt_refusal(&method, &wanted, Some(&other), false, None, endpoint).as_deref(),
         Some(not_running)
+    );
+    // PAN-541: a live managed child that never listened within the wait.
+    assert_eq!(
+        rigctld_ptt_refusal(&method, &wanted, None, false, wait, endpoint).as_deref(),
+        Some(not_listening)
+    );
+    assert_eq!(
+        rigctld_ptt_refusal(
+            &method,
+            &wanted,
+            None,
+            false,
+            Some(Duration::from_millis(1500)),
+            endpoint
+        )
+        .as_deref(),
+        Some(
+            "PTT: Managed rigctld was still not listening after 1500 ms at 127.0.0.1:4532. TX \
+             will not key. Check the rigctld log, then restart pancetta or reselect the rig."
+        )
     );
 }

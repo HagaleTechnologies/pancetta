@@ -57,13 +57,19 @@ struct StandIn {
 
 impl StandIn {
     fn install() -> Self {
+        Self::install_running("exec sleep 120")
+    }
+
+    /// PAN-541: a stand-in that records its argv, then runs `tail` (a shell
+    /// line), so a test can choose when the managed child exits.
+    fn install_running(tail: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let shim = dir.path().join("rigctld");
         let args_file = dir.path().join("args");
         std::fs::write(
             &shim,
-            "#!/bin/sh\necho \"$@\" >> \"$PAN476_ARGS_FILE\"\nexec sleep 120\n",
+            format!("#!/bin/sh\necho \"$@\" >> \"$PAN476_ARGS_FILE\"\n{tail}\n"),
         )
         .unwrap();
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -246,9 +252,17 @@ async fn new_coordinator(config: Config, scratch: &Path) -> ApplicationCoordinat
 
 type TuiRx = crossbeam_channel::Receiver<ComponentMessage>;
 
-/// Starts the Hamlib component and waits for its command loop.
-async fn start_hamlib(c: &mut ApplicationCoordinator) {
+/// Starts the Hamlib component and waits for its command loop. Returns how
+/// long `start_hamlib_component` itself took.
+async fn start_hamlib(c: &mut ApplicationCoordinator) -> Duration {
+    let started_at = Instant::now();
     c.start_hamlib_component().await.unwrap();
+    let start_took = started_at.elapsed();
+    wait_for_command_loop(c).await;
+    start_took
+}
+
+async fn wait_for_command_loop(c: &ApplicationCoordinator) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !c.hamlib_command_loop_ready.load(Ordering::Acquire) {
         assert!(Instant::now() < deadline, "Hamlib command loop ready");
@@ -297,16 +311,37 @@ async fn started(
     config: Config,
     scratch: &Path,
 ) -> (ApplicationCoordinator, StandIn, FakeRigctld, TuiRx) {
+    let (c, stand_in, fake, tui, _start_took) = started_binding_after(config, scratch, None).await;
+    (c, stand_in, fake, tui)
+}
+
+/// [`started`], with the fake daemon binding `bind_delay` after the stand-in
+/// ran, plus how long `start_hamlib_component` took.
+async fn started_binding_after(
+    config: Config,
+    scratch: &Path,
+    bind_delay: Option<Duration>,
+) -> (
+    ApplicationCoordinator,
+    StandIn,
+    FakeRigctld,
+    TuiRx,
+    Duration,
+) {
     let stand_in = StandIn::install();
-    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, || {});
+    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, move || {
+        if let Some(delay) = bind_delay {
+            std::thread::sleep(delay);
+        }
+    });
     let mut c = new_coordinator(config, scratch).await;
     let (_tui_tx, tui) = c
         .message_bus
         .get_or_create_channel(ComponentId::Tui)
         .await
         .unwrap();
-    start_hamlib(&mut c).await;
-    (c, stand_in, fake, tui)
+    let start_took = start_hamlib(&mut c).await;
+    (c, stand_in, fake, tui, start_took)
 }
 
 /// Waits for the TX worker's startup gates after Hamlib publishes command
@@ -415,7 +450,15 @@ async fn serial_dtr_starts_unkeyed_and_keys_through_managed_rigctld() {
     }
     let scratch = tempfile::tempdir().unwrap();
     let config = config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1"));
-    let (c, stand_in, fake, tui) = started(config, scratch.path()).await;
+    let (c, stand_in, fake, tui, start_took) =
+        started_binding_after(config, scratch.path(), None).await;
+    // PAN-541: a daemon that listens by the first probe after the 2 s settle
+    // never waits out the 8 s bind budget (that would take at least 10 s);
+    // the bound leaves room for the initial CAT reads on a loaded runner.
+    assert!(
+        start_took < Duration::from_secs(7),
+        "a listening managed rigctld must not wait out the bind budget, start took {start_took:?}"
+    );
     let spawns = stand_in.spawns();
     assert_eq!(spawns.len(), 1, "{spawns:?}");
     assert!(spawns[0].ends_with("-P DTR -p /dev/ttyUSB1"), "{spawns:?}");
@@ -796,4 +839,202 @@ async fn rejected_cat_port_leaves_the_separate_rts_device_unopened() {
         events.is_empty(),
         "rejected CAT config touched RTS: {events:?}"
     );
+}
+
+/// The PAN-541 timeout refusal for `port` and a `wait`-long bind budget.
+fn not_listening_error(port: u16, wait: &str) -> String {
+    format!(
+        "PTT: Managed rigctld was still not listening after {wait} at 127.0.0.1:{port}. TX will \
+         not key. Check the rigctld log, then restart pancetta or reselect the rig."
+    )
+}
+
+/// The PAN-476 refusal for a cm108 managed child that failed or exited.
+const CM108_NOT_RUNNING: &str = "PTT: rig.ptt.method = \"cm108\" keys through a rigctld that \
+                                 pancetta starts with -P CM108 -p /dev/hidraw0, but that rigctld \
+                                 is not running (it failed to start or exited). TX will not key; \
+                                 check the rigctld lines in the log and restart pancetta.";
+
+#[tokio::test]
+async fn managed_rigctld_that_binds_late_still_keys() {
+    if ran_in_child("managed_rigctld_that_binds_late_still_keys") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
+    // rigctld binds only after `rig_open()` returns: here 4 s after spawn,
+    // past the 2 s settle, with healthy CAT replies once it listens.
+    let (c, stand_in, fake, tui, start_took) =
+        started_binding_after(config, scratch.path(), Some(Duration::from_secs(4))).await;
+    assert_eq!(
+        stand_in.spawns(),
+        [expected_argv(stand_in.port, "-P CM108 -p /dev/hidraw0")]
+    );
+    assert!(
+        start_took >= Duration::from_secs(4),
+        "startup waited for the late bind, took {start_took:?}"
+    );
+    let errors = rig_errors(&tui);
+    assert_no_ptt_error(&errors);
+    manual_key_cycle(&c, &fake).await;
+    assert_eq!(fake.key_downs(), 1, "{:?}", fake.ptt_commands());
+    assert_no_ptt_error(&rig_errors(&tui));
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn managed_rigctld_that_times_out_reports_not_listening() {
+    if ran_in_child("managed_rigctld_that_times_out_reports_not_listening") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let mut c = new_coordinator(
+        config_with(PttMethod::Cm108, Some("/dev/hidraw0")),
+        scratch.path(),
+    )
+    .await;
+    c.test_managed_rigctld_bind_wait = Some(Duration::from_secs(1));
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    c.start_hamlib_component().await.unwrap();
+    assert!(
+        c.rigctld_process.is_some(),
+        "the managed child is still alive at the deadline"
+    );
+    let errors = rig_errors(&tui);
+    assert!(
+        errors.contains(&not_listening_error(stand_in.port, "1 s")),
+        "{errors:?}"
+    );
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.contains("failed to start or exited")),
+        "a live child is not reported as exited: {errors:?}"
+    );
+
+    // The listener appears only after startup returned: CAT reaches it, but
+    // key-down stays refused and the unkey still goes through.
+    let fake = FakeRigctld::listening_now(stand_in.port);
+    wait_for_command_loop(&c).await;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !fake.commands.lock().unwrap().iter().any(|cmd| cmd == "f") {
+        assert!(Instant::now() < deadline, "CAT reached the late listener");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    manual_ptt(&c, true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        fake.key_downs(),
+        0,
+        "a refused key-down sends nothing: {:?}",
+        fake.ptt_commands()
+    );
+    let seen = fake.ptt_commands().len();
+    manual_ptt(&c, false);
+    fake.wait_for("T 0", seen, Duration::from_secs(5)).await;
+    assert_eq!(fake.key_downs(), 0);
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn managed_rigctld_that_exits_while_unbound_reports_not_running() {
+    if ran_in_child("managed_rigctld_that_exits_while_unbound_reports_not_running") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    // Alive through the 2 s settle, gone 1 s into the 8 s bind budget,
+    // never listening.
+    let stand_in = StandIn::install_running("sleep 3\nexit 1");
+    let mut c = new_coordinator(
+        config_with(PttMethod::Cm108, Some("/dev/hidraw0")),
+        scratch.path(),
+    )
+    .await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    let started_at = Instant::now();
+    c.start_hamlib_component().await.unwrap();
+    let start_took = started_at.elapsed();
+    let errors = rig_errors(&tui);
+    let child_cleared = c.rigctld_process.is_none();
+    c.shutdown().await.unwrap();
+
+    assert_eq!(stand_in.spawns().len(), 1);
+    assert!(
+        start_took < Duration::from_secs(7),
+        "an exited child must not wait out the 8 s bind budget, start took {start_took:?}"
+    );
+    assert!(child_cleared, "the exited child's handle is cleared");
+    assert!(errors.iter().any(|e| e == CM108_NOT_RUNNING), "{errors:?}");
+    assert!(
+        !errors.iter().any(|e| e.contains("still not listening")),
+        "an exited child is not reported as slow: {errors:?}"
+    );
+}
+
+/// PAN-541: a managed rigctld that starts listening during the last pause
+/// before the bind deadline is found by the probe at the deadline. The
+/// budget is shorter than one retry interval, so the first probe is refused
+/// and the only pause runs to the deadline. The port is bound from the start
+/// but listens only halfway through that pause, so no other test can take
+/// it. The listen runs on this runtime's timer, which fires before the
+/// deadline timer even if the runtime is late.
+#[tokio::test]
+async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
+    use crate::coordinator::hamlib::ManagedRigctldBind;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut c = new_coordinator(Config::default(), scratch.path()).await;
+    let budget = Duration::from_millis(90);
+    c.test_managed_rigctld_bind_wait = Some(budget);
+    // A live stand-in child, so every liveness check answers "running".
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    c.rigctld_process = Some(Arc::new(Mutex::new(child)));
+    // Bound but not listening: a connect is refused until `listen`.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+
+    let started = Instant::now();
+    let binder = tokio::spawn(async move {
+        tokio::time::sleep(budget / 2).await;
+        let listener = socket.listen(16).unwrap();
+        (listener, started.elapsed())
+    });
+    let found = match c.wait_for_managed_rigctld(("127.0.0.1", port)).await {
+        ManagedRigctldBind::Listening(_) => Ok(()),
+        ManagedRigctldBind::NotListening(wait) => Err(format!("NotListening({wait:?})")),
+        ManagedRigctldBind::Gone => Err("Gone".to_string()),
+    };
+    let waited = started.elapsed();
+    let (_listener, listening_after) = binder.await.unwrap();
+    let child_kept = c.rigctld_process.is_some();
+    drop(c);
+
+    assert!(
+        listening_after < waited,
+        "the listen lands before the probe that ended the wait: listening after \
+         {listening_after:?}, wait ended after {waited:?}"
+    );
+    assert_eq!(
+        found,
+        Ok(()),
+        "a listener up {listening_after:?} into a {budget:?} wait must be found"
+    );
+    assert!(
+        waited >= budget,
+        "the probe at the deadline found the listener, not an earlier one: waited {waited:?}"
+    );
+    assert!(child_kept, "a live child keeps its handle");
 }

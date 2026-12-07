@@ -362,6 +362,44 @@ impl ReceiveOverloadRuntime {
 /// may stamp the wrong band.
 const RIG_INITIAL_READ_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// PAN-541: how long, after the 2 s settle, startup keeps probing a freshly
+/// spawned managed rigctld for `cm108`, `serial_dtr` or RTS on the CAT port.
+/// rigctld binds its port only after `rig_open()` returns, which can take
+/// longer than the settle. The budget covers one fully retried slow-rig open.
+/// After a prompt teardown, a PAN-59 live switch that waits out the whole
+/// budget still answers inside the rig picker's 20 s timer. A slow teardown
+/// plus a late bind can pass it, and the picker then reports a timeout while
+/// the switch finishes and reports its own outcome.
+const MANAGED_RIGCTLD_BIND_WAIT: Duration = Duration::from_secs(8);
+
+/// PAN-541: the longest single connect attempt that starts inside
+/// [`MANAGED_RIGCTLD_BIND_WAIT`]; such an attempt also ends by the deadline,
+/// so a hanging non-loopback host cannot overrun the budget. The last probe,
+/// at the deadline, uses [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`] instead.
+const MANAGED_RIGCTLD_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// PAN-541: the longest pause between failed probes of a managed rigctld.
+const MANAGED_RIGCTLD_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+/// PAN-541: the connect timeout of the last probe, which starts at the
+/// [`MANAGED_RIGCTLD_BIND_WAIT`] deadline so a listener that came up during
+/// the final pause is still found. The whole wait ends at most this long
+/// after the deadline.
+const MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// PAN-541: what the bounded probe of a freshly spawned managed rigctld found.
+pub(super) enum ManagedRigctldBind {
+    /// A socket opened at the endpoint. Startup holds it through the
+    /// endpoint, PTT-argument and liveness checks, then drops it; the client
+    /// dials its own connections (PAN-540).
+    Listening(tokio::net::TcpStream),
+    /// The child was still alive when the wait of this length ran out.
+    NotListening(Duration),
+    /// The child exited (its handle is cleared) or its state could not be
+    /// read (its handle stays for teardown). Neither authorizes PTT.
+    Gone,
+}
+
 /// PAN-19 HIGH follow-up (round 3, Codex P1): maximum ADDITIONAL time to
 /// wait -- on top of whatever `RIG_INITIAL_READ_TIMEOUT` above already
 /// spent -- for the Hamlib task's message loop to confirm it has actually
@@ -1769,6 +1807,89 @@ impl super::ApplicationCoordinator {
         pancetta_hamlib::resolve_model(model).ok()
     }
 
+    /// PAN-541: the managed-rigctld bind budget; tests can shorten it.
+    fn managed_rigctld_bind_wait(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(wait) = self.test_managed_rigctld_bind_wait {
+            return wait;
+        }
+        MANAGED_RIGCTLD_BIND_WAIT
+    }
+
+    /// PAN-541: whether the managed rigctld child is still running. A
+    /// confirmed exit clears the handle. An unreadable state answers `None`
+    /// and keeps the handle for teardown.
+    fn managed_rigctld_alive(&mut self) -> Option<bool> {
+        let Some(child) = self.rigctld_process.as_ref() else {
+            return Some(false);
+        };
+        let status = match child.lock() {
+            Ok(mut child) => child.try_wait(),
+            Err(_) => {
+                warn!("Cannot check the managed rigctld during startup: child lock poisoned");
+                return None;
+            }
+        };
+        match status {
+            Ok(None) => Some(true),
+            Ok(Some(status)) => {
+                warn!("rigctld exited during startup ({status})");
+                self.rigctld_process = None;
+                Some(false)
+            }
+            Err(e) => {
+                warn!("Cannot check the managed rigctld during startup: {e}");
+                None
+            }
+        }
+    }
+
+    /// PAN-541: probe a freshly spawned managed rigctld until it listens,
+    /// exits, or the bind budget runs out. The first probe runs at once;
+    /// each later one follows a pause of at most
+    /// [`MANAGED_RIGCTLD_RETRY_INTERVAL`]. Pauses and probes that start
+    /// before the deadline end by it. The last probe starts at the deadline
+    /// and gets [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`], so a listener that
+    /// is up by the deadline is found. Liveness is checked after every
+    /// failed probe, and the budget expiry is reported only for a child that
+    /// is still alive.
+    pub(super) async fn wait_for_managed_rigctld(
+        &mut self,
+        endpoint: (&str, u16),
+    ) -> ManagedRigctldBind {
+        let budget = self.managed_rigctld_bind_wait();
+        let deadline = tokio::time::Instant::now() + budget;
+        loop {
+            let started = tokio::time::Instant::now();
+            let last = started >= deadline;
+            let attempt = if last {
+                MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT
+            } else {
+                (deadline - started).min(MANAGED_RIGCTLD_CONNECT_TIMEOUT)
+            };
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(attempt, tokio::net::TcpStream::connect(endpoint)).await
+            {
+                return ManagedRigctldBind::Listening(stream);
+            }
+            match self.managed_rigctld_alive() {
+                Some(true) => {}
+                Some(false) | None => return ManagedRigctldBind::Gone,
+            }
+            if last {
+                warn!(
+                    "Managed rigctld was still not listening after {} at {}:{}",
+                    super::ptt_line::format_bind_wait(budget),
+                    endpoint.0,
+                    endpoint.1
+                );
+                return ManagedRigctldBind::NotListening(budget);
+            }
+            let now = tokio::time::Instant::now();
+            tokio::time::sleep_until(deadline.min(now + MANAGED_RIGCTLD_RETRY_INTERVAL)).await;
+        }
+    }
+
     /// Build the managed `rigctld` command for a resolved model ID (PAN-340).
     ///
     /// The model ID arrives already resolved ([`Self::hamlib_model_id`] /
@@ -2074,6 +2195,8 @@ impl super::ApplicationCoordinator {
 
         let endpoint = (rigctld_host.as_str(), rigctld_port);
         let mut listening_stream = None;
+        // PAN-541: the bind budget a live managed child ran out, if it did.
+        let mut managed_bind_timeout = None;
         if rig_enabled {
             listening_stream = tokio::net::TcpStream::connect(endpoint).await.ok();
             if listening_stream.is_some() {
@@ -2131,13 +2254,20 @@ impl super::ApplicationCoordinator {
                             warn!("rigctld exited during startup");
                             self.rigctld_process = None;
                         } else if wanted_rigctld_ptt.is_some() {
-                            listening_stream = tokio::time::timeout(
-                                Duration::from_secs(5),
-                                tokio::net::TcpStream::connect(endpoint),
-                            )
-                            .await
-                            .ok()
-                            .and_then(|result| result.ok());
+                            // PAN-541: rigctld binds only after `rig_open()`
+                            // returns, which a slow rig can push past the
+                            // settle. Keep probing the live child for a
+                            // bounded time instead of refusing PTT for the
+                            // whole session after one refused connect.
+                            match self.wait_for_managed_rigctld(endpoint).await {
+                                ManagedRigctldBind::Listening(stream) => {
+                                    listening_stream = Some(stream);
+                                }
+                                ManagedRigctldBind::NotListening(wait) => {
+                                    managed_bind_timeout = Some(wait);
+                                }
+                                ManagedRigctldBind::Gone => {}
+                            }
                         }
                     }
                     Err(e) => {
@@ -2204,6 +2334,7 @@ impl super::ApplicationCoordinator {
                     ptt,
                     managed_rigctld_ptt,
                     daemon_listening,
+                    managed_bind_timeout,
                     &format!("{rigctld_host}:{rigctld_port}"),
                 );
                 if refusal.is_none() {

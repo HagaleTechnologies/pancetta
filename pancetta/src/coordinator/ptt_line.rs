@@ -222,12 +222,14 @@ pub fn ptt_route(rig: &RigConfig, rig_enabled: bool) -> PttRoute {
 /// wanted `-P`/`-p` pair. `managed` is that child's recorded pair (`None`
 /// when there is no live managed child), and `daemon_listening` says whether
 /// a rigctld was already listening on `endpoint` when the Hamlib start
-/// probed it.
+/// probed it. PAN-541: `bind_timeout` is the wait a freshly spawned managed
+/// child, still alive, used up without listening.
 pub(crate) fn rigctld_ptt_refusal(
     method: &PttMethod,
     wanted: &RigctldPtt,
     managed: Option<&RigctldPtt>,
     daemon_listening: bool,
+    bind_timeout: Option<Duration>,
     endpoint: &str,
 ) -> Option<String> {
     if managed == Some(wanted) {
@@ -241,12 +243,28 @@ pub(crate) fn rigctld_ptt_refusal(
              pancetta. TX will not key. Stop that rigctld and restart pancetta, or set \
              rig.ptt.method = \"cat\" to key through that rigctld's own PTT settings."
         ))
+    } else if let Some(wait) = bind_timeout {
+        Some(format!(
+            "PTT: Managed rigctld was still not listening after {} at {endpoint}. TX will not \
+             key. Check the rigctld log, then restart pancetta or reselect the rig.",
+            format_bind_wait(wait)
+        ))
     } else {
         Some(format!(
             "PTT: rig.ptt.method = \"{name}\" keys through a rigctld that pancetta starts with \
              {wanted}, but that rigctld is not running (it failed to start or exited). TX will \
              not key; check the rigctld lines in the log and restart pancetta."
         ))
+    }
+}
+
+/// PAN-541: a managed-rigctld bind wait as operator copy: whole seconds as
+/// `8 s`, anything finer in milliseconds.
+pub(crate) fn format_bind_wait(wait: Duration) -> String {
+    if wait.subsec_nanos() == 0 {
+        format!("{} s", wait.as_secs())
+    } else {
+        format!("{} ms", wait.as_millis())
     }
 }
 
