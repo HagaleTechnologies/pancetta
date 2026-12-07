@@ -1812,18 +1812,27 @@ impl super::ApplicationCoordinator {
     /// confirmed exit clears the handle. An unreadable state answers `None`
     /// and keeps the handle for teardown.
     fn managed_rigctld_alive(&mut self) -> Option<bool> {
-        match self.rigctld_process.as_mut().map(|child| child.try_wait()) {
-            Some(Ok(None)) => Some(true),
-            Some(Ok(Some(status))) => {
+        let Some(child) = self.rigctld_process.as_ref() else {
+            return Some(false);
+        };
+        let status = match child.lock() {
+            Ok(mut child) => child.try_wait(),
+            Err(_) => {
+                warn!("Cannot check the managed rigctld during startup: child lock poisoned");
+                return None;
+            }
+        };
+        match status {
+            Ok(None) => Some(true),
+            Ok(Some(status)) => {
                 warn!("rigctld exited during startup ({status})");
                 self.rigctld_process = None;
                 Some(false)
             }
-            Some(Err(e)) => {
+            Err(e) => {
                 warn!("Cannot check the managed rigctld during startup: {e}");
                 None
             }
-            None => Some(false),
         }
     }
 

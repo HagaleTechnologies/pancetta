@@ -258,7 +258,6 @@ pub(crate) fn rigctld_ptt_refusal(
     }
 }
 
-<<<<<<< HEAD
 /// PAN-541: a managed-rigctld bind wait as operator copy: whole seconds as
 /// `8 s`, anything finer in milliseconds.
 pub(crate) fn format_bind_wait(wait: Duration) -> String {
@@ -267,7 +266,8 @@ pub(crate) fn format_bind_wait(wait: Duration) -> String {
     } else {
         format!("{} ms", wait.as_millis())
     }
-=======
+}
+
 /// PAN-540: the managed rigctld child, shared so a [`RigctldClient`]'s
 /// key-down authority can ask whether this exact child is still running. A
 /// later spawn is a different `Arc`, so it never answers for an old client.
@@ -313,7 +313,6 @@ pub(crate) fn kill_managed_rigctld(child: &Mutex<std::process::Child>) {
 /// [`RigctldClient`]: pancetta_hamlib::RigctldClient
 pub(crate) fn managed_ptt_authority(child: ManagedRigctld) -> pancetta_hamlib::ManagedPttAuthority {
     Arc::new(move || managed_rigctld_running(&child))
->>>>>>> 1ab8cd8af4805615b2d56aad102a6a58568039f7
 }
 
 type Opener = Arc<dyn Fn(&str) -> Result<Box<dyn RtsLine>> + Send + Sync>;

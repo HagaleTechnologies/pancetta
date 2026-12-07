@@ -1496,24 +1496,6 @@ returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused
    keying by CAT.
 7. **`RigctldPtt` has private fields.** Only `ptt_route` builds it, so `-P` is always `CM108`,
    `DTR` or `RTS`, never copied from config, and `-p` never appears without `-P`.
-<<<<<<< HEAD
-8. **Bind key-down permission to the startup connection.** After opening the startup socket,
-   Hamlib checks that pancetta's managed child is alive and that its saved endpoint and PTT
-   arguments match. Only that socket can send key-downs. A CAT redial can read the rig and send
-   `T 0`. It cannot send a key-down. A Hamlib restart checks the child again and can resume
-   keying on a new startup socket. PAN-541: rigctld binds its port only after `rig_open()`
-   returns, so a slow rig open can outlast the 2 s settle. After the settle, Hamlib probes a
-   freshly spawned child at once, then every 100 ms, for up to 8 s. No single connect runs longer
-   than 1 s or past the deadline. Liveness is checked before every retry. A child that exits stops
-   the wait and keeps the "failed to start or exited" refusal. A child still alive at the deadline
-   is refused with `Managed rigctld was still not listening after 8 s at <endpoint>`. The 8 s
-   budget is a judgment: it covers one fully retried slow-rig open. After a prompt teardown, a
-   PAN-59 live switch that waits out the budget still answers inside the rig picker's 20 s timer.
-   A slow teardown plus a late bind can pass that timer. A child that binds after the deadline
-   stays refused until Hamlib restarts. The probe keeps one accepted residual: another daemon
-   that binds exactly that endpoint during the wait would pass the liveness, endpoint and
-   argument check.
-=======
 8. **Bind key-down permission to the running managed child (PAN-540).** At start, with a probe
    socket open, Hamlib checks that pancetta's managed child is alive and that its saved endpoint
    and PTT arguments match. The coordinator then gives `RigctldClient` an authority
@@ -1527,7 +1509,17 @@ returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused
    client, and a poisoned lock answers no. A key-down is never redialled or replayed. History:
    PAN-476 first bound permission to the startup socket alone, so a failed startup `f` (radio off
    at start), a 1 s CAT command timeout or a gain-read `RPRT` lost key-down until restart.
->>>>>>> 1ab8cd8af4805615b2d56aad102a6a58568039f7
+   PAN-541 adds a bounded startup wait. rigctld binds its port only after `rig_open()`
+   returns, so a slow rig open can outlast the 2 s settle. After the settle, Hamlib probes a
+   freshly spawned child at once, then every 100 ms, for up to 8 s. No single connect runs longer
+   than 1 s or past the deadline. Liveness is checked before every retry. A child that exits stops
+   the wait and keeps the "failed to start or exited" refusal. A child still alive at the deadline
+   is refused with `Managed rigctld was still not listening after 8 s at <endpoint>`. The 8 s
+   budget is a judgment: it covers one fully retried slow-rig open. After a prompt teardown, a
+   PAN-59 live switch that waits out the budget still answers inside the rig picker's 20 s timer.
+   A slow teardown plus a late bind can pass that timer. A child that binds after the deadline
+   stays refused until Hamlib restarts. The startup check assumes the probe reached
+   the managed child and cannot distinguish a different listener at the same endpoint.
 9. **The refusal lives in `RigctldClient`, not in a wrapper.** `with_ptt_refusal(Some(reason))`
    makes every key-down return the reason before any socket write. A wrapper would have to
    forward every `RigControl` method, as `LineKeyedRig` does. Unkeys still send `T 0`, so nothing
