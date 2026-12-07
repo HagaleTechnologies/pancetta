@@ -350,8 +350,9 @@ Under `"cm108"`, Hamlib keys GPIO3 of the CM108, its default `ptt_bitnum`.
 On Linux, `/dev/hidraw*` is usually readable by root only, so rigctld needs a
 udev rule such as
 `SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", MODE="0660", GROUP="plugdev"`.
-For these three managed PTT routes, a CAT redial can still unkey the rig.
-Restart pancetta to restore key-down permission after losing the startup connection.
+For these three managed PTT routes, a CAT redial keys again while the managed
+rigctld is running. After it exits, a redial can still unkey the rig; restart
+pancetta to key again.
 
 Linux can raise DTR and RTS briefly when rigctld opens a serial PTT port.
 The effect on a transmitter still needs a hardware check.

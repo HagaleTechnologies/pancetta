@@ -62,6 +62,12 @@ struct RigctldState {
     last_signal_strength: i32,
 }
 
+/// PAN-540: answers whether the managed rigctld the caller checked at start
+/// is still running. [`RigctldClient`] asks it once per opened socket; a
+/// connection it approved may key, any other can only unkey. It must fail
+/// closed (answer `false` when it cannot tell).
+pub type ManagedPttAuthority = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// A persistent connection to rigctld with a buffered reader.
 /// The BufReader must be kept alive across commands so that
 /// partially-read data isn't lost between calls.
@@ -84,9 +90,10 @@ pub struct RigctldClient {
     /// with this reason before anything is written; an unkey still sends
     /// `T 0`.
     ptt_refusal: Option<String>,
-    /// The startup socket the caller checked against its managed child.
-    /// Once consumed, subsequent connections can do CAT and unkey only.
-    managed_ptt_stream: Option<Mutex<Option<TcpStream>>>,
+    /// PAN-540: when set, every connect asks it after its socket opens,
+    /// and only a connection it approved may send a key-down. Every
+    /// connection can still unkey.
+    managed_ptt_authority: Option<ManagedPttAuthority>,
     /// Persistent connection (reader + writer)
     conn: Arc<Mutex<Option<RigctldConnection>>>,
     /// Internal state
@@ -117,7 +124,7 @@ impl RigctldClient {
             transaction: Mutex::new(()),
             data_mode: None,
             ptt_refusal: None,
-            managed_ptt_stream: None,
+            managed_ptt_authority: None,
             conn: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(RigctldState {
                 connected: false,
@@ -145,11 +152,14 @@ impl RigctldClient {
         self
     }
 
-    /// Authorize PTT only on this already-connected socket. The caller
-    /// must check it against the managed rigctld it started with the
-    /// requested PTT arguments. CAT redials can still send PTT-off.
-    pub fn with_managed_ptt_stream(mut self, stream: TcpStream) -> Self {
-        self.managed_ptt_stream = Some(Mutex::new(Some(stream)));
+    /// PAN-540: bind key-down to a managed rigctld. Every connect asks
+    /// `authority` once, after its socket opens and before it is used;
+    /// only a connection it approved may send a key-down. The caller's
+    /// authority answers whether the managed child it checked for the
+    /// requested PTT arguments is still running. Every connection can
+    /// still send PTT-off, and a key-down is never redialled or replayed.
+    pub fn with_managed_ptt_authority(mut self, authority: ManagedPttAuthority) -> Self {
+        self.managed_ptt_authority = Some(authority);
         self
     }
 
@@ -315,26 +325,29 @@ impl RigctldClient {
             self.config.host, self.config.port
         );
 
-        let startup_stream = match &self.managed_ptt_stream {
-            Some(stream) => stream.lock().await.take(),
-            None => None,
-        };
-        let managed_ptt = startup_stream.is_some();
-        let connect_result = match startup_stream {
-            Some(stream) => Ok(Ok(stream)),
-            None => {
-                let addr = format!("{}:{}", self.config.host, self.config.port);
-                timeout(
-                    Duration::from_millis(self.config.timeout_ms),
-                    TcpStream::connect(&addr),
-                )
-                .await
-            }
-        };
+        let addr = format!("{}:{}", self.config.host, self.config.port);
+        let connect_result = timeout(
+            Duration::from_millis(self.config.timeout_ms),
+            TcpStream::connect(&addr),
+        )
+        .await;
 
         match connect_result {
             Ok(Ok(stream)) => {
                 stream.set_nodelay(true)?;
+                // PAN-540: ask after the socket opened. A managed child that
+                // is running now was running when this socket connected, so
+                // this socket reached it.
+                let managed_ptt = match &self.managed_ptt_authority {
+                    Some(authority) => {
+                        let running = authority();
+                        if !running {
+                            warn!("Managed rigctld is not running: this connection cannot key");
+                        }
+                        running
+                    }
+                    None => false,
+                };
 
                 // Split into reader/writer and wrap reader in BufReader
                 let (read_half, write_half) = tokio::io::split(stream);
@@ -399,12 +412,12 @@ impl RigctldClient {
 
     async fn send_command_inner(&self, command: &str, require_ack: bool) -> Result<String> {
         let mut conn_guard = self.conn.lock().await;
-        if self.managed_ptt_stream.is_some()
+        if self.managed_ptt_authority.is_some()
             && Self::is_ptt_key_down(command)
-            && !conn_guard.as_ref().is_some_and(|conn| conn.managed_ptt)
+            && conn_guard.as_ref().is_some_and(|conn| !conn.managed_ptt)
         {
             return Err(anyhow!(
-                "PTT: the managed rigctld connection was lost. Restart pancetta to enable key-down."
+                "PTT: the managed rigctld is not running. Restart pancetta to enable key-down."
             ));
         }
         let Some(mut conn) = conn_guard.take() else {
@@ -611,7 +624,7 @@ impl RigctldClient {
 
     /// Send command with retry logic
     async fn send_command_with_retry(&self, command: &str) -> Result<String> {
-        if self.managed_ptt_stream.is_some() && Self::is_ptt_key_down(command) {
+        if self.managed_ptt_authority.is_some() && Self::is_ptt_key_down(command) {
             // Never redial or replay a key-down after a transport error.
             return self.send_command_inner(command, command == "T 1").await;
         }
@@ -3277,3 +3290,7 @@ mod vfo_restore_tests {
 #[cfg(test)]
 #[path = "rigctld/tests/ptt_refusal_tests.rs"]
 mod ptt_refusal_tests;
+
+#[cfg(test)]
+#[path = "rigctld/tests/managed_ptt_authority_tests.rs"]
+mod managed_ptt_authority_tests;
