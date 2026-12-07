@@ -32,6 +32,15 @@ fn every_dispensa_vector_decodes_as_listed() {
         ft8lib_is_available(),
         "the C reference decoder is not linked"
     );
+    // PAN-543: FftPlanner tries its AVX planner first. Use the same
+    // constructor to check both the build and the runtime CPU features.
+    let avx_available = rustfft::FftPlannerAvx::<f64>::new().is_ok();
+    if std::env::var_os("PANCETTA_REQUIRE_DISPENSA_AVX").is_some_and(|value| value == "1") {
+        assert!(
+            avx_available,
+            "dispensa release replay requires rustfft's AVX planner (x86-64 with AVX and FMA)"
+        );
+    }
     let json = DEFAULT_VECTORS;
     let root: Value = serde_json::from_str(json).expect("vectors file is valid JSON");
     assert_eq!(root["contract"], "ftx-cycle.v1");
@@ -150,12 +159,12 @@ fn every_dispensa_vector_decodes_as_listed() {
     assert_eq!(checked, 44, "expected 44 listed decodes");
     assert!(
         problems.is_empty(),
-        "{} of {checked} listed decodes do not conform:\n  {}",
+        "{} of {checked} listed decodes do not conform (rustfft AVX available: {avx_available}):\n  {}",
         problems.len(),
         problems.join("\n  ")
     );
     eprintln!(
-        "checked {checked} listed decodes across {} fixtures",
+        "checked {checked} listed decodes across {} fixtures (rustfft AVX available: {avx_available})",
         vectors.len()
     );
 }

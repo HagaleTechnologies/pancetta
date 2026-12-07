@@ -48,6 +48,10 @@ raise 'standalone step name' unless standalone_step['name'] == 'Run FT8 tests (d
 check_install = check_steps.find { |s| s['name'] == 'Install nextest' }
 raise 'standalone nextest pin' unless check_install && check_install['run'] == install
 raise 'standalone nextest order' unless check_steps.index(check_install) < check_steps.index(standalone_step)
+# PAN-543: both lanes must check the reference FFT backend before replay.
+[run, standalone_step].each do |step|
+  raise "AVX replay #{step['name']}" unless step.dig('env', 'PANCETTA_REQUIRE_DISPENSA_AVX') == '1'
+end
 raise 'old workspace run' if commands.include?('cargo test --workspace --exclude pancetta-research --features transmit')
 filters = jobs['changes']['steps'].find { |s| s['id'] == 'filter' }['with']['filters']
 code_paths = YAML.safe_load(filters).fetch('code')

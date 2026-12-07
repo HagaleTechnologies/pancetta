@@ -599,6 +599,7 @@ jobs:
       - name: Test workspace partition
         env:
           PANCETTA_REQUIRE_ZSH: "1"
+          PANCETTA_REQUIRE_DISPENSA_AVX: "1"
         run: cargo nextest run --profile ci --workspace --exclude pancetta-research --features transmit --partition count:${{ matrix.partition }}/4 --no-fail-fast
 
   workspace-check:
@@ -687,6 +688,8 @@ jobs:
         # The configuration manta and other programs build (PAN-176,
         # PAN-331). `transmit` adds only the audio/PTT transmitter; its tests
         # run in workspace-tests with `--features transmit`.
+        env:
+          PANCETTA_REQUIRE_DISPENSA_AVX: "1"
         run: cargo nextest run --profile ci -p pancetta-ft8 --no-fail-fast
 
       # nextest runs no doctests; this keeps the default-feature doctests

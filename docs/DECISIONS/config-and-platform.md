@@ -1948,13 +1948,15 @@ leg still skips the two `test-harness` tests; that gap is not part of PAN-516.
 
 The FT8 reference is dispensa `contracts/decoder/ftx-cycle.vectors.v1.json` (DSP-10, Q-0092). The repository vendors a reconstructed baseline in `pancetta-ft8/tests/fixtures/dispensa/ftx-cycle.vectors.v1.json`: dispensa was private to this CI token, so the 44 expected values were regenerated on 2026-12-06 from `7f8078b19d759e24f50adb1efd0b3fd75371a39d` with ft8_lib `9fec6ca39886edbf96f4f5e71edc76da5074e871`. The test records provenance and checks the four existing WAV hashes, message multiplicity, frequency, time and SNR. Its integration-test target runs in the required standalone and transmit CI lanes. Re-import against upstream bytes remains a future provenance check.
 
+PAN-543 sets the reference environment for CI and historical replay. Use a native x86-64 host with AVX and FMA so rustfft selects its AVX planner. Both required CI lanes set `PANCETTA_REQUIRE_DISPENSA_AVX=1`. The test fails if rustfft cannot create that planner and keeps the 1 dB SNR tolerance. A replay with rustfft limited to SSE on the same host measured a 2.4 dB difference for `CQ RT4S LO36` in `jtdx/190227_155815.wav`.
+
 The crate is 0.9.8 on this branch. After merge and green required CI, replay the merged test and JSON at each historical target with that target's own manifest, lockfile, WAVs and ft8_lib submodule:
 
 ```sh
 # In separate disposable checkouts of each revision:
 git submodule update --init -- pancetta-ft8/vendor/ft8_lib
 # Copy the merged dispensa_vectors_test.rs and ftx-cycle.vectors.v1.json into each checkout.
-cargo test --locked -p pancetta-ft8 --test dispensa_vectors_test -- --nocapture
+PANCETTA_REQUIRE_DISPENSA_AVX=1 cargo test --locked -p pancetta-ft8 --test dispensa_vectors_test -- --nocapture
 ```
 
 Require 44 decodes across four fixtures at both `7f8078b19d759e24f50adb1efd0b3fd75371a39d` and `d0c2ff4714cf4a4a45e1818e1b820b6dc2c0febf`. Check existing remote refs before tag creation. A matching tag is reused; a conflicting tag blocks release. The tags are immutable.
