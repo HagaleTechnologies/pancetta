@@ -160,7 +160,12 @@ CAT port string when the port is shared), and the rig stays a plain
 rigctld it did not start. Hamlib checks that the managed child is alive
 and that its endpoint and PTT arguments match after opening the startup
 socket. Only that socket can send key-downs. A CAT redial can still send
-`T 0`. Hamlib checks the CAT port before opening a separate RTS device. If
+`T 0`. rigctld binds only after `rig_open()` returns, so after the 2 s settle
+Hamlib keeps probing a live managed child every 100 ms for up to 8 s (PAN-541).
+A child that exits stops the wait with the "failed to start or exited"
+refusal; one still alive at the deadline is refused as `still not listening
+after 8 s`, and stays refused until Hamlib restarts. Hamlib checks the CAT
+port before opening a separate RTS device. If
 it cannot confirm release of an old RTS line, it skips spawning rigctld and
 keeps the old line's unkey path. While `rig.interface.enabled` is true, validation
 refuses `serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a
