@@ -250,6 +250,53 @@ pub(crate) fn rigctld_ptt_refusal(
     }
 }
 
+/// PAN-540: the managed rigctld child, shared so a [`RigctldClient`]'s
+/// key-down authority can ask whether this exact child is still running. A
+/// later spawn is a different `Arc`, so it never answers for an old client.
+///
+/// [`RigctldClient`]: pancetta_hamlib::RigctldClient
+pub(crate) type ManagedRigctld = Arc<Mutex<std::process::Child>>;
+
+/// PAN-540: whether the managed child is still running. Fails closed: a
+/// poisoned lock or a failed status read answers `false`.
+pub(crate) fn managed_rigctld_running(child: &Mutex<std::process::Child>) -> bool {
+    child
+        .lock()
+        .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)))
+}
+
+/// PAN-540: whether the managed child has definitely exited, the predicate
+/// the drop sites used before the child was shared. A poisoned lock still
+/// reads the child, so a dead one is always released.
+pub(crate) fn managed_rigctld_exited(child: &Mutex<std::process::Child>) -> bool {
+    child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .try_wait()
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// PAN-540: kill and reap the managed child, even through a poisoned lock.
+pub(crate) fn kill_managed_rigctld(child: &Mutex<std::process::Child>) {
+    let mut child = child
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// PAN-540: the key-down authority a managed-PTT [`RigctldClient`] asks after
+/// each socket opens: "the child checked at start is still running". While
+/// it runs it holds the listener, so a socket opened before a `true` answer
+/// reached it.
+///
+/// [`RigctldClient`]: pancetta_hamlib::RigctldClient
+pub(crate) fn managed_ptt_authority(child: ManagedRigctld) -> pancetta_hamlib::ManagedPttAuthority {
+    Arc::new(move || managed_rigctld_running(&child))
+}
+
 type Opener = Arc<dyn Fn(&str) -> Result<Box<dyn RtsLine>> + Send + Sync>;
 
 #[derive(Default)]

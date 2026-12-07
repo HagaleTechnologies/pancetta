@@ -71,7 +71,7 @@ pub use rig::{
     ConnectionState, PttState, ReceiveGain, ReceiveGainCapabilities, RigConfig, RigControl,
     RigStatus, TxMeter, TxMeterLevels,
 };
-pub use rigctld::{RigctldClient, RigctldConfig};
+pub use rigctld::{ManagedPttAuthority, RigctldClient, RigctldConfig};
 
 #[cfg(feature = "mock-rig")]
 pub use mock::{MockRig, MockRigConfig, MockTxMeters};
