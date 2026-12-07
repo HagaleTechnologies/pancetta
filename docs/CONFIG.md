@@ -342,9 +342,19 @@ to disable automatic mode control.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `method` | string | `"none"` | `"none"` and `"cat"` key through rigctld (`T 1`/`T 0`). `"serial_rts"` (or `"serial-rts"`) asserts RTS on `device` for each transmission; rigctld still sets frequency and reads meters. With `[rig.interface].enabled = true`, `"serial"`, `"vox"`, `"parallel"`, `"usb"`, `"sound_card"` and `"network"` fail validation as not implemented. Restart to apply. |
-| `device` | string | absent | Serial port whose RTS line keys the rig. Required by `"serial_rts"`; must not be `[rig.interface].port`. |
-| `polarity` | string | `"positive"` | `"serial_rts"` asserts RTS to transmit; `"negative"` is refused for it. |
+| `method` | string | `"none"` | `"none"` and `"cat"` key through rigctld (`T 1`/`T 0`). `"serial_rts"` (or `"serial-rts"`) on a port other than `[rig.interface].port` asserts RTS on `device` itself. `"serial_rts"` on the CAT port, `"serial_dtr"` (or `"serial-dtr"`) and `"cm108"` are keyed by the rigctld pancetta starts, with `-P RTS`, `-P DTR` or `-P CM108` and `-p` naming `device`; when a rigctld pancetta did not start is already listening, TX refuses to key and the start says why. With `[rig.interface].enabled = true`, `"serial"`, `"vox"`, `"parallel"`, `"usb"`, `"sound_card"` and `"network"` fail validation as not implemented. Restart to apply. |
+| `device` | string | absent | The PTT line's device, required by `"serial_rts"`, `"serial_dtr"` and `"cm108"`. A serial port for the first two (it may be `[rig.interface].port`); the CM108 HID device for `"cm108"`, for example `/dev/hidraw0`, which must not be the CAT port. |
+| `polarity` | string | `"positive"` | The line is raised to transmit; `"negative"` is refused for `"serial_rts"`, `"serial_dtr"` and `"cm108"`. |
+
+Under `"cm108"`, Hamlib keys GPIO3 of the CM108, its default `ptt_bitnum`.
+On Linux, `/dev/hidraw*` is usually readable by root only, so rigctld needs a
+udev rule such as
+`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", MODE="0660", GROUP="plugdev"`.
+For these three managed PTT routes, a CAT redial can still unkey the rig.
+Restart pancetta to restore key-down permission after losing the startup connection.
+
+Linux can raise DTR and RTS briefly when rigctld opens a serial PTT port.
+The effect on a transmitter still needs a hardware check.
 
 ### `[rig.receive_overload_guard]` receive overload protection
 

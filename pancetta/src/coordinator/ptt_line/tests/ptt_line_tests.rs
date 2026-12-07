@@ -288,6 +288,13 @@ fn line_target_needs_rig_control_and_serial_rts() {
         rig.ptt.method = method.clone();
         assert_eq!(line_target(&rig, true), None, "{method:?}");
     }
+
+    // PAN-476: serial_rts on the CAT port is keyed by managed rigctld, so
+    // pancetta has no line of its own to open.
+    rig.ptt.method = PttMethod::SerialRts;
+    rig.interface.port = "/dev/ttyUSB1".into();
+    rig.ptt.device = Some("/dev/ttyUSB1".into());
+    assert_eq!(line_target(&rig, true), None, "shared port");
 }
 
 #[tokio::test]
