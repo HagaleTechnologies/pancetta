@@ -998,6 +998,10 @@ pub struct ApplicationCoordinator {
     /// PTT device on either rig path, whatever `rig.ptt` says.
     #[cfg(test)]
     pub(crate) test_ptt_line_device: Option<String>,
+    /// PAN-541 test seam: when set, replaces the bind budget
+    /// `start_hamlib_component` gives a freshly spawned managed rigctld.
+    #[cfg(test)]
+    pub(crate) test_managed_rigctld_bind_wait: Option<Duration>,
     /// PAN-89: `true` when `rig_handle` is a real CAT link (rig control
     /// enabled, not `PANCETTA_MOCK_RIG`), set alongside it in
     /// `start_hamlib_component`. A MockRig accepting PTT-off says nothing
@@ -2643,6 +2647,8 @@ impl ApplicationCoordinator {
             test_mock_rig: None,
             #[cfg(test)]
             test_ptt_line_device: None,
+            #[cfg(test)]
+            test_managed_rigctld_bind_wait: None,
             rig_handle_is_real: false,
             hamlib_children: None,
             hamlib_orphans: Vec::new(),
