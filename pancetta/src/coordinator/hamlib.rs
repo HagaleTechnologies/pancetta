@@ -1908,8 +1908,8 @@ impl super::ApplicationCoordinator {
 
         if self
             .rigctld_process
-            .as_mut()
-            .is_some_and(|child| child.try_wait().ok().flatten().is_some())
+            .as_deref()
+            .is_some_and(super::ptt_line::managed_rigctld_exited)
         {
             self.rigctld_process.take();
         }
@@ -2106,7 +2106,7 @@ impl super::ApplicationCoordinator {
                             // Detached reader ends at EOF when the managed child exits.
                             tokio::task::spawn_blocking(move || drain_child_stderr_to_warn(stderr));
                         }
-                        self.rigctld_process = Some(child);
+                        self.rigctld_process = Some(Arc::new(std::sync::Mutex::new(child)));
                         self.rigctld_spawned_ptt = wanted_rigctld_ptt
                             .clone()
                             .map(|ptt| (ptt, rigctld_host.clone(), rigctld_port));
@@ -2114,8 +2114,8 @@ impl super::ApplicationCoordinator {
                         tokio::time::sleep(Duration::from_secs(2)).await;
                         if self
                             .rigctld_process
-                            .as_mut()
-                            .is_some_and(|child| child.try_wait().ok().flatten().is_some())
+                            .as_deref()
+                            .is_some_and(super::ptt_line::managed_rigctld_exited)
                         {
                             warn!("rigctld exited during startup");
                             self.rigctld_process = None;
@@ -2168,8 +2168,10 @@ impl super::ApplicationCoordinator {
             }
         }
 
-        // Keep the socket opened during the managed-child check. A redial
-        // can reach a different daemon even at the same host and port.
+        // Keep the socket opened during the managed-child check, so the
+        // daemon it reached is the child checked below. After this, the
+        // client asks the managed-PTT authority on each connect (PAN-540):
+        // a redial can key only while that same child is still running.
         let daemon_listening = listening_stream.is_some();
         let managed_rigctld_ptt = self
             .rigctld_spawned_ptt
@@ -2179,8 +2181,8 @@ impl super::ApplicationCoordinator {
                 daemon_listening
                     && self
                         .rigctld_process
-                        .as_mut()
-                        .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+                        .as_deref()
+                        .is_some_and(super::ptt_line::managed_rigctld_running)
             })
             .map(|(ptt, _, _)| ptt);
         let ptt_refusal = match &ptt_route {
@@ -2208,8 +2210,12 @@ impl super::ApplicationCoordinator {
             report_rig_error(&self.message_bus, reason.clone()).await;
         }
 
-        let managed_ptt_stream =
-            listening_stream.filter(|_| wanted_rigctld_ptt.is_some() && ptt_refusal.is_none());
+        drop(listening_stream);
+        let managed_ptt_authority = self
+            .rigctld_process
+            .clone()
+            .filter(|_| wanted_rigctld_ptt.is_some() && ptt_refusal.is_none())
+            .map(super::ptt_line::managed_ptt_authority);
         let rig: Arc<dyn pancetta_hamlib::RigControl + Send + Sync> = if !rig_enabled {
             info!("Rig control disabled, using mock rig");
             self.rig_control_disabled_rig()
@@ -2221,8 +2227,8 @@ impl super::ApplicationCoordinator {
                 ..Default::default()
             })
             .with_ptt_refusal(ptt_refusal);
-            let client = match managed_ptt_stream {
-                Some(stream) => client.with_managed_ptt_stream(stream),
+            let client = match managed_ptt_authority {
+                Some(authority) => client.with_managed_ptt_authority(authority),
                 None => client,
             };
             let client = match data_mode_policy {
@@ -4211,14 +4217,16 @@ impl super::ApplicationCoordinator {
         // generation is still a connection to THIS OLD rigctld -- killing
         // it first would sever that connection and defeat the very retry
         // loop that guarantees the rig gets unkeyed before we tear down.
-        if let Some(mut child) = self.rigctld_process.take() {
+        if let Some(child) = self.rigctld_process.take() {
+            let pid = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
             info!(
-                "PAN-59 rig switch: stopping managed rigctld (PID {}) so a fresh one spawns \
-                 with the new model/port/baud",
-                child.id()
+                "PAN-59 rig switch: stopping managed rigctld (PID {pid}) so a fresh one spawns \
+                 with the new model/port/baud"
             );
-            let _ = child.kill();
-            let _ = child.wait();
+            super::ptt_line::kill_managed_rigctld(&child);
         }
 
         let mut result = self.start_hamlib_component().await;
@@ -8784,7 +8792,7 @@ mod pan_59_reconnect_tests {
             .spawn()
             .expect("failed to spawn stand-in process for the test");
         let stand_in_pid = stand_in.id();
-        coordinator.rigctld_process = Some(stand_in);
+        coordinator.rigctld_process = Some(Arc::new(std::sync::Mutex::new(stand_in)));
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         coordinator

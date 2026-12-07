@@ -346,10 +346,13 @@ impl super::ApplicationCoordinator {
         }
 
         // Kill managed rigctld process
-        if let Some(mut child) = self.rigctld_process.take() {
-            info!("Stopping managed rigctld (PID {})", child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.rigctld_process.take() {
+            let pid = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
+            info!("Stopping managed rigctld (PID {pid})");
+            super::ptt_line::kill_managed_rigctld(&child);
         }
 
         info!("Graceful shutdown completed");

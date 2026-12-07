@@ -981,7 +981,7 @@ pub struct ApplicationCoordinator {
     component_status: Arc<RwLock<HashMap<ComponentId, ComponentStatus>>>,
 
     /// Managed rigctld child process (killed on shutdown)
-    rigctld_process: Option<std::process::Child>,
+    rigctld_process: Option<ptt_line::ManagedRigctld>,
     /// PAN-476: PTT arguments and host/port of the child in `rigctld_process`.
     rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
@@ -1991,10 +1991,13 @@ pub struct ApplicationCoordinator {
 
 impl Drop for ApplicationCoordinator {
     fn drop(&mut self) {
-        if let Some(mut child) = self.rigctld_process.take() {
-            eprintln!("Pancetta: killing managed rigctld (PID {})", child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.rigctld_process.take() {
+            let pid = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
+            eprintln!("Pancetta: killing managed rigctld (PID {pid})");
+            ptt_line::kill_managed_rigctld(&child);
         }
     }
 }
