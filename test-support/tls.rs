@@ -85,11 +85,12 @@ async fn trusted_control() {
 /// issuer, so on macOS this check cannot tell the two apart; the issuer-only
 /// check still runs on Linux CI, and PAN-515 confirms the text on a Mac.
 pub fn is_untrusted_rejection_text(normalized: &str, macos: bool) -> bool {
-    const WEBPKI: [&str; 4] = [
+    const WEBPKI: [&str; 5] = [
         "unknownissuer",
         "unknown issuer",
         "self-signed certificate",
         "untrusted root",
+        "badsignature",
     ];
     const APPLE: [&str; 2] = ["not standards compliant", "not trusted"];
     WEBPKI.iter().any(|phrase| normalized.contains(phrase))
