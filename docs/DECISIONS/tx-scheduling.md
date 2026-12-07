@@ -1510,7 +1510,10 @@ returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused
     test and every `tx_hard_mute_reason` caller.
 11. **Hamlib checks the CAT port before reconciling `PttLine`.** A live switch from `serial_rts`
     to `serial_dtr` on the same port closes pancetta's handle before rigctld opens it. If lowering
-    the old RTS line fails, Hamlib skips the spawn and retains the unkey path.
+    the old RTS line fails, Hamlib skips the spawn only when rigctld's `-r` or `-p`
+    would open that unreleased device. It then starts rigctld through the reconnect
+    path within one 5 s health tick after the line is confirmed low. Other routes
+    start rigctld at once, while `LineKeyedRig` refuses key-downs until release.
 12. **The DTR criterion covers what software can prove.** Tests show that pancetta opens no PTT
     device of its own, that startup sends only `T 0`, and that a key-down sends `T 1`. The open
     pulse itself is hardware-only.

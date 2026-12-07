@@ -1868,6 +1868,7 @@ impl super::ApplicationCoordinator {
     }
 
     pub(crate) async fn start_hamlib_component(&mut self) -> Result<()> {
+        self.rigctld_start_deferred = false;
         let span = span!(Level::INFO, "start_hamlib");
         let _enter = span.enter();
 
@@ -2040,16 +2041,25 @@ impl super::ApplicationCoordinator {
         };
         #[cfg(test)]
         let ptt_line_target = self.test_ptt_line_device.clone().or(ptt_line_target);
-        let mut line_release_failed = false;
+        let mut line_blocks_rigctld = false;
         if let Err(e) = self
             .ptt_line
             .configure(ptt_line_target.clone(), &rig_config.interface.port)
             .await
         {
             warn!("Serial PTT: {e:#}");
-            line_release_failed = ptt_line_target.is_none() || self.ptt_line.is_asserted();
-            let consequence = if line_release_failed {
+            let unreleased = self.ptt_line.unreleased_device();
+            line_blocks_rigctld = unreleased.as_deref().is_some_and(|device| {
+                super::ptt_line::rigctld_opens_device(
+                    device,
+                    &rig_config.interface.port,
+                    wanted_rigctld_ptt.as_ref(),
+                )
+            });
+            let consequence = if line_blocks_rigctld {
                 "Managed rigctld startup is blocked until the previous PTT line is confirmed low."
+            } else if unreleased.is_some() {
+                "TX keys with the new PTT settings once that line is confirmed low."
             } else if self.ptt_line.has_device() {
                 "TX will not key until the port opens; each key-down retries it."
             } else {
@@ -2071,7 +2081,8 @@ impl super::ApplicationCoordinator {
                     "rigctld already running on {}:{}",
                     rigctld_host, rigctld_port
                 );
-            } else if line_release_failed {
+            } else if line_blocks_rigctld {
+                self.rigctld_start_deferred = true;
                 warn!("Skipping managed rigctld startup until the previous PTT line is released");
             } else if let Ok(model_id) = pancetta_hamlib::resolve_model(&rig_config.model) {
                 // rigctld knows the correct serial parameters (stop bits, parity,
@@ -4137,6 +4148,24 @@ pub(crate) fn model_recognized(model: &str) -> bool {
 }
 
 impl super::ApplicationCoordinator {
+    pub(crate) async fn start_deferred_rigctld(&mut self) {
+        if !self.rigctld_start_deferred
+            || self.shutdown_signal.load(Ordering::Acquire)
+            || self.ptt_active.load(Ordering::Acquire)
+            || self.ptt_line.unreleased_device().is_some()
+        {
+            return;
+        }
+        info!("Previous PTT line confirmed low; starting deferred managed rigctld");
+        self.rigctld_start_deferred = false;
+        let (respond, response) = tokio::sync::oneshot::channel();
+        self.handle_hamlib_reconnect_request(HamlibReconnectRequest { respond })
+            .await;
+        if let Ok(Err(error)) = response.await {
+            warn!("Deferred managed rigctld start failed: {error:#}");
+        }
+    }
+
     /// Handle a PAN-59 live rig-config-switch request: refuse while PTT is
     /// active (tearing down Hamlib mid-key-down would yank CAT/PTT control
     /// out from under an active transmission -- the same safety instinct as

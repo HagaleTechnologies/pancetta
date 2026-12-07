@@ -628,6 +628,108 @@ async fn failed_rts_release_blocks_managed_spawn_and_keeps_unkey_path() {
 }
 
 #[tokio::test]
+async fn failed_rts_release_under_cat_still_starts_rigctld() {
+    use pancetta_hamlib::{PttState, Vfo};
+
+    if ran_in_child("failed_rts_release_under_cat_still_starts_rigctld") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, || {});
+    let lines = FakeLines::default();
+    let mut c = new_coordinator(config_with(PttMethod::Cat, None), scratch.path()).await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    c.ptt_line = lines.line();
+    c.ptt_line
+        .configure(Some("/dev/ttyUSB1".into()), CAT)
+        .await
+        .unwrap();
+    c.ptt_line.set(true).await.unwrap();
+    lines.fail_writes.store(1, Ordering::Release);
+    lines.fail_opens.store(2, Ordering::Release);
+    c.start_hamlib_component().await.unwrap();
+    assert_eq!(
+        stand_in.spawns(),
+        [expected_argv(stand_in.port, "").trim_end()]
+    );
+    let errors = rig_errors(&tui);
+    assert!(
+        errors.iter().any(|error| error
+            .ends_with("TX keys with the new PTT settings once that line is confirmed low.")),
+        "{errors:?}"
+    );
+    let rig = c.rig_handle.as_ref().unwrap();
+    assert!(rig.set_ptt(Vfo::Current, PttState::On).await.is_err());
+    assert_eq!(fake.key_downs(), 0);
+    rig.set_ptt(Vfo::Current, PttState::Off).await.unwrap();
+    assert!(!c.ptt_line.has_device());
+    rig.set_ptt(Vfo::Current, PttState::On).await.unwrap();
+    assert_eq!(fake.key_downs(), 1);
+    rig.set_ptt(Vfo::Current, PttState::Off).await.unwrap();
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_rts_release_defers_managed_spawn_until_the_line_is_low() {
+    use pancetta_hamlib::{PttState, Vfo};
+
+    if ran_in_child("failed_rts_release_defers_managed_spawn_until_the_line_is_low") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let lines = FakeLines::default();
+    let mut c = new_coordinator(
+        config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1")),
+        scratch.path(),
+    )
+    .await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    c.ptt_line = lines.line();
+    c.ptt_line
+        .configure(Some("/dev/ttyUSB1".into()), CAT)
+        .await
+        .unwrap();
+    c.ptt_line.set(true).await.unwrap();
+    lines.fail_writes.store(1, Ordering::Release);
+    lines.fail_opens.store(1, Ordering::Release);
+    c.start_hamlib_component().await.unwrap();
+    assert!(c.rigctld_start_deferred);
+    assert!(stand_in.spawns().is_empty());
+    assert!(rig_errors(&tui).iter().any(|error| error.ends_with(
+        "Managed rigctld startup is blocked until the previous PTT line is confirmed low."
+    )));
+    c.start_deferred_rigctld().await;
+    assert!(stand_in.spawns().is_empty());
+    let rig = c.rig_handle.as_ref().unwrap();
+    assert!(rig.set_ptt(Vfo::Current, PttState::On).await.is_err());
+    let _ = rig.set_ptt(Vfo::Current, PttState::Off).await;
+    assert!(!c.ptt_line.has_device());
+    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, || {});
+    c.start_deferred_rigctld().await;
+    assert_eq!(
+        stand_in.spawns(),
+        [expected_argv(stand_in.port, "-P DTR -p /dev/ttyUSB1")]
+    );
+    assert!(!c.rigctld_start_deferred);
+    assert_eq!(fake.key_downs(), 0);
+    manual_key_cycle(&c, &fake).await;
+    assert_eq!(fake.key_downs(), 1);
+    c.start_deferred_rigctld().await;
+    assert_eq!(stand_in.spawns().len(), 1);
+    c.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn rejected_cat_port_leaves_the_separate_rts_device_unopened() {
     if ran_in_child("rejected_cat_port_leaves_the_separate_rts_device_unopened") {
         return;
