@@ -1496,6 +1496,7 @@ returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused
    keying by CAT.
 7. **`RigctldPtt` has private fields.** Only `ptt_route` builds it, so `-P` is always `CM108`,
    `DTR` or `RTS`, never copied from config, and `-p` never appears without `-P`.
+<<<<<<< HEAD
 8. **Bind key-down permission to the startup connection.** After opening the startup socket,
    Hamlib checks that pancetta's managed child is alive and that its saved endpoint and PTT
    arguments match. Only that socket can send key-downs. A CAT redial can read the rig and send
@@ -1512,6 +1513,21 @@ returns `Cat`, `Line` (PAN-357's pancetta-owned RTS line), `Rigctld` or `Refused
    stays refused until Hamlib restarts. The probe keeps one accepted residual: another daemon
    that binds exactly that endpoint during the wait would pass the liveness, endpoint and
    argument check.
+=======
+8. **Bind key-down permission to the running managed child (PAN-540).** At start, with a probe
+   socket open, Hamlib checks that pancetta's managed child is alive and that its saved endpoint
+   and PTT arguments match. The coordinator then gives `RigctldClient` an authority
+   (`with_managed_ptt_authority`) that answers whether that same child is still running. Every
+   connect asks it once, after its socket opens; only a connection that got yes can send a
+   key-down, and every connection can send `T 0`. A child that is running when asked was running
+   when the socket connected, and while it runs it holds the listener, so the socket reached it
+   (assuming no port sharing, as the start check does). Key-down does not ask again: a TCP
+   connection cannot move to another process, and if the child exits its socket closes. The
+   authority holds an `Arc` of the checked child, so a later spawn never answers for an old
+   client, and a poisoned lock answers no. A key-down is never redialled or replayed. History:
+   PAN-476 first bound permission to the startup socket alone, so a failed startup `f` (radio off
+   at start), a 1 s CAT command timeout or a gain-read `RPRT` lost key-down until restart.
+>>>>>>> 1ab8cd8af4805615b2d56aad102a6a58568039f7
 9. **The refusal lives in `RigctldClient`, not in a wrapper.** `with_ptt_refusal(Some(reason))`
    makes every key-down return the reason before any socket write. A wrapper would have to
    forward every `RigControl` method, as `LineKeyedRig` does. Unkeys still send `T 0`, so nothing

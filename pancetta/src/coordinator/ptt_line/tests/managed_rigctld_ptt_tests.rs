@@ -106,6 +106,9 @@ impl StandIn {
 struct FakeRigctld {
     commands: Arc<Mutex<Vec<String>>>,
     keyed: Arc<AtomicBool>,
+    /// PAN-540: answer the first `f` ever received with `RPRT -5` (the rig
+    /// was off when pancetta started).
+    rig_off_first_f: Arc<AtomicBool>,
 }
 
 impl FakeRigctld {
@@ -159,6 +162,9 @@ impl FakeRigctld {
                 "0"
             };
             let reply = match command.as_str() {
+                "f" if self.rig_off_first_f.swap(false, Ordering::AcqRel) => {
+                    "RPRT -5\n".to_string()
+                }
                 "f" | "i" => "14074000\n".to_string(),
                 "s" => "0\nVFOA\n".to_string(),
                 "m" | "\\get_mode" => "PKTUSB\n3000\n".to_string(),
@@ -608,14 +614,16 @@ async fn reconnect_after_managed_child_exit_refuses_key_down_and_allows_unkey() 
     }
     let scratch = tempfile::tempdir().unwrap();
     let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
-    let (mut c, _stand_in, fake, _tui) = started(config, scratch.path()).await;
+    let (c, _stand_in, fake, _tui) = started(config, scratch.path()).await;
     manual_key_cycle(&c, &fake).await;
 
     // The TCP stand-in is independent of the spawned process. Once the
     // child is reaped, a new socket to this endpoint is a foreign connection.
-    let child = c.rigctld_process.as_mut().unwrap();
-    child.kill().unwrap();
-    child.wait().unwrap();
+    {
+        let mut child = c.rigctld_process.as_ref().unwrap().lock().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
     let rig = c.rig_handle.as_ref().unwrap();
     rig.disconnect().await.unwrap();
     rig.connect().await.unwrap();
@@ -630,6 +638,46 @@ async fn reconnect_after_managed_child_exit_refuses_key_down_and_allows_unkey() 
         "the replacement connection accepted key-down"
     );
     assert_eq!(&commands[seen..], ["T 0"]);
+}
+
+/// PAN-540: the radio was off at start, so the client's first verification
+/// of the managed rigctld fails. The poll loop's redial reaches the same live
+/// child, so CAT recovers and key-down works again without a restart.
+#[tokio::test]
+async fn redial_to_the_live_managed_rigctld_regains_key_down() {
+    if ran_in_child("redial_to_the_live_managed_rigctld_regains_key_down") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let fake = FakeRigctld::after_spawn(stand_in.args_file.clone(), stand_in.port, || {});
+    fake.rig_off_first_f.store(true, Ordering::Release);
+    let config = config_with(PttMethod::Cm108, Some("/dev/hidraw0"));
+    let mut c = new_coordinator(config, scratch.path()).await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    start_hamlib(&mut c).await;
+
+    let connected = crate::coordinator::hamlib::RigConnState::Connected.as_u8();
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while c.rig_conn_state.load(Ordering::Acquire) != connected {
+        assert!(
+            Instant::now() < deadline,
+            "CAT never came back after the redial"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        !fake.rig_off_first_f.load(Ordering::Acquire),
+        "the first verification was answered RPRT -5"
+    );
+    wait_until_tx_unmuted(&c).await;
+    manual_key_cycle(&c, &fake).await;
+    assert_no_ptt_error(&rig_errors(&tui));
+    c.shutdown().await.unwrap();
 }
 
 #[tokio::test]
