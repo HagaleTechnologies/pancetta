@@ -182,6 +182,19 @@ pub(crate) fn placement_snapshot_to_event(
 /// not relevant to remote clients.
 pub(crate) fn server_event_from_bus(msg: &MessageType) -> Option<ServerEvent> {
     match msg {
+        MessageType::QsoUploadState {
+            qso_id,
+            destination,
+            state,
+            remote_id,
+            at,
+        } => Some(ServerEvent::QsoLogged {
+            qso_id: qso_id.clone(),
+            destination: super::super::qso_logged::wire_destination(*destination).to_string(),
+            state: *state,
+            remote_id: remote_id.clone(),
+            at: *at,
+        }),
         MessageType::ActiveQsosSnapshot { qsos, pending } => Some(ServerEvent::ActiveQsos {
             qsos: qsos.iter().map(qso_item_to_progress).collect(),
             pending: pending.iter().map(pending_item_to_call).collect(),
@@ -221,6 +234,28 @@ mod tests {
     use pancetta_core::slot::SlotParity;
     use pancetta_core::time::UtcTimestamp;
     use pancetta_ft8::{DecodedMessage, Ft8Message};
+
+    #[test]
+    fn qso_upload_state_translates_to_qso_logged() {
+        let at = UtcTimestamp::now();
+        let msg = MessageType::QsoUploadState {
+            qso_id: "qso-1".into(),
+            destination: pancetta_dx::upload_outbox::UploadDestination::Cqdx,
+            state: pancetta_protocol::QsoLoggedState::Uploaded,
+            remote_id: Some("remote-1".into()),
+            at,
+        };
+        assert_eq!(
+            server_event_from_bus(&msg),
+            Some(ServerEvent::QsoLogged {
+                qso_id: "qso-1".into(),
+                destination: "cqdx".into(),
+                state: pancetta_protocol::QsoLoggedState::Uploaded,
+                remote_id: Some("remote-1".into()),
+                at,
+            })
+        );
+    }
 
     // ── directed_at_us ───────────────────────────────────────────────────────
 

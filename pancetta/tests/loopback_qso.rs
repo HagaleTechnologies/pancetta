@@ -66,6 +66,22 @@ impl Station {
     }
 }
 
+fn reference_audio(payload_hex: &str, freq: f64) -> Vec<f32> {
+    let mut payload = [0u8; 10];
+    for (i, byte) in payload.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&payload_hex[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    let mut tones = [0u8; 79];
+    // SAFETY: the vendored C encoder reads ten payload bytes and writes 79 tones.
+    unsafe { pancetta_ft8::ft8_lib_ffi::ft8_encode(payload.as_ptr(), tones.as_mut_ptr()) };
+    let mut audio = Ft8Modulator::new_default()
+        .unwrap()
+        .modulate_symbols(&tones, freq)
+        .unwrap();
+    audio.resize(WINDOW_SAMPLES, 0.0);
+    audio
+}
+
 /// Helper: find a decoded message containing expected text (case-insensitive match)
 fn find_message<'a>(decoded: &'a [DecodedMessage], expected: &str) -> Option<&'a DecodedMessage> {
     let expected_upper = expected.to_uppercase();
@@ -1201,65 +1217,34 @@ fn test_six_char_grid_encodes_standard_callgrid() {
     );
 }
 
-/// PAN-17 rounds 2-3 (Codex review #248): a compound-callsign QSO must be
-/// a WORKING QSO, not just a TX-only feature. Before round 2, the encoder
-/// alone had i3=4 support but three separate decode-side layers still
-/// blocked a reply from ever reaching the QSO engine:
-///   (a) `Ft8Message::is_plausible` rejected a decoded compound callsign
-///       outright (assumed the 3-6-char packed-encoding shape),
-///   (b) `MessageExchange`'s regex patterns / `validate_callsign` couldn't
-///       match a hash-rendered callsign ("<K5ARH>"),
-///   (c) the decoder's i3=4 hash table was never seeded with our own
-///       callsign, so a compound-call DX addressing us always resolved to
-///       the unrecoverable "<...>" placeholder instead of our plain text.
-/// Round 3 closed two residual gaps (c) left: the production hash table
-/// was still only ever seeded with OUR OWN callsign (`seed_hash_callsign`),
-/// never a caller we hadn't directly worked — `decoder.rs` now seeds it
-/// from every decoded `MessageType::Standard` callsign, which is what this
-/// test's `dx_codec.decoder.seed_hash_callsign("K5ARH")` line stands in
-/// for (in production, decoding OUR earlier standard-format traffic would
-/// have seeded it the same way). And even once resolved, the render stays
-/// BRACKETED ("<K5ARH>") — `MessageExchange::parse_message` now normalizes
-/// it to plain "K5ARH" (`normalize_callsign_token`, exchange.rs) before it
-/// flows into `MessageType`/latched QSO state, so it doesn't self-sabotage
-/// via the unencodable-message watchdog on its own brackets.
-///
-/// This test drives the SAME real encode -> modulate -> decode -> parse ->
-/// QSO-engine pipeline `test_loopback_state_machine_driven_qso` uses above,
-/// but with the CQer signing a compound prefix/homecall callsign
-/// ("YS/WE9G", the PAN-17 live-incident callsign), and asserts the
-/// responder's reply — where OUR callsign lands in the lossy 12-bit hash
-/// slot (see `try_encode_nonstandard`'s doc: the pack28-failing callsign
-/// always wins the exact slot) — is correctly decoded, normalized, and
-/// ADVANCES the CQer's own QSO state machine, not just successfully
-/// transmitted.
+/// PAN-529: a compound DX sees our full call and grid without a prior hash seed,
+/// then exchanges a report and logs only after the closing transmission airs.
 #[tokio::test]
 async fn test_loopback_compound_callsign_qso_advances_state_machine() {
+    compound_qso_exchange("9310020503a751524520", "0c11e27010286d9fa908", -15).await;
+}
+
+#[tokio::test]
+async fn test_loopback_compound_qso_accepts_hashed_sender_rr73() {
+    compound_qso_exchange("0c11e27010286d9fa4c8", "0c11e27010286d9fa908", -15).await;
+    compound_qso_exchange("0c11e27010286d9f9d48", "0c11e27010286d9fa908", -15).await;
+}
+
+async fn compound_qso_exchange(close_payload: &str, report_payload: &str, their_report: i8) {
     use pancetta_qso::{utils, QsoManager};
 
     let freq = 500.0;
 
-    let mut dx_codec = Station::new("YS/WE9G", "EM10");
-    let mut us_codec = Station::new("K5ARH", "FN42");
-    // PAN-17 round 2: the DX's decoder must have previously seen OUR
-    // plain-text callsign to resolve the hash slot our reply puts it in —
-    // exactly what `Ft8Decoder::seed_hash_callsign` (wired into the real
-    // coordinator at decoder construction) provides in production. This is
-    // a realistic stand-in, not a crutch hiding a gap: in production a
-    // normal, active standard-callsign station's plaintext accumulates
-    // into ANY listening decoder's hash table over time regardless of who
-    // seeds it (their own operator's `seed_hash_callsign` call, OR round
-    // 3's any-standard-decode seeding the first time anyone overhears them
-    // transmit) — see `genuinely_unresolvable_caller_hash_never_resolves_
-    // but_retires_cleanly` below for the round-4-investigated CONVERSE
-    // case this test deliberately does NOT cover: a station whose FIRST-
-    // EVER heard transmission is itself the i3=4 reply, which is an
-    // inherent protocol limitation (no seed opportunity exists), not
-    // something this test should paper over.
-    dx_codec.decoder.seed_hash_callsign("K5ARH");
+    let mut dx_codec = Station::new("VP2V/WE9G", "EM10");
+    let mut us_codec = Station::new("W5AU", "EM10");
+    dx_codec.decoder.seed_hash_callsign("VP2V/WE9G");
+    assert!(!dx_codec
+        .decoder
+        .learned_callsigns()
+        .contains(&"W5AU".to_string()));
 
     let config_dx = QsoManagerConfig {
-        our_callsign: "YS/WE9G".to_string(),
+        our_callsign: "VP2V/WE9G".to_string(),
         our_grid: Some("EM10".to_string()),
         timeouts: TimeoutConfig {
             cq_timeout: 120,
@@ -1288,8 +1273,8 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         ..Default::default()
     };
     let config_us = QsoManagerConfig {
-        our_callsign: "K5ARH".to_string(),
-        our_grid: Some("FN42".to_string()),
+        our_callsign: "W5AU".to_string(),
+        our_grid: Some("EM10".to_string()),
         timeouts: config_dx.timeouts.clone(),
         contest_mode: None,
         contest_scoring: None,
@@ -1298,59 +1283,54 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         ..Default::default()
     };
 
-    let manager_dx = QsoManager::new(config_dx);
-    let manager_us = QsoManager::new(config_us);
+    let mut manager_dx = QsoManager::new(config_dx);
+    let mut manager_us = QsoManager::new(config_us);
+    let dial = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(10_136_000));
+    manager_dx.set_dial_frequency_source(dial.clone());
+    manager_us.set_dial_frequency_source(dial);
     manager_dx.start().await.unwrap();
     manager_us.start().await.unwrap();
 
     let mut rx_dx = manager_dx.subscribe();
     let mut rx_us = manager_us.subscribe();
 
-    // === Step 1: the compound-callsign DX calls CQ ===
     let qso_id_dx = manager_dx.start_cq(freq, None, false, None).await.unwrap();
     let cq_message_type = loop {
-        match rx_dx.recv().await.unwrap() {
+        match tokio::time::timeout(std::time::Duration::from_secs(2), rx_dx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
             QsoEvent::MessageToSend { message, .. } => break message,
             _ => continue,
         }
     };
-    let cq_text = utils::generate_ft8_message(&cq_message_type, "YS/WE9G").unwrap();
-    assert_eq!(cq_text, "CQ YS/WE9G EM10");
+    let cq_text = utils::generate_ft8_message(&cq_message_type, "VP2V/WE9G").unwrap();
+    assert_eq!(cq_text, "CQ VP2V/WE9G EM10");
 
-    // Real encode -> modulate -> decode. Before PAN-17 this failed outright
-    // at encode_message; the CQ-with-grid shape additionally needed the
-    // round-2 fix (finding 3) since `encode_cq` always renders the grid.
     let audio = dx_codec.encode_and_modulate(&cq_text, freq);
     let decoded = us_codec.decode(&audio);
     assert!(!decoded.is_empty(), "must decode the compound-call CQ");
     let decoded_cq = &decoded[0].text;
-    // The i3=4 CQ shape has no room for a grid (see try_encode_nonstandard's
-    // doc) -- it is dropped on the wire, so the round-tripped text omits it.
-    assert_eq!(decoded_cq, "CQ YS/WE9G");
+    assert_eq!(decoded_cq, "CQ VP2V/WE9G");
 
-    // Finding 2(a): `is_plausible` must accept the decoded compound
-    // callsign instead of rejecting it as implausible (this is implicit in
-    // `decoded` being non-empty above -- an implausible decode is filtered
-    // out before it ever becomes a `DecodedMessage`).
-    // PAN-51 final review (Critical): this i3=4 frame carries
-    // `standard_type == None` (`parse_nonstd_call` never sets it), so it
-    // exercises the classifier's `None` arm end-to-end. Classifying it
-    // `NonStandard` would silently revert PAN-17 -- this assertion is the
-    // E2E guard against exactly that.
-    let parsed_cq = ft8_message_to_qso_type(&decoded[0].message, decoded_cq, "K5ARH");
+    let parsed_cq = ft8_message_to_qso_type(&decoded[0].message, decoded_cq, "W5AU");
     assert!(
-        matches!(parsed_cq, MessageType::Cq { ref callsign, .. } if callsign == "YS/WE9G"),
+        matches!(parsed_cq, MessageType::Cq { ref callsign, .. } if callsign == "VP2V/WE9G"),
         "parsed message should be CQ from YS/WE9G, got: {:?}",
         parsed_cq
     );
 
-    // === Step 2: we respond to the compound-call CQ ===
     let qso_id_us = manager_us
-        .respond_to_cq("YS/WE9G".to_string(), freq, None)
+        .respond_to_cq("VP2V/WE9G".to_string(), freq, None)
         .await
         .unwrap();
     let response_message_type = loop {
-        match rx_us.recv().await.unwrap() {
+        match tokio::time::timeout(std::time::Duration::from_secs(2), rx_us.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
             QsoEvent::MessageToSend { message, .. } => break message,
             _ => continue,
         }
@@ -1360,68 +1340,243 @@ async fn test_loopback_compound_callsign_qso_advances_state_machine() {
         QsoState::RespondingToCq { .. }
     ));
 
-    let response_text = utils::generate_ft8_message(&response_message_type, "K5ARH").unwrap();
-    assert_eq!(response_text, "YS/WE9G K5ARH FN42");
+    let response_text = utils::generate_ft8_message(&response_message_type, "W5AU").unwrap();
+    assert_eq!(response_text, "VP2V/WE9G W5AU EM10");
 
-    // Real encode -> modulate -> decode of OUR reply, exactly as Codex's
-    // review asked: "encode a compound-call CQ response as this station,
-    // decode it back". The grid can't fit i3=4's report field either (only
-    // one callsign can occupy the exact 58-bit slot; the other -- ours,
-    // K5ARH -- lands in the lossy 12-bit hash slot), so it degrades to
-    // blank on the wire, same as the CQ leg above.
     let audio = us_codec.encode_and_modulate(&response_text, freq);
     let decoded = dx_codec.decode(&audio);
     assert!(!decoded.is_empty(), "DX must decode our CqResponse");
     let decoded_response = &decoded[0].text;
-    // Finding 2(c): our callsign resolves via the seeded hash table
-    // instead of rendering as the unrecoverable "<...>" placeholder. The
-    // RAW decoded text still renders a resolved hash bracketed
-    // ("<K5ARH>", matching WSJT-X convention -- it was recovered from a
-    // 12-bit hash, not decoded directly); round 3's `parse_ft8_message`
-    // (via `normalize_callsign_token`, exchange.rs) strips the brackets
-    // before the parsed `MessageType`/latched QSO state ever sees it --
-    // asserted below.
-    assert_eq!(decoded_response, "YS/WE9G <K5ARH>");
+    assert_eq!(decoded_response, "<VP2V/WE9G> W5AU EM10");
 
-    // Finding 2(a)+(b): the decoded reply must parse into a real
-    // MessageType (not fall through to NonStandard) even though it
-    // contains a compound callsign and no hash bracket is even needed on
-    // THIS leg (the exact-58-bit form round-trips as plain text).
-    // Also an i3=4 frame (`standard_type == None`), and this one carries the
-    // RESOLVED hash render -- the production classifier must strip the
-    // brackets on the way through, asserted on the latched state below.
-    let parsed_response = ft8_message_to_qso_type(&decoded[0].message, decoded_response, "YS/WE9G");
+    let parsed_response =
+        ft8_message_to_qso_type(&decoded[0].message, decoded_response, "VP2V/WE9G");
     assert!(
         matches!(parsed_response, MessageType::CqResponse { .. }),
         "parsed message should be CqResponse, got: {:?}",
         parsed_response
     );
 
-    // === Step 3: feed the DX's decoded reply into ITS OWN QSO engine and
-    // confirm the compound-callsign station's QSO actually ADVANCES --
-    // this is the crux of finding 2: not just "transmits", but "a working
-    // QSO". ===
     manager_dx
         .process_message(parsed_response, decoded_response.clone(), freq, Some(-10.0))
         .await
         .unwrap();
 
     let progress_dx = manager_dx.get_qso(qso_id_dx).await.unwrap();
-    // PAN-17 round 3 (Codex re-review of #248, finding 3): the RAW decoded
-    // text carries the bracketed resolved-hash render ("<K5ARH>", asserted
-    // above), but `MessageExchange::parse_message` normalizes it to the
-    // plain callsign BEFORE constructing the `MessageType` --
-    // `normalize_callsign_token`, exchange.rs -- so the latched partner
-    // callsign is the plain "K5ARH", not the bracketed literal. Without
-    // this, the still-bracketed form would self-sabotage via the
-    // unencodable-message watchdog (`<`/`>` are outside the wire charset)
-    // the moment it was latched.
     assert!(
-        matches!(progress_dx.state, QsoState::WaitingForReport { ref their_callsign, .. } if their_callsign == "K5ARH"),
+        matches!(progress_dx.state, QsoState::WaitingForReport { ref their_callsign, .. } if their_callsign == "W5AU"),
         "compound-callsign DX's QSO should advance CallingCq -> WaitingForReport \
          on receiving our reply, with the partner normalized to plain \"K5ARH\", got: {:?}",
         progress_dx.state
     );
+
+    let report_audio = reference_audio(report_payload, freq);
+    let reports = us_codec.decode(&report_audio);
+    let report = reports
+        .iter()
+        .find(|m| m.text.contains("VP2V/WE9G") && m.text.contains(&their_report.to_string()))
+        .expect("we must decode the DX report with its compound identity");
+    assert_eq!(report.text, format!("W5AU <VP2V/WE9G> {their_report}"));
+    let parsed_report = ft8_message_to_qso_type(&report.message, &report.text, "W5AU");
+    assert!(
+        matches!(&parsed_report, MessageType::SignalReport { from_station, report, .. }
+        if from_station == "VP2V/WE9G" && *report == their_report)
+    );
+    manager_us
+        .process_message(parsed_report, report.text.clone(), freq, Some(-10.0))
+        .await
+        .unwrap();
+    assert!(manager_us.get_qso(qso_id_us).await.is_ok());
+    let report_progress = manager_us.get_qso(qso_id_us).await.unwrap();
+    assert_eq!(manager_us.active_qso_count().await, 1);
+    assert!(matches!(
+        report_progress.state,
+        QsoState::SendingReport { their_report: Some(r), our_report: -10, .. } if r == their_report
+    ));
+    manager_us
+        .check_timeouts_at(report_progress.metadata.start_time + SignedDuration::from_secs(1))
+        .await;
+    assert!(manager_us.get_qso(qso_id_us).await.is_ok());
+
+    let ack_audio = us_codec.encode_and_modulate("VP2V/WE9G W5AU R-10", freq);
+    let ack_decodes = dx_codec.decode(&ack_audio);
+    assert!(ack_decodes
+        .iter()
+        .any(|m| m.text == "<VP2V/WE9G> W5AU R-10"));
+
+    manager_us
+        .process_message(
+            MessageType::FinalConfirmation {
+                to_station: "W5AU".into(),
+                from_station: "K9ZZ".into(),
+            },
+            "W5AU K9ZZ RR73".into(),
+            freq,
+            Some(-10.0),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        manager_us.get_qso(qso_id_us).await.unwrap().state,
+        QsoState::SendingReport { .. }
+    ));
+    assert_eq!(manager_us.active_qso_count().await, 1);
+
+    let close_audio = reference_audio(close_payload, freq);
+    let closes = us_codec.decode(&close_audio);
+    let close = closes
+        .iter()
+        .find(|m| m.text.contains("RR73"))
+        .expect("we must decode the DX closing acknowledgement");
+    let expected_close = if close_payload == "9310020503a751524520" {
+        "<W5AU> VP2V/WE9G RR73"
+    } else {
+        "W5AU <VP2V/WE9G> RR73"
+    };
+    assert_eq!(close.text, expected_close);
+    let parsed_close = ft8_message_to_qso_type(&close.message, &close.text, "W5AU");
+    assert!(
+        matches!(&parsed_close, MessageType::FinalConfirmation { from_station, .. } if from_station == "VP2V/WE9G")
+    );
+    manager_us
+        .process_message(parsed_close, close.text.clone(), freq, Some(-10.0))
+        .await
+        .unwrap();
+    assert!(manager_us
+        .get_active_qsos()
+        .await
+        .iter()
+        .all(|(id, _)| *id == qso_id_us));
+
+    let mut events = Vec::new();
+    while let Ok(event) = rx_us.try_recv() {
+        events.push(event);
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, QsoEvent::MessageToSend { qso_id, message, .. }
+        if *qso_id == qso_id_us && utils::generate_ft8_message(message, "W5AU").is_ok_and(|s| s == "VP2V/WE9G W5AU R-10")))
+    );
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, QsoEvent::QsoCompleted { .. })));
+    let (attempt, closing_text) = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            QsoEvent::MessageToSend {
+                qso_id,
+                message,
+                attempt_id: Some(attempt),
+                ..
+            } if *qso_id == qso_id_us => Some((
+                *attempt,
+                utils::generate_ft8_message(message, "W5AU").unwrap(),
+            )),
+            _ => None,
+        })
+        .expect("the closing 73 must have an attempt id");
+    assert!(closing_text.ends_with(" 73"));
+    let final_audio = us_codec.encode_and_modulate(&closing_text, freq);
+    assert!(dx_codec
+        .decode(&final_audio)
+        .iter()
+        .any(|m| m.text.contains(" 73")));
+
+    manager_us
+        .confirm_completion_aired(
+            qso_id_us,
+            Some(attempt),
+            &closing_text,
+            &pancetta_qso::UnsentAttemptPayload {
+                frequency_hz: freq,
+                remote_binding: None,
+            },
+            UtcTimestamp::now(),
+        )
+        .await;
+    let completed: Vec<_> = std::iter::from_fn(|| rx_us.try_recv().ok())
+        .filter_map(|e| match e {
+            QsoEvent::QsoCompleted { metadata, .. } => Some(metadata),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed.len(), 1);
+    let processor = pancetta_qso::AdifProcessor::new();
+    let qso = processor.qso_to_adif(&completed[0], None);
+    let record = processor.generate_record(&qso).unwrap();
+    assert!(record.contains("<CALL:9>VP2V/WE9G"), "{record}");
+}
+
+#[tokio::test]
+async fn test_loopback_manual_answer_to_resolved_hash_caller() {
+    use pancetta_core::{slot::SlotParity, ResponseStep};
+    use pancetta_qso::{utils, QsoManager};
+    let mut us = Station::new("W5AU", "EM10");
+    let mut dx = Station::new("VP2V/WE9G", "EM10");
+    us.decoder.seed_hash_callsign("VP2V/WE9G");
+    dx.decoder.seed_hash_callsign("VP2V/WE9G");
+    let decoded = us.decode(&reference_audio("0c11e27010286d9fa908", 500.0));
+    let report = decoded
+        .iter()
+        .find(|m| m.text == "W5AU <VP2V/WE9G> -15")
+        .unwrap();
+    let manager = QsoManager::new(QsoManagerConfig {
+        our_callsign: "W5AU".into(),
+        our_grid: Some("EM10".into()),
+        ..Default::default()
+    });
+    let mut rx = manager.subscribe();
+    let id = manager
+        .respond_to_caller(
+            "<VP2V/WE9G>".into(),
+            500.0,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let qso = manager.get_qso(id).await.unwrap();
+    assert_eq!(qso.metadata.their_callsign.as_deref(), Some("VP2V/WE9G"));
+    assert_eq!(report.text, "W5AU <VP2V/WE9G> -15");
+    let text = std::iter::from_fn(|| rx.try_recv().ok())
+        .find_map(|ev| match ev {
+            QsoEvent::MessageToSend {
+                qso_id, message, ..
+            } if qso_id == id => Some(utils::generate_ft8_message(&message, "W5AU").unwrap()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text, "VP2V/WE9G W5AU R-10");
+    assert!(dx
+        .decode(&us.encode_and_modulate(&text, 500.0))
+        .iter()
+        .any(|m| m.text.contains("R-10")));
+    manager
+        .check_timeouts_at(qso.metadata.start_time + SignedDuration::from_secs(1))
+        .await;
+    assert!(manager.get_qso(id).await.is_ok());
+    let again = manager
+        .respond_to_caller(
+            "VP2V/WE9G".into(),
+            500.0,
+            Some(SlotParity::Even),
+            ResponseStep::ReportAck,
+            Some(-10.0),
+            Some(-15),
+            None,
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(again, id);
 }
 
 /// PAN-49: real encode -> modulate -> decode -> classify -> advance loopback
@@ -1637,7 +1792,7 @@ async fn genuinely_unresolvable_caller_hash_never_resolves_but_retires_cleanly()
     // replies. TO=YS/WE9G (exact 58-bit slot, compound), FROM=K1DEF
     // (12-bit hash slot, standard) — the only shape `try_encode_nonstandard`
     // can produce for this pairing.
-    let response_text = "YS/WE9G K1DEF FN20";
+    let response_text = "YS/WE9G <K1DEF>";
     let symbols = us_codec
         .encoder
         .encode_message(response_text, None)

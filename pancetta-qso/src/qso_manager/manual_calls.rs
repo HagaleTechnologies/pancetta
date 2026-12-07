@@ -363,24 +363,14 @@ impl QsoManager {
     ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
         use pancetta_core::ResponseStep;
 
-        // PAN-23: refuse FT8's literal unresolved-hash placeholder "<...>"
-        // up front, before branching on `step`. This is the exact failure
-        // mode observed on-air (production logs 2026-08-20..22): an
-        // operator selected "<...>" from the TUI Callers panel at step
-        // ReportAck, pancetta queued/started the QSO, and the eventual
-        // encode attempt failed with "callsign '<...>' cannot be
-        // represented in any FT8 message format". The `step == Grid` branch
-        // below would also be caught by the identical guard in
-        // `respond_to_cq_with`, but checking here first (a) covers every
-        // other step (Report/ReportAck/Rr73/SeventyThree) that bypasses
-        // `respond_to_cq_with` entirely, and (b) fails fast before any
-        // logging/queueing work happens. Defense in depth: the TUI already
-        // filters "<...>" out of the Callers list an operator can select
-        // from (PAN-16/PAN-23); this guards any other path — present or
-        // future — that might route a `RespondToCaller` command here.
-        if target == "<...>" {
-            return Err(QsoManagerError::InvalidCallsign { callsign: target });
-        }
+        // Resolve the decoder's bracketed spelling before Grid delegation,
+        // existing-QSO lookup, metadata storage or frame construction. A
+        // hash miss has no station identity and cannot open a manual QSO.
+        let target = pancetta_core::callsign::resolve_hash_render(&target)
+            .ok_or_else(|| QsoManagerError::InvalidCallsign {
+                callsign: target.clone(),
+            })?
+            .to_string();
 
         // Grid is exactly the historical manual-call behavior; route through
         // the existing path so there is a single source of truth for it.
@@ -1645,41 +1635,11 @@ impl QsoManager {
             // stuck on the generic timeout — the exact PAN-17 symptom just
             // moved to the other callsign.
             //
-            // Round 3 (Codex re-review, finding 1): ALSO fast-fails a
-            // report-bearing rung (SendingReport / WaitingForReport — see
-            // `report_stage_partner_callsign`; PAN-27 finding 3 removed
-            // WaitingForConfirmation from that set) whose partner isn't
-            // plausibly pack28-standard
-            // (`callsign_is_plausibly_pack28_standard`), even though the
-            // partner's callsign passes the plain wire-representability
-            // check above (fits the i3=4 hash field fine). The round-1
-            // encoder fix (`pancetta_ft8::encoder::try_encode_nonstandard`'s
-            // doc) makes a numeric report/ack to such a partner fail
-            // LOUDLY rather than silently blanking — correct — but nothing
-            // stopped the QSO from re-arming that exact doomed encode every
-            // slot once it reached this rung, which is the original PAN-17
-            // "burns the watchdog window retrying an unencodable message"
-            // symptom relocated to the report stage.
-            //
-            // Round 2 deliberately omitted this check because a naive
-            // version (keyed on `metadata.their_callsign`, the "most
-            // complete form ever seen") falsely retired healthy QSOs in
-            // `adversarial_compound_calls.rs`'s compound-then-base
-            // scenarios. That risk doesn't apply here: `report_stage_
-            // partner_callsign` reads the STATE's own `their_callsign`
-            // field, which is exactly the value `MessageExchange::
-            // generate_response` embeds in the real outgoing
-            // SignalReport/ReportAck (`to_station`/`from_station` come
-            // straight from this same field — see exchange.rs) — so this
-            // check fires if and only if the message the QSO is actually
-            // about to (re-)send is genuinely unencodable, not on a
-            // heuristic guess. `compound_first_then_base_completes` and
-            // `cqer_caller_compound_then_base_completes` were updated to
-            // assert the (now correct) fast MessageUnencodable retirement
-            // — those scenarios need a real numeric report addressed to a
-            // compound-form callsign, which round 1's encoder fix already
-            // made impossible over real FT8; the tests just never
-            // exercised the real encoder before, so they didn't notice.
+            // PAN-529: a numeric report with one compound party uses type 1
+            // and keeps the standard party's full call. Both compound parties
+            // lack a standard call slot and remain unsupported. Check the
+            // state's report partner, which is the call actually rendered in
+            // the pending report, rather than its potentially newer metadata.
             if active_tx_state {
                 let our = self.config.our_callsign.as_str();
                 let their = progress.metadata.their_callsign.as_deref();
@@ -1699,11 +1659,10 @@ impl QsoManager {
                         report_stage_partner_callsign(&progress.state)
                     {
                         if !callsign_is_plausibly_pack28_standard(report_partner)
-                            || !callsign_is_plausibly_pack28_standard(our)
+                            && !callsign_is_plausibly_pack28_standard(our)
                         {
                             Some(format!(
-                                "cannot send a numeric report/ack to '{}' — i3=4 (required \
-                                 because a compound callsign is involved) has no field for one",
+                                "cannot send a numeric report/ack between two compound callsigns (partner '{}')",
                                 report_partner
                             ))
                         } else {

@@ -5,7 +5,7 @@
 //! at the slot boundary) and must return exactly the composition the station
 //! coordinator runs with neutral state:
 //!
-//! - C reference pass: `Ft8Decoder::decode_window_ft8lib_protocol` on the
+//! - C reference pass: `Ft8Decoder::decode_window_ft8lib_with_context` on the
 //!   FULL cycle (the sliding-frame C monitor keeps the cycle tail a
 //!   WINDOW_SAMPLES truncation would discard)
 //! - native AP pass: `decode_window_with_ap_scoped` with
@@ -25,6 +25,43 @@ use pancetta_ft8::{
     decode_cycle, ApContext, CycleDecoder, DecodedMessage, Ft8Config, Ft8Decoder, Protocol,
     ProtocolParams, SAMPLE_RATE, WINDOW_SAMPLES,
 };
+
+/// A prior compound CQ teaches both passes the exact station identity;
+/// a fresh decoder must still leave the same hash unresolved.
+#[cfg(feature = "transmit")]
+#[test]
+fn compound_hash22_resolves_after_prior_cq() {
+    use pancetta_ft8::{Ft8Encoder, Ft8Modulator};
+
+    fn cycle(text: &str) -> Vec<f32> {
+        let symbols = Ft8Encoder::new().encode_message(text, None).unwrap();
+        let signal = Ft8Modulator::new_default()
+            .unwrap()
+            .modulate_symbols(&symbols, 600.0)
+            .unwrap();
+        let mut samples = vec![0.0; 180_000];
+        samples[..signal.len()].copy_from_slice(&signal);
+        samples
+    }
+
+    let cq = cycle("CQ VP2V/WE9G");
+    let report = cycle("W5AU <VP2V/WE9G> -10");
+    let mut learned = CycleDecoder::new(Protocol::Ft8).unwrap();
+    let cq_decodes = learned.decode_cycle(&cq).unwrap();
+    assert!(cq_decodes.iter().any(|m| m.text.contains("VP2V/WE9G")));
+    let resolved = learned.decode_cycle(&report).unwrap();
+    assert_eq!(
+        resolved
+            .iter()
+            .filter(|m| m.text == "W5AU <VP2V/WE9G> -10")
+            .count(),
+        1
+    );
+
+    let mut fresh = CycleDecoder::new(Protocol::Ft8).unwrap();
+    let unknown = fresh.decode_cycle(&report).unwrap();
+    assert!(!unknown.iter().any(|m| m.text == "W5AU <VP2V/WE9G> -10"));
+}
 
 fn fixture(subpath: &str) -> String {
     format!(

@@ -228,16 +228,35 @@ honours_max_percent_argument() {
   expect_code 0 "106 vs 100 at 15 %" || return 1
 }
 
+# The public workflow must stay inactive; its recipe is retained outside
+# GitHub Actions' active workflow directory.
+workflow_is_inactive() {
+  local root="$here/../../.."
+  if [[ -e $root/.github/workflows/ft8-benchmark.yml ]]; then
+    echo "  FT8 benchmark workflow is still active" >&2
+    return 1
+  fi
+  if [[ ! -f $root/.github/benchmarks/ft8-benchmark.yml ]]; then
+    echo "  FT8 benchmark reference is missing" >&2
+    return 1
+  fi
+}
+
 # The weekly workflow wires this gate: Monday 12:00 UTC schedule, the
 # dedicated bench runner, the exact Cargo command, and the comparator as the
 # compare step's last command with nothing masking its exit status.
-workflow_runs_gate_weekly() {
-  local wf="$here/../../../.github/workflows/ft8-benchmark.yml"
+workflow_reference_preserves_benchmark() {
+  local wf="$here/../../../.github/benchmarks/ft8-benchmark.yml"
   out=$(cat "$wf")
   expect_out "- cron: '0 12 * * 1'" "weekly schedule" || return 1
   expect_out "workflow_dispatch:" "manual dispatch" || return 1
   expect_out "runs-on: [self-hosted, linux, ft8-bench]" "bench runner" || return 1
   expect_out "default_branch" "default-branch guard" || return 1
+  expect_out "BASELINE_REVISION: v1" "baseline namespace" || return 1
+  expect_out "XDG_STATE_HOME" "state directory" || return 1
+  expect_out "seed_baseline" "one-time seed" || return 1
+  expect_out "refusing to overwrite" "overwrite refusal" || return 1
+  expect_out "mv -T" "atomic publish" || return 1
   expect_out "set -euo pipefail" "strict shell" || return 1
   if ! grep -qxE '[[:space:]]+cargo bench -p pancetta-ft8' <<<"$out"; then
     echo "  exact cargo command: missing a bare 'cargo bench -p pancetta-ft8' line" >&2
@@ -263,7 +282,8 @@ workflow_runs_gate_weekly() {
 # Each case is invoked by a literal call: an indirect dispatch through a
 # variable name hides the calls from shellcheck (SC2317) and from a reader.
 failed=0
-if workflow_runs_gate_weekly; then echo "ok workflow_runs_gate_weekly"; else echo "FAIL workflow_runs_gate_weekly"; failed=1; fi
+if workflow_is_inactive; then echo "ok workflow_is_inactive"; else echo "FAIL workflow_is_inactive"; failed=1; fi
+if workflow_reference_preserves_benchmark; then echo "ok workflow_reference_preserves_benchmark"; else echo "FAIL workflow_reference_preserves_benchmark"; failed=1; fi
 if passes_at_limit; then echo "ok passes_at_limit"; else echo "FAIL passes_at_limit"; failed=1; fi
 if fails_above_limit; then echo "ok fails_above_limit"; else echo "FAIL fails_above_limit"; failed=1; fi
 if fails_when_second_benchmark_regresses; then echo "ok fails_when_second_benchmark_regresses"; else echo "FAIL fails_when_second_benchmark_regresses"; failed=1; fi

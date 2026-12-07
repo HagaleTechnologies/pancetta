@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 - PAN-531: Bump `pancetta-ft8` to 0.9.8 and check 44 dispensa FT8 decoder vectors in CI. Historical 0.9.6 and 0.9.7 crate tags await the post-merge replay and release.
+=======
+- PAN-530: Connected consoles now receive live `qsoLogged` events per upload destination when a contact is queued or its upload state changes. A held upload is retried at the next station start, with no console retry command. Automated coverage only; not yet checked against a live cqdx console or relay. The rig-api v1.5 schema remains pending re-vendor from dispensa.
+>>>>>>> 78df93fec2dd35c6c0bdd096c3cc8fa22aec0710
 
 - PAN-524: Removed 24 more config settings that never had an effect: `audio.noise_reduction.spectral_subtraction.overlap`, `audio.noise_reduction.strength`, `audio.processing.lowpass_cutoff`, `audio.recording.format`, `audio.recording.sample_rate`, `network.dx_cluster.filtering.dxcc_filters`, `rig.interface.termination`, `rig.power_control.protection.max_power_watts`, `rig.power_control.ramping.curve`, `ui.animations.easing.fade`, `ui.colors.primary.contrast`, `ui.colors.primary.dark`, `ui.colors.primary.light`, `ui.colors.secondary.contrast`, `ui.colors.secondary.dark`, `ui.colors.secondary.light`, `ui.colors.status.disconnected`, `ui.colors.text.link`, `ui.colors.text.placeholder`, `ui.panels.docking.sensitivity`, `ui.spectrum.averaging`, `ui.spectrum.waterfall.contrast`, `ui.typography.font_weights.heavy` and `ui.typography.font_weights.light`. An old config that sets them still loads and validates, and lists them in the one removed-settings warning (PAN-410). The serialized-key consumer guard now counts only identifiers in runtime code: words in string literals and doc comments, test-only modules and hand-written Debug `fmt` bodies no longer count as a read. The remote gateway now checks `allow_network_exposure` again at its bind site, through the same `RemoteGatewayConfig::check_bind_exposure` that config validation uses, so a non-loopback `bind_addr` without the opt-in is refused before the socket opens.
 
@@ -125,6 +129,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pancetta-ft8` 0.9.7: the encoder and modulator are in every build. A program that uses the crate with default features (manta) now gets the decoder passes the station runs: A7 templates, cross-sequence A7 and the GFSK subtraction reference. Before, turning those flags on did nothing in that build. `transmit` now adds only the audio/PTT transmitter (`Ft8Transmitter` with `cpal`, `serialport` and `tokio`) and turns on the `serde` feature, so a `transmit` build also gets the crate's serde derives. `decode_cycle` output is unchanged (PAN-331).
 
 ### Fixed
+
+- PAN-529: Calls to a compound-callsign station now carry our full callsign and grid. Numeric reports and closing acknowledgements can complete the exchange, and resolved partner callsigns reach the QSO engine and logbook. Automated reference-decoder coverage only; live on-air qualification remains pending.
 
 - PAN-399: DX Hunter keeps a station's `!` (all-time new entity) after a cqdx spot refresh when the local logbook says it is all-time new. The `!` now follows the Pri score and Why text the row shows, so a later decode or a worked contact moves them together. Band Activity, the station card and everything sent to cqdx or remote clients are unchanged.
 

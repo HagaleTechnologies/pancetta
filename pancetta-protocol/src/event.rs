@@ -12,13 +12,44 @@
 //! multi-word field therefore carries an explicit `#[serde(rename = "...")]`.
 use crate::dto::{DecodedView, DxRow, PendingCall, Placement, QsoProgress, Spectrum};
 use crate::wire_serde;
+use pancetta_core::time::UtcTimestamp;
 use serde::{Deserialize, Serialize};
+
+/// Upload state announced for one QSO and destination by rig-api v1.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QsoLoggedState {
+    /// Scheduled or retrying.
+    Queued,
+    /// Accepted by the destination.
+    Uploaded,
+    /// Already present at the destination.
+    Duplicate,
+    /// Held until station restart (or unable to enter the queue).
+    Held,
+}
 
 /// A server→client event, tagged by `event` on the wire (rig-api.v1
 /// `serverEvent`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum ServerEvent {
+    /// Live-only rig-api v1.5 logbook upload state (Q-0081, ADR-0019).
+    /// A newly connected client does not receive prior events in Welcome.
+    QsoLogged {
+        /// QSO identifier shared with activeQsos.
+        #[serde(rename = "qsoId")]
+        qso_id: String,
+        /// Destination name (clublog, qrz, eqsl, cqdx or lotw).
+        destination: String,
+        /// Upload state.
+        state: QsoLoggedState,
+        /// Service receipt identifier, when available; always serialized.
+        #[serde(rename = "remoteId", default)]
+        remote_id: Option<String>,
+        /// UTC time of this state change.
+        at: UtcTimestamp,
+    },
     /// A single FT8 decode — nested as `{"event":"decoded","decoded":{…}}`.
     Decoded {
         /// The decode, enriched for display.
@@ -181,6 +212,16 @@ mod tests {
         let cases: &[(&str, ServerEvent)] = &[
             ("dxHunter", ServerEvent::DxHunter { rows: vec![] }),
             (
+                "qsoLogged",
+                ServerEvent::QsoLogged {
+                    qso_id: "q1".into(),
+                    destination: "cqdx".into(),
+                    state: QsoLoggedState::Queued,
+                    remote_id: None,
+                    at: UtcTimestamp::now(),
+                },
+            ),
+            (
                 "activeQsos",
                 ServerEvent::ActiveQsos {
                     qsos: vec![],
@@ -331,3 +372,7 @@ mod tests {
         assert!(j.contains(r#""binHz""#), "expected binHz in: {j}");
     }
 }
+
+#[cfg(test)]
+#[path = "event/tests/qso_logged_tests.rs"]
+mod qso_logged_tests;

@@ -699,106 +699,78 @@ cargo run --release -p pancetta-research --bin leaderboard   # ranked scorecards
 
 ---
 
-## Weekly FT8 benchmark (PAN-369)
+## Local FT8 benchmark (PAN-369, PAN-462)
 
-`.github/workflows/ft8-benchmark.yml` ("Weekly FT8 benchmark") runs
-`cargo bench -p pancetta-ft8` on one dedicated self-hosted machine and fails
-when any benchmark mean is more than 15 % above the reference stored on that
-machine. Timings are only comparable on the same hardware, so the reference
-lives on the bench host and nowhere else.
+The public repository does not run this benchmark in GitHub Actions. The former
+workflow is retained as an inactive reference at
+`.github/benchmarks/ft8-benchmark.yml`; it has no schedule or dispatch while
+outside `.github/workflows/`. Run `cargo bench -p pancetta-ft8` locally on one
+quiet Linux host. Compare only results produced on that same host.
 
-Live activation still requires a runner with the `ft8-bench` label and
-an initial baseline. Once the runner is registered, it can pick up
-scheduled jobs. Comparisons fail until the baseline has been seeded.
+### Disconnect any Actions runner
 
-### Register the bench host
+If a bench runner was previously registered, an administrator must stop its
+runner service on the host, remove its repository-level registration in
+Settings → Actions → Runners, and check whether an organization runner group
+still grants this repository access. Withdraw that group access or remove the
+runner from the group. Confirm the host no longer appears in this repository's
+runner inventory. Moving the workflow file alone does not revoke runner access.
+Keep this host disconnected from public repository Actions; future automation
+requires a private environment limited to trusted workflows and reviewed source.
 
-1. Pick one quiet Linux machine that runs nothing else while it benches:
-   no other runners, desktop sessions or cron jobs that load the CPU. Turn off
-   CPU frequency boosting if you can, so results stay stable.
-2. Install the build prerequisites: `git`, `python3`, a C compiler (the
-   `pancetta-ft8` build script compiles the vendored `ft8_lib` C sources) and
-   `curl` (the toolchain step installs `rustup` and the pinned Rust version
-   if they are missing).
-3. Register a GitHub Actions self-hosted runner for this repository with the
-   labels `self-hosted, linux, ft8-bench`, and run it as a service under a
-   dedicated user. Register exactly one host with the `ft8-bench` label: two
-   hosts under one label would compare one machine's timings against
-   another's reference.
+### Prepare the host
 
-### Where the baseline lives
+Use one quiet Linux machine with no competing runner, desktop session, or CPU
+heavy cron job. Disable CPU frequency boosting when practical. Install `git`,
+`python3`, a C compiler, and the pinned Rust toolchain in `rust-toolchain.toml`.
+Use a trusted checkout of the reviewed default branch, including submodules.
+Do not run a fork pull request's code on this host.
 
-The reference is a copy of Criterion's output tree, stored in the runner
-service user's state directory, outside the checkout:
-
-```text
-${XDG_STATE_HOME:-$HOME/.local/state}/pancetta/ft8-bench/<rust-version>/<baseline-revision>
-```
-
-`<rust-version>` comes from `rustc --version` (the version pinned in
-`rust-toolchain.toml`, for example `1.98.0`) and `<baseline-revision>` is the
-workflow's `BASELINE_REVISION` (currently `v1`). This directory must survive
-across runs: do not put it on a tmpfs, and do not let the runner's work-dir
-cleanup or a reinstall of the runner remove it. Each run writes its
-fresh Criterion output to a temporary directory under `$RUNNER_TEMP` and
-deletes it afterwards.
-
-### Seed the reference
-
-Once the host is registered, run Actions → "Weekly FT8 benchmark" → "Run
-workflow" on the default branch with `seed_baseline: true`. The run benches,
-checks that every benchmark produced a valid estimate, and then moves the
-result into place with one atomic rename. A seed run is refused when a
-non-empty baseline already exists at that path, and the job only runs on the
-default branch.
-
-### What the schedule checks
-
-The schedule runs every Monday at 12:00 UTC. A manual dispatch without
-`seed_baseline` makes the same comparison. For every benchmark it prints a
-line like:
-
-```text
-basic_decode/example: baseline 100 ns, current 116 ns (+16.00%)
-```
-
-The run fails when any benchmark's mean is more than 15 % above its baseline
-mean (`current × 100 > baseline × 115`; exactly +15.00 % passes), and names
-each one in a `REGRESSION <benchmark> exceeds +15%` line. It also fails when
-a benchmark is missing from either side, when the current run has a benchmark
-the baseline lacks, or when an estimate is unreadable or not a positive
-number. If no baseline exists at the expected path, the run fails and asks
-for a seed. The schedule never writes the baseline.
-
-To reproduce a comparison by hand, run this from the checkout on the
-bench host as the runner service user. Set `baseline_revision` to the
-workflow's `BASELINE_REVISION`.
+Criterion's baseline lives outside the checkout at
+`${XDG_STATE_HOME:-$HOME/.local/state}/pancetta/ft8-bench/<rust-version>/<baseline-revision>`.
+The Rust version comes from `rustc --version`; the baseline revision is `v1`
+from the inactive reference's `BASELINE_REVISION`. Keep this directory across
+runs. Set `baseline_revision` below to that value. Run this snippet from the
+trusted checkout on the bench host. Set `seed_baseline=1` once for a new
+namespace; leave it `0` for later comparisons.
 
 ```bash
 (
-  set -e
+  set -euo pipefail
   baseline_revision=v1
+  seed_baseline=0
   version_line=$(rustc --version)
   rust_version=$(awk '{print $2}' <<<"$version_line")
+  [[ $rust_version =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "Invalid Rust version: $version_line" >&2; exit 1; }
   baseline_dir="${XDG_STATE_HOME:-$HOME/.local/state}/pancetta/ft8-bench/$rust_version/$baseline_revision"
   CRITERION_HOME=$(mktemp -d)
   export CRITERION_HOME
   trap 'rm -rf -- "$CRITERION_HOME"' EXIT
   cargo bench -p pancetta-ft8
-  bash scripts/ci/check-criterion-regression.sh "$baseline_dir" "$CRITERION_HOME" 15
+  if [[ $seed_baseline == 1 ]]; then
+    if [[ -e $baseline_dir ]]; then
+      echo "Baseline already exists at $baseline_dir; refusing overwrite" >&2
+      exit 1
+    fi
+    bash scripts/ci/check-criterion-regression.sh "$CRITERION_HOME" "$CRITERION_HOME" 15
+    staging="$baseline_dir.tmp.$$"
+    trap 'rm -rf -- "$staging" "$CRITERION_HOME"' EXIT
+    mkdir -p "$(dirname "$baseline_dir")"
+    cp -a "$CRITERION_HOME" "$staging"
+    mv -T "$staging" "$baseline_dir"
+    echo "Stored baseline at $baseline_dir"
+  else
+    bash scripts/ci/check-criterion-regression.sh "$baseline_dir" "$CRITERION_HOME" 15
+  fi
 )
 ```
 
-The comparator's own tests run offline with
-`bash scripts/ci/tests/check-criterion-regression.sh`.
+The comparator prints each benchmark's baseline, current mean, and percentage
+change. It fails for a mean more than 15% above baseline, a missing or extra
+benchmark, or invalid estimates. Exactly +15% passes. The comparator's offline
+tests run with `bash scripts/ci/tests/check-criterion-regression.sh`.
 
-### Hardware or toolchain changes
-
-- **Toolchain bump.** A new pinned Rust version resolves to a new
-  `<rust-version>` directory, so the first scheduled run after the bump fails
-  for lack of a baseline. Seed it as above.
-- **Hardware change, or a deliberate rebaseline** (an accepted slowdown, an
-  OS upgrade that shifts timings). Bump `BASELINE_REVISION` in the workflow
-  (`v1` → `v2`) in a PR, merge it, then seed the new revision.
-- Never edit, overwrite or delete the stored baseline in place to make a
-  failing run pass. Old revisions can stay on disk as history.
+For a toolchain bump, the new Rust version creates a new baseline namespace:
+seed it locally. For hardware changes or an accepted timing shift, bump
+`BASELINE_REVISION` in the inactive reference through review and seed the new
+revision. Never overwrite or edit a stored baseline to make a comparison pass.

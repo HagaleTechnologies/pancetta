@@ -3040,3 +3040,7 @@ fn broadcast_pending_revocation<W: pancetta_agent::relay::WsConn>(
 #[cfg(test)]
 #[path = "tests/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/qso_logged_tests.rs"]
+mod qso_logged_tests;

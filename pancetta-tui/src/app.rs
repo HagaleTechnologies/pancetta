@@ -2994,7 +2994,12 @@ impl App {
         let current = self
             .displayed_callers()
             .get(self.callers_scroll)
-            .and_then(|m| m.call_sign.clone());
+            .and_then(|m| {
+                m.call_sign
+                    .as_deref()
+                    .and_then(pancetta_core::callsign::resolve_hash_render)
+                    .map(str::to_uppercase)
+            });
         self.callers_pinned_call = current.clone();
         if current != self.caller_override_for {
             self.caller_reply_override = None;
@@ -4768,7 +4773,11 @@ impl App {
                 // there. Clamp into the FT8 passband like the Band Activity arm.
                 let audio_hz = (msg.delta_freq.round() as u64)
                     .clamp(AUDIO_PASSBAND_MIN_HZ, AUDIO_PASSBAND_MAX_HZ);
-                Some((callsign.clone(), audio_hz, msg.slot_parity))
+                Some((
+                    pancetta_core::callsign::resolve_hash_render(callsign)?.to_string(),
+                    audio_hz,
+                    msg.slot_parity,
+                ))
             }
             _ => None,
         }
@@ -4902,6 +4911,11 @@ impl App {
         {
             return Some(SpaceAction::Refused { message });
         }
+        let Some(plain_call) = pancetta_core::callsign::resolve_hash_render(&callsign) else {
+            return Some(SpaceAction::Refused {
+                message: "Callsign hash unresolved".to_string(),
+            });
+        };
 
         // A retained native report from another band cannot stand in for
         // the selected WSJT-X decode after a QSY.
@@ -4909,7 +4923,8 @@ impl App {
             m.is_directed_at_us
                 && m.call_sign
                     .as_deref()
-                    .is_some_and(|c| c.eq_ignore_ascii_case(&callsign))
+                    .and_then(pancetta_core::callsign::resolve_hash_render)
+                    .is_some_and(|c| c.eq_ignore_ascii_case(plain_call))
                 && external_origin.is_none_or(|(_, dial, _)| same_band_dial(dial, m.frequency))
                 && self.external_decode_refusal(m).is_none()
         });
@@ -4920,7 +4935,7 @@ impl App {
             let reply_freq =
                 (msg.delta_freq.round() as u64).clamp(AUDIO_PASSBAND_MIN_HZ, AUDIO_PASSBAND_MAX_HZ);
             return Some(SpaceAction::Reply {
-                callsign,
+                callsign: plain_call.to_string(),
                 frequency: reply_freq,
                 dx_parity: msg.slot_parity,
                 step,
@@ -5023,7 +5038,10 @@ impl App {
     /// row matching `callsign`. An `EX+N` row with a network frequency
     /// keeps the PAN-287 spot-call path.
     fn focused_external_origin(&self, callsign: &str) -> Option<(&str, f64, &str)> {
-        let same = |c: &str| pancetta_core::callsign::callsigns_match(c, callsign);
+        let same = |c: &str| {
+            c.eq_ignore_ascii_case(callsign)
+                || pancetta_core::callsign::callsigns_match(c, callsign)
+        };
         let msg = match self.active_panel {
             ActivePanel::BandActivity => self
                 .displayed_messages()
@@ -5189,15 +5207,24 @@ impl App {
             // logs/QSO context — but it isn't a callsign at all and can
             // never actually be called, so it must not become a selectable
             // Callers-panel row (`selected_caller` reads this same list).
-            if call.as_str() == "<...>" {
+            let Some(identity) = pancetta_core::callsign::resolve_hash_render(call) else {
                 continue;
-            }
-            let key = call.to_uppercase();
+            };
+            let key = identity.to_uppercase();
             if seen.insert(key) {
                 out.push(msg);
             }
         }
         out
+    }
+
+    pub fn has_unresolved_caller_hash(&self) -> bool {
+        self.decoded_messages.iter().any(|msg| {
+            msg.is_directed_at_us
+                && msg.call_sign.as_deref().is_some_and(|call| {
+                    pancetta_core::callsign::resolve_hash_render(call).is_none()
+                })
+        })
     }
 
     /// Re-derive `callers_scroll` from the pinned callsign and reset the reply
@@ -5218,7 +5245,12 @@ impl App {
         let calls: Vec<Option<String>> = self
             .displayed_callers()
             .iter()
-            .map(|m| m.call_sign.clone())
+            .map(|m| {
+                m.call_sign
+                    .as_deref()
+                    .and_then(pancetta_core::callsign::resolve_hash_render)
+                    .map(str::to_uppercase)
+            })
             .collect();
         let len = calls.len();
 
@@ -5410,7 +5442,12 @@ impl App {
         self.caller_reply_override = Some(LADDER[next]);
         // Pin the override to the selected caller so a later selection change
         // resets it.
-        self.caller_override_for = self.selected_caller().and_then(|m| m.call_sign.clone());
+        self.caller_override_for = self.selected_caller().and_then(|m| {
+            m.call_sign
+                .as_deref()
+                .and_then(pancetta_core::callsign::resolve_hash_render)
+                .map(str::to_uppercase)
+        });
     }
 
     /// Signal report (dB) we would send the selected caller, derived from the
@@ -6111,8 +6148,10 @@ fn directed_caller_count(messages: &VecDeque<DecodedMessageView>) -> usize {
             continue;
         }
         if let Some(call) = msg.call_sign.as_ref() {
-            if !call.is_empty() && call.as_str() != "<...>" {
-                seen.insert(call.to_uppercase());
+            if let Some(identity) = pancetta_core::callsign::resolve_hash_render(call) {
+                if !identity.is_empty() {
+                    seen.insert(identity.to_uppercase());
+                }
             }
         }
     }
@@ -7125,7 +7164,7 @@ mod tests {
         assert!(app.status_message().starts_with("Error: "));
     }
 
-    fn fixture_view_directed(call: &str, snr: i32) -> DecodedMessageView {
+    pub(super) fn fixture_view_directed(call: &str, snr: i32) -> DecodedMessageView {
         let mut v = fixture_view(call, snr);
         v.is_directed_at_us = true;
         v.message = format!("K5ARH {} -10", call);
@@ -12395,3 +12434,7 @@ mod startup_rig_band_tests;
 #[cfg(test)]
 #[path = "app/tests/settled_rig_band_tests.rs"]
 mod settled_rig_band_tests;
+
+#[cfg(test)]
+#[path = "app/tests/caller_hash_identity_tests.rs"]
+mod caller_hash_identity_tests;
