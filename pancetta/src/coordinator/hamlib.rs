@@ -362,6 +362,44 @@ impl ReceiveOverloadRuntime {
 /// may stamp the wrong band.
 const RIG_INITIAL_READ_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// PAN-541: how long, after the 2 s settle, startup keeps probing a freshly
+/// spawned managed rigctld for `cm108`, `serial_dtr` or RTS on the CAT port.
+/// rigctld binds its port only after `rig_open()` returns, which can take
+/// longer than the settle. The budget covers one fully retried slow-rig open.
+/// After a prompt teardown, a PAN-59 live switch that waits out the whole
+/// budget still answers inside the rig picker's 20 s timer. A slow teardown
+/// plus a late bind can pass it, and the picker then reports a timeout while
+/// the switch finishes and reports its own outcome.
+const MANAGED_RIGCTLD_BIND_WAIT: Duration = Duration::from_secs(8);
+
+/// PAN-541: the longest single connect attempt that starts inside
+/// [`MANAGED_RIGCTLD_BIND_WAIT`]; such an attempt also ends by the deadline,
+/// so a hanging non-loopback host cannot overrun the budget. The last probe,
+/// at the deadline, uses [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`] instead.
+const MANAGED_RIGCTLD_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// PAN-541: the longest pause between failed probes of a managed rigctld.
+const MANAGED_RIGCTLD_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+/// PAN-541: the connect timeout of the last probe, which starts at the
+/// [`MANAGED_RIGCTLD_BIND_WAIT`] deadline so a listener that came up during
+/// the final pause is still found. The whole wait ends at most this long
+/// after the deadline.
+const MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// PAN-541: what the bounded probe of a freshly spawned managed rigctld found.
+pub(super) enum ManagedRigctldBind {
+    /// A socket opened at the endpoint. Startup holds it through the
+    /// endpoint, PTT-argument and liveness checks, then drops it; the client
+    /// dials its own connections (PAN-540).
+    Listening(tokio::net::TcpStream),
+    /// The child was still alive when the wait of this length ran out.
+    NotListening(Duration),
+    /// The child exited (its handle is cleared) or its state could not be
+    /// read (its handle stays for teardown). Neither authorizes PTT.
+    Gone,
+}
+
 /// PAN-19 HIGH follow-up (round 3, Codex P1): maximum ADDITIONAL time to
 /// wait -- on top of whatever `RIG_INITIAL_READ_TIMEOUT` above already
 /// spent -- for the Hamlib task's message loop to confirm it has actually
@@ -1769,6 +1807,89 @@ impl super::ApplicationCoordinator {
         pancetta_hamlib::resolve_model(model).ok()
     }
 
+    /// PAN-541: the managed-rigctld bind budget; tests can shorten it.
+    fn managed_rigctld_bind_wait(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(wait) = self.test_managed_rigctld_bind_wait {
+            return wait;
+        }
+        MANAGED_RIGCTLD_BIND_WAIT
+    }
+
+    /// PAN-541: whether the managed rigctld child is still running. A
+    /// confirmed exit clears the handle. An unreadable state answers `None`
+    /// and keeps the handle for teardown.
+    fn managed_rigctld_alive(&mut self) -> Option<bool> {
+        let Some(child) = self.rigctld_process.as_ref() else {
+            return Some(false);
+        };
+        let status = match child.lock() {
+            Ok(mut child) => child.try_wait(),
+            Err(_) => {
+                warn!("Cannot check the managed rigctld during startup: child lock poisoned");
+                return None;
+            }
+        };
+        match status {
+            Ok(None) => Some(true),
+            Ok(Some(status)) => {
+                warn!("rigctld exited during startup ({status})");
+                self.rigctld_process = None;
+                Some(false)
+            }
+            Err(e) => {
+                warn!("Cannot check the managed rigctld during startup: {e}");
+                None
+            }
+        }
+    }
+
+    /// PAN-541: probe a freshly spawned managed rigctld until it listens,
+    /// exits, or the bind budget runs out. The first probe runs at once;
+    /// each later one follows a pause of at most
+    /// [`MANAGED_RIGCTLD_RETRY_INTERVAL`]. Pauses and probes that start
+    /// before the deadline end by it. The last probe starts at the deadline
+    /// and gets [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`], so a listener that
+    /// is up by the deadline is found. Liveness is checked after every
+    /// failed probe, and the budget expiry is reported only for a child that
+    /// is still alive.
+    pub(super) async fn wait_for_managed_rigctld(
+        &mut self,
+        endpoint: (&str, u16),
+    ) -> ManagedRigctldBind {
+        let budget = self.managed_rigctld_bind_wait();
+        let deadline = tokio::time::Instant::now() + budget;
+        loop {
+            let started = tokio::time::Instant::now();
+            let last = started >= deadline;
+            let attempt = if last {
+                MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT
+            } else {
+                (deadline - started).min(MANAGED_RIGCTLD_CONNECT_TIMEOUT)
+            };
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(attempt, tokio::net::TcpStream::connect(endpoint)).await
+            {
+                return ManagedRigctldBind::Listening(stream);
+            }
+            match self.managed_rigctld_alive() {
+                Some(true) => {}
+                Some(false) | None => return ManagedRigctldBind::Gone,
+            }
+            if last {
+                warn!(
+                    "Managed rigctld was still not listening after {} at {}:{}",
+                    super::ptt_line::format_bind_wait(budget),
+                    endpoint.0,
+                    endpoint.1
+                );
+                return ManagedRigctldBind::NotListening(budget);
+            }
+            let now = tokio::time::Instant::now();
+            tokio::time::sleep_until(deadline.min(now + MANAGED_RIGCTLD_RETRY_INTERVAL)).await;
+        }
+    }
+
     /// Build the managed `rigctld` command for a resolved model ID (PAN-340).
     ///
     /// The model ID arrives already resolved ([`Self::hamlib_model_id`] /
@@ -1778,12 +1899,17 @@ impl super::ApplicationCoordinator {
     /// unchanged from the inline construction this replaced. Stdout is
     /// discarded; stderr is piped (PAN-332) so the managed spawn's
     /// `drain_child_stderr_to_warn` reader can log it at WARN.
+    ///
+    /// PAN-476: with `ptt`, `-P <TYPE> -p <device>` follows `-T <host>` as
+    /// four separate argv elements, so rigctld keys that line on `T 1`/`T 0`.
+    /// Only `ptt_line::ptt_route` builds a [`super::ptt_line::RigctldPtt`].
     pub(crate) fn rigctld_command(
         model_id: u32,
         serial_port: &str,
         baud_rate: u32,
         listen_host: &str,
         listen_port: u16,
+        ptt: Option<&super::ptt_line::RigctldPtt>,
     ) -> std::process::Command {
         let mut command = std::process::Command::new("rigctld");
         command.args([
@@ -1798,6 +1924,9 @@ impl super::ApplicationCoordinator {
             "-T",
             listen_host,
         ]);
+        if let Some(ptt) = ptt {
+            command.args(["-P", ptt.ptt_type(), "-p", ptt.device()]);
+        }
         command
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
@@ -1860,6 +1989,7 @@ impl super::ApplicationCoordinator {
     }
 
     pub(crate) async fn start_hamlib_component(&mut self) -> Result<()> {
+        self.rigctld_start_deferred = false;
         let span = span!(Level::INFO, "start_hamlib");
         let _enter = span.enter();
 
@@ -1900,8 +2030,8 @@ impl super::ApplicationCoordinator {
 
         if self
             .rigctld_process
-            .as_mut()
-            .is_some_and(|child| child.try_wait().ok().flatten().is_some())
+            .as_deref()
+            .is_some_and(super::ptt_line::managed_rigctld_exited)
         {
             self.rigctld_process.take();
         }
@@ -2009,28 +2139,89 @@ impl super::ApplicationCoordinator {
                 .await;
                 return Ok(());
             }
+        }
 
-            // Check if rigctld is already running
-            let already_running =
-                tokio::net::TcpStream::connect(format!("{}:{}", rigctld_host, rigctld_port))
-                    .await
-                    .is_ok();
+        // PAN-476: `ptt_line::ptt_route` is the one mapping from `rig.ptt`
+        // to a keying path: CAT, pancetta's own RTS line on a separate port
+        // (PAN-357), or managed rigctld spawned with `-P`/`-p`.
+        let ptt_route = super::ptt_line::ptt_route(&rig_config, rig_enabled);
+        let wanted_rigctld_ptt = match &ptt_route {
+            super::ptt_line::PttRoute::Rigctld(ptt) => Some(ptt.clone()),
+            _ => None,
+        };
+        // PAN-357: `rig.ptt.method = "serial_rts"` on a separate port keys
+        // the RTS line of `rig.ptt.device` instead of CAT. Reconcile the
+        // coordinator's single line with this start's target, then (below)
+        // wrap the rig so every `set_ptt` (command loop, watchdog, teardown,
+        // overload guard) drives the line and every other call still reaches
+        // rigctld. PAN-476: this runs before any rigctld spawn, so a port
+        // pancetta held is released before rigctld opens it.
+        let ptt_line_target = match &ptt_route {
+            super::ptt_line::PttRoute::Line(device) => Some(device.clone()),
+            _ => None,
+        };
+        #[cfg(test)]
+        let ptt_line_target = self.test_ptt_line_device.clone().or(ptt_line_target);
+        let mut line_blocks_rigctld = false;
+        if let Err(e) = self
+            .ptt_line
+            .configure(ptt_line_target.clone(), &rig_config.interface.port)
+            .await
+        {
+            warn!("Serial PTT: {e:#}");
+            let unreleased = self.ptt_line.unreleased_device();
+            line_blocks_rigctld = unreleased.as_deref().is_some_and(|device| {
+                super::ptt_line::rigctld_opens_device(
+                    device,
+                    &rig_config.interface.port,
+                    wanted_rigctld_ptt.as_ref(),
+                )
+            });
+            let consequence = if line_blocks_rigctld {
+                "Managed rigctld startup is blocked until the previous PTT line is confirmed low."
+            } else if unreleased.is_some() {
+                "TX keys with the new PTT settings once that line is confirmed low."
+            } else if self.ptt_line.has_device() {
+                "TX will not key until the port opens; each key-down retries it."
+            } else {
+                "TX will not key until rig.ptt.device names a separate port."
+            };
+            report_rig_error(
+                &self.message_bus,
+                format!("Serial PTT: {e:#}. {consequence}"),
+            )
+            .await;
+        }
 
-            if already_running {
+        let endpoint = (rigctld_host.as_str(), rigctld_port);
+        let mut listening_stream = None;
+        // PAN-541: the bind budget a live managed child ran out, if it did.
+        let mut managed_bind_timeout = None;
+        if rig_enabled {
+            listening_stream = tokio::net::TcpStream::connect(endpoint).await.ok();
+            if listening_stream.is_some() {
                 info!(
                     "rigctld already running on {}:{}",
                     rigctld_host, rigctld_port
                 );
+            } else if line_blocks_rigctld {
+                self.rigctld_start_deferred = true;
+                warn!("Skipping managed rigctld startup until the previous PTT line is released");
             } else if let Ok(model_id) = pancetta_hamlib::resolve_model(&rig_config.model) {
                 // rigctld knows the correct serial parameters (stop bits, parity,
                 // flow control) for each rig model -- we only need to specify
                 // model, port, and baud rate.
+                let ptt_note = wanted_rigctld_ptt
+                    .as_ref()
+                    .map(|ptt| format!(", ptt={ptt}"))
+                    .unwrap_or_default();
                 info!(
-                    "Spawning rigctld: model={} (hamlib {}), port={}, baud={}",
+                    "Spawning rigctld: model={} (hamlib {}), port={}, baud={}{}",
                     rig_config.model,
                     model_id,
                     rig_config.interface.port,
-                    rig_config.interface.baud_rate
+                    rig_config.interface.baud_rate,
+                    ptt_note
                 );
 
                 match Self::rigctld_command(
@@ -2039,6 +2230,7 @@ impl super::ApplicationCoordinator {
                     rig_config.interface.baud_rate,
                     &rigctld_host,
                     rigctld_port,
+                    wanted_rigctld_ptt.as_ref(),
                 )
                 .spawn()
                 {
@@ -2048,9 +2240,35 @@ impl super::ApplicationCoordinator {
                             // Detached reader ends at EOF when the managed child exits.
                             tokio::task::spawn_blocking(move || drain_child_stderr_to_warn(stderr));
                         }
-                        self.rigctld_process = Some(child);
+                        self.rigctld_process = Some(Arc::new(std::sync::Mutex::new(child)));
+                        self.rigctld_spawned_ptt = wanted_rigctld_ptt
+                            .clone()
+                            .map(|ptt| (ptt, rigctld_host.clone(), rigctld_port));
                         // Give rigctld time to bind the port and open the serial device
                         tokio::time::sleep(Duration::from_secs(2)).await;
+                        if self
+                            .rigctld_process
+                            .as_deref()
+                            .is_some_and(super::ptt_line::managed_rigctld_exited)
+                        {
+                            warn!("rigctld exited during startup");
+                            self.rigctld_process = None;
+                        } else if wanted_rigctld_ptt.is_some() {
+                            // PAN-541: rigctld binds only after `rig_open()`
+                            // returns, which a slow rig can push past the
+                            // settle. Keep probing the live child for a
+                            // bounded time instead of refusing PTT for the
+                            // whole session after one refused connect.
+                            match self.wait_for_managed_rigctld(endpoint).await {
+                                ManagedRigctldBind::Listening(stream) => {
+                                    listening_stream = Some(stream);
+                                }
+                                ManagedRigctldBind::NotListening(wait) => {
+                                    managed_bind_timeout = Some(wait);
+                                }
+                                ManagedRigctldBind::Gone => {}
+                            }
+                        }
                     }
                     Err(e) => {
                         warn!(
@@ -2091,6 +2309,55 @@ impl super::ApplicationCoordinator {
             }
         }
 
+        // Keep the socket opened during the managed-child check, so the
+        // daemon it reached is the child checked below. After this, the
+        // client asks the managed-PTT authority on each connect (PAN-540):
+        // a redial can key only while that same child is still running.
+        let daemon_listening = listening_stream.is_some();
+        let managed_rigctld_ptt = self
+            .rigctld_spawned_ptt
+            .as_ref()
+            .filter(|(_, host, port)| (host.as_str(), *port) == endpoint)
+            .filter(|_| {
+                daemon_listening
+                    && self
+                        .rigctld_process
+                        .as_deref()
+                        .is_some_and(super::ptt_line::managed_rigctld_running)
+            })
+            .map(|(ptt, _, _)| ptt);
+        let ptt_refusal = match &ptt_route {
+            super::ptt_line::PttRoute::Refused(reason) => Some(format!("PTT: {reason}")),
+            super::ptt_line::PttRoute::Rigctld(ptt) => {
+                let refusal = super::ptt_line::rigctld_ptt_refusal(
+                    &rig_config.ptt.method,
+                    ptt,
+                    managed_rigctld_ptt,
+                    daemon_listening,
+                    managed_bind_timeout,
+                    &format!("{rigctld_host}:{rigctld_port}"),
+                );
+                if refusal.is_none() {
+                    info!(
+                        "PTT keys through managed rigctld ({ptt}, rig.ptt.method = {})",
+                        rig_config.ptt.method.config_name()
+                    );
+                }
+                refusal
+            }
+            super::ptt_line::PttRoute::Cat | super::ptt_line::PttRoute::Line(_) => None,
+        };
+        if let Some(reason) = &ptt_refusal {
+            warn!("{reason}");
+            report_rig_error(&self.message_bus, reason.clone()).await;
+        }
+
+        drop(listening_stream);
+        let managed_ptt_authority = self
+            .rigctld_process
+            .clone()
+            .filter(|_| wanted_rigctld_ptt.is_some() && ptt_refusal.is_none())
+            .map(super::ptt_line::managed_ptt_authority);
         let rig: Arc<dyn pancetta_hamlib::RigControl + Send + Sync> = if !rig_enabled {
             info!("Rig control disabled, using mock rig");
             self.rig_control_disabled_rig()
@@ -2100,7 +2367,12 @@ impl super::ApplicationCoordinator {
                 host: rigctld_host.clone(),
                 port: rigctld_port,
                 ..Default::default()
-            });
+            })
+            .with_ptt_refusal(ptt_refusal);
+            let client = match managed_ptt_authority {
+                Some(authority) => client.with_managed_ptt_authority(authority),
+                None => client,
+            };
             let client = match data_mode_policy {
                 Some(policy) => client.with_data_mode(policy, self.message_bus.data_mode.clone()),
                 None => client,
@@ -2108,31 +2380,6 @@ impl super::ApplicationCoordinator {
             Arc::new(client)
         };
 
-        // PAN-357: `rig.ptt.method = "serial_rts"` keys the RTS line of
-        // `rig.ptt.device` instead of CAT. Reconcile the coordinator's single
-        // line with this start's target, then wrap the rig so every
-        // `set_ptt` below (command loop, watchdog, teardown, overload guard)
-        // drives the line and every other call still reaches rigctld.
-        let ptt_line_target = super::ptt_line::line_target(&rig_config, rig_enabled);
-        #[cfg(test)]
-        let ptt_line_target = self.test_ptt_line_device.clone().or(ptt_line_target);
-        if let Err(e) = self
-            .ptt_line
-            .configure(ptt_line_target.clone(), &rig_config.interface.port)
-            .await
-        {
-            warn!("Serial PTT: {e:#}");
-            let consequence = if self.ptt_line.has_device() {
-                "TX will not key until the port opens; each key-down retries it."
-            } else {
-                "TX will not key until rig.ptt.device names a separate port."
-            };
-            report_rig_error(
-                &self.message_bus,
-                format!("Serial PTT: {e:#}. {consequence}"),
-            )
-            .await;
-        }
         // A line the reconcile could not switch away from (it may still be
         // asserted) keeps the wrapper even when the new settings key by CAT:
         // the wrapper's unkeys drive that line and its `get_ptt` reports it,
@@ -4038,6 +4285,24 @@ pub(crate) fn model_recognized(model: &str) -> bool {
 }
 
 impl super::ApplicationCoordinator {
+    pub(crate) async fn start_deferred_rigctld(&mut self) {
+        if !self.rigctld_start_deferred
+            || self.shutdown_signal.load(Ordering::Acquire)
+            || self.ptt_active.load(Ordering::Acquire)
+            || self.ptt_line.unreleased_device().is_some()
+        {
+            return;
+        }
+        info!("Previous PTT line confirmed low; starting deferred managed rigctld");
+        self.rigctld_start_deferred = false;
+        let (respond, response) = tokio::sync::oneshot::channel();
+        self.handle_hamlib_reconnect_request(HamlibReconnectRequest { respond })
+            .await;
+        if let Ok(Err(error)) = response.await {
+            warn!("Deferred managed rigctld start failed: {error:#}");
+        }
+    }
+
     /// Handle a PAN-59 live rig-config-switch request: refuse while PTT is
     /// active (tearing down Hamlib mid-key-down would yank CAT/PTT control
     /// out from under an active transmission -- the same safety instinct as
@@ -4112,14 +4377,16 @@ impl super::ApplicationCoordinator {
         // generation is still a connection to THIS OLD rigctld -- killing
         // it first would sever that connection and defeat the very retry
         // loop that guarantees the rig gets unkeyed before we tear down.
-        if let Some(mut child) = self.rigctld_process.take() {
+        if let Some(child) = self.rigctld_process.take() {
+            let pid = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
             info!(
-                "PAN-59 rig switch: stopping managed rigctld (PID {}) so a fresh one spawns \
-                 with the new model/port/baud",
-                child.id()
+                "PAN-59 rig switch: stopping managed rigctld (PID {pid}) so a fresh one spawns \
+                 with the new model/port/baud"
             );
-            let _ = child.kill();
-            let _ = child.wait();
+            super::ptt_line::kill_managed_rigctld(&child);
         }
 
         let mut result = self.start_hamlib_component().await;
@@ -8316,6 +8583,7 @@ mod tests {
                 38400,
                 "127.0.0.1",
                 4532,
+                None,
             );
             assert_eq!(command.get_program(), "rigctld");
             let args: Vec<String> = command
@@ -8684,7 +8952,7 @@ mod pan_59_reconnect_tests {
             .spawn()
             .expect("failed to spawn stand-in process for the test");
         let stand_in_pid = stand_in.id();
-        coordinator.rigctld_process = Some(stand_in);
+        coordinator.rigctld_process = Some(Arc::new(std::sync::Mutex::new(stand_in)));
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         coordinator

@@ -62,12 +62,19 @@ struct RigctldState {
     last_signal_strength: i32,
 }
 
+/// PAN-540: answers whether the managed rigctld the caller checked at start
+/// is still running. [`RigctldClient`] asks it once per opened socket; a
+/// connection it approved may key, any other can only unkey. It must fail
+/// closed (answer `false` when it cannot tell).
+pub type ManagedPttAuthority = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// A persistent connection to rigctld with a buffered reader.
 /// The BufReader must be kept alive across commands so that
 /// partially-read data isn't lost between calls.
 struct RigctldConnection {
     reader: BufReader<tokio::io::ReadHalf<TcpStream>>,
     writer: tokio::io::WriteHalf<TcpStream>,
+    managed_ptt: bool,
 }
 
 /// Rigctld TCP client
@@ -79,6 +86,14 @@ pub struct RigctldClient {
     mode_epoch: u64,
     transaction: Mutex<()>,
     data_mode: Option<(DataModePolicy, DataModeReadiness)>,
+    /// PAN-476: when set, every key-down (`On`, `OnMic`, `OnData`) fails
+    /// with this reason before anything is written; an unkey still sends
+    /// `T 0`.
+    ptt_refusal: Option<String>,
+    /// PAN-540: when set, every connect asks it after its socket opens,
+    /// and only a connection it approved may send a key-down. Every
+    /// connection can still unkey.
+    managed_ptt_authority: Option<ManagedPttAuthority>,
     /// Persistent connection (reader + writer)
     conn: Arc<Mutex<Option<RigctldConnection>>>,
     /// Internal state
@@ -108,6 +123,8 @@ impl RigctldClient {
             mode_epoch: 0,
             transaction: Mutex::new(()),
             data_mode: None,
+            ptt_refusal: None,
+            managed_ptt_authority: None,
             conn: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(RigctldState {
                 connected: false,
@@ -124,6 +141,25 @@ impl RigctldClient {
         readiness.configure(true);
         self.mode_epoch = readiness.epoch();
         self.data_mode = Some((policy, readiness));
+        self
+    }
+
+    /// PAN-476: refuse every key-down with `reason` (the daemon this client
+    /// talks to cannot key the configured PTT line). `None` keys normally.
+    /// Unkeys are never refused.
+    pub fn with_ptt_refusal(mut self, reason: Option<String>) -> Self {
+        self.ptt_refusal = reason;
+        self
+    }
+
+    /// PAN-540: bind key-down to a managed rigctld. Every connect asks
+    /// `authority` once, after its socket opens and before it is used;
+    /// only a connection it approved may send a key-down. The caller's
+    /// authority answers whether the managed child it checked for the
+    /// requested PTT arguments is still running. Every connection can
+    /// still send PTT-off, and a key-down is never redialled or replayed.
+    pub fn with_managed_ptt_authority(mut self, authority: ManagedPttAuthority) -> Self {
+        self.managed_ptt_authority = Some(authority);
         self
     }
 
@@ -289,7 +325,6 @@ impl RigctldClient {
             self.config.host, self.config.port
         );
 
-        // Try to connect with timeout
         let addr = format!("{}:{}", self.config.host, self.config.port);
         let connect_result = timeout(
             Duration::from_millis(self.config.timeout_ms),
@@ -300,12 +335,26 @@ impl RigctldClient {
         match connect_result {
             Ok(Ok(stream)) => {
                 stream.set_nodelay(true)?;
+                // PAN-540: ask after the socket opened. A managed child that
+                // is running now was running when this socket connected, so
+                // this socket reached it.
+                let managed_ptt = match &self.managed_ptt_authority {
+                    Some(authority) => {
+                        let running = authority();
+                        if !running {
+                            warn!("Managed rigctld is not running: this connection cannot key");
+                        }
+                        running
+                    }
+                    None => false,
+                };
 
                 // Split into reader/writer and wrap reader in BufReader
                 let (read_half, write_half) = tokio::io::split(stream);
                 *self.conn.lock().await = Some(RigctldConnection {
                     reader: BufReader::new(read_half),
                     writer: write_half,
+                    managed_ptt,
                 });
 
                 // Update state
@@ -363,6 +412,14 @@ impl RigctldClient {
 
     async fn send_command_inner(&self, command: &str, require_ack: bool) -> Result<String> {
         let mut conn_guard = self.conn.lock().await;
+        if self.managed_ptt_authority.is_some()
+            && Self::is_ptt_key_down(command)
+            && conn_guard.as_ref().is_some_and(|conn| !conn.managed_ptt)
+        {
+            return Err(anyhow!(
+                "PTT: the managed rigctld is not running. Restart pancetta to enable key-down."
+            ));
+        }
         let Some(mut conn) = conn_guard.take() else {
             self.invalidate_mode();
             self.state.write().await.connected = false;
@@ -456,6 +513,7 @@ impl RigctldClient {
         let mut conn = guard
             .take()
             .ok_or_else(|| anyhow!("Not connected to rigctld"))?;
+        let mut capabilities_rejected = false;
         let result = tokio::time::timeout_at(deadline, async {
             let mut replies = Vec::new();
             for command in commands {
@@ -477,6 +535,13 @@ impl RigctldClient {
                     let line = line.trim();
                     if line.starts_with("RPRT") {
                         if line != "RPRT 0" {
+                            // The optional dump_caps query can receive a complete error reply.
+                            // Keep that socket so an unsupported query cannot revoke PTT.
+                            capabilities_rejected = extended
+                                && conn.managed_ptt
+                                && line
+                                    .strip_prefix("RPRT ")
+                                    .is_some_and(|status| status.parse::<i32>().is_ok());
                             return Err(anyhow!("Rigctld gain error: {line}"));
                         }
                         if !extended && command.starts_with("l ") {
@@ -510,7 +575,7 @@ impl RigctldClient {
         .await
         .map_err(|_| anyhow!("Gain transaction timeout"))
         .and_then(|value| value);
-        if result.is_ok() {
+        if result.is_ok() || capabilities_rejected {
             *guard = Some(conn);
             cancellation.completed = true;
         } else {
@@ -519,8 +584,8 @@ impl RigctldClient {
         result
     }
 
-    /// One `+\dump_caps` transaction. A failure drops the link like any gain
-    /// transaction; the coordinator's poll loop redials it.
+    /// A transport failure during `+\dump_caps` drops the link. A complete
+    /// rejection keeps an authorized managed PTT socket available.
     async fn dump_caps(&self) -> Result<String> {
         let replies = self
             .gain_request(
@@ -559,6 +624,10 @@ impl RigctldClient {
 
     /// Send command with retry logic
     async fn send_command_with_retry(&self, command: &str) -> Result<String> {
+        if self.managed_ptt_authority.is_some() && Self::is_ptt_key_down(command) {
+            // Never redial or replay a key-down after a transport error.
+            return self.send_command_inner(command, command == "T 1").await;
+        }
         let mut last_error = None;
 
         for attempt in 0..self.config.retry_count {
@@ -737,6 +806,12 @@ impl RigctldClient {
                 verb
             ));
         }
+        // PAN-476: a raw key-down must not bypass the PTT refusal.
+        if Self::is_ptt_key_down(cmd) {
+            if let Some(reason) = &self.ptt_refusal {
+                return Err(anyhow!("{reason}"));
+            }
+        }
         let _transaction = self.managed_lock().await;
         if self.data_mode.is_some() {
             // Raw commands must not bypass the generation or keyed-state gates.
@@ -762,6 +837,22 @@ impl RigctldClient {
             }
         }
         self.send_command_with_retry(cmd).await
+    }
+
+    fn is_ptt_key_down(command: &str) -> bool {
+        let mut tokens = command.split_whitespace();
+        if !matches!(tokens.next(), Some("T" | "\\set_ptt")) {
+            return false;
+        }
+        // Accept an explicit off argument, optionally preceded by a VFO.
+        // A trailing zero alone does not establish that the command unkeys.
+        match (tokens.next(), tokens.next(), tokens.next()) {
+            (Some("0"), None, None) => false,
+            (Some(vfo), Some("0"), None) => {
+                !vfo.starts_with(|character: char| character.is_ascii_alphabetic())
+            }
+            _ => true,
+        }
     }
 
     /// Returns `true` iff the first whitespace-separated token of `cmd` is in
@@ -1195,6 +1286,11 @@ impl RigControl for RigctldClient {
 
     #[instrument(skip(self))]
     async fn set_ptt(&self, _vfo: Vfo, state: PttState) -> Result<()> {
+        if state != PttState::Off {
+            if let Some(reason) = &self.ptt_refusal {
+                return Err(anyhow!("{reason}"));
+            }
+        }
         let _transaction = self.managed_lock().await;
         if self.data_mode.is_some() && state != PttState::Off {
             if !self.mode_ready() {
@@ -1738,6 +1834,7 @@ mod split_read_tests {
         *client.conn.lock().await = Some(RigctldConnection {
             reader: BufReader::new(reader),
             writer,
+            managed_ptt: false,
         });
         client.state.write().await.connected = true;
         (client, server_stream)
@@ -2301,6 +2398,7 @@ mod receive_gain_tests {
         *client.conn.lock().await = Some(RigctldConnection {
             reader: BufReader::new(reader),
             writer,
+            managed_ptt: false,
         });
         let task = tokio::spawn(async move {
             let (reader, mut writer) = tokio::io::split(server);
@@ -2466,6 +2564,7 @@ mod receive_gain_tests {
             *client.conn.lock().await = Some(RigctldConnection {
                 reader: BufReader::new(reader),
                 writer,
+                managed_ptt: false,
             });
             let mut server = BufReader::new(server);
             let transaction = client.set_receive_gain(
@@ -3187,3 +3286,11 @@ mod vfo_restore_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "rigctld/tests/ptt_refusal_tests.rs"]
+mod ptt_refusal_tests;
+
+#[cfg(test)]
+#[path = "rigctld/tests/managed_ptt_authority_tests.rs"]
+mod managed_ptt_authority_tests;

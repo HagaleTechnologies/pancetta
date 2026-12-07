@@ -510,6 +510,7 @@ impl super::ApplicationCoordinator {
                 }
                 _ = health_check_interval.tick() => {
                     self.check_task_handles().await;
+                    self.start_deferred_rigctld().await;
                 }
                 Some(req) = hamlib_reconnect_rx.recv() => {
                     self.handle_hamlib_reconnect_request(req).await;

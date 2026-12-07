@@ -52,6 +52,8 @@ pub(crate) fn ptt_label(method: &PttMethod) -> &'static str {
         PttMethod::Vox => "VOX",
         PttMethod::Network => "network",
         PttMethod::SerialRts => "serial RTS",
+        PttMethod::SerialDtr => "serial DTR",
+        PttMethod::Cm108 => "CM108",
     }
 }
 
@@ -255,6 +257,8 @@ mod tests {
             (Vox, "VOX"),
             (Network, "network"),
             (SerialRts, "serial RTS"),
+            (SerialDtr, "serial DTR"),
+            (Cm108, "CM108"),
         ] {
             assert_eq!(ptt_label(&method), expected);
         }
