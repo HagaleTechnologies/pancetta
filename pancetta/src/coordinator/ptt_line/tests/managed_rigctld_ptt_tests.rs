@@ -877,3 +877,62 @@ async fn managed_rigctld_that_exits_while_unbound_reports_not_running() {
         "an exited child is not reported as slow: {errors:?}"
     );
 }
+
+/// PAN-541: a managed rigctld that starts listening during the last pause
+/// before the bind deadline is found by the probe at the deadline. The
+/// budget is shorter than one retry interval, so the first probe is refused
+/// and the only pause runs to the deadline. The port is bound from the start
+/// but listens only halfway through that pause, so no other test can take
+/// it. The listen runs on this runtime's timer, which fires before the
+/// deadline timer even if the runtime is late.
+#[tokio::test]
+async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
+    use crate::coordinator::hamlib::ManagedRigctldBind;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut c = new_coordinator(Config::default(), scratch.path()).await;
+    let budget = Duration::from_millis(90);
+    c.test_managed_rigctld_bind_wait = Some(budget);
+    // A live stand-in child, so every liveness check answers "running".
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    c.rigctld_process = Some(Arc::new(Mutex::new(child)));
+    // Bound but not listening: a connect is refused until `listen`.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = socket.local_addr().unwrap().port();
+
+    let started = Instant::now();
+    let binder = tokio::spawn(async move {
+        tokio::time::sleep(budget / 2).await;
+        let listener = socket.listen(16).unwrap();
+        (listener, started.elapsed())
+    });
+    let found = match c.wait_for_managed_rigctld(("127.0.0.1", port)).await {
+        ManagedRigctldBind::Listening(_) => Ok(()),
+        ManagedRigctldBind::NotListening(wait) => Err(format!("NotListening({wait:?})")),
+        ManagedRigctldBind::Gone => Err("Gone".to_string()),
+    };
+    let waited = started.elapsed();
+    let (_listener, listening_after) = binder.await.unwrap();
+    let child_kept = c.rigctld_process.is_some();
+    drop(c);
+
+    assert!(
+        listening_after < waited,
+        "the listen lands before the probe that ended the wait: listening after \
+         {listening_after:?}, wait ended after {waited:?}"
+    );
+    assert_eq!(
+        found,
+        Ok(()),
+        "a listener up {listening_after:?} into a {budget:?} wait must be found"
+    );
+    assert!(
+        waited >= budget,
+        "the probe at the deadline found the listener, not an earlier one: waited {waited:?}"
+    );
+    assert!(child_kept, "a live child keeps its handle");
+}

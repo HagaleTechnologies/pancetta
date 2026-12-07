@@ -372,18 +372,26 @@ const RIG_INITIAL_READ_TIMEOUT: Duration = Duration::from_secs(8);
 /// the switch finishes and reports its own outcome.
 const MANAGED_RIGCTLD_BIND_WAIT: Duration = Duration::from_secs(8);
 
-/// PAN-541: the longest single connect attempt inside
-/// [`MANAGED_RIGCTLD_BIND_WAIT`], so a hanging non-loopback host cannot
-/// overrun the budget.
+/// PAN-541: the longest single connect attempt that starts inside
+/// [`MANAGED_RIGCTLD_BIND_WAIT`]; such an attempt also ends by the deadline,
+/// so a hanging non-loopback host cannot overrun the budget. The last probe,
+/// at the deadline, uses [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`] instead.
 const MANAGED_RIGCTLD_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// PAN-541: the longest pause between failed probes of a managed rigctld.
 const MANAGED_RIGCTLD_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
+/// PAN-541: the connect timeout of the last probe, which starts at the
+/// [`MANAGED_RIGCTLD_BIND_WAIT`] deadline so a listener that came up during
+/// the final pause is still found. The whole wait ends at most this long
+/// after the deadline.
+const MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// PAN-541: what the bounded probe of a freshly spawned managed rigctld found.
-enum ManagedRigctldBind {
-    /// A socket opened at the endpoint; startup hands this exact socket to
-    /// the client once the post-open ownership check passes.
+pub(super) enum ManagedRigctldBind {
+    /// A socket opened at the endpoint. Startup holds it through the
+    /// endpoint, PTT-argument and liveness checks, then drops it; the client
+    /// dials its own connections (PAN-540).
     Listening(tokio::net::TcpStream),
     /// The child was still alive when the wait of this length ran out.
     NotListening(Duration),
@@ -1837,31 +1845,38 @@ impl super::ApplicationCoordinator {
     }
 
     /// PAN-541: probe a freshly spawned managed rigctld until it listens,
-    /// exits, or the bind budget runs out. The first attempt runs at once;
+    /// exits, or the bind budget runs out. The first probe runs at once;
     /// each later one follows a pause of at most
-    /// [`MANAGED_RIGCTLD_RETRY_INTERVAL`], and no connect or pause runs past
-    /// the deadline. Liveness is checked before every retry, and the budget
-    /// expiry is reported only for a child that is still alive.
-    async fn wait_for_managed_rigctld(&mut self, endpoint: (&str, u16)) -> ManagedRigctldBind {
+    /// [`MANAGED_RIGCTLD_RETRY_INTERVAL`]. Pauses and probes that start
+    /// before the deadline end by it. The last probe starts at the deadline
+    /// and gets [`MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT`], so a listener that
+    /// is up by the deadline is found. Liveness is checked after every
+    /// failed probe, and the budget expiry is reported only for a child that
+    /// is still alive.
+    pub(super) async fn wait_for_managed_rigctld(
+        &mut self,
+        endpoint: (&str, u16),
+    ) -> ManagedRigctldBind {
         let budget = self.managed_rigctld_bind_wait();
         let deadline = tokio::time::Instant::now() + budget;
         loop {
-            let attempt = deadline
-                .saturating_duration_since(tokio::time::Instant::now())
-                .min(MANAGED_RIGCTLD_CONNECT_TIMEOUT);
-            if !attempt.is_zero() {
-                if let Ok(Ok(stream)) =
-                    tokio::time::timeout(attempt, tokio::net::TcpStream::connect(endpoint)).await
-                {
-                    return ManagedRigctldBind::Listening(stream);
-                }
+            let started = tokio::time::Instant::now();
+            let last = started >= deadline;
+            let attempt = if last {
+                MANAGED_RIGCTLD_FINAL_CONNECT_TIMEOUT
+            } else {
+                (deadline - started).min(MANAGED_RIGCTLD_CONNECT_TIMEOUT)
+            };
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(attempt, tokio::net::TcpStream::connect(endpoint)).await
+            {
+                return ManagedRigctldBind::Listening(stream);
             }
             match self.managed_rigctld_alive() {
                 Some(true) => {}
                 Some(false) | None => return ManagedRigctldBind::Gone,
             }
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
+            if last {
                 warn!(
                     "Managed rigctld was still not listening after {} at {}:{}",
                     super::ptt_line::format_bind_wait(budget),
@@ -1870,6 +1885,7 @@ impl super::ApplicationCoordinator {
                 );
                 return ManagedRigctldBind::NotListening(budget);
             }
+            let now = tokio::time::Instant::now();
             tokio::time::sleep_until(deadline.min(now + MANAGED_RIGCTLD_RETRY_INTERVAL)).await;
         }
     }

@@ -162,7 +162,8 @@ and that its endpoint and PTT arguments match at start. Each CAT connect
 then asks, after its socket opens, whether that child is still running.
 Only a connection that got yes can send key-downs (PAN-540), and every
 connection can send `T 0`. Rigctld binds only after `rig_open()` returns, so after the 2 s settle
-Hamlib keeps probing a live managed child every 100 ms for up to 8 s (PAN-541).
+Hamlib keeps probing a live managed child every 100 ms for up to 8 s, with a
+last probe at the deadline (PAN-541).
 A child that exits stops the wait with the "failed to start or exited"
 refusal; one still alive at the deadline is refused as `still not listening
 after 8 s`, and stays refused until Hamlib restarts.
