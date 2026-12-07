@@ -7,11 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-531: Bump `pancetta-ft8` to 0.9.8 and check 44 dispensa FT8 decoder vectors in CI. Historical 0.9.6 and 0.9.7 crate tags await the post-merge replay and release.
-=======
+
 - PAN-530: Connected consoles now receive live `qsoLogged` events per upload destination when a contact is queued or its upload state changes. A held upload is retried at the next station start, with no console retry command. Automated coverage only; not yet checked against a live cqdx console or relay. The rig-api v1.5 schema remains pending re-vendor from dispensa.
->>>>>>> 78df93fec2dd35c6c0bdd096c3cc8fa22aec0710
 
 - PAN-524: Removed 24 more config settings that never had an effect: `audio.noise_reduction.spectral_subtraction.overlap`, `audio.noise_reduction.strength`, `audio.processing.lowpass_cutoff`, `audio.recording.format`, `audio.recording.sample_rate`, `network.dx_cluster.filtering.dxcc_filters`, `rig.interface.termination`, `rig.power_control.protection.max_power_watts`, `rig.power_control.ramping.curve`, `ui.animations.easing.fade`, `ui.colors.primary.contrast`, `ui.colors.primary.dark`, `ui.colors.primary.light`, `ui.colors.secondary.contrast`, `ui.colors.secondary.dark`, `ui.colors.secondary.light`, `ui.colors.status.disconnected`, `ui.colors.text.link`, `ui.colors.text.placeholder`, `ui.panels.docking.sensitivity`, `ui.spectrum.averaging`, `ui.spectrum.waterfall.contrast`, `ui.typography.font_weights.heavy` and `ui.typography.font_weights.light`. An old config that sets them still loads and validates, and lists them in the one removed-settings warning (PAN-410). The serialized-key consumer guard now counts only identifiers in runtime code: words in string literals and doc comments, test-only modules and hand-written Debug `fmt` bodies no longer count as a read. The remote gateway now checks `allow_network_exposure` again at its bind site, through the same `RemoteGatewayConfig::check_bind_exposure` that config validation uses, so a non-loopback `bind_addr` without the opt-in is refused before the socket opens.
 
