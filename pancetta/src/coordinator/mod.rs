@@ -38,7 +38,7 @@ mod n1mm_udp;
 mod pipeline;
 mod psk_reporter;
 mod ptt_line;
-pub use ptt_line::{open_serial_rts_port, resolves_to_cat_port};
+pub use ptt_line::{open_serial_rts_port, ptt_route, resolves_to_cat_port, PttRoute, RigctldPtt};
 mod qrz_lookup;
 mod qso;
 mod qso_logged;
@@ -981,7 +981,11 @@ pub struct ApplicationCoordinator {
     component_status: Arc<RwLock<HashMap<ComponentId, ComponentStatus>>>,
 
     /// Managed rigctld child process (killed on shutdown)
-    rigctld_process: Option<std::process::Child>,
+    rigctld_process: Option<ptt_line::ManagedRigctld>,
+    /// PAN-476: PTT arguments and host/port of the child in `rigctld_process`.
+    rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
+    /// PAN-542: retry a managed spawn after its old PTT line is confirmed low.
+    rigctld_start_deferred: bool,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
     /// PAN-357: the serial PTT line, opened once and held for the session.
     /// `start_hamlib_component` reconciles it with `rig.ptt` and wraps the rig
@@ -996,6 +1000,10 @@ pub struct ApplicationCoordinator {
     /// PTT device on either rig path, whatever `rig.ptt` says.
     #[cfg(test)]
     pub(crate) test_ptt_line_device: Option<String>,
+    /// PAN-541 test seam: when set, replaces the bind budget
+    /// `start_hamlib_component` gives a freshly spawned managed rigctld.
+    #[cfg(test)]
+    pub(crate) test_managed_rigctld_bind_wait: Option<Duration>,
     /// PAN-89: `true` when `rig_handle` is a real CAT link (rig control
     /// enabled, not `PANCETTA_MOCK_RIG`), set alongside it in
     /// `start_hamlib_component`. A MockRig accepting PTT-off says nothing
@@ -1989,10 +1997,13 @@ pub struct ApplicationCoordinator {
 
 impl Drop for ApplicationCoordinator {
     fn drop(&mut self) {
-        if let Some(mut child) = self.rigctld_process.take() {
-            eprintln!("Pancetta: killing managed rigctld (PID {})", child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(child) = self.rigctld_process.take() {
+            let pid = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .id();
+            eprintln!("Pancetta: killing managed rigctld (PID {pid})");
+            ptt_line::kill_managed_rigctld(&child);
         }
     }
 }
@@ -2634,12 +2645,16 @@ impl ApplicationCoordinator {
             // C9 dedup anchor — no pancetta-initiated frequency command yet.
             last_freq_command: Arc::new(std::sync::Mutex::new(None)),
             rigctld_process: None,
+            rigctld_spawned_ptt: None,
+            rigctld_start_deferred: false,
             rig_handle: None,
             ptt_line: Arc::new(ptt_line::PttLine::serial()),
             #[cfg(test)]
             test_mock_rig: None,
             #[cfg(test)]
             test_ptt_line_device: None,
+            #[cfg(test)]
+            test_managed_rigctld_bind_wait: None,
             rig_handle_is_real: false,
             hamlib_children: None,
             hamlib_orphans: Vec::new(),

@@ -297,9 +297,20 @@ pub enum PttMethod {
     /// (PAN-357).
     Network,
 
-    /// RTS line of `rig.ptt.device` keys the rig (PAN-357).
+    /// RTS line of `rig.ptt.device` keys the rig (PAN-357). Pancetta keys a
+    /// separate port itself; when `rig.ptt.device` is the CAT port, managed
+    /// rigctld keys RTS on it (PAN-476).
     #[serde(alias = "serial-rts")]
     SerialRts,
+
+    /// DTR line of `rig.ptt.device` keys the rig, through managed rigctld
+    /// (PAN-476).
+    #[serde(alias = "serial-dtr")]
+    SerialDtr,
+
+    /// GPIO3 of the CM108 HID device `rig.ptt.device` keys the rig, through
+    /// managed rigctld (PAN-476).
+    Cm108,
 }
 
 impl PttMethod {
@@ -315,17 +326,20 @@ impl PttMethod {
             PttMethod::Vox => "vox",
             PttMethod::Network => "network",
             PttMethod::SerialRts => "serial_rts",
+            PttMethod::SerialDtr => "serial_dtr",
+            PttMethod::Cm108 => "cm108",
         }
     }
 }
 
 impl PttConfig {
-    /// PAN-357: why these PTT settings cannot key the rig, or `None` when
-    /// they can. Only checked while rig control is enabled: with
+    /// PAN-357, PAN-476: why these PTT settings cannot key the rig, or
+    /// `None` when they can. Only checked while rig control is enabled: with
     /// `interface.enabled = false` PTT goes to the mock rig and keys nothing.
     /// Returns the first failing rule, in order: unimplemented method, plain
-    /// `serial`, missing or blank device, device equal to the CAT port, and
-    /// negative polarity.
+    /// `serial`, missing or blank device, (for `cm108` only) a device equal to
+    /// the CAT port, and negative polarity. `serial_rts` and `serial_dtr` may
+    /// name the CAT port: managed rigctld then keys that port's line.
     pub fn refusal(&self, interface: &CatInterfaceConfig) -> Option<String> {
         if !interface.enabled {
             return None;
@@ -334,7 +348,7 @@ impl PttConfig {
             PttMethod::None | PttMethod::Cat => None,
             PttMethod::Serial => Some(
                 "rig.ptt.method = \"serial\" is not implemented: it does not say which line \
-                 keys the rig. Use \"serial_rts\" with rig.ptt.device."
+                 keys the rig. Use \"serial_rts\" or \"serial_dtr\" with rig.ptt.device."
                     .to_string(),
             ),
             PttMethod::Parallel
@@ -343,8 +357,8 @@ impl PttConfig {
             | PttMethod::Vox
             | PttMethod::Network => Some(format!(
                 "rig.ptt.method = \"{}\" is not implemented. Use \"cat\" or \"none\" to key \
-                 through rigctld, or \"serial_rts\" with rig.ptt.device to key the RTS line of \
-                 a separate serial port.",
+                 through rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a \
+                 serial line, or \"cm108\" with rig.ptt.device to key a CM108 GPIO.",
                 self.method.config_name()
             )),
             PttMethod::SerialRts => {
@@ -356,16 +370,54 @@ impl PttConfig {
                             .to_string(),
                     );
                 }
-                if device == interface.port.trim() {
-                    return Some(format!(
-                        "rig.ptt.device = \"{device}\" is the CAT port (rig.interface.port). \
-                         rigctld owns that port; serial_rts needs a separate PTT port."
-                    ));
-                }
                 if matches!(self.polarity, PttPolarity::Negative) {
                     return Some(
                         "rig.ptt.polarity = \"negative\" is not implemented for serial_rts: an \
                          inverted RTS line would key the rig whenever pancetta is not holding it."
+                            .to_string(),
+                    );
+                }
+                None
+            }
+            PttMethod::SerialDtr => {
+                let device = self.device.as_deref().map(str::trim).unwrap_or("");
+                if device.is_empty() {
+                    return Some(
+                        "rig.ptt.method = \"serial_dtr\" needs rig.ptt.device, the serial port \
+                         whose DTR line keys the rig."
+                            .to_string(),
+                    );
+                }
+                if matches!(self.polarity, PttPolarity::Negative) {
+                    return Some(
+                        "rig.ptt.polarity = \"negative\" is not implemented for serial_dtr: \
+                         rigctld raises DTR to transmit and has no setting for an inverted line."
+                            .to_string(),
+                    );
+                }
+                None
+            }
+            PttMethod::Cm108 => {
+                let device = self.device.as_deref().map(str::trim).unwrap_or("");
+                if device.is_empty() {
+                    return Some(
+                        "rig.ptt.method = \"cm108\" needs rig.ptt.device, the CM108 HID device \
+                         whose GPIO keys the rig (for example /dev/hidraw0)."
+                            .to_string(),
+                    );
+                }
+                if device == interface.port.trim() {
+                    return Some(format!(
+                        "rig.ptt.device = \"{device}\" is the CAT port (rig.interface.port). \
+                         cm108 needs the CM108 HID device (for example /dev/hidraw0), not a \
+                         serial port."
+                    ));
+                }
+                if matches!(self.polarity, PttPolarity::Negative) {
+                    return Some(
+                        "rig.ptt.polarity = \"negative\" is not implemented for cm108: rigctld \
+                         drives the CM108 GPIO high to transmit and has no setting for an \
+                         inverted pin."
                             .to_string(),
                     );
                 }
