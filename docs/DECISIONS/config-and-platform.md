@@ -1957,6 +1957,8 @@ git submodule update --init -- pancetta-ft8/vendor/ft8_lib
 cargo test --locked -p pancetta-ft8 --test dispensa_vectors_test -- --nocapture
 ```
 
+Reference environment (PAN-543): the expected values were captured on x86-64 with AVX and FMA, where rustfft selects its AVX planner. CI and the historical tag replay must run there, and the 1 dB SNR tolerance stays. Other FFT paths are not release evidence: a replay that forces the SSE path reports `CQ RT4S LO36` in `jtdx/190227_155815.wav` 2.4 dB off, and hosted CI on PR #825 reported the same 2.4 dB difference. On failure the test prints whether the host detected AVX and FMA.
+
 Require 44 decodes across four fixtures at both `7f8078b19d759e24f50adb1efd0b3fd75371a39d` and `d0c2ff4714cf4a4a45e1818e1b820b6dc2c0febf`. Check existing remote refs before tag creation. A matching tag is reused; a conflicting tag blocks release. The tags are immutable.
 
 ```sh

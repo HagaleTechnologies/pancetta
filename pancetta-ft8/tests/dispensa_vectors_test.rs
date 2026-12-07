@@ -18,6 +18,34 @@ fn f(v: &Value, key: &str) -> f64 {
         .unwrap_or_else(|| panic!("vector field `{key}` is not a number: {v}"))
 }
 
+/// PAN-543: the expected values come from x86-64 with AVX and FMA (rustfft's
+/// AVX planner). A failure names what this host detected, so a red run on
+/// another FFT path says so.
+fn reference_environment() -> String {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let (avx, fma) = (
+            std::arch::is_x86_feature_detected!("avx"),
+            std::arch::is_x86_feature_detected!("fma"),
+        );
+        format!(
+            "host: x86_64 avx={avx} fma={fma}; reference: x86_64 with AVX and FMA (PAN-543){}",
+            if avx && fma {
+                ""
+            } else {
+                ", so this host is not the reference environment"
+            }
+        )
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        format!(
+            "host: {}; reference: x86_64 with AVX and FMA (PAN-543), so this host is not the reference environment",
+            std::env::consts::ARCH
+        )
+    }
+}
+
 #[test]
 fn ft8_lib_is_linked() {
     assert!(
@@ -150,9 +178,10 @@ fn every_dispensa_vector_decodes_as_listed() {
     assert_eq!(checked, 44, "expected 44 listed decodes");
     assert!(
         problems.is_empty(),
-        "{} of {checked} listed decodes do not conform:\n  {}",
+        "{} of {checked} listed decodes do not conform:\n  {}\n{}",
         problems.len(),
-        problems.join("\n  ")
+        problems.join("\n  "),
+        reference_environment()
     );
     eprintln!(
         "checked {checked} listed decodes across {} fixtures",
