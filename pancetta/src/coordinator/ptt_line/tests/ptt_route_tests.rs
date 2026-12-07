@@ -8,6 +8,38 @@ use pancetta_config::rig::PttPolarity;
 
 const CAT: &str = "/dev/ttyUSB0";
 
+#[test]
+fn rigctld_opens_device_matches_the_cat_port_or_the_ptt_device() {
+    let rig = rig_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1"));
+    let ptt = rigctld_ptt(&rig);
+    assert!(rigctld_opens_device(CAT, CAT, None));
+    assert!(rigctld_opens_device("/dev/ttyUSB1", CAT, Some(&ptt)));
+    assert!(!rigctld_opens_device("/dev/ttyUSB2", CAT, Some(&ptt)));
+    assert!(!rigctld_opens_device("/dev/ttyUSB1", CAT, None));
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("serial");
+    let link = dir.path().join("link");
+    std::fs::write(&real, "").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(rigctld_opens_device(
+            link.to_str().unwrap(),
+            real.to_str().unwrap(),
+            None
+        ));
+        let linked_ptt = rigctld_ptt(&rig_with(
+            PttMethod::SerialDtr,
+            Some(real.to_str().unwrap()),
+        ));
+        assert!(rigctld_opens_device(
+            link.to_str().unwrap(),
+            CAT,
+            Some(&linked_ptt)
+        ));
+    }
+}
+
 fn rig_with(method: PttMethod, device: Option<&str>) -> RigConfig {
     let mut rig = RigConfig::default();
     rig.interface.enabled = true;

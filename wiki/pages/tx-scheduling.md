@@ -160,10 +160,14 @@ CAT port string when the port is shared), and the rig stays a plain
 rigctld it did not start. Hamlib checks that the managed child is alive
 and that its endpoint and PTT arguments match at start. Each CAT connect
 then asks, after its socket opens, whether that child is still running.
-Only a connection that got yes can send key-downs (PAN-540), and every
-connection can send `T 0`. Hamlib checks the CAT port before opening a separate RTS device. If
-it cannot confirm release of an old RTS line, it skips spawning rigctld and
-keeps the old line's unkey path. While `rig.interface.enabled` is true, validation
+Only a connection with that confirmation can send key-downs (PAN-540).
+Every connection can send `T 0`. Hamlib checks the CAT port before opening
+a separate RTS device. If it cannot confirm release of an old RTS line, it
+skips spawning rigctld only when `-r` or `-p` would open that device. The
+first health tick after the line is confirmed low, with PTT off, retries
+startup through reconnect. Other routes start at once, while
+`LineKeyedRig` refuses key-downs until release and keeps the unkey path.
+While `rig.interface.enabled` is true, validation
 refuses `serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a
 `serial_rts`, `serial_dtr` or `cm108` with no device or with
 `polarity = "negative"`, and a `cm108` with the CAT port as its device, so the

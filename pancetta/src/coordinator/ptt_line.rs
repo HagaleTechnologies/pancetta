@@ -475,6 +475,16 @@ impl PttLine {
         }
     }
 
+    pub(crate) fn unreleased_device(&self) -> Option<String> {
+        match self.state.lock() {
+            Ok(state) => state.pending_switch.as_ref().and(state.device.clone()),
+            Err(poisoned) => {
+                let state = poisoned.into_inner();
+                state.pending_switch.as_ref().and(state.device.clone())
+            }
+        }
+    }
+
     fn set_blocking(&self, asserted: bool) -> Result<()> {
         let mut state = self.lock_for(asserted)?;
         if asserted && state.shut {
@@ -588,6 +598,11 @@ pub fn resolves_to_cat_port(device: &str, cat_port: &str) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
+}
+
+pub(crate) fn rigctld_opens_device(device: &str, cat_port: &str, ptt: Option<&RigctldPtt>) -> bool {
+    resolves_to_cat_port(device, cat_port.trim())
+        || ptt.is_some_and(|ptt| resolves_to_cat_port(device, ptt.device()))
 }
 
 async fn run_blocking<F>(body: F) -> Result<()>
