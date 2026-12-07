@@ -99,6 +99,29 @@ impl FakeLines {
 const DEV: &str = "/dev/fake-ptt";
 const CAT: &str = "/dev/fake-cat";
 
+#[tokio::test]
+async fn unreleased_device_names_the_line_only_while_its_release_is_pending() {
+    let fake = FakeLines::default();
+    let line = fake.line();
+    line.configure(Some(DEV.into()), CAT).await.unwrap();
+    assert_eq!(line.unreleased_device(), None);
+    line.configure(None, CAT).await.unwrap();
+    assert_eq!(
+        line.unreleased_device(),
+        None,
+        "clean switches have no pending release"
+    );
+    line.configure(Some(DEV.into()), CAT).await.unwrap();
+    line.set(true).await.unwrap();
+    fake.fail_writes.store(1, Ordering::Release);
+    fake.fail_opens.store(1, Ordering::Release);
+    assert!(line.configure(None, CAT).await.is_err());
+    assert_eq!(line.unreleased_device().as_deref(), Some(DEV));
+    line.set(false).await.unwrap();
+    assert_eq!(line.unreleased_device(), None);
+    assert!(!line.has_device());
+}
+
 fn open(device: &str) -> LineEvent {
     LineEvent::Open(device.to_string())
 }

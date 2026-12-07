@@ -984,6 +984,8 @@ pub struct ApplicationCoordinator {
     rigctld_process: Option<ptt_line::ManagedRigctld>,
     /// PAN-476: PTT arguments and host/port of the child in `rigctld_process`.
     rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
+    /// PAN-542: retry a managed spawn after its old PTT line is confirmed low.
+    rigctld_start_deferred: bool,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
     /// PAN-357: the serial PTT line, opened once and held for the session.
     /// `start_hamlib_component` reconciles it with `rig.ptt` and wraps the rig
@@ -2644,6 +2646,7 @@ impl ApplicationCoordinator {
             last_freq_command: Arc::new(std::sync::Mutex::new(None)),
             rigctld_process: None,
             rigctld_spawned_ptt: None,
+            rigctld_start_deferred: false,
             rig_handle: None,
             ptt_line: Arc::new(ptt_line::PttLine::serial()),
             #[cfg(test)]
