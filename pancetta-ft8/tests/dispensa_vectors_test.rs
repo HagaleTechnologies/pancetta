@@ -18,6 +18,35 @@ fn f(v: &Value, key: &str) -> f64 {
         .unwrap_or_else(|| panic!("vector field `{key}` is not a number: {v}"))
 }
 
+/// What `every_dispensa_vector_decodes_as_listed` checks on this host (PAN-543).
+/// The expectations come from rustfft's AVX planner; another FFT backend can
+/// move an SNR past the 1 dB tolerance with no decoder change.
+#[derive(Debug, PartialEq, Eq)]
+enum Replay {
+    /// Decode every recording and compare every listed decode.
+    Compare,
+    /// Check the JSON and WAV hashes only: this host is not the reference environment.
+    HashesOnly,
+    /// `PANCETTA_REQUIRE_DISPENSA_AVX=1` and AVX is unavailable: fail.
+    MissingAvx,
+}
+
+fn replay_on_this_host(require_avx: bool, avx_available: bool) -> Replay {
+    match (avx_available, require_avx) {
+        (true, _) => Replay::Compare,
+        (false, false) => Replay::HashesOnly,
+        (false, true) => Replay::MissingAvx,
+    }
+}
+
+#[test]
+fn replay_compares_decodes_only_on_the_avx_reference_backend() {
+    assert_eq!(replay_on_this_host(false, true), Replay::Compare);
+    assert_eq!(replay_on_this_host(true, true), Replay::Compare);
+    assert_eq!(replay_on_this_host(false, false), Replay::HashesOnly);
+    assert_eq!(replay_on_this_host(true, false), Replay::MissingAvx);
+}
+
 #[test]
 fn ft8_lib_is_linked() {
     assert!(
@@ -35,12 +64,14 @@ fn every_dispensa_vector_decodes_as_listed() {
     // PAN-543: FftPlanner tries its AVX planner first. Use the same
     // constructor to check both the build and the runtime CPU features.
     let avx_available = rustfft::FftPlannerAvx::<f64>::new().is_ok();
-    if std::env::var_os("PANCETTA_REQUIRE_DISPENSA_AVX").is_some_and(|value| value == "1") {
-        assert!(
-            avx_available,
-            "dispensa release replay requires rustfft's AVX planner (x86-64 with AVX and FMA)"
-        );
-    }
+    let require_avx =
+        std::env::var_os("PANCETTA_REQUIRE_DISPENSA_AVX").is_some_and(|value| value == "1");
+    let replay = replay_on_this_host(require_avx, avx_available);
+    assert_ne!(
+        replay,
+        Replay::MissingAvx,
+        "dispensa release replay requires rustfft's AVX planner (x86-64 with AVX and FMA)"
+    );
     let json = DEFAULT_VECTORS;
     let root: Value = serde_json::from_str(json).expect("vectors file is valid JSON");
     assert_eq!(root["contract"], "ftx-cycle.v1");
@@ -101,6 +132,9 @@ fn every_dispensa_vector_decodes_as_listed() {
             hound::SampleFormat::Int,
             "{fixture}: WAV format"
         );
+        if replay == Replay::HashesOnly {
+            continue;
+        }
         let samples: Vec<f32> = reader
             .into_samples::<i16>()
             .map(|s| s.unwrap() as f32 / 32768.0)
@@ -163,6 +197,15 @@ fn every_dispensa_vector_decodes_as_listed() {
         problems.len(),
         problems.join("\n  ")
     );
+    if replay == Replay::HashesOnly {
+        eprintln!(
+            "checked {} fixture hashes; skipped comparing {checked} listed decodes: they come \
+             from rustfft's AVX planner (x86-64 with AVX and FMA), which this host lacks. \
+             PANCETTA_REQUIRE_DISPENSA_AVX=1 makes this a failure (PAN-543)",
+            vectors.len()
+        );
+        return;
+    }
     eprintln!(
         "checked {checked} listed decodes across {} fixtures (rustfft AVX available: {avx_available})",
         vectors.len()
