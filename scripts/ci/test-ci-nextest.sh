@@ -17,7 +17,7 @@ check_steps.take(5).each_with_index { |step, i| raise "setup #{i}" unless steps[
 toolchain = ->(ss) { ss.find { |s| s['uses'].to_s.start_with?('dtolnay/rust-toolchain@') } }
 raise 'toolchain' unless toolchain.call(steps) == toolchain.call(check_steps)
 cache = steps.find { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') }
-raise 'cache' unless cache.fetch('with').fetch('key') == 'workspace-tests'
+raise 'cache' unless cache.fetch('with').fetch('key') == 'workspace-tests-ubuntu-24.04'
 install = steps.find { |s| s['name'] == 'Install nextest' }.fetch('run')
 raise 'pinned prebuilt' unless install.include?('cargo-nextest-0.9.151-x86_64-unknown-linux-gnu.tar.gz') && install.include?('cargo nextest --version')
 base = 'cargo nextest run --profile ci --workspace --exclude pancetta-research --features transmit'
@@ -52,6 +52,11 @@ raise 'standalone nextest order' unless check_steps.index(check_install) < check
 [run, standalone_step].each do |step|
   raise "AVX replay #{step['name']}" unless step.dig('env', 'PANCETTA_REQUIRE_DISPENSA_AVX') == '1'
 end
+# PAN-531: the listed SNRs hold on glibc 2.39's libm, so both replay lanes
+# stay on the Ubuntu 24.04 image and its own rust-cache generation.
+raise 'reference image' unless check['runs-on'] == 'ubuntu-24.04'
+check_cache = check_steps.find { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') }
+raise 'check cache' unless check_cache.fetch('with').fetch('key') == 'workspace-check-ubuntu-24.04'
 raise 'old workspace run' if commands.include?('cargo test --workspace --exclude pancetta-research --features transmit')
 filters = jobs['changes']['steps'].find { |s| s['id'] == 'filter' }['with']['filters']
 code_paths = YAML.safe_load(filters).fetch('code')

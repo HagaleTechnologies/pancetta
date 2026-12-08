@@ -538,7 +538,11 @@ jobs:
       fail-fast: false
       matrix:
         partition: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
+    # PAN-531: the dispensa vector replay runs here and in workspace-check,
+    # and its expected SNRs hold only on glibc 2.39's libm. ubuntu-latest moved
+    # to 26.04 (glibc 2.43), which shifts `CQ RT4S LO36` by 2.4 dB with the
+    # same binary. Keep both lanes on 24.04 (test-ci-nextest.sh asserts it).
+    runs-on: ubuntu-24.04
     env:
       # Limit debug data to keep workspace linking within the runner disk budget.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -582,7 +586,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: workspace-tests
+          # PAN-531: the image is in the key so 26.04-built caches never restore here.
+          key: workspace-tests-ubuntu-24.04
 
       # The completion test validates and loads the generated script.
       - name: Install zsh (PAN-377 completion check)
@@ -616,7 +621,8 @@ jobs:
     # PAN-367: on push, a merge-group-verified tree skips this lane (see the
     # changes job's merge-group-verified step); every other event is unchanged.
     if: always() && ((needs.changes.outputs.code == 'true' && needs.changes.outputs.merge_group_verified != 'true') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))
-    runs-on: ubuntu-latest
+    # PAN-531: the dispensa vector reference environment; see workspace-tests.
+    runs-on: ubuntu-24.04
     env:
       # Examples and test binaries link a large dependency tree. Full
       # debuginfo exhausted the runner's disk during cold-cache linking
@@ -669,7 +675,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: workspace-check
+          # PAN-531: the image is in the key so 26.04-built caches never restore here.
+          key: workspace-check-ubuntu-24.04
 
       - name: Check FT8 (no default features)
         run: cargo check -p pancetta-ft8 --no-default-features

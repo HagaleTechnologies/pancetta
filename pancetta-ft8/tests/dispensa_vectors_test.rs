@@ -19,32 +19,61 @@ fn f(v: &Value, key: &str) -> f64 {
 }
 
 /// What `every_dispensa_vector_decodes_as_listed` checks on this host (PAN-543).
-/// The expectations come from rustfft's AVX planner; another FFT backend can
-/// move an SNR past the 1 dB tolerance with no decoder change.
+/// The expectations come from rustfft's AVX planner and glibc 2.39's libm
+/// (Ubuntu 24.04). Another FFT backend or another libm can move an SNR past
+/// the 1 dB tolerance with no decoder change.
 #[derive(Debug, PartialEq, Eq)]
 enum Replay {
     /// Decode every recording and compare every listed decode.
     Compare,
     /// Check the JSON and WAV hashes only: this host is not the reference environment.
     HashesOnly,
-    /// `PANCETTA_REQUIRE_DISPENSA_AVX=1` and AVX is unavailable: fail.
-    MissingAvx,
+    /// `PANCETTA_REQUIRE_DISPENSA_AVX=1` and this host is not the reference environment: fail.
+    MissingReference,
 }
 
-fn replay_on_this_host(require_avx: bool, avx_available: bool) -> Replay {
-    match (avx_available, require_avx) {
+fn replay_on_this_host(require_reference: bool, reference_host: bool) -> Replay {
+    match (reference_host, require_reference) {
         (true, _) => Replay::Compare,
         (false, false) => Replay::HashesOnly,
-        (false, true) => Replay::MissingAvx,
+        (false, true) => Replay::MissingReference,
     }
 }
 
+/// glibc release whose libm produced the listed values (Ubuntu 24.04).
+/// The same test binary run against Ubuntu 26.04's glibc 2.43 moves
+/// `CQ RT4S LO36` in `jtdx/190227_155815.wav` by 2.4 dB (PAN-531).
+const REFERENCE_GLIBC: &str = "2.39";
+
+/// The C library version this process runs on, or `None` off glibc.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_version() -> Option<String> {
+    unsafe extern "C" {
+        fn gnu_get_libc_version() -> *const std::ffi::c_char;
+    }
+    // SAFETY: `gnu_get_libc_version` takes no arguments, has no
+    // preconditions and returns glibc's static version string.
+    let version = unsafe { gnu_get_libc_version() };
+    if version.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null result points to a NUL-terminated string that glibc
+    // keeps for the life of the process.
+    let version = unsafe { std::ffi::CStr::from_ptr(version) };
+    Some(version.to_string_lossy().into_owned())
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn glibc_version() -> Option<String> {
+    None
+}
+
 #[test]
-fn replay_compares_decodes_only_on_the_avx_reference_backend() {
+fn replay_compares_decodes_only_in_the_reference_environment() {
     assert_eq!(replay_on_this_host(false, true), Replay::Compare);
     assert_eq!(replay_on_this_host(true, true), Replay::Compare);
     assert_eq!(replay_on_this_host(false, false), Replay::HashesOnly);
-    assert_eq!(replay_on_this_host(true, false), Replay::MissingAvx);
+    assert_eq!(replay_on_this_host(true, false), Replay::MissingReference);
 }
 
 #[test]
@@ -64,13 +93,17 @@ fn every_dispensa_vector_decodes_as_listed() {
     // PAN-543: FftPlanner tries its AVX planner first. Use the same
     // constructor to check both the build and the runtime CPU features.
     let avx_available = rustfft::FftPlannerAvx::<f64>::new().is_ok();
-    let require_avx =
+    let glibc = glibc_version();
+    let reference_host = avx_available && glibc.as_deref() == Some(REFERENCE_GLIBC);
+    let require_reference =
         std::env::var_os("PANCETTA_REQUIRE_DISPENSA_AVX").is_some_and(|value| value == "1");
-    let replay = replay_on_this_host(require_avx, avx_available);
+    let replay = replay_on_this_host(require_reference, reference_host);
     assert_ne!(
         replay,
-        Replay::MissingAvx,
-        "dispensa release replay requires rustfft's AVX planner (x86-64 with AVX and FMA)"
+        Replay::MissingReference,
+        "dispensa release replay requires the reference environment: rustfft's AVX planner \
+         (x86-64 with AVX and FMA) and glibc {REFERENCE_GLIBC} (Ubuntu 24.04); this host has \
+         AVX planner {avx_available}, glibc {glibc:?}"
     );
     let json = DEFAULT_VECTORS;
     let root: Value = serde_json::from_str(json).expect("vectors file is valid JSON");
@@ -193,21 +226,24 @@ fn every_dispensa_vector_decodes_as_listed() {
     assert_eq!(checked, 44, "expected 44 listed decodes");
     assert!(
         problems.is_empty(),
-        "{} of {checked} listed decodes do not conform (rustfft AVX available: {avx_available}):\n  {}",
+        "{} of {checked} listed decodes do not conform (rustfft AVX available: {avx_available}, \
+         glibc: {glibc:?}):\n  {}",
         problems.len(),
         problems.join("\n  ")
     );
     if replay == Replay::HashesOnly {
         eprintln!(
             "checked {} fixture hashes; skipped comparing {checked} listed decodes: they come \
-             from rustfft's AVX planner (x86-64 with AVX and FMA), which this host lacks. \
+             from rustfft's AVX planner (x86-64 with AVX and FMA) and glibc {REFERENCE_GLIBC}, \
+             and this host has AVX planner {avx_available}, glibc {glibc:?}. \
              PANCETTA_REQUIRE_DISPENSA_AVX=1 makes this a failure (PAN-543)",
             vectors.len()
         );
         return;
     }
     eprintln!(
-        "checked {checked} listed decodes across {} fixtures (rustfft AVX available: {avx_available})",
+        "checked {checked} listed decodes across {} fixtures (rustfft AVX available: \
+         {avx_available}, glibc: {glibc:?})",
         vectors.len()
     );
 }
