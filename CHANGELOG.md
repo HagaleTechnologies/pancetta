@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-531: Bump `pancetta-ft8` to 0.9.8 and check 44 dispensa FT8 decoder vectors in CI. Historical 0.9.6 and 0.9.7 crate tags await the post-merge replay and release.
+
 - PAN-541: A managed rigctld started for `cm108`, `serial_dtr` or `serial_rts` on the CAT port can now key when it starts listening late. Startup keeps probing the live daemon for up to 8 s after its 2 s settle, plus one last probe of up to 250 ms at the deadline, instead of refusing PTT for the whole session after one refused connect. A daemon still alive but not listening at the deadline now reports `PTT: Managed rigctld was still not listening after 8 s at <host>:<port>. TX will not key. Check the rigctld log, then restart pancetta or reselect the rig.` A daemon that exits keeps the existing "failed to start or exited" message. Automated coverage only; hardware qualification pending.
 - PAN-542: A failed release of an old serial RTS line no longer stops rigctld for `cat` or PTT on another device. A rigctld that would open that port starts through reconnect once the line is confirmed low, within one 5 s health tick and without a station restart. Other routes start at once, but key-downs remain refused until release. The status line says `TX keys with the new PTT settings once that line is confirmed low.` Tested with a fake line and stand-in rigctld only.
 

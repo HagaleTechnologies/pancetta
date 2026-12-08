@@ -184,6 +184,14 @@ fn every_pinned_tag_names_the_current_version() {
     for (name, text) in [
         ("README.md", crate_readme()),
         ("src/lib.rs", crate_lib_rs()),
+        (
+            "docs/decoder-crate.md",
+            std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../docs/decoder-crate.md"
+            ))
+            .expect("decoder runbook is readable"),
+        ),
     ] {
         for pinned in pinned_tag_versions(&text) {
             assert_eq!(
@@ -193,6 +201,15 @@ fn every_pinned_tag_names_the_current_version() {
         }
     }
 
+    let runbook = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../docs/decoder-crate.md"
+    ))
+    .expect("decoder runbook is readable");
+    assert!(
+        runbook.contains(&format!("tag = \"pancetta-ft8-v{version}\"")),
+        "runbook must show current pin"
+    );
     let runbook_link = format!(
         "https://github.com/HagaleTechnologies/pancetta/blob/pancetta-ft8-v{version}/docs/decoder-crate.md"
     );

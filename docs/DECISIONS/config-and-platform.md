@@ -1943,3 +1943,31 @@ leg still skips the two `test-harness` tests; that gap is not part of PAN-516.
   `#[cfg(any(test, feature = ".."))]` stays live.
 - Bare-name method keying is unchanged. Calls are untyped in a lexical guard, and the
   name-level plumbing list is the remedy.
+
+## PAN-531: decoder vectors and crate release tags
+
+The FT8 reference is dispensa `contracts/decoder/ftx-cycle.vectors.v1.json` (DSP-10, Q-0092). The repository vendors a reconstructed baseline in `pancetta-ft8/tests/fixtures/dispensa/ftx-cycle.vectors.v1.json`: dispensa was private to this CI token, so the 44 expected values were regenerated on 2026-12-06 from `7f8078b19d759e24f50adb1efd0b3fd75371a39d` with ft8_lib `9fec6ca39886edbf96f4f5e71edc76da5074e871`. The test records provenance and checks the four existing WAV hashes, message multiplicity, frequency, time and SNR. Its integration-test target runs in the required standalone and transmit CI lanes. Re-import against upstream bytes remains a future provenance check.
+
+The reference environment for CI and historical replay is a native x86-64 host with AVX and FMA, so rustfft selects its AVX planner (PAN-543), running glibc 2.39 (Ubuntu 24.04), whose libm produced the listed values (added by PAN-531 after PR #825's CI failure). Both required CI lanes set `PANCETTA_REQUIRE_DISPENSA_AVX=1`. With that variable, the test fails unless rustfft can create that planner and `gnu_get_libc_version()` reports exactly 2.39. Without it, any other host checks the JSON and the WAV hashes and skips the decode comparison. It passes and names the skip on stderr, which a passing test shows only under `--nocapture`. The comparison keeps the 1 dB SNR tolerance. Two replays outside that environment moved `CQ RT4S LO36` in `jtdx/190227_155815.wav` by 2.4 dB: rustfft limited to SSE on the same host, and the unchanged test binary run against Ubuntu 26.04's glibc 2.43. The second is what failed PR #825's CI once `ubuntu-latest` became 26.04, so `workspace-check` and `workspace-tests` run on `ubuntu-24.04` with their own rust-cache keys, and `scripts/ci/test-ci-nextest.sh` asserts both. Moving those lanes to another image changes the reference environment and needs its own decision first.
+
+The crate is 0.9.8 on this branch. After merge and green required CI, replay the merged test and JSON at each historical target with that target's own manifest, lockfile, WAVs and ft8_lib submodule:
+
+```sh
+# On a reference-environment host (x86-64 with AVX and FMA, glibc 2.39), in separate
+# disposable checkouts of each revision:
+git submodule update --init -- pancetta-ft8/vendor/ft8_lib
+# Copy the merged dispensa_vectors_test.rs and ftx-cycle.vectors.v1.json into each checkout.
+PANCETTA_REQUIRE_DISPENSA_AVX=1 cargo test --locked -p pancetta-ft8 --test dispensa_vectors_test -- --nocapture
+```
+
+Require 44 decodes across four fixtures at both `7f8078b19d759e24f50adb1efd0b3fd75371a39d` and `d0c2ff4714cf4a4a45e1818e1b820b6dc2c0febf`. Check existing remote refs before tag creation. A matching tag is reused; a conflicting tag blocks release. The tags are immutable.
+
+```sh
+git ls-remote --tags origin 'pancetta-ft8-v0.9.6*' 'pancetta-ft8-v0.9.7*' 'pancetta-ft8-v0.9.8*'
+git tag -a pancetta-ft8-v0.9.6 7f8078b19d759e24f50adb1efd0b3fd75371a39d -m "pancetta-ft8 0.9.6"
+git tag -a pancetta-ft8-v0.9.7 d0c2ff4714cf4a4a45e1818e1b820b6dc2c0febf -m "pancetta-ft8 0.9.7"
+git push --atomic origin refs/tags/pancetta-ft8-v0.9.6 refs/tags/pancetta-ft8-v0.9.7
+git ls-remote --tags origin 'pancetta-ft8-v0.9.6*' 'pancetta-ft8-v0.9.7*'
+```
+
+The two peeled `^{}` refs must equal the two full revisions above. Publish `pancetta-ft8-v0.9.8` from the CI-verified merge commit and check its peeled ref against that commit. The crate tags use `pancetta-ft8-v*`; the workspace release workflow only listens to `v*`.

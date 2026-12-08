@@ -1,0 +1,308 @@
+{
+  "contract": "ftx-cycle.v1",
+  "pancettaRev": "7f8078b19d759e24f50adb1efd0b3fd75371a39d",
+  "ft8LibRev": "9fec6ca39886edbf96f4f5e71edc76da5074e871",
+  "tolerances": {
+    "frequencyOffsetHz": 0.5,
+    "timeOffsetS": 0.15,
+    "snrDb": 1.0
+  },
+  "vectors": [
+    {
+      "protocol": "FT8",
+      "fixture": "pancetta-ft8/tests/fixtures/wav/wsjt/181201_180245.wav",
+      "sha256": "f9140305922701aa27fac712bb91d2a781c63829abcc810a8e65575573a451b0",
+      "decodeCount": 8,
+      "decodes": [
+        {
+          "text": "K8RGI W6BQ 73",
+          "frequencyOffsetHz": 231.25,
+          "timeOffsetS": 0.56,
+          "snrDb": -5.0
+        },
+        {
+          "text": "CQ RU K1BAA DM03",
+          "frequencyOffsetHz": 325.0,
+          "timeOffsetS": 0.72,
+          "snrDb": -15.1
+        },
+        {
+          "text": "CQ RU W7BOB DN14",
+          "frequencyOffsetHz": 446.875,
+          "timeOffsetS": 0.48,
+          "snrDb": -8.8
+        },
+        {
+          "text": "N8HRZ W7CD 73",
+          "frequencyOffsetHz": 784.375,
+          "timeOffsetS": 0.96,
+          "snrDb": -10.1
+        },
+        {
+          "text": "W1ATV F6DKQ 73",
+          "frequencyOffsetHz": 1246.875,
+          "timeOffsetS": 0.64,
+          "snrDb": -15.6
+        },
+        {
+          "text": "K1JT 9A2JK RR73",
+          "frequencyOffsetHz": 1440.625,
+          "timeOffsetS": 0.56,
+          "snrDb": -14.0
+        },
+        {
+          "text": "W3RGA KM6JD RR73",
+          "frequencyOffsetHz": 1878.125,
+          "timeOffsetS": 0.64,
+          "snrDb": -10.0
+        },
+        {
+          "text": "CQ RU NT2A FN20",
+          "frequencyOffsetHz": 1978.125,
+          "timeOffsetS": 0.64,
+          "snrDb": -13.6
+        }
+      ]
+    },
+    {
+      "protocol": "FT8",
+      "fixture": "pancetta-ft8/tests/fixtures/wav/wsjt/210703_133430.wav",
+      "sha256": "9feb99c275770a6618538026da7decc6b09eb6cf63121e5168fa86dcdf00c2f5",
+      "decodeCount": 10,
+      "decodes": [
+        {
+          "text": "N1PJT HB9CQK -10",
+          "frequencyOffsetHz": 465.625,
+          "timeOffsetS": 0.72,
+          "snrDb": -15.8
+        },
+        {
+          "text": "K1JT HA0DU KN07",
+          "frequencyOffsetHz": 590.625,
+          "timeOffsetS": 0.8,
+          "snrDb": -14.6
+        },
+        {
+          "text": "N1JFU EA6EE R-07",
+          "frequencyOffsetHz": 640.625,
+          "timeOffsetS": 0.8,
+          "snrDb": -16.7
+        },
+        {
+          "text": "A92EE F5PSR -14",
+          "frequencyOffsetHz": 721.875,
+          "timeOffsetS": 0.64,
+          "snrDb": -12.9
+        },
+        {
+          "text": "CQ F5RXL IN94",
+          "frequencyOffsetHz": 1196.875,
+          "timeOffsetS": -0.24,
+          "snrDb": -9.4
+        },
+        {
+          "text": "K1JT EA3AGB -15",
+          "frequencyOffsetHz": 1646.875,
+          "timeOffsetS": 0.56,
+          "snrDb": -16.8
+        },
+        {
+          "text": "WM3PEN EA6VQ -09",
+          "frequencyOffsetHz": 2159.375,
+          "timeOffsetS": 0.4,
+          "snrDb": -14.3
+        },
+        {
+          "text": "W1FC F5BZB -08",
+          "frequencyOffsetHz": 2571.875,
+          "timeOffsetS": 0.72,
+          "snrDb": -10.1
+        },
+        {
+          "text": "W1DIG SV9CVY -14",
+          "frequencyOffsetHz": 2734.375,
+          "timeOffsetS": 0.88,
+          "snrDb": -11.3
+        },
+        {
+          "text": "XE2X HA2NP RR73",
+          "frequencyOffsetHz": 2853.125,
+          "timeOffsetS": 0.72,
+          "snrDb": -13.8
+        }
+      ]
+    },
+    {
+      "protocol": "FT8",
+      "fixture": "pancetta-ft8/tests/fixtures/wav/jtdx/190227_155815.wav",
+      "sha256": "4c56900151e345dde9f8290731e52c0c6b5682947208dec697a00b8b413456d7",
+      "decodeCount": 25,
+      "decodes": [
+        {
+          "text": "R9AA IK5EEA 73",
+          "frequencyOffsetHz": 200.0,
+          "timeOffsetS": 1.12,
+          "snrDb": -1.7
+        },
+        {
+          "text": "R1BEQ UN7FU 73",
+          "frequencyOffsetHz": 425.0,
+          "timeOffsetS": 1.2,
+          "snrDb": -8.6
+        },
+        {
+          "text": "CQ RD3FC KO95",
+          "frequencyOffsetHz": 521.875,
+          "timeOffsetS": 1.12,
+          "snrDb": -4.9
+        },
+        {
+          "text": "YB3BBF SV2HXX R-20",
+          "frequencyOffsetHz": 821.875,
+          "timeOffsetS": 1.2,
+          "snrDb": -9.3
+        },
+        {
+          "text": "EA3HRU R6LCM RR73",
+          "frequencyOffsetHz": 962.5,
+          "timeOffsetS": 2.0,
+          "snrDb": -13.0
+        },
+        {
+          "text": "LB8ZH R2FAQ KO04",
+          "frequencyOffsetHz": 1006.25,
+          "timeOffsetS": 1.28,
+          "snrDb": -12.9
+        },
+        {
+          "text": "CQ A41ZZ LL93",
+          "frequencyOffsetHz": 1090.625,
+          "timeOffsetS": 1.2,
+          "snrDb": -13.2
+        },
+        {
+          "text": "UA3AIU UR5GCK -03",
+          "frequencyOffsetHz": 1150.0,
+          "timeOffsetS": 2.0,
+          "snrDb": -4.2
+        },
+        {
+          "text": "G3VAO UA3GDJ KO92",
+          "frequencyOffsetHz": 1293.75,
+          "timeOffsetS": 2.56,
+          "snrDb": -8.4
+        },
+        {
+          "text": "YD1GNL R3KAB LN09",
+          "frequencyOffsetHz": 1434.375,
+          "timeOffsetS": 1.12,
+          "snrDb": -12.7
+        },
+        {
+          "text": "YD1GNL UA8CW MO07",
+          "frequencyOffsetHz": 1493.75,
+          "timeOffsetS": 1.36,
+          "snrDb": -9.2
+        },
+        {
+          "text": "UN7LZ RV3DQC -01",
+          "frequencyOffsetHz": 1659.375,
+          "timeOffsetS": 1.12,
+          "snrDb": -4.8
+        },
+        {
+          "text": "YD1GNL UN7ZAI MO51",
+          "frequencyOffsetHz": 1800.0,
+          "timeOffsetS": 1.2,
+          "snrDb": -7.9
+        },
+        {
+          "text": "EA7DGC IK8DYE 73",
+          "frequencyOffsetHz": 1893.75,
+          "timeOffsetS": 1.12,
+          "snrDb": -11.1
+        },
+        {
+          "text": "CQ RT4S LO36",
+          "frequencyOffsetHz": 1925.0,
+          "timeOffsetS": 1.2,
+          "snrDb": -12.1
+        },
+        {
+          "text": "CQ YD0SCZ OI33",
+          "frequencyOffsetHz": 2018.75,
+          "timeOffsetS": 1.84,
+          "snrDb": -11.4
+        },
+        {
+          "text": "KA7RLM R7NW R-23",
+          "frequencyOffsetHz": 2106.25,
+          "timeOffsetS": 1.12,
+          "snrDb": -12.8
+        },
+        {
+          "text": "CQ ES6DO KO27",
+          "frequencyOffsetHz": 2171.875,
+          "timeOffsetS": 0.88,
+          "snrDb": -12.6
+        },
+        {
+          "text": "CQ R9AAB MO04",
+          "frequencyOffsetHz": 2240.625,
+          "timeOffsetS": 1.12,
+          "snrDb": -13.0
+        },
+        {
+          "text": "GD3YUM YB0BTA OI33",
+          "frequencyOffsetHz": 2268.75,
+          "timeOffsetS": 0.16,
+          "snrDb": -15.1
+        },
+        {
+          "text": "EA1IPH UN7LAY -16",
+          "frequencyOffsetHz": 2309.375,
+          "timeOffsetS": 1.12,
+          "snrDb": -12.0
+        },
+        {
+          "text": "CQ UA3QNE LO01",
+          "frequencyOffsetHz": 2378.125,
+          "timeOffsetS": 0.72,
+          "snrDb": -4.2
+        },
+        {
+          "text": "CQ RA9CAD LO96",
+          "frequencyOffsetHz": 2440.625,
+          "timeOffsetS": 1.04,
+          "snrDb": -9.9
+        },
+        {
+          "text": "UA6LIK SP3AVS R+00",
+          "frequencyOffsetHz": 2568.75,
+          "timeOffsetS": 1.12,
+          "snrDb": -6.2
+        },
+        {
+          "text": "GD3YUM BG4QNE PM01",
+          "frequencyOffsetHz": 2915.625,
+          "timeOffsetS": 1.04,
+          "snrDb": -14.7
+        }
+      ]
+    },
+    {
+      "protocol": "FT8",
+      "fixture": "pancetta-ft8/tests/fixtures/wav/generated/ft8_cq.wav",
+      "sha256": "0db07614497d2641e743310df71c09213d4fc4004a5bce82fc858cc73c0c152f",
+      "decodeCount": 1,
+      "decodes": [
+        {
+          "text": "CQ K1ABC FN42",
+          "frequencyOffsetHz": 1000.0,
+          "timeOffsetS": 1.2,
+          "snrDb": -3.6
+        }
+      ]
+    }
+  ]
+}
