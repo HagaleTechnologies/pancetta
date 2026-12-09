@@ -117,6 +117,289 @@ async fn dial(rig: &pancetta_hamlib::MockRig) -> u64 {
 }
 
 #[tokio::test]
+async fn retune_confirmation_wins_over_an_older_poll() {
+    for poll_first in [false, true] {
+        let station = Station::new(Ft4).await;
+        station.op_freq.store(FT4_20M, Ordering::Release);
+        let rig = rig_at(FT4_20M).await;
+        let old_epoch = station.bus.mode_dial.dial_epoch();
+        let old_sample = dial(&rig).await;
+        if poll_first {
+            assert!(station.bus.mode_dial.publish_poll_dial(
+                old_epoch,
+                old_sample,
+                &station.op_freq,
+                || {}
+            ));
+        }
+        let request = station.switch(Ft4, Ft8);
+        assert!(matches!(
+            station.retune(&rig, request).await,
+            super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+        ));
+        if !poll_first {
+            assert!(!station.bus.mode_dial.publish_poll_dial(
+                old_epoch,
+                old_sample,
+                &station.op_freq,
+                || {}
+            ));
+        }
+        assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    }
+
+    // The first bump must also invalidate a poll that sampled before the
+    // confirmed publication's second bump.
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    station.bus.mode_dial.bump_dial_epoch();
+    let between_bumps = station.bus.mode_dial.dial_epoch();
+    assert!(station
+        .bus
+        .mode_dial
+        .publish_confirmed_dial(|| publish_retuned_dial(
+            &station.last_freq_command,
+            Instant::now(),
+            &station.bus.mode_dial,
+            &station.op_freq,
+            [FT4_20M, FT4_20M],
+            FT8_20M,
+        )));
+    assert!(!station.bus.mode_dial.publish_poll_dial(
+        between_bumps,
+        FT4_20M,
+        &station.op_freq,
+        || {}
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+}
+
+#[tokio::test]
+async fn fresh_poll_updates_the_dial_after_confirmation() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    let fresh_epoch = station.bus.mode_dial.dial_epoch();
+    rig.set_frequency(pancetta_hamlib::Vfo::Current, 14_076_000)
+        .await
+        .unwrap();
+    let fresh_sample = dial(&rig).await;
+    assert!(station.bus.mode_dial.publish_poll_dial(
+        fresh_epoch,
+        fresh_sample,
+        &station.op_freq,
+        || {}
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), 14_076_000);
+}
+
+#[tokio::test]
+async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
+    let station = Station::new(Ft8).await;
+    let (_, gateway_rx) = station
+        .bus
+        .create_channel(ComponentId::RemoteGateway)
+        .await
+        .unwrap();
+    let display_feed_enabled = std::sync::atomic::AtomicBool::new(true);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    assert!(station
+        .bus
+        .mode_dial
+        .publish_confirmed_dial(|| publish_retuned_dial(
+            &station.last_freq_command,
+            Instant::now(),
+            &station.bus.mode_dial,
+            &station.op_freq,
+            [FT4_20M, FT4_20M],
+            FT8_20M,
+        )));
+    let mut last_seen_freq = FT8_20M;
+
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        old_epoch,
+        &station.op_freq,
+        FT4_20M,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    assert!(
+        station.tui_messages().is_empty(),
+        "rejected dial reached the TUI"
+    );
+    assert!(gateway_rx.is_empty(), "rejected dial reached the gateway");
+    assert_eq!(last_seen_freq, FT8_20M);
+
+    let fresh_dial = 14_076_000;
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        station.bus.mode_dial.dial_epoch(),
+        &station.op_freq,
+        fresh_dial,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+
+    assert_eq!(station.op_freq.load(Ordering::Acquire), fresh_dial);
+    assert_eq!(last_seen_freq, fresh_dial);
+    assert!(matches!(
+        station.tui_messages().as_slice(),
+        [crate::message_bus::RigControlMessage::FrequencyResponse { frequency, .. }]
+            if *frequency == fresh_dial
+    ));
+    assert!(matches!(
+        gateway_rx.try_recv().unwrap().message_type,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+            frequency,
+            ..
+        }) if frequency == fresh_dial
+    ));
+}
+
+fn tui_readbacks(messages: Vec<crate::message_bus::RigControlMessage>) -> Vec<u64> {
+    messages
+        .into_iter()
+        .filter_map(|m| match m {
+            crate::message_bus::RigControlMessage::FrequencyResponse { frequency, .. } => {
+                Some(frequency)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// PAN-545: a poll accepted its pre-retune sample and has not sent it yet
+/// when the retune confirms. The confirmation waits, so the TUI gets the old
+/// readback first and the confirmed dial last. Paused time lets the retune's
+/// simulated CAT delays run to its confirmation inside the poll's one second.
+#[tokio::test(start_paused = true)]
+async fn retune_confirmation_waits_for_an_accepted_poll_readback() {
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let rig = rig_at(FT4_20M).await;
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let old_sample = dial(&rig).await;
+    // The poll's side of `publish_polled_frequency`, paused before its sends.
+    let delivery = station.bus.mode_dial.dial_delivery().await;
+    assert!(station.bus.mode_dial.publish_poll_dial(
+        old_epoch,
+        old_sample,
+        &station.op_freq,
+        || {}
+    ));
+    let request = station.switch(Ft4, Ft8);
+
+    let retune = async {
+        let outcome = station.retune(&rig, request).await;
+        report_retune_outcome(&station.bus, request, outcome).await;
+        outcome
+    };
+    let poll = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert_eq!(
+            station.op_freq.load(Ordering::Acquire),
+            old_sample,
+            "the confirmation was published before the accepted poll's readback"
+        );
+        assert!(
+            station.tui_messages().is_empty(),
+            "the confirmation reached the TUI before the accepted poll's readback"
+        );
+        station
+            .bus
+            .send_message(ComponentMessage::new(
+                ComponentId::Hamlib,
+                ComponentId::Tui,
+                MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+                    vfo: 0,
+                    frequency: old_sample,
+                }),
+                Instant::now(),
+            ))
+            .await
+            .unwrap();
+        drop(delivery);
+    };
+    let (outcome, ()) = tokio::join!(retune, poll);
+
+    assert!(matches!(
+        outcome,
+        super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    assert_eq!(tui_readbacks(station.tui_messages()), [old_sample, FT8_20M]);
+}
+
+/// PAN-545: the poll checks its epoch only once it holds delivery, so a
+/// confirmation in progress fences the older sample out instead of being
+/// followed by it.
+#[tokio::test]
+async fn poll_checks_its_sample_after_a_confirmation_in_progress() {
+    let station = Station::new(Ft8).await;
+    let display_feed_enabled = std::sync::atomic::AtomicBool::new(false);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let mut last_seen_freq = FT4_20M;
+    // The retune's side: delivery held around its confirmed publication.
+    let confirming = station.bus.mode_dial.dial_delivery().await;
+
+    let poll = publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        old_epoch,
+        &station.op_freq,
+        FT4_20M,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    );
+    let confirm = async {
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            station.tui_messages().is_empty(),
+            "the older sample was sent during the confirmation"
+        );
+        station.bus.mode_dial.publish_confirmed_dial(|| {
+            publish_retuned_dial(
+                &station.last_freq_command,
+                Instant::now(),
+                &station.bus.mode_dial,
+                &station.op_freq,
+                [FT4_20M, FT4_20M],
+                FT8_20M,
+            )
+        });
+        drop(confirming);
+    };
+    tokio::join!(poll, confirm);
+
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    assert!(
+        station.tui_messages().is_empty(),
+        "the older sample reached the TUI after the confirmation"
+    );
+}
+
+#[tokio::test]
 async fn ft4_to_ft8_retunes_the_confirmed_receive_dial() {
     let station = Station::new(Ft4).await;
     let rig = rig_at(FT4_20M).await;

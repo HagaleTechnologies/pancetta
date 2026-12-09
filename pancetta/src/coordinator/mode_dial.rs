@@ -33,6 +33,11 @@ pub(crate) struct ModeDialState {
     dial_epoch: AtomicU64,
     /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
+    /// PAN-545: held by a poll from its check through its readback sends,
+    /// and by a retune around its confirmed publication. An accepted older
+    /// sample therefore reaches the bus before the confirmation is published.
+    /// Taken before `dial_publication`, never while holding it.
+    dial_delivery: tokio::sync::Mutex<()>,
     /// Only a QSY still awaiting enqueue may inherit a skipped CAT readback.
     pending_qsy: std::sync::Mutex<Option<PendingQsy>>,
 }
@@ -140,18 +145,29 @@ impl ModeDialState {
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// Publish a CAT sample only if no retune invalidated its read. The epoch
+    /// check, `admitted` and the store run under the lock confirmed
+    /// publication and mode switches take. Returns whether it published.
     pub(crate) fn publish_poll_dial(
         &self,
         epoch: u64,
         hz: u64,
         frequency: &AtomicU64,
         admitted: impl FnOnce(),
-    ) {
+    ) -> bool {
         let _guard = self.dial_publication.lock().unwrap();
-        if self.dial_epoch.load(Ordering::Acquire) == epoch {
-            admitted();
-            frequency.store(hz, Ordering::Relaxed);
+        if self.dial_epoch.load(Ordering::Acquire) != epoch {
+            return false;
         }
+        admitted();
+        frequency.store(hz, Ordering::Relaxed);
+        true
+    }
+
+    /// PAN-545: orders a poll's readback sends before a later confirmed
+    /// publication. Never held across CAT I/O or the PTT gate.
+    pub(crate) async fn dial_delivery(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.dial_delivery.lock().await
     }
 
     /// Advance the epoch and run `publish`, the confirmed retune's store
