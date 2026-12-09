@@ -251,12 +251,6 @@ pub(crate) struct RetuneRequest {
     pub generation: u64,
 }
 
-<<<<<<< HEAD
-/// What a retune request did. Only `Retuned` changed the rig.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetuneOutcome {
-    /// A newer mode switch superseded the request, or the mode changed again.
-=======
 /// What a retune request did. Only `Retuned`, and a `Stale` superseded
 /// during its readback, changed the rig.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +258,6 @@ pub(crate) enum RetuneOutcome {
     /// A newer mode switch superseded the request, or the mode changed again,
     /// or an operator or autonomous dial command superseded it (also after
     /// its write, when that newer command owns the dial).
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     Stale,
     /// The rig was keyed, or the PTT gate stayed busy; nothing was written.
     Keyed,
@@ -314,16 +307,10 @@ const READBACK_POLL: Duration = Duration::from_millis(100);
 /// enters the pending-frequency replay slots. `after_write` runs right after
 /// an acknowledged write so the caller can release the PTT gate; it publishes
 /// nothing. A readback that completes after the settle deadline never
-<<<<<<< HEAD
 /// confirms, even when it matches. Each readback is bounded by the settle
 /// deadline (`FREQ_COMMAND_SETTLE_MS`). A read still in flight there is
 /// cancelled, which drops the CAT socket the same way the client's own
 /// command timeout does, so the next CAT command redials.
-=======
-/// confirms, even when it matches. A read already in flight at the deadline
-/// is not cancelled: it ends under the CAT client's own command timeout, so
-/// the CAT session is never dropped mid-read.
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 pub(crate) async fn execute_retune(
     port: &(dyn DialPort + '_),
     request: RetuneRequest,
@@ -368,14 +355,10 @@ pub(crate) async fn execute_retune(
     after_write(target_hz);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(FREQ_COMMAND_SETTLE_MS);
     loop {
-<<<<<<< HEAD
         let readback = match tokio::time::timeout_at(deadline, port.read_dial()).await {
             Ok(readback) => readback,
             Err(_elapsed) => return RetuneOutcome::Unconfirmed { target_hz },
         };
-=======
-        let readback = port.read_dial().await;
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
         if tokio::time::Instant::now() > deadline {
             return RetuneOutcome::Unconfirmed { target_hz };
         }

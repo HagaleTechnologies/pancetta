@@ -389,20 +389,6 @@ pub enum TuiMessage {
         /// Confirmed receive dial in Hz.
         dial_hz: u64,
     },
-    /// PAN-532: the rig confirmed a mode-switch retune from `from_hz` to
-    /// `dial_hz`, the standard dial for `mode` on the same band (or, with
-    /// `from_hz == dial_hz`, a fresh read left a hand-tuned dial alone).
-    /// Applied as the operating target only while `mode` is still the
-    /// displayed mode, no band key, Shift+F or spot QSY dial was commanded
-    /// since the mode last changed, and `dial_hz` is on the target's band.
-    ModeDialConfirmed {
-        /// Mode the retune was made for (`"FT8"` / `"FT4"`).
-        mode: String,
-        /// Receive dial in Hz before the retune.
-        from_hz: u64,
-        /// Confirmed receive dial in Hz.
-        dial_hz: u64,
-    },
     /// Authoritative decode-effort echo (decoder-speed-overhaul Task 15).
     /// Sent by the coordinator relay both once at startup (so the chip is
     /// correct from frame 1) and after every `CycleDecodeEffort` (operator
@@ -1311,11 +1297,7 @@ impl TuiRunner {
             }
             TuiMessage::ModeUpdate { mode, dial_seq } => {
                 app.station_info.mode = mode;
-<<<<<<< HEAD
-                app.note_mode_change();
-=======
                 app.note_mode_change(dial_seq);
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                 // A mode switch changes the whole slot/symbol geometry —
                 // anything decoded under the old mode is meaningless now.
                 // Mirrors the same clear `apply_band_selection` does on a
@@ -1337,11 +1319,7 @@ impl TuiRunner {
                     && app.no_dial_command_since_mode_change()
                     && !pancetta_core::types::band::is_band_change(target_hz, dial_hz)
                 {
-<<<<<<< HEAD
-                    app.apply_manual_qsy(dial_hz);
-=======
                     app.apply_mode_retune(dial_hz);
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                     app.update_frequency(dial_hz);
                 }
             }
