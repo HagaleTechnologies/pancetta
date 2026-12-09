@@ -191,6 +191,8 @@ struct FakeDial {
     ignore_writes: bool,
     /// Every read after a write takes this long.
     slow_readback: Option<std::time::Duration>,
+    /// Advance the paused clock before returning a post-write readback.
+    advance_before_readback: Option<std::time::Duration>,
 }
 
 impl FakeDial {
@@ -214,8 +216,13 @@ impl DialPort for FakeDial {
         if self.fail_reads.load(std::sync::atomic::Ordering::Relaxed) {
             anyhow::bail!("read failed");
         }
-        if let Some(delay) = self.slow_readback.filter(|_| !self.writes().is_empty()) {
-            tokio::time::sleep(delay).await;
+        if !self.writes.lock().unwrap().is_empty() {
+            if let Some(delay) = self.slow_readback {
+                tokio::time::sleep(delay).await;
+            }
+            if let Some(delay) = self.advance_before_readback {
+                tokio::time::advance(delay).await;
+            }
         }
         Ok(self.dial())
     }
@@ -374,4 +381,19 @@ async fn executor_returns_by_the_settle_deadline_even_when_a_read_hangs() {
         "took {:?}, settle window {settle:?}",
         start.elapsed()
     );
+}
+
+/// The timeout can yield a ready readback after its deadline. Exercise the
+/// executor's separate check before that matching readback can confirm.
+#[tokio::test(start_paused = true)]
+async fn readback_completing_past_the_deadline_in_one_poll_never_confirms() {
+    let rig = FakeDial {
+        advance_before_readback: Some(std::time::Duration::from_millis(
+            pancetta_core::types::band::FREQ_COMMAND_SETTLE_MS + 1,
+        )),
+        ..FakeDial::at(FT4_20M)
+    };
+    let outcome = execute_retune(&rig, FT4_TO_FT8, || true, || false, || false, |_| {}).await;
+    assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
+    assert_eq!(rig.dial(), FT8_20M);
 }
