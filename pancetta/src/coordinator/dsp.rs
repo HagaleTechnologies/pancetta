@@ -2074,6 +2074,7 @@ mod dial_change_state_tests {
 /// FT8 timing constants and slot scheduler, and the real decoder. Times are
 /// explicit sample indices; nothing sleeps and no rig is involved.
 #[cfg(test)]
+#[path = "dsp"]
 mod dial_change_signal_tests {
     use super::{
         apply_dial_change, boundary_anchored_slice, decode_window_clock_step, decode_window_slot,
@@ -2273,12 +2274,13 @@ mod dial_change_signal_tests {
         (cap, emitted)
     }
 
-    /// PAN-532: the first FT8 window after a mode switch and its retune. The
-    /// file lives in `dsp/tests/` and is included here so it can drive this
-    /// module's private capture harness.
-    mod mode_dial_tests {
-        include!("dsp/tests/mode_dial_tests.rs");
-    }
+    /// PAN-532: the first FT8 window after a mode switch and its retune.
+    /// The parent's `#[path = "dsp"]` anchors out-of-line children at
+    /// `dsp/`, so this resolves to `dsp/tests/mode_dial_tests.rs` and
+    /// drives this module's private capture harness through `use super::*`.
+    #[cfg(test)]
+    #[path = "tests/mode_dial_tests.rs"]
+    mod mode_dial_tests;
 
     /// Control: with the dial unchanged the fixture decodes at the 13 s
     /// deadline under the capture dial, so the retune cases below cannot pass

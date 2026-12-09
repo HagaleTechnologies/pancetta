@@ -259,8 +259,9 @@ pub(crate) async fn qsy_send(
         false
     });
     if !delivered {
+        let anchor = ctx.last_freq_command.lock();
         ctx.operating_freq_hz.store(old_freq_hz, Ordering::Relaxed);
-        if let Ok(mut anchor) = ctx.last_freq_command.lock() {
+        if let Ok(mut anchor) = anchor {
             *anchor = previous_anchor;
         }
         return None;

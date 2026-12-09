@@ -31,12 +31,17 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
+<<<<<<< HEAD
     /// Serializes the poll check/store with confirmed dial publication.
     dial_publication: Mutex<()>,
     /// PAN-545: held by a poll from its check through its readback sends,
     /// and by a retune around its confirmed publication. An accepted older
     /// sample therefore reaches the bus before the confirmation is published.
     dial_delivery: tokio::sync::Mutex<()>,
+=======
+    /// Serializes poll admission and mode switches with confirmed publication.
+    dial_publication: Mutex<()>,
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
 }
 
 impl ModeDialState {
@@ -70,9 +75,11 @@ impl ModeDialState {
 
     /// Fence out polls that began before a retune write or publication.
     pub(crate) fn bump_dial_epoch(&self) {
+        let _guard = self.dial_publication.lock().unwrap();
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
+<<<<<<< HEAD
     /// Publish a CAT sample only if no retune invalidated its read.
     pub(crate) fn publish_polled_dial(
         &self,
@@ -126,6 +133,29 @@ impl ModeDialState {
             (current == to_hz || replaceable.contains(&current)).then_some(to_hz)
         })
         .is_ok()
+=======
+    pub(crate) fn publish_poll_dial(
+        &self,
+        epoch: u64,
+        hz: u64,
+        frequency: &AtomicU64,
+        admitted: impl FnOnce(),
+    ) {
+        let _guard = self.dial_publication.lock().unwrap();
+        if self.dial_epoch.load(Ordering::Acquire) == epoch {
+            admitted();
+            frequency.store(hz, Ordering::Relaxed);
+        }
+    }
+
+    /// Advance the epoch and run `publish`, the confirmed retune's store
+    /// decision, under the lock poll stores take. Returns what `publish`
+    /// returned.
+    pub(crate) fn publish_confirmed_dial(&self, publish: impl FnOnce() -> bool) -> bool {
+        let _guard = self.dial_publication.lock().unwrap();
+        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+        publish()
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
     }
 
     /// Claim the one startup check. `true` exactly once per station.
@@ -142,6 +172,7 @@ pub(crate) fn advancing<'a, E>(
     switch: impl FnOnce() -> Result<(), E> + 'a,
 ) -> impl FnOnce() -> Result<(), E> + 'a {
     move || {
+        let _guard = state.dial_publication.lock().unwrap();
         switch()?;
         *generation = Some(state.advance());
         Ok(())
@@ -369,9 +400,10 @@ const READBACK_POLL: Duration = Duration::from_millis(100);
 /// enters the pending-frequency replay slots. `after_write` runs right after
 /// an acknowledged write so the caller can release the PTT gate; it publishes
 /// nothing. A readback that completes after the settle deadline never
-/// confirms, even when it matches. A read already in flight at the deadline
-/// is not cancelled: it ends under the CAT client's own command timeout, so
-/// the CAT session is never dropped mid-read.
+/// confirms, even when it matches. Each readback is bounded by the settle
+/// deadline (`FREQ_COMMAND_SETTLE_MS`). A read still in flight there is
+/// cancelled, which drops the CAT socket the same way the client's own
+/// command timeout does, so the next CAT command redials.
 pub(crate) async fn execute_retune(
     port: &(dyn DialPort + '_),
     request: RetuneRequest,
@@ -416,7 +448,10 @@ pub(crate) async fn execute_retune(
     after_write(target_hz);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(FREQ_COMMAND_SETTLE_MS);
     loop {
-        let readback = port.read_dial().await;
+        let readback = match tokio::time::timeout_at(deadline, port.read_dial()).await {
+            Ok(readback) => readback,
+            Err(_elapsed) => return RetuneOutcome::Unconfirmed { target_hz },
+        };
         if tokio::time::Instant::now() > deadline {
             return RetuneOutcome::Unconfirmed { target_hz };
         }
