@@ -5473,19 +5473,6 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
-<<<<<<< HEAD
-        bus.mode_dial.bump_dial_epoch();
-        if !publish_retuned_dial(
-            last_freq_command,
-            requested_at,
-            &bus.mode_dial,
-            operating_frequency_hz,
-            [dial_before, from_hz],
-            to_hz,
-        ) {
-            // A newer dial command owns the dial: no confirmation, gain band
-            // or allocator reset for this retune.
-=======
         // The epoch advance and the publish decision are one step against
         // poll stores: a poll admitted earlier finishes first, and a later
         // one finds the epoch moved and drops the outgoing dial it read.
@@ -5494,6 +5481,7 @@ async fn retune_for_mode(
                 && publish_retuned_dial(
                     last_freq_command,
                     requested_at,
+                    &bus.mode_dial,
                     operating_frequency_hz,
                     [dial_before, from_hz],
                     to_hz,
@@ -5502,7 +5490,6 @@ async fn retune_for_mode(
         if !published {
             // A newer dial command or mode switch owns the dial: no
             // confirmation, gain band or allocator reset for this retune.
->>>>>>> 321c47c6f143a626262ad93c95829d61583196d3
             return RetuneOutcome::Stale;
         }
     }

@@ -261,14 +261,6 @@ pub(crate) async fn qsy_send(
         !delivered,
     );
     if !delivered {
-<<<<<<< HEAD
-=======
-        let anchor = ctx.last_freq_command.lock();
-        ctx.operating_freq_hz.store(old_freq_hz, Ordering::Relaxed);
-        if let Ok(mut anchor) = anchor {
-            *anchor = previous_anchor;
-        }
->>>>>>> 321c47c6f143a626262ad93c95829d61583196d3
         return None;
     }
     // A13 (review L4-24): no SetMode here. With `[rig] data_mode` set, the

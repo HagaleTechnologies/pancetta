@@ -10,12 +10,8 @@ use pancetta_config::OperatingMode;
 use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-<<<<<<< HEAD
-use std::time::{Duration, Instant};
-=======
 use std::sync::Mutex;
-use std::time::Duration;
->>>>>>> 321c47c6f143a626262ad93c95829d61583196d3
+use std::time::{Duration, Instant};
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
 /// switch generation) and the Hamlib component (which owns CAT). It lives on
@@ -35,7 +31,8 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
-<<<<<<< HEAD
+    /// Serializes poll admission and mode switches with confirmed publication.
+    dial_publication: Mutex<()>,
     /// Only a QSY still awaiting enqueue may inherit a skipped CAT readback.
     pending_qsy: std::sync::Mutex<Option<PendingQsy>>,
 }
@@ -44,10 +41,6 @@ pub(crate) struct ModeDialState {
 struct PendingQsy {
     stamp: (u64, Instant),
     confirmed_dial: Option<u64>,
-=======
-    /// Serializes poll admission and mode switches with confirmed publication.
-    dial_publication: Mutex<()>,
->>>>>>> 321c47c6f143a626262ad93c95829d61583196d3
 }
 
 impl ModeDialState {
