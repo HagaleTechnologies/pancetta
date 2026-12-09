@@ -5442,11 +5442,8 @@ async fn retune_for_mode(
     // Held through the one write only; the readback runs without it.
     let mut gate = Some(gate);
     let tracker_keyed = ptt_on_since.read().await.is_some();
-<<<<<<< HEAD
-=======
     // The shared dial a confirmed retune may replace; any other writer wins.
     let dial_before = operating_frequency_hz.load(Ordering::Acquire);
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     let _in_flight = HamlibCommandInFlightGuard::new(command_in_flight.clone());
     capture_epoch.fetch_add(1, Ordering::AcqRel);
     // A poll already reading holds the pre-retune dial.
@@ -5474,11 +5471,6 @@ async fn retune_for_mode(
         },
     )
     .await;
-<<<<<<< HEAD
-    if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
-        bus.mode_dial.bump_dial_epoch();
-        operating_frequency_hz.store(to_hz, Ordering::Release);
-=======
     if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
         bus.mode_dial.bump_dial_epoch();
         if !publish_retuned_dial(
@@ -5492,13 +5484,10 @@ async fn retune_for_mode(
             // or allocator reset for this retune.
             return RetuneOutcome::Stale;
         }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     }
     outcome
 }
 
-<<<<<<< HEAD
-=======
 /// PAN-532: publish a confirmed retune's dial unless a dial command (band
 /// key, Shift+F, spot call, band hop) superseded it during the readback. The
 /// stamp is re-checked and the dial swapped under the `last_freq_command`
@@ -5527,7 +5516,6 @@ fn publish_retuned_dial(
         .is_ok()
 }
 
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 /// PAN-532: whether an operator or autonomous dial command (band key, Shift+F,
 /// spot call, band hop) was stamped after `since`. A poisoned anchor counts
 /// as superseded, so the retune never writes on uncertain state.

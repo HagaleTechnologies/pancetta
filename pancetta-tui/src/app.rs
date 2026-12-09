@@ -1947,15 +1947,8 @@ pub struct App {
     /// PAN-532: counts dial commands, so a mode-switch retune confirmation can
     /// tell whether the operator commanded a dial after the switch.
     dial_command_seq: u64,
-<<<<<<< HEAD
-    /// Snapshots taken when Shift+M was sent, in coordinator reply order.
-    pending_mode_dial_seqs: VecDeque<u64>,
-    /// Operator dial sequence for the most recently accepted mode switch.
-    mode_change_dial_seq: Option<u64>,
-=======
     /// PAN-532: `dial_command_seq` when the displayed mode last changed.
     mode_change_dial_seq: u64,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     /// Per-band snapshot cache. On every band switch we stash the band we are
     /// leaving (its decoded messages — the source of BOTH the Band Activity and
     /// Callers lists — and its DX-Hunter stations) keyed by band name with a
@@ -2204,12 +2197,7 @@ impl App {
             rig_band_synced: false,
             commanded_dial: None,
             dial_command_seq: 0,
-<<<<<<< HEAD
-            pending_mode_dial_seqs: VecDeque::new(),
-            mode_change_dial_seq: None,
-=======
             mode_change_dial_seq: 0,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
             band_cache: HashMap::new(),
             active_view: Self::load_persisted_view(),
             zoomed: false,
@@ -3387,24 +3375,6 @@ impl App {
         self.dial_command_seq = self.dial_command_seq.wrapping_add(1);
     }
 
-<<<<<<< HEAD
-    pub fn note_mode_request(&mut self) {
-        self.pending_mode_dial_seqs.push_back(self.dial_command_seq);
-    }
-
-    pub fn note_mode_refusal(&mut self) {
-        self.pending_mode_dial_seqs.pop_front();
-    }
-
-    /// Record the sequence from the keypress, or the current sequence for an
-    /// unsolicited mode update.
-    pub fn note_mode_change(&mut self) {
-        self.mode_change_dial_seq = Some(
-            self.pending_mode_dial_seqs
-                .pop_front()
-                .unwrap_or(self.dial_command_seq),
-        );
-=======
     /// PAN-532: make a confirmed mode-switch retune the operating target, as
     /// `apply_manual_qsy` does, without counting it as a dial command, so a
     /// Shift+M pressed before this confirmation still owns its own retune.
@@ -3426,21 +3396,12 @@ impl App {
     /// even when it was handled before this mode echo arrived.
     pub fn note_mode_change(&mut self, dial_seq: u64) {
         self.mode_change_dial_seq = dial_seq;
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     }
 
     /// PAN-532: whether no band key, Shift+F or spot QSY dial was commanded
     /// since the displayed mode last changed.
     pub fn no_dial_command_since_mode_change(&self) -> bool {
-<<<<<<< HEAD
-        self.mode_change_dial_seq == Some(self.dial_command_seq)
-    }
-
-    pub fn clear_mode_change_dial_seq(&mut self) {
-        self.mode_change_dial_seq = None;
-=======
         self.dial_command_seq == self.mode_change_dial_seq
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     }
 
     fn rig_settled_on_another_band(&self, readback_hz: u64, now: std::time::Instant) -> bool {
@@ -3472,17 +3433,6 @@ impl App {
     /// while the rig slews. Existing decode rows stay available.
     pub fn apply_manual_qsy(&mut self, dial_hz: u64) {
         self.note_commanded_dial(dial_hz);
-        self.set_dial_target(dial_hz);
-    }
-
-    /// A rig confirmation updates the target and settle stamp without
-    /// becoming a new operator command.
-    pub fn apply_confirmed_mode_qsy(&mut self, dial_hz: u64) {
-        self.commanded_dial = Some((dial_hz, std::time::Instant::now()));
-        self.set_dial_target(dial_hz);
-    }
-
-    fn set_dial_target(&mut self, dial_hz: u64) {
         self.rig_band_synced = true;
         let mhz = dial_hz as f64 / 1_000_000.0;
         if let Some(idx) = self.configured_band_index(mhz) {

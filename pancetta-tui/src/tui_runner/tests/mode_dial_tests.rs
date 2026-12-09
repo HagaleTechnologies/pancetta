@@ -1,10 +1,6 @@
 //! PAN-532: applying a confirmed mode-switch retune to the title dial.
 
-<<<<<<< HEAD
-use super::key_tests::make_runner;
-=======
 use super::key_tests::{key, make_runner};
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 use super::*;
 
 /// PAN-532: a confirmed mode-switch retune moves the title dial on the
@@ -19,15 +15,10 @@ async fn mode_dial_confirmation_moves_the_title_dial() {
     })
     .await
     .unwrap();
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -89,15 +80,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     .await
     .unwrap();
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -118,15 +104,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     })
     .await
     .unwrap();
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -140,15 +121,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
 
     // Never across bands.
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -162,141 +138,18 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
 }
 
-<<<<<<< HEAD
-async fn title_contains(app: &Arc<RwLock<App>>, expected: &str) {
-    let app = app.read().await;
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
-    terminal
-        .draw(|frame| crate::ui::draw(frame, &app).unwrap())
-        .unwrap();
-    let row: String = (0..160)
-        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
-        .collect();
-    assert!(row.contains(expected), "title was: {row}");
-}
-
-async fn manual_tune(r: &mut TuiRunner, mhz: &str) {
-    r.handle_key_event(key_tests::key_shift('F')).await.unwrap();
-    for c in mhz.chars() {
-        r.handle_key_event(key_tests::key(c)).await.unwrap();
-    }
-    r.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
-}
-
-fn confirmation(mode: &str, from_hz: u64, dial_hz: u64) -> TuiMessage {
-    TuiMessage::ModeDialConfirmed {
-        mode: mode.to_string(),
-        from_hz,
-        dial_hz,
-    }
-}
-
-#[tokio::test]
-async fn manual_dial_before_mode_echo_wins() {
-    let (mut r, _cmd_rx, app) = make_runner().await;
-    app.write().await.station_info.mode = "FT4".into();
-=======
 /// Codex review on PR 839: a Shift+F issued after Shift+M but handled before
 /// the mode echo still wins over the switch's retune confirmation, because
 /// the echo carries the dial-command count from when Shift+M was pressed.
 #[tokio::test]
 async fn shift_f_before_the_mode_echo_wins_over_the_retune() {
     let (mut r, cmd_rx, app) = make_runner().await;
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     r.handle_message(TuiMessage::FrequencyUpdate {
         vfo: 0,
         frequency: 14_080_000,
     })
     .await
     .unwrap();
-<<<<<<< HEAD
-    app.write().await.apply_manual_qsy(14_080_000);
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    manual_tune(&mut r, "14.085").await;
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
-        .await
-        .unwrap();
-    title_contains(&app, "14.085 MHz 20M | FT8").await;
-}
-
-#[tokio::test]
-async fn queued_mode_switches_preserve_newer_manual_dial() {
-    let (mut r, _cmd_rx, app) = make_runner().await;
-    app.write().await.station_info.mode = "FT4".into();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    manual_tune(&mut r, "14.085").await;
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
-        .await
-        .unwrap();
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT4".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
-        .await
-        .unwrap();
-    title_contains(&app, "14.085 MHz 20M | FT4").await;
-}
-
-#[tokio::test]
-async fn refused_switch_does_not_claim_the_next_echo() {
-    let (mut r, _cmd_rx, app) = make_runner().await;
-    app.write().await.station_info.mode = "FT4".into();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    manual_tune(&mut r, "14.080").await;
-    r.handle_message(TuiMessage::StatusUpdate {
-        component: "Hamlib".into(),
-        status: "ready".into(),
-        level: pancetta_core::DiagnosticLevel::Info,
-    })
-    .await
-    .unwrap();
-    r.handle_message(TuiMessage::StatusUpdate {
-        component: "Mode".into(),
-        status: "can't switch mode: 1 QSO(s) active".into(),
-        level: pancetta_core::DiagnosticLevel::Warn,
-    })
-    .await
-    .unwrap();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
-        .await
-        .unwrap();
-    title_contains(&app, "14.074 MHz 20M | FT8").await;
-}
-
-#[tokio::test]
-async fn confirmed_retune_does_not_supersede_next_switch() {
-    let (mut r, _cmd_rx, app) = make_runner().await;
-    app.write().await.station_info.mode = "FT4".into();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
-        .await
-        .unwrap();
-    title_contains(&app, "14.074 MHz 20M | FT8").await;
-    r.handle_message(TuiMessage::ModeUpdate { mode: "FT4".into() })
-        .await
-        .unwrap();
-    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
-        .await
-        .unwrap();
-    title_contains(&app, "14.080 MHz 20M | FT4").await;
-=======
     r.handle_key_event(key('M')).await.unwrap();
     let Ok(TuiCommand::CycleOperatingMode { dial_seq }) = cmd_rx.try_recv() else {
         panic!("Shift+M must emit CycleOperatingMode");
@@ -365,5 +218,163 @@ async fn back_to_back_mode_switches_each_apply_their_retune() {
             "{mode}: {shown}"
         );
     }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
+}
+
+async fn title_contains(app: &Arc<RwLock<App>>, expected: &str) {
+    let app = app.read().await;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
+    terminal
+        .draw(|frame| crate::ui::draw(frame, &app).unwrap())
+        .unwrap();
+    let row: String = (0..160)
+        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
+        .collect();
+    assert!(row.contains(expected), "title was: {row}");
+}
+
+async fn manual_tune(r: &mut TuiRunner, mhz: &str) {
+    r.handle_key_event(key_tests::key_shift('F')).await.unwrap();
+    for c in mhz.chars() {
+        r.handle_key_event(key(c)).await.unwrap();
+    }
+    r.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .unwrap();
+}
+
+/// PAN-548: the `dial_seq` of each `CycleOperatingMode` queued so far, in
+/// send order. The coordinator relay echoes it back in that switch's
+/// `ModeUpdate`.
+fn sent_mode_seqs(cmd_rx: &crossbeam_channel::Receiver<TuiCommand>) -> Vec<u64> {
+    cmd_rx
+        .try_iter()
+        .filter_map(|c| match c {
+            TuiCommand::CycleOperatingMode { dial_seq } => Some(dial_seq),
+            _ => None,
+        })
+        .collect()
+}
+
+fn mode_update(mode: &str, dial_seq: u64) -> TuiMessage {
+    TuiMessage::ModeUpdate {
+        mode: mode.to_string(),
+        dial_seq,
+    }
+}
+
+fn confirmation(mode: &str, from_hz: u64, dial_hz: u64) -> TuiMessage {
+    TuiMessage::ModeDialConfirmed {
+        mode: mode.to_string(),
+        from_hz,
+        dial_hz,
+    }
+}
+
+/// PAN-548 AC1: a Shift+F tune submitted through the key handler after
+/// Shift+M, but before the FT8 echo, keeps its dial in the rendered title.
+#[tokio::test]
+async fn manual_dial_before_mode_echo_wins() {
+    let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_message(TuiMessage::FrequencyUpdate {
+        vfo: 0,
+        frequency: 14_080_000,
+    })
+    .await
+    .unwrap();
+    app.write().await.apply_manual_qsy(14_080_000);
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.085").await;
+    let [seq] = sent_mode_seqs(&cmd_rx)[..] else {
+        panic!("Shift+M must emit one CycleOperatingMode");
+    };
+    r.handle_message(mode_update("FT8", seq)).await.unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.085 MHz 20M | FT8").await;
+}
+
+/// PAN-548 AC2: two outstanding switches followed by a manual tune keep the
+/// manual dial when both echoes and confirmations arrive.
+#[tokio::test]
+async fn queued_mode_switches_preserve_newer_manual_dial() {
+    let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.085").await;
+    let [first, second] = sent_mode_seqs(&cmd_rx)[..] else {
+        panic!("two Shift+M presses must emit two CycleOperatingMode");
+    };
+    r.handle_message(mode_update("FT8", first)).await.unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    r.handle_message(mode_update("FT4", second)).await.unwrap();
+    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.085 MHz 20M | FT4").await;
+}
+
+/// PAN-548 AC3: a refused switch gets a `"Mode"` status and no
+/// `ModeUpdate`, so its keypress-time `dial_seq` is never echoed. The next
+/// accepted switch's echo carries its own `dial_seq`, taken after the
+/// manual tune, and shows its confirmed dial. The status messages only
+/// replay the relay's reply order; the TUI does not act on them here.
+#[tokio::test]
+async fn refused_switch_does_not_claim_the_next_echo() {
+    let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.080").await;
+    r.handle_message(TuiMessage::StatusUpdate {
+        component: "Hamlib".into(),
+        status: "ready".into(),
+        level: pancetta_core::DiagnosticLevel::Info,
+    })
+    .await
+    .unwrap();
+    r.handle_message(TuiMessage::StatusUpdate {
+        component: "Mode".into(),
+        status: "can't switch mode: 1 QSO(s) active".into(),
+        level: pancetta_core::DiagnosticLevel::Warn,
+    })
+    .await
+    .unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    let [_refused, accepted] = sent_mode_seqs(&cmd_rx)[..] else {
+        panic!("two Shift+M presses must emit two CycleOperatingMode");
+    };
+    r.handle_message(mode_update("FT8", accepted))
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.074 MHz 20M | FT8").await;
+}
+
+/// PAN-548 AC4: applying one switch's confirmation does not count as a dial
+/// command, so the next outstanding switch still shows its own retune.
+#[tokio::test]
+async fn confirmed_retune_does_not_supersede_next_switch() {
+    let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    let [first, second] = sent_mode_seqs(&cmd_rx)[..] else {
+        panic!("two Shift+M presses must emit two CycleOperatingMode");
+    };
+    r.handle_message(mode_update("FT8", first)).await.unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.074 MHz 20M | FT8").await;
+    r.handle_message(mode_update("FT4", second)).await.unwrap();
+    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.080 MHz 20M | FT4").await;
 }

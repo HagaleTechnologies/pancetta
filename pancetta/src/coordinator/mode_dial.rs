@@ -251,12 +251,6 @@ pub(crate) struct RetuneRequest {
     pub generation: u64,
 }
 
-<<<<<<< HEAD
-/// What a retune request did. Only `Retuned` changed the rig.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetuneOutcome {
-    /// A newer mode switch superseded the request, or the mode changed again.
-=======
 /// What a retune request did. Only `Retuned`, and a `Stale` superseded
 /// during its readback, changed the rig.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +258,6 @@ pub(crate) enum RetuneOutcome {
     /// A newer mode switch superseded the request, or the mode changed again,
     /// or an operator or autonomous dial command superseded it (also after
     /// its write, when that newer command owns the dial).
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     Stale,
     /// The rig was keyed, or the PTT gate stayed busy; nothing was written.
     Keyed,

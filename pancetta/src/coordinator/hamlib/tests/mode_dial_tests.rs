@@ -481,8 +481,6 @@ impl RigControl for StuckDialRig {
         self.0.get_info().await
     }
 }
-<<<<<<< HEAD
-=======
 
 /// Codex review on PR 839: a band key or Shift+F that lands while the retune
 /// awaits its readback keeps its dial. Both a writer that has stamped its
@@ -627,4 +625,3 @@ impl RigControl for QsyDuringReadbackRig<'_> {
         self.rig.get_info().await
     }
 }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
