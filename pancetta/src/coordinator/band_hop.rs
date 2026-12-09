@@ -243,16 +243,12 @@ pub(crate) async fn execute_band_hop(
         // the *old* dial freq, update the shared atomic, and stamp the dedup
         // anchor so the hamlib poll loop doesn't double-fire when it reads
         // the new freq back off the rig.
-        let (old_freq_hz, previous_anchor) = {
-            // Confirming retunes check this stamp before publishing a dial.
-            let anchor = ctx.last_freq_command.lock();
-            let old_freq_hz = ctx.operating_frequency_hz.load(Ordering::Relaxed);
-            ctx.operating_frequency_hz
-                .store(dial_frequency, Ordering::Relaxed);
-            let previous_anchor = anchor
-                .ok()
-                .and_then(|mut anchor| anchor.replace((dial_frequency, Instant::now())));
-            (old_freq_hz, previous_anchor)
+        let Some((old_freq_hz, previous_anchor, stamp)) = bus.mode_dial.begin_qsy(
+            &ctx.last_freq_command,
+            &ctx.operating_frequency_hz,
+            dial_frequency,
+        ) else {
+            return BandHopOutcome::Waiting(reason.waiting_text("rig command anchor unavailable"));
         };
         if super::is_band_change(old_freq_hz, dial_frequency) {
             info!(
@@ -313,19 +309,16 @@ pub(crate) async fn execute_band_hop(
             warn!("Failed to send ChangeBand: {}", e);
             false
         });
-        if !delivered && bus.has_rig_route() {
-            let anchor = ctx.last_freq_command.lock();
-            // Only undo our own store: a dial the Hamlib poll read in the
-            // meantime stays.
-            let _ = ctx.operating_frequency_hz.compare_exchange(
-                dial_frequency,
-                old_freq_hz,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
-            if let Ok(mut anchor) = anchor {
-                *anchor = previous_anchor;
-            }
+        let refused = !delivered && bus.has_rig_route();
+        bus.mode_dial.settle_qsy(
+            &ctx.last_freq_command,
+            &ctx.operating_frequency_hz,
+            stamp,
+            previous_anchor,
+            old_freq_hz,
+            refused,
+        );
+        if refused {
             warn!(
                 "Autonomous band hop to {} Hz: SetFrequency was not delivered to Hamlib",
                 dial_frequency

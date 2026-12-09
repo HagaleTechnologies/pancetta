@@ -11,7 +11,7 @@ use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
 /// switch generation) and the Hamlib component (which owns CAT). It lives on
@@ -33,9 +33,79 @@ pub(crate) struct ModeDialState {
     dial_epoch: AtomicU64,
     /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
+    /// Only a QSY still awaiting enqueue may inherit a skipped CAT readback.
+    pending_qsy: std::sync::Mutex<Option<PendingQsy>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingQsy {
+    stamp: (u64, Instant),
+    confirmed_dial: Option<u64>,
 }
 
 impl ModeDialState {
+    /// Claim a speculative dial and its command stamp in one anchor critical section.
+    pub(crate) fn begin_qsy(
+        &self,
+        anchor: &std::sync::Mutex<Option<(u64, Instant)>>,
+        dial: &AtomicU64,
+        frequency: u64,
+    ) -> Option<(u64, Option<(u64, Instant)>, (u64, Instant))> {
+        let mut anchor = anchor.lock().ok()?;
+        let mut pending = self.pending_qsy.lock().ok()?;
+        let old = dial.load(Ordering::Relaxed);
+        let stamp = (frequency, Instant::now());
+        dial.store(frequency, Ordering::Relaxed);
+        let previous = anchor.replace(stamp);
+        *pending = Some(PendingQsy {
+            stamp,
+            confirmed_dial: None,
+        });
+        Some((old, previous, stamp))
+    }
+
+    /// Called under the command anchor after a real CAT readback was blocked
+    /// by this pending QSY. A delivered QSY will discard the confirmation.
+    pub(crate) fn defer_confirmed_dial(&self, stamp: (u64, Instant), hz: u64) {
+        if let Ok(mut pending) = self.pending_qsy.lock() {
+            if let Some(entry) = pending.as_mut().filter(|entry| entry.stamp == stamp) {
+                entry.confirmed_dial = Some(hz);
+            }
+        }
+    }
+
+    /// Settle only this QSY. A later command or a poll publication wins over
+    /// rollback; the confirmed readback replaces only our speculative dial.
+    pub(crate) fn settle_qsy(
+        &self,
+        anchor: &std::sync::Mutex<Option<(u64, Instant)>>,
+        dial: &AtomicU64,
+        stamp: (u64, Instant),
+        previous: Option<(u64, Instant)>,
+        captured: u64,
+        restore: bool,
+    ) {
+        let Ok(mut anchor) = anchor.lock() else {
+            return;
+        };
+        let confirmed = self.pending_qsy.lock().ok().and_then(|mut pending| {
+            if pending.as_ref().is_some_and(|entry| entry.stamp == stamp) {
+                pending.take().and_then(|entry| entry.confirmed_dial)
+            } else {
+                None
+            }
+        });
+        if restore && *anchor == Some(stamp) {
+            *anchor = previous;
+            let _ = dial.compare_exchange(
+                stamp.0,
+                confirmed.unwrap_or(captured),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+
     /// Record a successful mode switch and return its generation.
     pub(crate) fn advance(&self) -> u64 {
         // An operator switch before the first real read supersedes the
