@@ -223,7 +223,6 @@ async fn newer_operator_qsy_supersedes_the_retune() {
     ));
 }
 
-<<<<<<< HEAD
 #[tokio::test(start_paused = true)]
 async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
     let station = Station::new(Ft4).await;
@@ -247,15 +246,11 @@ async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
         }
     );
 
-    assert!(matches!(
-        outcome,
-        super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
-    ));
+    // The newer QSY owns the dial, so the retune reports nothing.
+    assert_eq!(outcome, super::super::mode_dial::RetuneOutcome::Stale);
     assert_eq!(station.op_freq.load(Ordering::Acquire), qsy_hz);
 }
 
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 /// Validate F4: a write the rig acknowledges without moving publishes no dial,
 /// and a retune fences out polls that read the old dial.
 #[tokio::test(start_paused = true)]
@@ -279,7 +274,6 @@ async fn unconfirmed_retune_publishes_no_dial() {
     drop(rig);
 }
 
-<<<<<<< HEAD
 /// How long the poll-first half gives the retune to commit while the poll sits
 /// between its epoch check and its store. A pass never depends on it: with the
 /// publication serialized, the retune cannot finish inside that window, so
@@ -367,8 +361,6 @@ async fn fresh_poll_can_publish_after_confirmed_retune() {
     assert_eq!(station.op_freq.load(Ordering::Acquire), 14_085_000);
 }
 
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 #[tokio::test]
 async fn keyed_stale_or_busy_retunes_leave_the_cat_dial_alone() {
     let station = Station::new(Ft4).await;
@@ -604,8 +596,6 @@ impl RigControl for StuckDialRig {
         self.0.get_info().await
     }
 }
-<<<<<<< HEAD
-=======
 
 /// Codex review on PR 839: a band key or Shift+F that lands while the retune
 /// awaits its readback keeps its dial. Both a writer that has stamped its
@@ -750,4 +740,3 @@ impl RigControl for QsyDuringReadbackRig<'_> {
         self.rig.get_info().await
     }
 }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15

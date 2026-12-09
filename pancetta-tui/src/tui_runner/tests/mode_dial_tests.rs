@@ -1,10 +1,6 @@
 //! PAN-532: applying a confirmed mode-switch retune to the title dial.
 
-<<<<<<< HEAD
-use super::key_tests::make_runner;
-=======
 use super::key_tests::{key, make_runner};
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 use super::*;
 
 /// PAN-532: a confirmed mode-switch retune moves the title dial on the
@@ -19,15 +15,10 @@ async fn mode_dial_confirmation_moves_the_title_dial() {
     })
     .await
     .unwrap();
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -89,15 +80,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     .await
     .unwrap();
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -118,15 +104,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     })
     .await
     .unwrap();
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -140,15 +121,10 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
 
     // Never across bands.
-<<<<<<< HEAD
-    r.handle_message(TuiMessage::ModeUpdate {
-        mode: "FT8".to_string(),
-=======
     let dial_seq = app.read().await.dial_command_seq();
     r.handle_message(TuiMessage::ModeUpdate {
         mode: "FT8".to_string(),
         dial_seq,
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     })
     .await
     .unwrap();
@@ -161,8 +137,6 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     .unwrap();
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
 }
-<<<<<<< HEAD
-=======
 
 /// Codex review on PR 839: a Shift+F issued after Shift+M but handled before
 /// the mode echo still wins over the switch's retune confirmation, because
@@ -245,4 +219,3 @@ async fn back_to_back_mode_switches_each_apply_their_retune() {
         );
     }
 }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
