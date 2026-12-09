@@ -1944,6 +1944,11 @@ pub struct App {
     rig_band_synced: bool,
     /// PAN-475: last dial commanded by a band key, Shift+F or spot QSY.
     commanded_dial: Option<(u64, std::time::Instant)>,
+    /// PAN-532: counts dial commands, so a mode-switch retune confirmation can
+    /// tell whether the operator commanded a dial after the switch.
+    dial_command_seq: u64,
+    /// PAN-532: `dial_command_seq` when the displayed mode last changed.
+    mode_change_dial_seq: u64,
     /// Per-band snapshot cache. On every band switch we stash the band we are
     /// leaving (its decoded messages — the source of BOTH the Band Activity and
     /// Callers lists — and its DX-Hunter stations) keyed by band name with a
@@ -2191,6 +2196,8 @@ impl App {
             radio_frequency: None,
             rig_band_synced: false,
             commanded_dial: None,
+            dial_command_seq: 0,
+            mode_change_dial_seq: 0,
             band_cache: HashMap::new(),
             active_view: Self::load_persisted_view(),
             zoomed: false,
@@ -3365,6 +3372,18 @@ impl App {
 
     fn note_commanded_dial(&mut self, dial_hz: u64) {
         self.commanded_dial = Some((dial_hz, std::time::Instant::now()));
+        self.dial_command_seq = self.dial_command_seq.wrapping_add(1);
+    }
+
+    /// PAN-532: record that the displayed mode changed.
+    pub fn note_mode_change(&mut self) {
+        self.mode_change_dial_seq = self.dial_command_seq;
+    }
+
+    /// PAN-532: whether no band key, Shift+F or spot QSY dial was commanded
+    /// since the displayed mode last changed.
+    pub fn no_dial_command_since_mode_change(&self) -> bool {
+        self.dial_command_seq == self.mode_change_dial_seq
     }
 
     fn rig_settled_on_another_band(&self, readback_hz: u64, now: std::time::Instant) -> bool {

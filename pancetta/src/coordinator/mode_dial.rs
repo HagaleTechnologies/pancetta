@@ -23,6 +23,13 @@ pub(crate) struct ModeDialState {
     /// Set once the startup check has run on a real, nonzero dial read, or
     /// once an operator mode switch has superseded it.
     startup_done: AtomicBool,
+    /// Set by the Hamlib component when it drives real CAT (not mock or
+    /// replay). Without it a mode switch has no retune to request or report.
+    real_cat: AtomicBool,
+    /// Advanced right before a retune's write and again when its confirmed
+    /// dial is published. A Hamlib poll whose read began under an older value
+    /// may hold the pre-retune dial and must not publish it.
+    dial_epoch: AtomicU64,
 }
 
 impl ModeDialState {
@@ -37,6 +44,26 @@ impl ModeDialState {
     /// The generation of the most recent successful mode switch.
     pub(crate) fn current(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Record whether the Hamlib component drives real CAT.
+    pub(crate) fn set_real_cat(&self, real: bool) {
+        self.real_cat.store(real, Ordering::Release);
+    }
+
+    /// Whether a mode switch should ask the CAT owner to retune.
+    pub(crate) fn real_cat(&self) -> bool {
+        self.real_cat.load(Ordering::Acquire)
+    }
+
+    /// The dial-publication fence a poll reads before its frequency read.
+    pub(crate) fn dial_epoch(&self) -> u64 {
+        self.dial_epoch.load(Ordering::Acquire)
+    }
+
+    /// Fence out polls that began before a retune write or publication.
+    pub(crate) fn bump_dial_epoch(&self) {
+        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Claim the one startup check. `true` exactly once per station.
@@ -61,19 +88,20 @@ pub(crate) fn advancing<'a, E>(
 
 /// Ask the Hamlib CAT owner to retune after an accepted FT8/FT4 switch.
 /// Local-only: never relayed to the remote gateway. `generation` is `None`
-/// for a refused switch, which sends nothing; FT2 has no standard dial.
+/// for a refused switch, which sends nothing; FT2 has no standard dial, and a
+/// station without real CAT has nothing to retune. Returns the operator
+/// warning when the request could not be delivered (no Hamlib route, a full
+/// channel, an expired message): the rig was not retuned.
 pub(crate) async fn request_retune(
     bus: &crate::message_bus::MessageBus,
     from: OperatingMode,
     to: OperatingMode,
     generation: Option<u64>,
-) {
+) -> Option<String> {
     use crate::message_bus::{ComponentId, ComponentMessage, MessageType, RigControlMessage};
-    let Some(generation) = generation else {
-        return;
-    };
-    if other_mode(from) != Some(to) {
-        return;
+    let generation = generation?;
+    if other_mode(from) != Some(to) || !bus.mode_dial.real_cat() {
+        return None;
     }
     let msg = ComponentMessage::new(
         ComponentId::Tui,
@@ -85,12 +113,24 @@ pub(crate) async fn request_retune(
         }),
         std::time::Instant::now(),
     );
-    if let Err(e) = bus.send_message(msg).await {
-        tracing::warn!(
-            target: "rig",
-            "Could not ask the rig to retune for {}: {e}",
-            super::mode_str(to)
-        );
+    match bus.send_message_checked(msg).await {
+        Ok(true) => None,
+        Ok(false) => {
+            tracing::warn!(
+                target: "rig",
+                "Mode retune request for {} was not delivered to Hamlib",
+                super::mode_str(to)
+            );
+            RetuneOutcome::ReadFailed.warning(to)
+        }
+        Err(e) => {
+            tracing::warn!(
+                target: "rig",
+                "Could not ask the rig to retune for {}: {e}",
+                super::mode_str(to)
+            );
+            RetuneOutcome::ReadFailed.warning(to)
+        }
     }
 }
 
@@ -196,8 +236,9 @@ impl DialPort for RigDialPort<'_> {
         self.0.get_frequency(pancetta_hamlib::Vfo::Current).await
     }
     async fn write_dial(&self, hz: u64) -> anyhow::Result<()> {
+        // One write on the wire: a rejected `F` is never retried (PAN-532).
         self.0
-            .set_frequency(pancetta_hamlib::Vfo::Current, hz)
+            .set_frequency_once(pancetta_hamlib::Vfo::Current, hz)
             .await
     }
 }
@@ -256,19 +297,23 @@ impl RetuneOutcome {
 const READBACK_POLL: Duration = Duration::from_millis(100);
 
 /// Execute one retune request at the CAT owner. The caller holds the PTT gate
-/// and has checked `keyed` there; `still_current` re-reads the generation and
-/// active mode, `blocked` re-checks shutdown, active QSOs, split and pending
+/// and has checked `keyed` there; `still_current` re-reads the generation,
+/// the active mode and whether a newer operator dial command superseded the
+/// request; `blocked` re-checks shutdown, active QSOs, split and pending
 /// operator frequency commands. The write is issued at most once and never
-/// enters the pending-frequency replay slots. `on_written` runs right after an
-/// acknowledged write, before the readback, so the caller can publish the new
-/// dial and release the PTT gate.
+/// enters the pending-frequency replay slots. `after_write` runs right after
+/// an acknowledged write so the caller can release the PTT gate; it publishes
+/// nothing. A readback that completes after the settle deadline never
+/// confirms, even when it matches. A read already in flight at the deadline
+/// is not cancelled: it ends under the CAT client's own command timeout, so
+/// the CAT session is never dropped mid-read.
 pub(crate) async fn execute_retune(
     port: &(dyn DialPort + '_),
     request: RetuneRequest,
     still_current: impl Fn() -> bool,
     keyed: impl Fn() -> bool,
     blocked: impl Fn() -> bool,
-    on_written: impl FnOnce(u64),
+    after_write: impl FnOnce(u64),
 ) -> RetuneOutcome {
     if !still_current() {
         return RetuneOutcome::Stale;
@@ -286,13 +331,13 @@ pub(crate) async fn execute_retune(
             return RetuneOutcome::ReadFailed;
         }
     };
-    let Some(target_hz) = retune_target(dial_hz, request.from, request.to) else {
-        return RetuneOutcome::NotStandard { dial_hz };
-    };
-    // The read awaited CAT; recheck before the one write.
+    // The read awaited CAT; a newer switch or operator QSY may have arrived.
     if !still_current() {
         return RetuneOutcome::Stale;
     }
+    let Some(target_hz) = retune_target(dial_hz, request.from, request.to) else {
+        return RetuneOutcome::NotStandard { dial_hz };
+    };
     if keyed() {
         return RetuneOutcome::Keyed;
     }
@@ -303,10 +348,14 @@ pub(crate) async fn execute_retune(
         tracing::warn!(target: "rig", "Mode retune: dial write to {target_hz} Hz failed: {e}");
         return RetuneOutcome::WriteFailed { target_hz };
     }
-    on_written(target_hz);
+    after_write(target_hz);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(FREQ_COMMAND_SETTLE_MS);
     loop {
-        if let Ok(readback) = port.read_dial().await {
+        let readback = port.read_dial().await;
+        if tokio::time::Instant::now() > deadline {
+            return RetuneOutcome::Unconfirmed { target_hz };
+        }
+        if let Ok(readback) = readback {
             if same_dial(readback, target_hz) {
                 return RetuneOutcome::Retuned {
                     from_hz: dial_hz,

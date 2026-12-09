@@ -22,6 +22,8 @@ struct Station {
     split_tx_hz: std::sync::atomic::AtomicU64,
     pending: std::sync::Mutex<HashMap<pancetta_hamlib::Vfo, ComponentMessage>>,
     op_freq: std::sync::atomic::AtomicU64,
+    last_freq_command: std::sync::Mutex<Option<(u64, Instant)>>,
+    requested_at: std::sync::Mutex<Instant>,
 }
 
 impl Station {
@@ -42,6 +44,8 @@ impl Station {
             split_tx_hz: std::sync::atomic::AtomicU64::new(0),
             pending: std::sync::Mutex::new(HashMap::new()),
             op_freq: std::sync::atomic::AtomicU64::new(0),
+            last_freq_command: std::sync::Mutex::new(None),
+            requested_at: std::sync::Mutex::new(Instant::now()),
         }
     }
 
@@ -52,6 +56,7 @@ impl Station {
         to: pancetta_config::OperatingMode,
     ) -> super::super::mode_dial::RetuneRequest {
         self.mode.store(to.as_u8(), Ordering::Release);
+        *self.requested_at.lock().unwrap() = Instant::now();
         super::super::mode_dial::RetuneRequest {
             from,
             to,
@@ -64,9 +69,11 @@ impl Station {
         rig: &dyn RigControl,
         request: super::super::mode_dial::RetuneRequest,
     ) -> super::super::mode_dial::RetuneOutcome {
+        let requested_at = *self.requested_at.lock().unwrap();
         retune_for_mode(
             rig,
             request,
+            requested_at,
             &self.bus,
             &self.gate,
             &self.mode,
@@ -78,6 +85,7 @@ impl Station {
             &self.epoch,
             &self.split_tx_hz,
             &self.pending,
+            &self.last_freq_command,
             &self.op_freq,
         )
         .await
@@ -169,8 +177,73 @@ async fn mode_switch_preserves_a_hand_tuned_dial() {
         }
     );
     assert_eq!(dial(&rig).await, 14_085_000);
+    assert_eq!(
+        station.op_freq.load(Ordering::Acquire),
+        0,
+        "nothing published"
+    );
     report_retune_outcome(&station.bus, request, outcome).await;
-    assert!(station.tui_messages().is_empty(), "nothing to show or warn");
+    // Validate AC4/F3: the fresh read is shown as the confirmed dial, with no
+    // retune and no warning, so a stale title follows the rig.
+    let msgs = station.tui_messages();
+    assert!(
+        matches!(
+            msgs.as_slice(),
+            [crate::message_bus::RigControlMessage::ModeDialNotice {
+                mode: Ft8,
+                generation: 1,
+                retuned: Some((14_085_000, 14_085_000)),
+                warning: None,
+            }]
+        ),
+        "{msgs:?}"
+    );
+}
+
+/// Validate F2: a band key, Shift+F or spot QSY commanded after the switch
+/// supersedes the retune, which writes nothing.
+#[tokio::test]
+async fn newer_operator_qsy_supersedes_the_retune() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    *station.last_freq_command.lock().unwrap() = Some((18_100_000, Instant::now()));
+    assert_eq!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Stale
+    );
+    assert_eq!(dial(&rig).await, FT4_20M, "no obsolete write");
+
+    // A dial command from before the switch does not supersede it.
+    let _back = station.switch(Ft8, Ft4);
+    let request = station.switch(Ft4, Ft8);
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+    ));
+}
+
+/// Validate F4: a write the rig acknowledges without moving publishes no dial,
+/// and a retune fences out polls that read the old dial.
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_retune_publishes_no_dial() {
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let rig = StuckDialRig(rig_at(FT4_20M).await);
+    let request = station.switch(Ft4, Ft8);
+    let epoch = station.bus.mode_dial.dial_epoch();
+    let outcome = station.retune(&rig, request).await;
+    assert_eq!(
+        outcome,
+        super::super::mode_dial::RetuneOutcome::Unconfirmed { target_hz: FT8_20M }
+    );
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT4_20M);
+    assert_ne!(
+        station.bus.mode_dial.dial_epoch(),
+        epoch,
+        "polls are fenced"
+    );
+    drop(rig);
 }
 
 #[tokio::test]
@@ -323,5 +396,88 @@ async fn failed_cat_write_keeps_the_mode_and_reports_failure() {
             "{outcome:?}: {msgs:?}"
         );
         assert_eq!(station.mode.load(Ordering::Acquire), Ft8.as_u8());
+    }
+}
+
+/// Acknowledges every frequency write without moving the dial.
+struct StuckDialRig(pancetta_hamlib::MockRig);
+
+#[async_trait::async_trait]
+impl RigControl for StuckDialRig {
+    async fn connect(&self) -> anyhow::Result<()> {
+        self.0.connect().await
+    }
+    async fn disconnect(&self) -> anyhow::Result<()> {
+        self.0.disconnect().await
+    }
+    async fn get_status(&self) -> anyhow::Result<pancetta_hamlib::RigStatus> {
+        self.0.get_status().await
+    }
+    async fn set_frequency(&self, _vfo: pancetta_hamlib::Vfo, _freq: u64) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn get_frequency(&self, vfo: pancetta_hamlib::Vfo) -> anyhow::Result<u64> {
+        self.0.get_frequency(vfo).await
+    }
+    async fn set_mode(
+        &self,
+        vfo: pancetta_hamlib::Vfo,
+        mode: pancetta_hamlib::Mode,
+        width: Option<i32>,
+    ) -> anyhow::Result<()> {
+        self.0.set_mode(vfo, mode, width).await
+    }
+    async fn get_mode(
+        &self,
+        vfo: pancetta_hamlib::Vfo,
+    ) -> anyhow::Result<(pancetta_hamlib::Mode, i32)> {
+        self.0.get_mode(vfo).await
+    }
+    async fn set_vfo(&self, vfo: pancetta_hamlib::Vfo) -> anyhow::Result<()> {
+        self.0.set_vfo(vfo).await
+    }
+    async fn get_vfo(&self) -> anyhow::Result<pancetta_hamlib::Vfo> {
+        self.0.get_vfo().await
+    }
+    async fn set_ptt(
+        &self,
+        vfo: pancetta_hamlib::Vfo,
+        ptt: pancetta_hamlib::PttState,
+    ) -> anyhow::Result<()> {
+        self.0.set_ptt(vfo, ptt).await
+    }
+    async fn get_ptt(
+        &self,
+        vfo: pancetta_hamlib::Vfo,
+    ) -> anyhow::Result<pancetta_hamlib::PttState> {
+        self.0.get_ptt(vfo).await
+    }
+    async fn set_power_level(&self, level: f32) -> anyhow::Result<()> {
+        self.0.set_power_level(level).await
+    }
+    async fn get_power_level(&self) -> anyhow::Result<f32> {
+        self.0.get_power_level().await
+    }
+    async fn get_s_meter(&self) -> anyhow::Result<i32> {
+        self.0.get_s_meter().await
+    }
+    async fn get_swr(&self) -> anyhow::Result<f32> {
+        self.0.get_swr().await
+    }
+    async fn set_memory_channel(
+        &self,
+        vfo: pancetta_hamlib::Vfo,
+        channel: i32,
+    ) -> anyhow::Result<()> {
+        self.0.set_memory_channel(vfo, channel).await
+    }
+    async fn get_memory_channel(&self, vfo: pancetta_hamlib::Vfo) -> anyhow::Result<i32> {
+        self.0.get_memory_channel(vfo).await
+    }
+    async fn set_scan(&self, vfo: pancetta_hamlib::Vfo, enable: bool) -> anyhow::Result<()> {
+        self.0.set_scan(vfo, enable).await
+    }
+    async fn get_info(&self) -> anyhow::Result<String> {
+        self.0.get_info().await
     }
 }

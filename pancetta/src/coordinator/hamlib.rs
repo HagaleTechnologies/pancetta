@@ -2076,6 +2076,7 @@ impl super::ApplicationCoordinator {
         // PAN-532: the mode-switch retune and the startup dial check act on
         // real CAT only, never on mock or replay frequency data.
         let mode_dial_real = rig_enabled && !self.replay_mode();
+        self.message_bus.mode_dial.set_real_cat(mode_dial_real);
         let mode_dial_tx_qsos = self.active_tx_qsos.clone();
         self.message_bus
             .data_mode
@@ -2468,6 +2469,12 @@ impl super::ApplicationCoordinator {
         // message that was already "consumed" off the channel but never
         // actually accepted by the rig.
         let hamlib_pending_frequency_for_loop = self.hamlib_pending_frequency.clone();
+        // PAN-532: a dial command stamped after a mode retune was requested
+        // supersedes it.
+        let last_freq_command_for_retune = last_freq_command.clone();
+        // PAN-532: a confirmed retune clears the allocator's old-dial data,
+        // as an operator QSY does (`spot_call::invalidate_allocator_band_state`).
+        let mode_dial_operator_watch = self.autonomous_operator_watch.subscribe();
         let hamlib_pending_split_for_loop = self.hamlib_pending_split.clone();
         // PAN-19 round-11 review (Codex P1): "do not deliver stale split
         // state after newer commands". The pending-queue retry above
@@ -2773,12 +2780,17 @@ impl super::ApplicationCoordinator {
                             if status.connection_state
                                 == pancetta_hamlib::ConnectionState::Connected
                             {
+                                // PAN-532: a mode retune that wrote or
+                                // published during this read makes it stale.
+                                let dial_epoch = message_bus.mode_dial.dial_epoch();
                                 if let Ok(freq) = rig_for_polling
                                     .get_frequency(pancetta_hamlib::Vfo::Current)
                                     .await
                                 {
                                     // Update shared operating frequency for spot reporters
-                                    op_freq_for_polling.store(freq, Ordering::Relaxed);
+                                    if message_bus.mode_dial.dial_epoch() == dial_epoch {
+                                        op_freq_for_polling.store(freq, Ordering::Relaxed);
+                                    }
                                     let message = ComponentMessage::new(
                                         ComponentId::Hamlib,
                                         ComponentId::Tui,
@@ -4029,6 +4041,7 @@ impl super::ApplicationCoordinator {
                                         let outcome = retune_for_mode(
                                             rig_poll.as_ref(),
                                             request,
+                                            message.timestamp,
                                             &message_bus_for_connect,
                                             &overload_gate,
                                             &overload_mode,
@@ -4040,6 +4053,7 @@ impl super::ApplicationCoordinator {
                                             &overload_capture_epoch,
                                             &split_tx_hz_for_startup,
                                             &hamlib_pending_frequency_for_loop,
+                                            &last_freq_command_for_retune,
                                             &operating_frequency_hz,
                                         )
                                         .await;
@@ -4048,9 +4062,21 @@ impl super::ApplicationCoordinator {
                                             ..
                                         } = outcome
                                         {
-                                            operating_frequency_hz.store(to_hz, Ordering::Relaxed);
                                             last_gain_band =
                                                 pancetta_core::Band::from_frequency(to_hz);
+                                            // The PTT gate is released. Off the
+                                            // command loop, so a busy operator
+                                            // lock never stalls CAT.
+                                            let operator =
+                                                mode_dial_operator_watch.borrow().clone();
+                                            if let Some(operator) = operator {
+                                                tokio::spawn(async move {
+                                                    operator
+                                                        .lock()
+                                                        .await
+                                                        .invalidate_band_scoped_state();
+                                                });
+                                            }
                                         }
                                         report_retune_outcome(
                                             &message_bus_for_connect,
@@ -5384,12 +5410,17 @@ const MODE_RETUNE_GATE_WAIT: Duration = Duration::from_secs(2);
 
 /// PAN-532: execute one mode-switch retune at the serialized CAT owner, under
 /// `ptt_sync_gate` so no key-down can start between the checks and the write.
-/// The write is a one-shot `Vfo::Current` set that never enters the pending
-/// replay slots; split is left alone.
+/// The gate is released once the write is acknowledged, so a slow readback
+/// never holds up a key-down. The write is a one-shot `Vfo::Current` set that
+/// never enters the pending replay slots; split is left alone. An operator
+/// dial command stamped after `requested_at` supersedes the request. The
+/// confirmed dial is published only after a matching readback, and polls that
+/// began reading before the retune are fenced out of publishing the old dial.
 #[allow(clippy::too_many_arguments)] // Each fence is a distinct shared station state.
 async fn retune_for_mode(
     rig: &dyn pancetta_hamlib::RigControl,
     request: super::mode_dial::RetuneRequest,
+    requested_at: Instant,
     bus: &MessageBus,
     ptt_sync_gate: &tokio::sync::Mutex<()>,
     active_mode: &std::sync::atomic::AtomicU8,
@@ -5401,6 +5432,7 @@ async fn retune_for_mode(
     capture_epoch: &std::sync::atomic::AtomicU64,
     split_tx_hz: &std::sync::atomic::AtomicU64,
     pending_frequency: &std::sync::Mutex<HashMap<pancetta_hamlib::Vfo, ComponentMessage>>,
+    last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
     operating_frequency_hz: &std::sync::atomic::AtomicU64,
 ) -> super::mode_dial::RetuneOutcome {
     use super::mode_dial::RetuneOutcome;
@@ -5412,13 +5444,16 @@ async fn retune_for_mode(
     let tracker_keyed = ptt_on_since.read().await.is_some();
     let _in_flight = HamlibCommandInFlightGuard::new(command_in_flight.clone());
     capture_epoch.fetch_add(1, Ordering::AcqRel);
+    // A poll already reading holds the pre-retune dial.
+    bus.mode_dial.bump_dial_epoch();
     let port = super::mode_dial::RigDialPort(rig);
-    super::mode_dial::execute_retune(
+    let outcome = super::mode_dial::execute_retune(
         &port,
         request,
         || {
             bus.mode_dial.current() == request.generation
                 && active_mode.load(Ordering::Acquire) == request.to.as_u8()
+                && !dial_commanded_since(last_freq_command, requested_at)
         },
         || tracker_keyed || super::spot_call::rig_is_keyed(ptt_active, bus),
         || {
@@ -5429,13 +5464,28 @@ async fn retune_for_mode(
                 // A failed operator QSY still retrying would move the rig back.
                 || pending_frequency.lock().map_or(true, |p| !p.is_empty())
         },
-        |hz| {
-            // Publish the commanded dial before a key-down can pass the gate.
-            operating_frequency_hz.store(hz, Ordering::Release);
+        |_| {
             gate.take();
         },
     )
-    .await
+    .await;
+    if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
+        bus.mode_dial.bump_dial_epoch();
+        operating_frequency_hz.store(to_hz, Ordering::Release);
+    }
+    outcome
+}
+
+/// PAN-532: whether an operator or autonomous dial command (band key, Shift+F,
+/// spot call, band hop) was stamped after `since`. A poisoned anchor counts
+/// as superseded, so the retune never writes on uncertain state.
+fn dial_commanded_since(
+    last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
+    since: Instant,
+) -> bool {
+    last_freq_command
+        .lock()
+        .map_or(true, |anchor| anchor.is_some_and(|(_, at)| at > since))
 }
 
 /// PAN-532: log a retune outcome and tell the TUI relay what to show.
@@ -5457,7 +5507,10 @@ async fn report_retune_outcome(
                 "Mode switch to {mode}: dial {dial_hz} Hz is not the {} standard dial; left alone",
                 super::mode_str(request.from)
             );
-            None
+            // The fresh read is the confirmed dial: show it, so a same-band
+            // front-panel tune or an earlier switch's retune is not left
+            // behind a stale title (`from == to` means "left alone").
+            (dial_hz != 0).then_some((dial_hz, dial_hz))
         }
         RetuneOutcome::Stale | RetuneOutcome::Blocked => {
             debug!(target: "rig", "Mode retune for {mode} skipped: {outcome:?}");
@@ -5472,7 +5525,7 @@ async fn report_retune_outcome(
     if retuned.is_none() && warning.is_none() {
         return;
     }
-    if let Some((_, hz)) = retuned {
+    if let Some((_, hz)) = retuned.filter(|(from, to)| from != to) {
         let dial = ComponentMessage::new(
             ComponentId::Hamlib,
             ComponentId::Tui,

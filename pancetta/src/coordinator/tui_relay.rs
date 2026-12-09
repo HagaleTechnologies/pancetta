@@ -3199,13 +3199,22 @@ impl super::ApplicationCoordinator {
                                     // mode's standard frequency to the new
                                     // mode's. Hamlib decides from a fresh CAT
                                     // read, so a hand-tuned dial stays put.
-                                    super::mode_dial::request_retune(
+                                    if let Some(warning) = super::mode_dial::request_retune(
                                         &cmd_message_bus,
                                         current,
                                         next,
                                         mode_dial_generation,
                                     )
-                                    .await;
+                                    .await
+                                    {
+                                        let _ = cmd_tui_msg_tx.send(
+                                            pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                                component: "Hamlib".to_string(),
+                                                status: warning,
+                                                level: pancetta_core::DiagnosticLevel::Warn,
+                                            },
+                                        );
+                                    }
                                     // Last, so no status line above overwrites it.
                                     if let Some(call) = cancelled_spot_call {
                                         super::spot_call::report_mode_change_cancel(

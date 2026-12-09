@@ -227,6 +227,14 @@ pub trait RigControl: Send + Sync {
     /// Set frequency in Hz
     async fn set_frequency(&self, vfo: Vfo, freq: u64) -> Result<()>;
 
+    /// Set frequency in Hz with at most one frequency write on the wire: a
+    /// rejected or failed write is returned, never retried or replayed. The
+    /// default delegates to [`Self::set_frequency`]; a backend whose
+    /// `set_frequency` retries must override this.
+    async fn set_frequency_once(&self, vfo: Vfo, freq: u64) -> Result<()> {
+        self.set_frequency(vfo, freq).await
+    }
+
     /// Get frequency in Hz
     async fn get_frequency(&self, vfo: Vfo) -> Result<u64>;
 

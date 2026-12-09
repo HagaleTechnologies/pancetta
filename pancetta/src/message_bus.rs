@@ -840,9 +840,10 @@ pub enum RigControlMessage {
         generation: u64,
     },
     /// PAN-532: Hamlib → TUI relay. `retuned` is `(from_hz, to_hz)` of a
-    /// retune the rig confirmed for `mode` under `generation`; `warning` is
-    /// operator copy for an unconfirmed retune or a startup dial on the other
-    /// mode's frequency.
+    /// retune the rig confirmed for `mode` under `generation`, or the same
+    /// dial twice when a fresh read left a hand-tuned dial alone; `warning`
+    /// is operator copy for an unconfirmed retune or a startup dial on the
+    /// other mode's frequency.
     ModeDialNotice {
         mode: pancetta_config::OperatingMode,
         generation: u64,

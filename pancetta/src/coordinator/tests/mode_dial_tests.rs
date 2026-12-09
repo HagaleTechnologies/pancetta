@@ -120,8 +120,28 @@ async fn hamlib_bus() -> (
     crossbeam_channel::Receiver<crate::message_bus::ComponentMessage>,
 ) {
     let bus = MessageBus::new(16).unwrap();
+    bus.mode_dial.set_real_cat(true);
     let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
     (bus, rx)
+}
+
+/// Validate F6: a request the bus drops (no Hamlib route) is reported to the
+/// operator; a station without real CAT has nothing to request or report.
+#[tokio::test]
+async fn undelivered_retune_request_warns_the_operator() {
+    let bus = MessageBus::new(16).unwrap();
+    bus.mode_dial.set_real_cat(true);
+    let generation = Some(bus.mode_dial.advance());
+    assert_eq!(
+        request_retune(&bus, Ft4, Ft8, generation).await.as_deref(),
+        Some("Could not retune the rig for FT8. Check the dial.")
+    );
+
+    let bus = MessageBus::new(16).unwrap();
+    let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    let generation = Some(bus.mode_dial.advance());
+    assert_eq!(request_retune(&bus, Ft4, Ft8, generation).await, None);
+    assert!(rx.try_recv().is_err(), "no CAT, no retune request");
 }
 
 #[tokio::test]
@@ -169,6 +189,8 @@ struct FakeDial {
     fail_writes: bool,
     /// The rig acknowledges writes but its dial does not move.
     ignore_writes: bool,
+    /// Every read after a write takes this long.
+    slow_readback: Option<std::time::Duration>,
 }
 
 impl FakeDial {
@@ -191,6 +213,9 @@ impl DialPort for FakeDial {
     async fn read_dial(&self) -> anyhow::Result<u64> {
         if self.fail_reads.load(std::sync::atomic::Ordering::Relaxed) {
             anyhow::bail!("read failed");
+        }
+        if let Some(delay) = self.slow_readback.filter(|_| !self.writes().is_empty()) {
+            tokio::time::sleep(delay).await;
         }
         Ok(self.dial())
     }
@@ -311,4 +336,19 @@ async fn failed_retune_does_not_queue_a_replay() {
     assert_eq!(outcome.warning(Ft8).as_deref(), warn);
     assert_eq!(rig.writes(), vec![FT8_20M], "the write is issued once");
     assert_eq!(rig.dial(), FT4_20M);
+}
+
+/// Validate F7: a readback that only completes after the settle interval
+/// never confirms, even when it matches. The read is not cancelled midway.
+#[tokio::test(start_paused = true)]
+async fn readback_after_the_settle_deadline_never_confirms() {
+    let rig = FakeDial {
+        slow_readback: Some(std::time::Duration::from_millis(
+            pancetta_core::types::band::FREQ_COMMAND_SETTLE_MS + 1_000,
+        )),
+        ..FakeDial::at(FT4_20M)
+    };
+    let outcome = execute_retune(&rig, FT4_TO_FT8, || true, || false, || false, |_| {}).await;
+    assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
+    assert_eq!(rig.writes(), vec![FT8_20M]);
 }

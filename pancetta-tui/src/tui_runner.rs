@@ -372,9 +372,11 @@ pub enum TuiMessage {
         mode: String,
     },
     /// PAN-532: the rig confirmed a mode-switch retune from `from_hz` to
-    /// `dial_hz`, the standard dial for `mode` on the same band. Applied as
-    /// the operating target only while `mode` is still the displayed mode and
-    /// the target is still `from_hz`; a newer band key or Shift+F wins.
+    /// `dial_hz`, the standard dial for `mode` on the same band (or, with
+    /// `from_hz == dial_hz`, a fresh read left a hand-tuned dial alone).
+    /// Applied as the operating target only while `mode` is still the
+    /// displayed mode, no band key, Shift+F or spot QSY dial was commanded
+    /// since the mode last changed, and `dial_hz` is on the target's band.
     ModeDialConfirmed {
         /// Mode the retune was made for (`"FT8"` / `"FT4"`).
         mode: String,
@@ -1287,6 +1289,7 @@ impl TuiRunner {
             }
             TuiMessage::ModeUpdate { mode } => {
                 app.station_info.mode = mode;
+                app.note_mode_change();
                 // A mode switch changes the whole slot/symbol geometry —
                 // anything decoded under the old mode is meaningless now.
                 // Mirrors the same clear `apply_band_selection` does on a
@@ -1295,12 +1298,18 @@ impl TuiRunner {
             }
             TuiMessage::ModeDialConfirmed {
                 mode,
-                from_hz,
+                from_hz: _,
                 dial_hz,
             } => {
+                // Ordered by operator commands, not by the title: a same-band
+                // front-panel tune moves only the readback, so the title may
+                // differ from the pre-retune dial and still be superseded by
+                // nothing. A band key, Shift+F or spot QSY since the switch
+                // wins, and the confirmation never changes band.
                 let target_hz = (app.station_info.operating_frequency * 1_000_000.0).round() as u64;
                 if app.station_info.mode == mode
-                    && pancetta_core::types::band::same_dial(target_hz, from_hz)
+                    && app.no_dial_command_since_mode_change()
+                    && !pancetta_core::types::band::is_band_change(target_hz, dial_hz)
                 {
                     app.apply_manual_qsy(dial_hz);
                     app.update_frequency(dial_hz);
