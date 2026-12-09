@@ -246,8 +246,17 @@ async fn unconfirmed_retune_publishes_no_dial() {
     drop(rig);
 }
 
+/// How long the poll-first half gives the retune to commit while the poll sits
+/// between its epoch check and its store. A pass never depends on it: with the
+/// publication serialized, the retune cannot finish inside that window, so
+/// the wait always runs out. It only bounds how long an unserialized build,
+/// whose retune needs about 30 ms of `MockRig` I/O, has to commit there.
+const ADMITTED_POLL_WINDOW: Duration = Duration::from_secs(1);
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_poll_cannot_overwrite_confirmed_retune() {
+    // The poll is admitted to publish its 14.080 MHz read and is held before
+    // its store while the retune runs.
     let station = Arc::new(Station::new(Ft4).await);
     station.op_freq.store(FT4_20M, Ordering::Release);
     let rig = Arc::new(rig_at(FT4_20M).await);
@@ -270,7 +279,14 @@ async fn concurrent_poll_cannot_overwrite_confirmed_retune() {
     admitted_rx.recv().unwrap();
     let retune_station = station.clone();
     let retune_rig = rig.clone();
-    let retune = tokio::spawn(async move { retune_station.retune(&*retune_rig, request).await });
+    let mut retune =
+        tokio::spawn(async move { retune_station.retune(&*retune_rig, request).await });
+    // A retune that committed here would be overwritten by the poll's store.
+    let inside_window = tokio::time::timeout(ADMITTED_POLL_WINDOW, &mut retune).await;
+    assert!(
+        inside_window.is_err(),
+        "the retune committed while a poll was admitted: {inside_window:?}"
+    );
     resume_tx.send(()).unwrap();
     poll.join().unwrap();
     assert!(matches!(
