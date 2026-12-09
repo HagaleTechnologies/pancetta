@@ -59,8 +59,6 @@ fn first_full_ft8_window_decodes_after_mode_retune() {
 
     let mut cap = Capture::new(DIAL_FT4);
     let publication = crate::coordinator::mode_dial::ModeDialState::default();
-    let last_freq_command =
-        std::sync::Mutex::new(None::<(u64, std::time::Instant)>);
     let old_poll_epoch = publication.dial_epoch();
     let old_poll_sample = DIAL_FT4;
     let stale_at = ((SLOT1_SECS + 1.0 - START_SECS) * SR as f64).round() as usize;
@@ -73,28 +71,29 @@ fn first_full_ft8_window_decodes_after_mode_retune() {
             publication.bump_dial_epoch();
         }
         if end == CONFIRM_AT_SAMPLE {
-            assert!(publication.publish_confirmed_dial(
-                &last_freq_command,
-                std::time::Instant::now(),
-                &cap.live_dial_hz,
-                [DIAL_FT4, DIAL_FT4],
-                DIAL_FT8,
-            ));
+            // The retune's confirmed store, made under the poll fence.
+            assert!(publication.publish_confirmed_dial(|| {
+                cap.live_dial_hz
+                    .compare_exchange(DIAL_FT4, DIAL_FT8, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            }));
         }
         if end == stale_at {
             // A 500 ms poll interval lets DSP observe the stale sample
             // before any fresh CAT read can correct it.
-            assert!(!publication.publish_polled_dial(
+            assert!(!publication.publish_poll_dial(
                 old_poll_epoch,
-                &cap.live_dial_hz,
                 old_poll_sample,
+                &cap.live_dial_hz,
+                || {}
             ));
         }
         if end == stale_at + 5 * BATCH {
-            assert!(publication.publish_polled_dial(
+            assert!(publication.publish_poll_dial(
                 publication.dial_epoch(),
-                &cap.live_dial_hz,
                 DIAL_FT8,
+                &cap.live_dial_hz,
+                || {}
             ));
         }
         emitted.extend(cap.step(batch, end));

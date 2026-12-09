@@ -31,17 +31,13 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
-<<<<<<< HEAD
-    /// Serializes the poll check/store with confirmed dial publication.
+    /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
     /// PAN-545: held by a poll from its check through its readback sends,
     /// and by a retune around its confirmed publication. An accepted older
     /// sample therefore reaches the bus before the confirmation is published.
+    /// Taken before `dial_publication`, never while holding it.
     dial_delivery: tokio::sync::Mutex<()>,
-=======
-    /// Serializes poll admission and mode switches with confirmed publication.
-    dial_publication: Mutex<()>,
->>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
 }
 
 impl ModeDialState {
@@ -79,19 +75,22 @@ impl ModeDialState {
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
-<<<<<<< HEAD
-    /// Publish a CAT sample only if no retune invalidated its read.
-    pub(crate) fn publish_polled_dial(
+    /// Publish a CAT sample only if no retune invalidated its read. The epoch
+    /// check, `admitted` and the store run under the lock confirmed
+    /// publication and mode switches take. Returns whether it published.
+    pub(crate) fn publish_poll_dial(
         &self,
-        sampled_epoch: u64,
-        dial: &AtomicU64,
-        frequency: u64,
+        epoch: u64,
+        hz: u64,
+        frequency: &AtomicU64,
+        admitted: impl FnOnce(),
     ) -> bool {
         let _guard = self.dial_publication.lock().unwrap();
-        if self.dial_epoch.load(Ordering::Acquire) != sampled_epoch {
+        if self.dial_epoch.load(Ordering::Acquire) != epoch {
             return false;
         }
-        dial.store(frequency, Ordering::Relaxed);
+        admitted();
+        frequency.store(hz, Ordering::Relaxed);
         true
     }
 
@@ -101,53 +100,6 @@ impl ModeDialState {
         self.dial_delivery.lock().await
     }
 
-    /// PAN-532/PAN-545: advance the fence and publish a rig-confirmed retune
-    /// dial as one operation, unless a dial command (band key, Shift+F, spot
-    /// call, band hop) superseded it during the readback. The command stamp
-    /// is re-checked and the dial swapped under the `last_freq_command`
-    /// lock, which `qsy_send` holds across its own dial store and stamp;
-    /// both run inside the publication guard, so a concurrent poll's
-    /// check-and-store cannot interleave with the fence bump and the swap.
-    /// The swap replaces only one of the `replaceable` dials (the shared
-    /// dial when the retune began, or the rig dial it read before writing)
-    /// or `to_hz` itself, so a writer that stored another dial before
-    /// stamping it also wins. Returns whether the retune's dial is
-    /// published.
-    pub(crate) fn publish_confirmed_dial(
-        &self,
-        last_freq_command: &std::sync::Mutex<Option<(u64, std::time::Instant)>>,
-        requested_at: std::time::Instant,
-        dial: &AtomicU64,
-        replaceable: [u64; 2],
-        to_hz: u64,
-    ) -> bool {
-        let _guard = self.dial_publication.lock().unwrap();
-        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
-        let Ok(anchor) = last_freq_command.lock() else {
-            return false;
-        };
-        if anchor.is_some_and(|(_, at)| at > requested_at) {
-            return false;
-        }
-        dial.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            (current == to_hz || replaceable.contains(&current)).then_some(to_hz)
-        })
-        .is_ok()
-=======
-    pub(crate) fn publish_poll_dial(
-        &self,
-        epoch: u64,
-        hz: u64,
-        frequency: &AtomicU64,
-        admitted: impl FnOnce(),
-    ) {
-        let _guard = self.dial_publication.lock().unwrap();
-        if self.dial_epoch.load(Ordering::Acquire) == epoch {
-            admitted();
-            frequency.store(hz, Ordering::Relaxed);
-        }
-    }
-
     /// Advance the epoch and run `publish`, the confirmed retune's store
     /// decision, under the lock poll stores take. Returns what `publish`
     /// returned.
@@ -155,7 +107,6 @@ impl ModeDialState {
         let _guard = self.dial_publication.lock().unwrap();
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
         publish()
->>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
     }
 
     /// Claim the one startup check. `true` exactly once per station.

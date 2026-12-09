@@ -2786,27 +2786,7 @@ impl super::ApplicationCoordinator {
                                     .get_frequency(pancetta_hamlib::Vfo::Current)
                                     .await
                                 {
-<<<<<<< HEAD
                                     publish_polled_frequency(
-=======
-                                    // Update shared operating frequency for spot reporters
-                                    message_bus.mode_dial.publish_poll_dial(
-                                        dial_epoch, freq, &op_freq_for_polling, || {},
-                                    );
-                                    let message = ComponentMessage::new(
-                                        ComponentId::Hamlib,
-                                        ComponentId::Tui,
-                                        MessageType::RigControl(
-                                            crate::message_bus::RigControlMessage::FrequencyResponse {
-                                                vfo: 0,
-                                                frequency: freq,
-                                            },
-                                        ),
-                                        Instant::now(),
-                                    );
-                                    let _ = message_bus.send_message(message).await;
-                                    super::remote_gateway::relay_to_gateway(
->>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
                                         &message_bus,
                                         &display_feed_enabled_poll,
                                         dial_epoch,
@@ -5308,7 +5288,7 @@ async fn publish_polled_frequency(
     let delivery = bus.mode_dial.dial_delivery().await;
     if !bus
         .mode_dial
-        .publish_polled_dial(dial_epoch, operating_frequency_hz, freq)
+        .publish_poll_dial(dial_epoch, freq, operating_frequency_hz, || {})
     {
         return;
     }
@@ -5500,20 +5480,9 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
-<<<<<<< HEAD
         // PAN-545: a poll that accepted an older sample finishes sending it
         // first, so the confirmation reported below follows that sample.
         let _delivery = bus.mode_dial.dial_delivery().await;
-        if !bus.mode_dial.publish_confirmed_dial(
-            last_freq_command,
-            requested_at,
-            operating_frequency_hz,
-            [dial_before, from_hz],
-            to_hz,
-        ) {
-            // A newer dial command owns the dial: no confirmation, gain band
-            // or allocator reset for this retune.
-=======
         // The epoch advance and the publish decision are one step against
         // poll stores: a poll admitted earlier finishes first, and a later
         // one finds the epoch moved and drops the outgoing dial it read.
@@ -5530,11 +5499,38 @@ async fn retune_for_mode(
         if !published {
             // A newer dial command or mode switch owns the dial: no
             // confirmation, gain band or allocator reset for this retune.
->>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
             return RetuneOutcome::Stale;
         }
     }
     outcome
+}
+
+/// PAN-532: publish a confirmed retune's dial unless a dial command (band
+/// key, Shift+F, spot call, band hop) superseded it during the readback. The
+/// stamp is re-checked and the dial swapped under the `last_freq_command`
+/// lock, which `qsy_send` holds across its own dial store and stamp. The swap
+/// replaces only one of the `replaceable` dials (the shared dial when the
+/// retune began, or the rig dial it read before writing) or `to_hz` itself,
+/// so a writer that stored another dial before stamping it also wins.
+/// Returns whether the retune's dial is published.
+fn publish_retuned_dial(
+    last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
+    requested_at: Instant,
+    operating_frequency_hz: &std::sync::atomic::AtomicU64,
+    replaceable: [u64; 2],
+    to_hz: u64,
+) -> bool {
+    let Ok(anchor) = last_freq_command.lock() else {
+        return false;
+    };
+    if anchor.is_some_and(|(_, at)| at > requested_at) {
+        return false;
+    }
+    operating_frequency_hz
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |dial| {
+            (dial == to_hz || replaceable.contains(&dial)).then_some(to_hz)
+        })
+        .is_ok()
 }
 
 /// PAN-532: whether an operator or autonomous dial command (band key, Shift+F,
