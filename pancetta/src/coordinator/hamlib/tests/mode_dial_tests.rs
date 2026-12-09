@@ -160,6 +160,7 @@ async fn retune_confirmation_wins_over_an_older_poll() {
         .publish_confirmed_dial(|| publish_retuned_dial(
             &station.last_freq_command,
             Instant::now(),
+            &station.bus.mode_dial,
             &station.op_freq,
             [FT4_20M, FT4_20M],
             FT8_20M,
@@ -213,6 +214,7 @@ async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
         .publish_confirmed_dial(|| publish_retuned_dial(
             &station.last_freq_command,
             Instant::now(),
+            &station.bus.mode_dial,
             &station.op_freq,
             [FT4_20M, FT4_20M],
             FT8_20M,
@@ -380,6 +382,7 @@ async fn poll_checks_its_sample_after_a_confirmation_in_progress() {
             publish_retuned_dial(
                 &station.last_freq_command,
                 Instant::now(),
+                &station.bus.mode_dial,
                 &station.op_freq,
                 [FT4_20M, FT4_20M],
                 FT8_20M,

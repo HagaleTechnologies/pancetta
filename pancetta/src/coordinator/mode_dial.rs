@@ -33,13 +33,11 @@ pub(crate) struct ModeDialState {
     dial_epoch: AtomicU64,
     /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
-<<<<<<< HEAD
     /// PAN-545: held by a poll from its check through its readback sends,
     /// and by a retune around its confirmed publication. An accepted older
     /// sample therefore reaches the bus before the confirmation is published.
     /// Taken before `dial_publication`, never while holding it.
     dial_delivery: tokio::sync::Mutex<()>,
-=======
     /// Only a QSY still awaiting enqueue may inherit a skipped CAT readback.
     pending_qsy: std::sync::Mutex<Option<PendingQsy>>,
 }
@@ -48,7 +46,6 @@ pub(crate) struct ModeDialState {
 struct PendingQsy {
     stamp: (u64, Instant),
     confirmed_dial: Option<u64>,
->>>>>>> dd8ab6d1ec40c8113d089e00c8e85f486c4aec44
 }
 
 impl ModeDialState {
