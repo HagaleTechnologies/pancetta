@@ -223,6 +223,34 @@ async fn newer_operator_qsy_supersedes_the_retune() {
     ));
 }
 
+#[tokio::test(start_paused = true)]
+async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    let original_epoch = station.bus.mode_dial.dial_epoch();
+    let qsy_hz = 7_074_000;
+
+    let (outcome, ()) = tokio::join!(
+        biased;
+        station.retune(&rig, request),
+        async {
+            // The retune holds the gate until its write is acknowledged.
+            // MockRig's next read suspends, so the QSY lands during readback.
+            let _gate = station.gate.lock().await;
+            assert_eq!(station.bus.mode_dial.dial_epoch(), original_epoch + 1);
+            let mut command = station.last_freq_command.lock().unwrap();
+            station.op_freq.store(qsy_hz, Ordering::Release);
+            let requested_at = *station.requested_at.lock().unwrap();
+            *command = Some((qsy_hz, requested_at + Duration::from_millis(1)));
+        }
+    );
+
+    // The newer QSY owns the dial, so the retune reports nothing.
+    assert_eq!(outcome, super::super::mode_dial::RetuneOutcome::Stale);
+    assert_eq!(station.op_freq.load(Ordering::Acquire), qsy_hz);
+}
+
 /// Validate F4: a write the rig acknowledges without moving publishes no dial,
 /// and a retune fences out polls that read the old dial.
 #[tokio::test(start_paused = true)]
@@ -244,6 +272,93 @@ async fn unconfirmed_retune_publishes_no_dial() {
         "polls are fenced"
     );
     drop(rig);
+}
+
+/// How long the poll-first half gives the retune to commit while the poll sits
+/// between its epoch check and its store. A pass never depends on it: with the
+/// publication serialized, the retune cannot finish inside that window, so
+/// the wait always runs out. It only bounds how long an unserialized build,
+/// whose retune needs about 30 ms of `MockRig` I/O, has to commit there.
+const ADMITTED_POLL_WINDOW: Duration = Duration::from_secs(1);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_poll_cannot_overwrite_confirmed_retune() {
+    // The poll is admitted to publish its 14.080 MHz read and is held before
+    // its store while the retune runs.
+    let station = Arc::new(Station::new(Ft4).await);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let rig = Arc::new(rig_at(FT4_20M).await);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let request = station.switch(Ft4, Ft8);
+    let (admitted_tx, admitted_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    let poll_station = station.clone();
+    let poll = std::thread::spawn(move || {
+        poll_station.bus.mode_dial.publish_poll_dial(
+            old_epoch,
+            FT4_20M,
+            &poll_station.op_freq,
+            || {
+                admitted_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+            },
+        );
+    });
+    admitted_rx.recv().unwrap();
+    let retune_station = station.clone();
+    let retune_rig = rig.clone();
+    let mut retune =
+        tokio::spawn(async move { retune_station.retune(&*retune_rig, request).await });
+    // A retune that committed here would be overwritten by the poll's store.
+    let inside_window = tokio::time::timeout(ADMITTED_POLL_WINDOW, &mut retune).await;
+    assert!(
+        inside_window.is_err(),
+        "the retune committed while a poll was admitted: {inside_window:?}"
+    );
+    resume_tx.send(()).unwrap();
+    poll.join().unwrap();
+    assert!(matches!(
+        retune.await.unwrap(),
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+
+    // The poll's read was already in flight when the retune committed.
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let request = station.switch(Ft4, Ft8);
+    let rig = rig_at(FT4_20M).await;
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    station
+        .bus
+        .mode_dial
+        .publish_poll_dial(old_epoch, FT4_20M, &station.op_freq, || {});
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+}
+
+#[tokio::test]
+async fn fresh_poll_can_publish_after_confirmed_retune() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    rig.set_frequency(pancetta_hamlib::Vfo::Current, 14_085_000)
+        .await
+        .unwrap();
+    let epoch = station.bus.mode_dial.dial_epoch();
+    let sample = dial(&rig).await;
+    station
+        .bus
+        .mode_dial
+        .publish_poll_dial(epoch, sample, &station.op_freq, || {});
+    assert_eq!(station.op_freq.load(Ordering::Acquire), 14_085_000);
 }
 
 #[tokio::test]
