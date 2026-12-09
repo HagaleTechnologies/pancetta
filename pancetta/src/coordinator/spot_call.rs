@@ -203,15 +203,21 @@ pub(crate) async fn qsy_send(
     // stale keep-call keeps TXing on the new band. Capture the
     // *old* dial frequency BEFORE we overwrite the atomic, then
     // decide whether this dial move is a genuine band change.
-    let old_freq_hz = ctx.operating_freq_hz.load(Ordering::Relaxed);
-    ctx.operating_freq_hz.store(frequency, Ordering::Relaxed);
     // Stamp the C9 dedup anchor: pancetta commanded this
     // freq, so the hamlib poll loop suppresses its own
     // teardown (here and during the rig settle window).
-    let previous_anchor = if let Ok(mut anchor) = ctx.last_freq_command.lock() {
-        anchor.replace((frequency, Instant::now()))
-    } else {
-        None
+    // PAN-532: the dial store and the stamp happen under the
+    // anchor lock, so a mode-switch retune publishing its
+    // confirmed dial cannot land between them.
+    let (old_freq_hz, previous_anchor) = {
+        let mut anchor = ctx.last_freq_command.lock();
+        let old_freq_hz = ctx.operating_freq_hz.load(Ordering::Relaxed);
+        ctx.operating_freq_hz.store(frequency, Ordering::Relaxed);
+        let previous_anchor = anchor
+            .as_mut()
+            .ok()
+            .and_then(|anchor| anchor.replace((frequency, Instant::now())));
+        (old_freq_hz, previous_anchor)
     };
     if super::is_band_change(old_freq_hz, frequency) {
         info!(

@@ -3114,7 +3114,7 @@ impl super::ApplicationCoordinator {
                             // connected remote peers. See `cycle_tx_policy`.
                             cycle_tx_policy(&cmd_tx_policy_ctx).await;
                         }
-                        pancetta_tui::tui_runner::TuiCommand::CycleOperatingMode => {
+                        pancetta_tui::tui_runner::TuiCommand::CycleOperatingMode { dial_seq } => {
                             // Operator pressed Shift+M: cycle the station-wide
                             // operating mode FT8 → FT4 → FT8 (also FT2 with
                             // the `ft2` feature). Unlike
@@ -3193,6 +3193,7 @@ impl super::ApplicationCoordinator {
                                     let _ = cmd_tui_msg_tx.send(
                                         pancetta_tui::tui_runner::TuiMessage::ModeUpdate {
                                             mode: mode_str,
+                                            dial_seq,
                                         },
                                     );
                                     // PAN-532: move a dial parked on the old
