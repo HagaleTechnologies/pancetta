@@ -31,7 +31,7 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
-    /// Serializes the epoch check and store with confirmed retune publication.
+    /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
 }
 
@@ -84,10 +84,17 @@ impl ModeDialState {
         }
     }
 
-    pub(crate) fn publish_confirmed_dial(&self, hz: u64, frequency: &AtomicU64) {
+    pub(crate) fn publish_confirmed_dial(
+        &self,
+        hz: u64,
+        frequency: &AtomicU64,
+        mode_is_current: impl FnOnce() -> bool,
+    ) {
         let _guard = self.dial_publication.lock().unwrap();
-        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
-        frequency.store(hz, Ordering::Release);
+        if mode_is_current() {
+            self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+            frequency.store(hz, Ordering::Release);
+        }
     }
 
     /// Claim the one startup check. `true` exactly once per station.
@@ -104,6 +111,7 @@ pub(crate) fn advancing<'a, E>(
     switch: impl FnOnce() -> Result<(), E> + 'a,
 ) -> impl FnOnce() -> Result<(), E> + 'a {
     move || {
+        let _guard = state.dial_publication.lock().unwrap();
         switch()?;
         *generation = Some(state.advance());
         Ok(())

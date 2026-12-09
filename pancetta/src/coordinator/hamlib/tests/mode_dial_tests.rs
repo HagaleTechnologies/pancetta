@@ -223,6 +223,36 @@ async fn newer_operator_qsy_supersedes_the_retune() {
     ));
 }
 
+#[tokio::test(start_paused = true)]
+async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    let original_epoch = station.bus.mode_dial.dial_epoch();
+    let qsy_hz = 7_074_000;
+
+    let (outcome, ()) = tokio::join!(
+        biased;
+        station.retune(&rig, request),
+        async {
+            // The retune holds the gate until its write is acknowledged.
+            // MockRig's next read suspends, so the QSY lands during readback.
+            let _gate = station.gate.lock().await;
+            assert_eq!(station.bus.mode_dial.dial_epoch(), original_epoch + 1);
+            let mut command = station.last_freq_command.lock().unwrap();
+            station.op_freq.store(qsy_hz, Ordering::Release);
+            let requested_at = *station.requested_at.lock().unwrap();
+            *command = Some((qsy_hz, requested_at + Duration::from_millis(1)));
+        }
+    );
+
+    assert!(matches!(
+        outcome,
+        super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), qsy_hz);
+}
+
 /// Validate F4: a write the rig acknowledges without moving publishes no dial,
 /// and a retune fences out polls that read the old dial.
 #[tokio::test(start_paused = true)]

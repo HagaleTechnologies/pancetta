@@ -5410,12 +5410,13 @@ const MODE_RETUNE_GATE_WAIT: Duration = Duration::from_secs(2);
 
 /// PAN-532: execute one mode-switch retune at the serialized CAT owner, under
 /// `ptt_sync_gate` so no key-down can start between the checks and the write.
-/// The gate is released once the write is acknowledged, so a slow readback
-/// never holds up a key-down. The write is a one-shot `Vfo::Current` set that
+/// The gate is released once the write is acknowledged, before readback.
+/// The write is a one-shot `Vfo::Current` set that
 /// never enters the pending replay slots; split is left alone. An operator
 /// dial command stamped after `requested_at` supersedes the request. The
-/// confirmed dial is published only after a matching readback, and polls that
-/// began reading before the retune are fenced out of publishing the old dial.
+/// confirmed dial is published only after a matching readback and while the
+/// request is still current. Polls that began before publication are fenced
+/// out of storing their dial.
 #[allow(clippy::too_many_arguments)] // Each fence is a distinct shared station state.
 async fn retune_for_mode(
     rig: &dyn pancetta_hamlib::RigControl,
@@ -5447,14 +5448,14 @@ async fn retune_for_mode(
     // A poll already reading holds the pre-retune dial.
     bus.mode_dial.bump_dial_epoch();
     let port = super::mode_dial::RigDialPort(rig);
+    let mode_is_current = || {
+        bus.mode_dial.current() == request.generation
+            && active_mode.load(Ordering::Acquire) == request.to.as_u8()
+    };
     let outcome = super::mode_dial::execute_retune(
         &port,
         request,
-        || {
-            bus.mode_dial.current() == request.generation
-                && active_mode.load(Ordering::Acquire) == request.to.as_u8()
-                && !dial_commanded_since(last_freq_command, requested_at)
-        },
+        || mode_is_current() && !dial_commanded_since(last_freq_command, requested_at),
         || tracker_keyed || super::spot_call::rig_is_keyed(ptt_active, bus),
         || {
             shutdown.load(Ordering::Acquire)
@@ -5470,8 +5471,14 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
-        bus.mode_dial
-            .publish_confirmed_dial(to_hz, operating_frequency_hz);
+        // QSY writers hold this lock across their dial store and stamp.
+        let Ok(command) = last_freq_command.lock() else {
+            return outcome;
+        };
+        if !command.is_some_and(|(_, at)| at > requested_at) {
+            bus.mode_dial
+                .publish_confirmed_dial(to_hz, operating_frequency_hz, mode_is_current);
+        }
     }
     outcome
 }
