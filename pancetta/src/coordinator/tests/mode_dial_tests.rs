@@ -191,8 +191,11 @@ struct FakeDial {
     ignore_writes: bool,
     /// Every read after a write takes this long.
     slow_readback: Option<std::time::Duration>,
+<<<<<<< HEAD
     /// Advance the paused clock before returning a post-write readback.
     advance_before_readback: Option<std::time::Duration>,
+=======
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 }
 
 impl FakeDial {
@@ -216,6 +219,7 @@ impl DialPort for FakeDial {
         if self.fail_reads.load(std::sync::atomic::Ordering::Relaxed) {
             anyhow::bail!("read failed");
         }
+<<<<<<< HEAD
         if !self.writes.lock().unwrap().is_empty() {
             if let Some(delay) = self.slow_readback {
                 tokio::time::sleep(delay).await;
@@ -223,6 +227,10 @@ impl DialPort for FakeDial {
             if let Some(delay) = self.advance_before_readback {
                 tokio::time::advance(delay).await;
             }
+=======
+        if let Some(delay) = self.slow_readback.filter(|_| !self.writes().is_empty()) {
+            tokio::time::sleep(delay).await;
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
         }
         Ok(self.dial())
     }
@@ -346,9 +354,13 @@ async fn failed_retune_does_not_queue_a_replay() {
 }
 
 /// Validate F7: a readback that only completes after the settle interval
+<<<<<<< HEAD
 /// never confirms, even when it matches. This pins the outcome;
 /// `executor_returns_by_the_settle_deadline_even_when_a_read_hangs` pins the
 /// elapsed time.
+=======
+/// never confirms, even when it matches. The read is not cancelled midway.
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 #[tokio::test(start_paused = true)]
 async fn readback_after_the_settle_deadline_never_confirms() {
     let rig = FakeDial {
@@ -361,6 +373,7 @@ async fn readback_after_the_settle_deadline_never_confirms() {
     assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
     assert_eq!(rig.writes(), vec![FT8_20M]);
 }
+<<<<<<< HEAD
 
 /// PAN-546: a readback that hangs past the settle deadline is cancelled
 /// there, so the executor returns within the settle window.
@@ -397,3 +410,5 @@ async fn readback_completing_past_the_deadline_in_one_poll_never_confirms() {
     assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
     assert_eq!(rig.dial(), FT8_20M);
 }
+=======
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
