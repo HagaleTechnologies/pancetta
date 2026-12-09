@@ -10,6 +10,7 @@ use pancetta_config::OperatingMode;
 use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
@@ -30,6 +31,8 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
+    /// Serializes the poll check/store with confirmed dial publication.
+    dial_publication: Mutex<()>,
 }
 
 impl ModeDialState {
@@ -64,6 +67,28 @@ impl ModeDialState {
     /// Fence out polls that began before a retune write or publication.
     pub(crate) fn bump_dial_epoch(&self) {
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Publish a CAT sample only if no retune invalidated its read.
+    pub(crate) fn publish_polled_dial(
+        &self,
+        sampled_epoch: u64,
+        dial: &AtomicU64,
+        frequency: u64,
+    ) -> bool {
+        let _guard = self.dial_publication.lock().unwrap();
+        if self.dial_epoch.load(Ordering::Acquire) != sampled_epoch {
+            return false;
+        }
+        dial.store(frequency, Ordering::Relaxed);
+        true
+    }
+
+    /// Advance the fence and publish a rig-confirmed dial as one operation.
+    pub(crate) fn publish_confirmed_dial(&self, dial: &AtomicU64, frequency: u64) {
+        let _guard = self.dial_publication.lock().unwrap();
+        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+        dial.store(frequency, Ordering::Release);
     }
 
     /// Claim the one startup check. `true` exactly once per station.

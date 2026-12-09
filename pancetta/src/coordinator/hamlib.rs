@@ -2788,9 +2788,11 @@ impl super::ApplicationCoordinator {
                                     .await
                                 {
                                     // Update shared operating frequency for spot reporters
-                                    if message_bus.mode_dial.dial_epoch() == dial_epoch {
-                                        op_freq_for_polling.store(freq, Ordering::Relaxed);
-                                    }
+                                    message_bus.mode_dial.publish_polled_dial(
+                                        dial_epoch,
+                                        &op_freq_for_polling,
+                                        freq,
+                                    );
                                     let message = ComponentMessage::new(
                                         ComponentId::Hamlib,
                                         ComponentId::Tui,
@@ -5470,8 +5472,8 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
-        bus.mode_dial.bump_dial_epoch();
-        operating_frequency_hz.store(to_hz, Ordering::Release);
+        bus.mode_dial
+            .publish_confirmed_dial(operating_frequency_hz, to_hz);
     }
     outcome
 }

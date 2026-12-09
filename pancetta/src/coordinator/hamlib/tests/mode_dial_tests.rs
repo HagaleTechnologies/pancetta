@@ -117,6 +117,74 @@ async fn dial(rig: &pancetta_hamlib::MockRig) -> u64 {
 }
 
 #[tokio::test]
+async fn retune_confirmation_wins_over_an_older_poll() {
+    for poll_first in [false, true] {
+        let station = Station::new(Ft4).await;
+        station.op_freq.store(FT4_20M, Ordering::Release);
+        let rig = rig_at(FT4_20M).await;
+        let old_epoch = station.bus.mode_dial.dial_epoch();
+        let old_sample = dial(&rig).await;
+        if poll_first {
+            assert!(station.bus.mode_dial.publish_polled_dial(
+                old_epoch,
+                &station.op_freq,
+                old_sample,
+            ));
+        }
+        let request = station.switch(Ft4, Ft8);
+        assert!(matches!(
+            station.retune(&rig, request).await,
+            super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+        ));
+        if !poll_first {
+            assert!(!station.bus.mode_dial.publish_polled_dial(
+                old_epoch,
+                &station.op_freq,
+                old_sample,
+            ));
+        }
+        assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    }
+
+    // The first bump must also invalidate a poll that sampled before the
+    // confirmed publication's second bump.
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    station.bus.mode_dial.bump_dial_epoch();
+    let between_bumps = station.bus.mode_dial.dial_epoch();
+    station
+        .bus
+        .mode_dial
+        .publish_confirmed_dial(&station.op_freq, FT8_20M);
+    assert!(!station
+        .bus
+        .mode_dial
+        .publish_polled_dial(between_bumps, &station.op_freq, FT4_20M,));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+}
+
+#[tokio::test]
+async fn fresh_poll_updates_the_dial_after_confirmation() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    let fresh_epoch = station.bus.mode_dial.dial_epoch();
+    rig.set_frequency(pancetta_hamlib::Vfo::Current, 14_076_000)
+        .await
+        .unwrap();
+    let fresh_sample = dial(&rig).await;
+    assert!(station
+        .bus
+        .mode_dial
+        .publish_polled_dial(fresh_epoch, &station.op_freq, fresh_sample,));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), 14_076_000);
+}
+
+#[tokio::test]
 async fn ft4_to_ft8_retunes_the_confirmed_receive_dial() {
     let station = Station::new(Ft4).await;
     let rig = rig_at(FT4_20M).await;

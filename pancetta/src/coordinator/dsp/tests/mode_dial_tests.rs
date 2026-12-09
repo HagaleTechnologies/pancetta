@@ -58,18 +58,37 @@ fn first_full_ft8_window_decodes_after_mode_retune() {
     }
 
     let mut cap = Capture::new(DIAL_FT4);
+    let publication = crate::coordinator::mode_dial::ModeDialState::default();
+    let old_poll_epoch = publication.dial_epoch();
+    let old_poll_sample = DIAL_FT4;
+    let stale_at = ((SLOT1_SECS + 1.0 - START_SECS) * SR as f64).round() as usize;
     let timing = Capture::timing();
     let mut cached_mode = OperatingMode::Ft4.as_u8();
     let mut emitted = Vec::new();
     for (i, batch) in audio.chunks(BATCH).enumerate() {
         let end = (i + 1) * BATCH;
-        // The Hamlib component stores the dial only once the rig confirms it.
-        let dial = if end >= CONFIRM_AT_SAMPLE {
-            DIAL_FT8
-        } else {
-            DIAL_FT4
-        };
-        cap.live_dial_hz.store(dial, Ordering::Relaxed);
+        if end == SWITCH_AT_SAMPLE {
+            publication.bump_dial_epoch();
+        }
+        if end == CONFIRM_AT_SAMPLE {
+            publication.publish_confirmed_dial(&cap.live_dial_hz, DIAL_FT8);
+        }
+        if end == stale_at {
+            // A 500 ms poll interval lets DSP observe the stale sample
+            // before any fresh CAT read can correct it.
+            assert!(!publication.publish_polled_dial(
+                old_poll_epoch,
+                &cap.live_dial_hz,
+                old_poll_sample,
+            ));
+        }
+        if end == stale_at + 5 * BATCH {
+            assert!(publication.publish_polled_dial(
+                publication.dial_epoch(),
+                &cap.live_dial_hz,
+                DIAL_FT8,
+            ));
+        }
         emitted.extend(cap.step(batch, end));
         let mode = if end >= SWITCH_AT_SAMPLE {
             OperatingMode::Ft8
