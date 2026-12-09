@@ -10,10 +10,7 @@ use pancetta_config::OperatingMode;
 use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-<<<<<<< HEAD
 use std::sync::Mutex;
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 use std::time::Duration;
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
@@ -34,15 +31,12 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
-<<<<<<< HEAD
     /// Serializes the poll check/store with confirmed dial publication.
     dial_publication: Mutex<()>,
     /// PAN-545: held by a poll from its check through its readback sends,
     /// and by a retune around its confirmed publication. An accepted older
     /// sample therefore reaches the bus before the confirmation is published.
     dial_delivery: tokio::sync::Mutex<()>,
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 }
 
 impl ModeDialState {
@@ -79,7 +73,6 @@ impl ModeDialState {
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
-<<<<<<< HEAD
     /// Publish a CAT sample only if no retune invalidated its read.
     pub(crate) fn publish_polled_dial(
         &self,
@@ -101,15 +94,40 @@ impl ModeDialState {
         self.dial_delivery.lock().await
     }
 
-    /// Advance the fence and publish a rig-confirmed dial as one operation.
-    pub(crate) fn publish_confirmed_dial(&self, dial: &AtomicU64, frequency: u64) {
+    /// PAN-532/PAN-545: advance the fence and publish a rig-confirmed retune
+    /// dial as one operation, unless a dial command (band key, Shift+F, spot
+    /// call, band hop) superseded it during the readback. The command stamp
+    /// is re-checked and the dial swapped under the `last_freq_command`
+    /// lock, which `qsy_send` holds across its own dial store and stamp;
+    /// both run inside the publication guard, so a concurrent poll's
+    /// check-and-store cannot interleave with the fence bump and the swap.
+    /// The swap replaces only one of the `replaceable` dials (the shared
+    /// dial when the retune began, or the rig dial it read before writing)
+    /// or `to_hz` itself, so a writer that stored another dial before
+    /// stamping it also wins. Returns whether the retune's dial is
+    /// published.
+    pub(crate) fn publish_confirmed_dial(
+        &self,
+        last_freq_command: &std::sync::Mutex<Option<(u64, std::time::Instant)>>,
+        requested_at: std::time::Instant,
+        dial: &AtomicU64,
+        replaceable: [u64; 2],
+        to_hz: u64,
+    ) -> bool {
         let _guard = self.dial_publication.lock().unwrap();
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
-        dial.store(frequency, Ordering::Release);
+        let Ok(anchor) = last_freq_command.lock() else {
+            return false;
+        };
+        if anchor.is_some_and(|(_, at)| at > requested_at) {
+            return false;
+        }
+        dial.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            (current == to_hz || replaceable.contains(&current)).then_some(to_hz)
+        })
+        .is_ok()
     }
 
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     /// Claim the one startup check. `true` exactly once per station.
     fn claim_startup(&self) -> bool {
         !self.startup_done.swap(true, Ordering::AcqRel)
@@ -295,12 +313,6 @@ pub(crate) struct RetuneRequest {
     pub generation: u64,
 }
 
-<<<<<<< HEAD
-/// What a retune request did. Only `Retuned` changed the rig.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetuneOutcome {
-    /// A newer mode switch superseded the request, or the mode changed again.
-=======
 /// What a retune request did. Only `Retuned`, and a `Stale` superseded
 /// during its readback, changed the rig.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,7 +320,6 @@ pub(crate) enum RetuneOutcome {
     /// A newer mode switch superseded the request, or the mode changed again,
     /// or an operator or autonomous dial command superseded it (also after
     /// its write, when that newer command owns the dial).
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     Stale,
     /// The rig was keyed, or the PTT gate stayed busy; nothing was written.
     Keyed,

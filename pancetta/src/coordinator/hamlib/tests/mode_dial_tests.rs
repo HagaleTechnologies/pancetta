@@ -117,7 +117,6 @@ async fn dial(rig: &pancetta_hamlib::MockRig) -> u64 {
 }
 
 #[tokio::test]
-<<<<<<< HEAD
 async fn retune_confirmation_wins_over_an_older_poll() {
     for poll_first in [false, true] {
         let station = Station::new(Ft4).await;
@@ -153,10 +152,13 @@ async fn retune_confirmation_wins_over_an_older_poll() {
     station.op_freq.store(FT4_20M, Ordering::Release);
     station.bus.mode_dial.bump_dial_epoch();
     let between_bumps = station.bus.mode_dial.dial_epoch();
-    station
-        .bus
-        .mode_dial
-        .publish_confirmed_dial(&station.op_freq, FT8_20M);
+    assert!(station.bus.mode_dial.publish_confirmed_dial(
+        &station.last_freq_command,
+        Instant::now(),
+        &station.op_freq,
+        [FT4_20M, FT4_20M],
+        FT8_20M,
+    ));
     assert!(!station
         .bus
         .mode_dial
@@ -196,10 +198,13 @@ async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
     let display_feed_enabled = std::sync::atomic::AtomicBool::new(true);
     station.op_freq.store(FT4_20M, Ordering::Release);
     let old_epoch = station.bus.mode_dial.dial_epoch();
-    station
-        .bus
-        .mode_dial
-        .publish_confirmed_dial(&station.op_freq, FT8_20M);
+    assert!(station.bus.mode_dial.publish_confirmed_dial(
+        &station.last_freq_command,
+        Instant::now(),
+        &station.op_freq,
+        [FT4_20M, FT4_20M],
+        FT8_20M,
+    ));
     let mut last_seen_freq = FT8_20M;
 
     publish_polled_frequency(
@@ -357,10 +362,13 @@ async fn poll_checks_its_sample_after_a_confirmation_in_progress() {
             station.tui_messages().is_empty(),
             "the older sample was sent during the confirmation"
         );
-        station
-            .bus
-            .mode_dial
-            .publish_confirmed_dial(&station.op_freq, FT8_20M);
+        station.bus.mode_dial.publish_confirmed_dial(
+            &station.last_freq_command,
+            Instant::now(),
+            &station.op_freq,
+            [FT4_20M, FT4_20M],
+            FT8_20M,
+        );
         drop(confirming);
     };
     tokio::join!(poll, confirm);
@@ -373,8 +381,6 @@ async fn poll_checks_its_sample_after_a_confirmation_in_progress() {
 }
 
 #[tokio::test]
-=======
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 async fn ft4_to_ft8_retunes_the_confirmed_receive_dial() {
     let station = Station::new(Ft4).await;
     let rig = rig_at(FT4_20M).await;
@@ -739,8 +745,6 @@ impl RigControl for StuckDialRig {
         self.0.get_info().await
     }
 }
-<<<<<<< HEAD
-=======
 
 /// Codex review on PR 839: a band key or Shift+F that lands while the retune
 /// awaits its readback keeps its dial. Both a writer that has stamped its
@@ -885,4 +889,3 @@ impl RigControl for QsyDuringReadbackRig<'_> {
         self.rig.get_info().await
     }
 }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15

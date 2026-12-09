@@ -3375,11 +3375,6 @@ impl App {
         self.dial_command_seq = self.dial_command_seq.wrapping_add(1);
     }
 
-<<<<<<< HEAD
-    /// PAN-532: record that the displayed mode changed.
-    pub fn note_mode_change(&mut self) {
-        self.mode_change_dial_seq = self.dial_command_seq;
-=======
     /// PAN-532: make a confirmed mode-switch retune the operating target, as
     /// `apply_manual_qsy` does, without counting it as a dial command, so a
     /// Shift+M pressed before this confirmation still owns its own retune.
@@ -3401,7 +3396,6 @@ impl App {
     /// even when it was handled before this mode echo arrived.
     pub fn note_mode_change(&mut self, dial_seq: u64) {
         self.mode_change_dial_seq = dial_seq;
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     }
 
     /// PAN-532: whether no band key, Shift+F or spot QSY dial was commanded

@@ -2657,10 +2657,6 @@ impl super::ApplicationCoordinator {
                 let rig_conn_state_poll = rig_conn_state.clone();
                 // C9 dial-poll teardown plumbing.
                 let last_freq_command_poll = last_freq_command.clone();
-<<<<<<< HEAD
-=======
-                let bus_for_polling = message_bus.clone();
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                 let mode_dial_mode_poll = overload_mode.clone();
                 let display_feed_enabled_poll = display_feed_enabled.clone();
                 // PAN-19 round-16 review (Codex P1): "clear readiness as
@@ -2790,27 +2786,7 @@ impl super::ApplicationCoordinator {
                                     .get_frequency(pancetta_hamlib::Vfo::Current)
                                     .await
                                 {
-<<<<<<< HEAD
                                     publish_polled_frequency(
-=======
-                                    // Update shared operating frequency for spot reporters
-                                    if message_bus.mode_dial.dial_epoch() == dial_epoch {
-                                        op_freq_for_polling.store(freq, Ordering::Relaxed);
-                                    }
-                                    let message = ComponentMessage::new(
-                                        ComponentId::Hamlib,
-                                        ComponentId::Tui,
-                                        MessageType::RigControl(
-                                            crate::message_bus::RigControlMessage::FrequencyResponse {
-                                                vfo: 0,
-                                                frequency: freq,
-                                            },
-                                        ),
-                                        Instant::now(),
-                                    );
-                                    let _ = message_bus.send_message(message).await;
-                                    super::remote_gateway::relay_to_gateway(
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                                         &message_bus,
                                         &display_feed_enabled_poll,
                                         dial_epoch,
@@ -2820,16 +2796,6 @@ impl super::ApplicationCoordinator {
                                         &mode_dial_mode_poll,
                                         &last_freq_command_poll,
                                         &mut last_seen_freq,
-                                    )
-                                    .await;
-                                    // PAN-532: a failed or zero initial read
-                                    // leaves the startup check to the first
-                                    // useful poll, after the dial is shown.
-                                    report_startup_dial(
-                                        &message_bus,
-                                        mode_dial_real,
-                                        freq,
-                                        &mode_dial_mode_poll,
                                     )
                                     .await;
 
@@ -5483,11 +5449,8 @@ async fn retune_for_mode(
     // Held through the one write only; the readback runs without it.
     let mut gate = Some(gate);
     let tracker_keyed = ptt_on_since.read().await.is_some();
-<<<<<<< HEAD
-=======
     // The shared dial a confirmed retune may replace; any other writer wins.
     let dial_before = operating_frequency_hz.load(Ordering::Acquire);
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     let _in_flight = HamlibCommandInFlightGuard::new(command_in_flight.clone());
     capture_epoch.fetch_add(1, Ordering::AcqRel);
     // A poll already reading holds the pre-retune dial.
@@ -5515,17 +5478,11 @@ async fn retune_for_mode(
         },
     )
     .await;
-<<<<<<< HEAD
-    if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
+    if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
         // PAN-545: a poll that accepted an older sample finishes sending it
         // first, so the confirmation reported below follows that sample.
         let _delivery = bus.mode_dial.dial_delivery().await;
-        bus.mode_dial
-            .publish_confirmed_dial(operating_frequency_hz, to_hz);
-=======
-    if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
-        bus.mode_dial.bump_dial_epoch();
-        if !publish_retuned_dial(
+        if !bus.mode_dial.publish_confirmed_dial(
             last_freq_command,
             requested_at,
             operating_frequency_hz,
@@ -5536,42 +5493,10 @@ async fn retune_for_mode(
             // or allocator reset for this retune.
             return RetuneOutcome::Stale;
         }
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     }
     outcome
 }
 
-<<<<<<< HEAD
-=======
-/// PAN-532: publish a confirmed retune's dial unless a dial command (band
-/// key, Shift+F, spot call, band hop) superseded it during the readback. The
-/// stamp is re-checked and the dial swapped under the `last_freq_command`
-/// lock, which `qsy_send` holds across its own dial store and stamp. The swap
-/// replaces only one of the `replaceable` dials (the shared dial when the
-/// retune began, or the rig dial it read before writing) or `to_hz` itself,
-/// so a writer that stored another dial before stamping it also wins.
-/// Returns whether the retune's dial is published.
-fn publish_retuned_dial(
-    last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
-    requested_at: Instant,
-    operating_frequency_hz: &std::sync::atomic::AtomicU64,
-    replaceable: [u64; 2],
-    to_hz: u64,
-) -> bool {
-    let Ok(anchor) = last_freq_command.lock() else {
-        return false;
-    };
-    if anchor.is_some_and(|(_, at)| at > requested_at) {
-        return false;
-    }
-    operating_frequency_hz
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |dial| {
-            (dial == to_hz || replaceable.contains(&dial)).then_some(to_hz)
-        })
-        .is_ok()
-}
-
->>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 /// PAN-532: whether an operator or autonomous dial command (band key, Shift+F,
 /// spot call, band hop) was stamped after `since`. A poisoned anchor counts
 /// as superseded, so the retune never writes on uncertain state.
