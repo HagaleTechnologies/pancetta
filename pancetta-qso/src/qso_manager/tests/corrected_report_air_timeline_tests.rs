@@ -1,5 +1,11 @@
-//! PAN-506 on-air stand-in for PAN-498. A listener hears the same own-slot
-//! R-report cadence on either engine; the fix changes a redundant request.
+//! PAN-506 stand-in for an on-air check of PAN-498, on the current engine only.
+//! Every decode in a timeline arrives one lag after the DX's slot ends: FT8
+//! 0.1 to 1.7 s in 0.2 s steps, FT4 0.1 to 0.5 s in 0.1 s steps. The tests
+//! check that the R-report targets every own slot and that a corrected report
+//! queues the same requests as silence. Targets come from `tx_target_slot`;
+//! the TX worker does not run. A one-off run with the PAN-498 guard reverted
+//! kept the same own-slot targets in this sweep, so a listener cannot hear the
+//! fix here; this file does not test the reverted guard.
 
 use super::*;
 use pancetta_core::slot::SlotParity;
