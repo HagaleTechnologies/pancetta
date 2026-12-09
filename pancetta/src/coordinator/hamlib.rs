@@ -5476,6 +5476,7 @@ async fn retune_for_mode(
         if !publish_retuned_dial(
             last_freq_command,
             requested_at,
+            &bus.mode_dial,
             operating_frequency_hz,
             [dial_before, from_hz],
             to_hz,
@@ -5499,6 +5500,7 @@ async fn retune_for_mode(
 fn publish_retuned_dial(
     last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
     requested_at: Instant,
+    mode_dial: &super::mode_dial::ModeDialState,
     operating_frequency_hz: &std::sync::atomic::AtomicU64,
     replaceable: [u64; 2],
     to_hz: u64,
@@ -5506,7 +5508,8 @@ fn publish_retuned_dial(
     let Ok(anchor) = last_freq_command.lock() else {
         return false;
     };
-    if anchor.is_some_and(|(_, at)| at > requested_at) {
+    if let Some(stamp) = anchor.filter(|(_, at)| *at > requested_at) {
+        mode_dial.defer_confirmed_dial(stamp, to_hz);
         return false;
     }
     operating_frequency_hz

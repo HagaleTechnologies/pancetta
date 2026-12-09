@@ -209,16 +209,10 @@ pub(crate) async fn qsy_send(
     // PAN-532: the dial store and the stamp happen under the
     // anchor lock, so a mode-switch retune publishing its
     // confirmed dial cannot land between them.
-    let (old_freq_hz, previous_anchor) = {
-        let mut anchor = ctx.last_freq_command.lock();
-        let old_freq_hz = ctx.operating_freq_hz.load(Ordering::Relaxed);
-        ctx.operating_freq_hz.store(frequency, Ordering::Relaxed);
-        let previous_anchor = anchor
-            .as_mut()
-            .ok()
-            .and_then(|anchor| anchor.replace((frequency, Instant::now())));
-        (old_freq_hz, previous_anchor)
-    };
+    let (old_freq_hz, previous_anchor, stamp) =
+        ctx.bus
+            .mode_dial
+            .begin_qsy(&ctx.last_freq_command, &ctx.operating_freq_hz, frequency)?;
     if super::is_band_change(old_freq_hz, frequency) {
         info!(
             target: "operator.override",
@@ -258,11 +252,15 @@ pub(crate) async fn qsy_send(
         debug!("Failed to forward SetFrequency to hamlib: {}", e);
         false
     });
+    ctx.bus.mode_dial.settle_qsy(
+        &ctx.last_freq_command,
+        &ctx.operating_freq_hz,
+        stamp,
+        previous_anchor,
+        old_freq_hz,
+        !delivered,
+    );
     if !delivered {
-        ctx.operating_freq_hz.store(old_freq_hz, Ordering::Relaxed);
-        if let Ok(mut anchor) = ctx.last_freq_command.lock() {
-            *anchor = previous_anchor;
-        }
         return None;
     }
     // A13 (review L4-24): no SetMode here. With `[rig] data_mode` set, the
