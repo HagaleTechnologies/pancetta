@@ -10,7 +10,10 @@ use pancetta_config::OperatingMode;
 use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+<<<<<<< HEAD
 use std::sync::Mutex;
+=======
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 use std::time::Duration;
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
@@ -31,8 +34,11 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
+<<<<<<< HEAD
     /// Serializes poll admission and mode switches with confirmed publication.
     dial_publication: Mutex<()>,
+=======
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
 }
 
 impl ModeDialState {
@@ -66,6 +72,7 @@ impl ModeDialState {
 
     /// Fence out polls that began before a retune write or publication.
     pub(crate) fn bump_dial_epoch(&self) {
+<<<<<<< HEAD
         let _guard = self.dial_publication.lock().unwrap();
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
     }
@@ -97,6 +104,11 @@ impl ModeDialState {
         }
     }
 
+=======
+        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     /// Claim the one startup check. `true` exactly once per station.
     fn claim_startup(&self) -> bool {
         !self.startup_done.swap(true, Ordering::AcqRel)
@@ -111,7 +123,10 @@ pub(crate) fn advancing<'a, E>(
     switch: impl FnOnce() -> Result<(), E> + 'a,
 ) -> impl FnOnce() -> Result<(), E> + 'a {
     move || {
+<<<<<<< HEAD
         let _guard = state.dial_publication.lock().unwrap();
+=======
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
         switch()?;
         *generation = Some(state.advance());
         Ok(())
@@ -283,10 +298,20 @@ pub(crate) struct RetuneRequest {
     pub generation: u64,
 }
 
+<<<<<<< HEAD
 /// What a retune request did. Only `Retuned` changed the rig.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetuneOutcome {
     /// A newer mode switch superseded the request, or the mode changed again.
+=======
+/// What a retune request did. Only `Retuned`, and a `Stale` superseded
+/// during its readback, changed the rig.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetuneOutcome {
+    /// A newer mode switch superseded the request, or the mode changed again,
+    /// or an operator or autonomous dial command superseded it (also after
+    /// its write, when that newer command owns the dial).
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
     Stale,
     /// The rig was keyed, or the PTT gate stayed busy; nothing was written.
     Keyed,

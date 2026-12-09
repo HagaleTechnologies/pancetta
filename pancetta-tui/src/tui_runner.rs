@@ -370,6 +370,24 @@ pub enum TuiMessage {
     ModeUpdate {
         /// New mode string (`"FT8"` / `"FT4"` / `"FT2"`).
         mode: String,
+        /// PAN-532: the `dial_seq` the switching `CycleOperatingMode`
+        /// carried, so a dial command issued after Shift+M but handled
+        /// before this echo still supersedes the switch's retune.
+        dial_seq: u64,
+    },
+    /// PAN-532: the rig confirmed a mode-switch retune from `from_hz` to
+    /// `dial_hz`, the standard dial for `mode` on the same band (or, with
+    /// `from_hz == dial_hz`, a fresh read left a hand-tuned dial alone).
+    /// Applied as the operating target only while `mode` is still the
+    /// displayed mode, no band key, Shift+F or spot QSY dial was commanded
+    /// since the mode last changed, and `dial_hz` is on the target's band.
+    ModeDialConfirmed {
+        /// Mode the retune was made for (`"FT8"` / `"FT4"`).
+        mode: String,
+        /// Receive dial in Hz before the retune.
+        from_hz: u64,
+        /// Confirmed receive dial in Hz.
+        dial_hz: u64,
     },
     /// PAN-532: the rig confirmed a mode-switch retune from `from_hz` to
     /// `dial_hz`, the standard dial for `mode` on the same band (or, with
@@ -736,7 +754,11 @@ pub enum TuiCommand {
     /// (a QSO is active) — the coordinator relay does not optimistically
     /// flip anything locally; it waits for either a `ModeUpdate` (success)
     /// or a `StatusUpdate` (refusal) echo.
-    CycleOperatingMode,
+    CycleOperatingMode {
+        /// PAN-532: the TUI's dial-command count when Shift+M was pressed,
+        /// echoed back in `ModeUpdate`.
+        dial_seq: u64,
+    },
     /// Operator pressed `e`: cycle the live decode-effort preset Eco →
     /// Standard → Deep → Max → Auto → Eco (decoder-speed-overhaul Task 15).
     /// Unlike `CycleOperatingMode` this can NEVER be refused — a budget
@@ -1287,9 +1309,13 @@ impl TuiRunner {
             TuiMessage::TxPolicyUpdate { policy } => {
                 app.tx_policy = policy;
             }
-            TuiMessage::ModeUpdate { mode } => {
+            TuiMessage::ModeUpdate { mode, dial_seq } => {
                 app.station_info.mode = mode;
+<<<<<<< HEAD
                 app.note_mode_change();
+=======
+                app.note_mode_change(dial_seq);
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                 // A mode switch changes the whole slot/symbol geometry —
                 // anything decoded under the old mode is meaningless now.
                 // Mirrors the same clear `apply_band_selection` does on a
@@ -1311,7 +1337,11 @@ impl TuiRunner {
                     && app.no_dial_command_since_mode_change()
                     && !pancetta_core::types::band::is_band_change(target_hz, dial_hz)
                 {
+<<<<<<< HEAD
                     app.apply_manual_qsy(dial_hz);
+=======
+                    app.apply_mode_retune(dial_hz);
+>>>>>>> 6d44d40321cbee7c6835c5f7d182da4f47a20d15
                     app.update_frequency(dial_hz);
                 }
             }
@@ -2753,7 +2783,9 @@ impl TuiRunner {
             // QSO is active, and flip-then-rollback would flicker the
             // title-bar mode span. Wait for the coordinator's echo.
             Action::CycleOperatingMode => {
-                self.message_tx.send(TuiCommand::CycleOperatingMode)?;
+                let dial_seq = app.dial_command_seq();
+                self.message_tx
+                    .send(TuiCommand::CycleOperatingMode { dial_seq })?;
             }
 
             // e - cycle the live decode-effort preset Eco → Standard → Deep
@@ -6752,7 +6784,7 @@ mod key_tests {
         let mode_before = app.read().await.station_info.mode.clone();
         r.handle_key_event(key('M')).await.unwrap();
         assert!(
-            matches!(cmd_rx.try_recv(), Ok(TuiCommand::CycleOperatingMode)),
+            matches!(cmd_rx.try_recv(), Ok(TuiCommand::CycleOperatingMode { .. })),
             "Shift+M must emit CycleOperatingMode"
         );
         assert_eq!(
@@ -8979,6 +9011,7 @@ mod key_tests {
 
         r.handle_message(TuiMessage::ModeUpdate {
             mode: "FT4".to_string(),
+            dial_seq: 0,
         })
         .await
         .unwrap();
