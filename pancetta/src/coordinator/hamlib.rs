@@ -2788,9 +2788,9 @@ impl super::ApplicationCoordinator {
                                     .await
                                 {
                                     // Update shared operating frequency for spot reporters
-                                    if message_bus.mode_dial.dial_epoch() == dial_epoch {
-                                        op_freq_for_polling.store(freq, Ordering::Relaxed);
-                                    }
+                                    message_bus.mode_dial.publish_poll_dial(
+                                        dial_epoch, freq, &op_freq_for_polling, || {},
+                                    );
                                     let message = ComponentMessage::new(
                                         ComponentId::Hamlib,
                                         ComponentId::Tui,
@@ -5410,12 +5410,13 @@ const MODE_RETUNE_GATE_WAIT: Duration = Duration::from_secs(2);
 
 /// PAN-532: execute one mode-switch retune at the serialized CAT owner, under
 /// `ptt_sync_gate` so no key-down can start between the checks and the write.
-/// The gate is released once the write is acknowledged, so a slow readback
-/// never holds up a key-down. The write is a one-shot `Vfo::Current` set that
+/// The gate is released once the write is acknowledged, before readback.
+/// The write is a one-shot `Vfo::Current` set that
 /// never enters the pending replay slots; split is left alone. An operator
 /// dial command stamped after `requested_at` supersedes the request. The
-/// confirmed dial is published only after a matching readback, and polls that
-/// began reading before the retune are fenced out of publishing the old dial.
+/// confirmed dial is published only after a matching readback and while the
+/// request is still current. Polls that began before publication are fenced
+/// out of storing their dial.
 #[allow(clippy::too_many_arguments)] // Each fence is a distinct shared station state.
 async fn retune_for_mode(
     rig: &dyn pancetta_hamlib::RigControl,
@@ -5449,14 +5450,14 @@ async fn retune_for_mode(
     // A poll already reading holds the pre-retune dial.
     bus.mode_dial.bump_dial_epoch();
     let port = super::mode_dial::RigDialPort(rig);
+    let mode_is_current = || {
+        bus.mode_dial.current() == request.generation
+            && active_mode.load(Ordering::Acquire) == request.to.as_u8()
+    };
     let outcome = super::mode_dial::execute_retune(
         &port,
         request,
-        || {
-            bus.mode_dial.current() == request.generation
-                && active_mode.load(Ordering::Acquire) == request.to.as_u8()
-                && !dial_commanded_since(last_freq_command, requested_at)
-        },
+        || mode_is_current() && !dial_commanded_since(last_freq_command, requested_at),
         || tracker_keyed || super::spot_call::rig_is_keyed(ptt_active, bus),
         || {
             shutdown.load(Ordering::Acquire)
@@ -5472,16 +5473,22 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { from_hz, to_hz } = outcome {
-        bus.mode_dial.bump_dial_epoch();
-        if !publish_retuned_dial(
-            last_freq_command,
-            requested_at,
-            operating_frequency_hz,
-            [dial_before, from_hz],
-            to_hz,
-        ) {
-            // A newer dial command owns the dial: no confirmation, gain band
-            // or allocator reset for this retune.
+        // The epoch advance and the publish decision are one step against
+        // poll stores: a poll admitted earlier finishes first, and a later
+        // one finds the epoch moved and drops the outgoing dial it read.
+        let published = bus.mode_dial.publish_confirmed_dial(|| {
+            mode_is_current()
+                && publish_retuned_dial(
+                    last_freq_command,
+                    requested_at,
+                    operating_frequency_hz,
+                    [dial_before, from_hz],
+                    to_hz,
+                )
+        });
+        if !published {
+            // A newer dial command or mode switch owns the dial: no
+            // confirmation, gain band or allocator reset for this retune.
             return RetuneOutcome::Stale;
         }
     }

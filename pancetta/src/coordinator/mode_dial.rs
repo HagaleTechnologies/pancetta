@@ -10,6 +10,7 @@ use pancetta_config::OperatingMode;
 use pancetta_core::types::band::{same_dial, FREQ_COMMAND_SETTLE_MS};
 use pancetta_core::Band;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Station-wide mode-dial state, shared by the TUI relay (which advances the
@@ -30,6 +31,8 @@ pub(crate) struct ModeDialState {
     /// dial is published. A Hamlib poll whose read began under an older value
     /// may hold the pre-retune dial and must not publish it.
     dial_epoch: AtomicU64,
+    /// Serializes poll admission and mode switches with confirmed publication.
+    dial_publication: Mutex<()>,
 }
 
 impl ModeDialState {
@@ -63,7 +66,31 @@ impl ModeDialState {
 
     /// Fence out polls that began before a retune write or publication.
     pub(crate) fn bump_dial_epoch(&self) {
+        let _guard = self.dial_publication.lock().unwrap();
         self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn publish_poll_dial(
+        &self,
+        epoch: u64,
+        hz: u64,
+        frequency: &AtomicU64,
+        admitted: impl FnOnce(),
+    ) {
+        let _guard = self.dial_publication.lock().unwrap();
+        if self.dial_epoch.load(Ordering::Acquire) == epoch {
+            admitted();
+            frequency.store(hz, Ordering::Relaxed);
+        }
+    }
+
+    /// Advance the epoch and run `publish`, the confirmed retune's store
+    /// decision, under the lock poll stores take. Returns what `publish`
+    /// returned.
+    pub(crate) fn publish_confirmed_dial(&self, publish: impl FnOnce() -> bool) -> bool {
+        let _guard = self.dial_publication.lock().unwrap();
+        self.dial_epoch.fetch_add(1, Ordering::AcqRel);
+        publish()
     }
 
     /// Claim the one startup check. `true` exactly once per station.
@@ -80,6 +107,7 @@ pub(crate) fn advancing<'a, E>(
     switch: impl FnOnce() -> Result<(), E> + 'a,
 ) -> impl FnOnce() -> Result<(), E> + 'a {
     move || {
+        let _guard = state.dial_publication.lock().unwrap();
         switch()?;
         *generation = Some(state.advance());
         Ok(())
