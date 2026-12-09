@@ -339,7 +339,9 @@ async fn failed_retune_does_not_queue_a_replay() {
 }
 
 /// Validate F7: a readback that only completes after the settle interval
-/// never confirms, even when it matches. The read is not cancelled midway.
+/// never confirms, even when it matches. This pins the outcome;
+/// `executor_returns_by_the_settle_deadline_even_when_a_read_hangs` pins the
+/// elapsed time.
 #[tokio::test(start_paused = true)]
 async fn readback_after_the_settle_deadline_never_confirms() {
     let rig = FakeDial {
@@ -351,4 +353,25 @@ async fn readback_after_the_settle_deadline_never_confirms() {
     let outcome = execute_retune(&rig, FT4_TO_FT8, || true, || false, || false, |_| {}).await;
     assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
     assert_eq!(rig.writes(), vec![FT8_20M]);
+}
+
+/// PAN-546: a readback that hangs past the settle deadline is cancelled
+/// there, so the executor returns within the settle window.
+#[tokio::test(start_paused = true)]
+async fn executor_returns_by_the_settle_deadline_even_when_a_read_hangs() {
+    let settle =
+        std::time::Duration::from_millis(pancetta_core::types::band::FREQ_COMMAND_SETTLE_MS);
+    let rig = FakeDial {
+        slow_readback: Some(std::time::Duration::from_secs(60)),
+        ..FakeDial::at(FT4_20M)
+    };
+    let start = tokio::time::Instant::now();
+    let outcome = execute_retune(&rig, FT4_TO_FT8, || true, || false, || false, |_| {}).await;
+    assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
+    assert_eq!(rig.writes(), vec![FT8_20M], "the write is issued once");
+    assert!(
+        start.elapsed() <= settle,
+        "took {:?}, settle window {settle:?}",
+        start.elapsed()
+    );
 }
