@@ -129,3 +129,129 @@ async fn confirmation_after_a_front_panel_tune_moves_the_title() {
     .unwrap();
     assert!((app.read().await.station_info.operating_frequency - 14.085).abs() < 1e-9);
 }
+
+async fn title_contains(app: &Arc<RwLock<App>>, expected: &str) {
+    let app = app.read().await;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
+    terminal
+        .draw(|frame| crate::ui::draw(frame, &app).unwrap())
+        .unwrap();
+    let row: String = (0..160)
+        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
+        .collect();
+    assert!(row.contains(expected), "title was: {row}");
+}
+
+async fn manual_tune(r: &mut TuiRunner, mhz: &str) {
+    r.handle_key_event(key_tests::key_shift('F')).await.unwrap();
+    for c in mhz.chars() {
+        r.handle_key_event(key_tests::key(c)).await.unwrap();
+    }
+    r.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        .await
+        .unwrap();
+}
+
+fn confirmation(mode: &str, from_hz: u64, dial_hz: u64) -> TuiMessage {
+    TuiMessage::ModeDialConfirmed {
+        mode: mode.to_string(),
+        from_hz,
+        dial_hz,
+    }
+}
+
+#[tokio::test]
+async fn manual_dial_before_mode_echo_wins() {
+    let (mut r, _cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_message(TuiMessage::FrequencyUpdate {
+        vfo: 0,
+        frequency: 14_080_000,
+    })
+    .await
+    .unwrap();
+    app.write().await.apply_manual_qsy(14_080_000);
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.085").await;
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.085 MHz 20M | FT8").await;
+}
+
+#[tokio::test]
+async fn queued_mode_switches_preserve_newer_manual_dial() {
+    let (mut r, _cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.085").await;
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT4".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.085 MHz 20M | FT4").await;
+}
+
+#[tokio::test]
+async fn refused_switch_does_not_claim_the_next_echo() {
+    let (mut r, _cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    manual_tune(&mut r, "14.080").await;
+    r.handle_message(TuiMessage::StatusUpdate {
+        component: "Hamlib".into(),
+        status: "ready".into(),
+        level: pancetta_core::DiagnosticLevel::Info,
+    })
+    .await
+    .unwrap();
+    r.handle_message(TuiMessage::StatusUpdate {
+        component: "Mode".into(),
+        status: "can't switch mode: 1 QSO(s) active".into(),
+        level: pancetta_core::DiagnosticLevel::Warn,
+    })
+    .await
+    .unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.074 MHz 20M | FT8").await;
+}
+
+#[tokio::test]
+async fn confirmed_retune_does_not_supersede_next_switch() {
+    let (mut r, _cmd_rx, app) = make_runner().await;
+    app.write().await.station_info.mode = "FT4".into();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_key_event(key_tests::key_shift('M')).await.unwrap();
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT8".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT8", 14_080_000, 14_074_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.074 MHz 20M | FT8").await;
+    r.handle_message(TuiMessage::ModeUpdate { mode: "FT4".into() })
+        .await
+        .unwrap();
+    r.handle_message(confirmation("FT4", 14_074_000, 14_080_000))
+        .await
+        .unwrap();
+    title_contains(&app, "14.080 MHz 20M | FT4").await;
+}

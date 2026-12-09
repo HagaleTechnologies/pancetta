@@ -1209,6 +1209,9 @@ impl TuiRunner {
                 status,
                 level,
             } => {
+                if component == "Mode" {
+                    app.note_mode_refusal();
+                }
                 app.update_component_status(component, status, level);
             }
             TuiMessage::CodedStatusUpdate {
@@ -1311,8 +1314,11 @@ impl TuiRunner {
                     && app.no_dial_command_since_mode_change()
                     && !pancetta_core::types::band::is_band_change(target_hz, dial_hz)
                 {
-                    app.apply_manual_qsy(dial_hz);
+                    app.apply_confirmed_mode_qsy(dial_hz);
                     app.update_frequency(dial_hz);
+                }
+                if app.station_info.mode == mode {
+                    app.clear_mode_change_dial_seq();
                 }
             }
             TuiMessage::DecodeEffortUpdate { effort, budget_ms } => {
@@ -2754,6 +2760,7 @@ impl TuiRunner {
             // title-bar mode span. Wait for the coordinator's echo.
             Action::CycleOperatingMode => {
                 self.message_tx.send(TuiCommand::CycleOperatingMode)?;
+                app.note_mode_request();
             }
 
             // e - cycle the live decode-effort preset Eco → Standard → Deep
