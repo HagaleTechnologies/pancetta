@@ -2273,6 +2273,13 @@ mod dial_change_signal_tests {
         (cap, emitted)
     }
 
+    /// PAN-532: the first FT8 window after a mode switch and its retune. The
+    /// file lives in `dsp/tests/` and is included here so it can drive this
+    /// module's private capture harness.
+    mod mode_dial_tests {
+        include!("dsp/tests/mode_dial_tests.rs");
+    }
+
     /// Control: with the dial unchanged the fixture decodes at the 13 s
     /// deadline under the capture dial, so the retune cases below cannot pass
     /// merely because the fixture never decodes.

@@ -131,9 +131,11 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `gain_sweep/` | Receive-gain experiment measurements and inference (PAN-244). |
 | `gain_sweep_runtime.rs` | Coordinator runtime driving the receive-gain experiment. |
 | `hamlib.rs` | rigctld TCP client: poll loop, watchdog, SWR metering, gain transactions. |
+| `hamlib/` | rigctld TCP client: poll loop, watchdog, SWR metering, gain transactions. |
 | `health.rs` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
 | `health/` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
 | `mod.rs` | ApplicationCoordinator: component lifecycle and startup sequencing. |
+| `mode_dial.rs` | Standard FT8/FT4 dial matching, mode-switch retune and startup dial check (PAN-532). |
 | `n1mm_udp.rs` | N1MM Logger+ contactinfo UDP broadcast of logged QSOs (PAN-382). |
 | `n1mm_udp/` | N1MM Logger+ contactinfo UDP broadcast of logged QSOs (PAN-382). |
 | `pipeline.rs` | Decode-pipeline crossbeam channel wiring and startup. |
