@@ -246,6 +246,77 @@ async fn unconfirmed_retune_publishes_no_dial() {
     drop(rig);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_poll_cannot_overwrite_confirmed_retune() {
+    let station = Arc::new(Station::new(Ft4).await);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let rig = Arc::new(rig_at(FT4_20M).await);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let request = station.switch(Ft4, Ft8);
+    let (admitted_tx, admitted_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    let poll_station = station.clone();
+    let poll = std::thread::spawn(move || {
+        poll_station.bus.mode_dial.publish_poll_dial(
+            old_epoch,
+            FT4_20M,
+            &poll_station.op_freq,
+            || {
+                admitted_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+            },
+        );
+    });
+    admitted_rx.recv().unwrap();
+    let retune_station = station.clone();
+    let retune_rig = rig.clone();
+    let retune = tokio::spawn(async move { retune_station.retune(&*retune_rig, request).await });
+    resume_tx.send(()).unwrap();
+    poll.join().unwrap();
+    assert!(matches!(
+        retune.await.unwrap(),
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+
+    // The poll's read was already in flight when the retune committed.
+    let station = Station::new(Ft4).await;
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    let request = station.switch(Ft4, Ft8);
+    let rig = rig_at(FT4_20M).await;
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    station
+        .bus
+        .mode_dial
+        .publish_poll_dial(old_epoch, FT4_20M, &station.op_freq, || {});
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+}
+
+#[tokio::test]
+async fn fresh_poll_can_publish_after_confirmed_retune() {
+    let station = Station::new(Ft4).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = station.switch(Ft4, Ft8);
+    assert!(matches!(
+        station.retune(&rig, request).await,
+        super::super::mode_dial::RetuneOutcome::Retuned { .. }
+    ));
+    rig.set_frequency(pancetta_hamlib::Vfo::Current, 14_085_000)
+        .await
+        .unwrap();
+    let epoch = station.bus.mode_dial.dial_epoch();
+    let sample = dial(&rig).await;
+    station
+        .bus
+        .mode_dial
+        .publish_poll_dial(epoch, sample, &station.op_freq, || {});
+    assert_eq!(station.op_freq.load(Ordering::Acquire), 14_085_000);
+}
+
 #[tokio::test]
 async fn keyed_stale_or_busy_retunes_leave_the_cat_dial_alone() {
     let station = Station::new(Ft4).await;
