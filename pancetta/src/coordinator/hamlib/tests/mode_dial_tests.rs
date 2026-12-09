@@ -1020,3 +1020,236 @@ impl RigControl for QsyDuringReadbackRig<'_> {
         self.rig.get_info().await
     }
 }
+
+use crate::coordinator::band_hop::{execute_band_hop, BandHopCtx, BandHopOutcome};
+use crate::coordinator::spot_call::{qsy_send, QsyCtx};
+
+struct World {
+    bus: MessageBus,
+    gate: Arc<tokio::sync::Mutex<()>>,
+    mode: std::sync::atomic::AtomicU8,
+    ptt_active: Arc<std::sync::atomic::AtomicBool>,
+    ptt_on_since: tokio::sync::RwLock<Option<Instant>>,
+    shutdown: std::sync::atomic::AtomicBool,
+    qsos: std::sync::RwLock<std::collections::HashSet<String>>,
+    in_flight: Arc<std::sync::atomic::AtomicU32>,
+    epoch: std::sync::atomic::AtomicU64,
+    split_tx_hz: Arc<std::sync::atomic::AtomicU64>,
+    pending: std::sync::Mutex<HashMap<pancetta_hamlib::Vfo, ComponentMessage>>,
+    op_freq: Arc<std::sync::atomic::AtomicU64>,
+    last_freq_command: Arc<std::sync::Mutex<Option<(u64, Instant)>>>,
+    requested_at: Instant,
+    // keep receivers alive so the channels are "full", not "closed"
+    _rx: Vec<crossbeam_channel::Receiver<ComponentMessage>>,
+}
+
+async fn world(saturate_hamlib: bool) -> World {
+    let bus = MessageBus::new(16).unwrap();
+    let mut rx = Vec::new();
+    for id in [ComponentId::Tui, ComponentId::Qso, ComponentId::Hamlib] {
+        rx.push(bus.create_channel(id).await.unwrap().1);
+    }
+    if saturate_hamlib {
+        let mut filled = 0;
+        loop {
+            let msg = ComponentMessage::new(
+                ComponentId::Autonomous,
+                ComponentId::Hamlib,
+                MessageType::RigControl(crate::message_bus::RigControlMessage::SetFrequency {
+                    vfo: 0,
+                    frequency: FT4_20M,
+                }),
+                Instant::now(),
+            );
+            if !bus.send_message_checked(msg).await.unwrap() {
+                break;
+            }
+            filled += 1;
+            assert!(filled < 100_000);
+        }
+    }
+    World {
+        bus,
+        gate: Arc::new(tokio::sync::Mutex::new(())),
+        mode: std::sync::atomic::AtomicU8::new(Ft4.as_u8()),
+        ptt_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ptt_on_since: tokio::sync::RwLock::new(None),
+        shutdown: std::sync::atomic::AtomicBool::new(false),
+        qsos: std::sync::RwLock::new(Default::default()),
+        in_flight: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+        epoch: std::sync::atomic::AtomicU64::new(0),
+        split_tx_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        pending: std::sync::Mutex::new(HashMap::new()),
+        op_freq: Arc::new(std::sync::atomic::AtomicU64::new(FT4_20M)),
+        last_freq_command: Arc::new(std::sync::Mutex::new(None)),
+        requested_at: Instant::now(),
+        _rx: rx,
+    }
+}
+
+impl World {
+    async fn retune(
+        &self,
+        rig: &dyn RigControl,
+        request: super::super::mode_dial::RetuneRequest,
+    ) -> super::super::mode_dial::RetuneOutcome {
+        let outcome = retune_for_mode(
+            rig,
+            request,
+            self.requested_at,
+            &self.bus,
+            &self.gate,
+            &self.mode,
+            &self.ptt_active,
+            &self.ptt_on_since,
+            &self.shutdown,
+            &self.qsos,
+            &self.in_flight,
+            &self.epoch,
+            &self.split_tx_hz,
+            &self.pending,
+            &self.last_freq_command,
+            &self.op_freq,
+        )
+        .await;
+        // The speculative QSY stamp is still present when CAT confirms.
+        assert_eq!(
+            self.last_freq_command
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|(hz, _)| *hz),
+            Some(18_100_000)
+        );
+        outcome
+    }
+    fn request(&self) -> super::super::mode_dial::RetuneRequest {
+        self.mode.store(Ft8.as_u8(), Ordering::Release);
+        super::super::mode_dial::RetuneRequest {
+            from: Ft4,
+            to: Ft8,
+            generation: self.bus.mode_dial.advance(),
+        }
+    }
+    fn qsy_ctx(&self) -> QsyCtx {
+        let (tui_msg_tx, _r) = crossbeam_channel::unbounded();
+        let (_w, operator_watch) = tokio::sync::watch::channel(None);
+        QsyCtx {
+            bus: self.bus.clone(),
+            operating_freq_hz: self.op_freq.clone(),
+            last_freq_command: self.last_freq_command.clone(),
+            split_tx_hz: self.split_tx_hz.clone(),
+            tui_msg_tx,
+            operator_watch,
+        }
+    }
+    fn hop_ctx(&self) -> BandHopCtx {
+        BandHopCtx {
+            bus: self.bus.clone(),
+            operating_frequency_hz: self.op_freq.clone(),
+            last_freq_command: self.last_freq_command.clone(),
+            split_tx_hz: self.split_tx_hz.clone(),
+            display_feed_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ptt_active: self.ptt_active.clone(),
+            ptt_sync_gate: self.gate.clone(),
+            qso_transition_gate: Arc::new(tokio::sync::Mutex::new(())),
+            active_is_ft4: false,
+            fox_mode: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+}
+
+fn reason() -> pancetta_qso::BandHopReason {
+    pancetta_qso::BandHopReason::NeededActivity {
+        from: Some(pancetta_core::Band::Band20m),
+        to: pancetta_core::Band::Band17m,
+        to_needed: 2,
+        to_atno: 0,
+        from_needed: 0,
+        idle_mins: 10,
+        grey_line: None,
+    }
+}
+
+/// Operator/spot QSY via `qsy_send`, refused while the retune reads back.
+#[tokio::test(start_paused = true)]
+async fn pan553_refused_qsy_restores_confirmed_dial() {
+    let w = world(true).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = w.request();
+    let ctx = w.qsy_ctx();
+    let (_outcome, delivered) = tokio::join!(
+        biased;
+        w.retune(&rig, request),
+        async {
+            // Free once the retune's write is acknowledged (readback pending).
+            drop(w.gate.lock().await);
+            // Split on: the band change clears it through a ~75 ms retry,
+            // which parks this QSY between its stamp and its rollback.
+            w.split_tx_hz.store(14_081_500, Ordering::Release);
+            qsy_send(&ctx, ComponentId::Tui, 0, 18_100_000).await
+        }
+    );
+    assert_eq!(delivered, None, "the QSY was refused");
+    assert!(w.last_freq_command.lock().unwrap().is_none());
+    assert_eq!(
+        dial(&rig).await,
+        FT8_20M,
+        "the rig sits on the retuned dial"
+    );
+    assert_eq!(
+        w.op_freq.load(Ordering::Acquire),
+        FT8_20M,
+        "shared dial must follow the rig"
+    );
+}
+
+/// Autonomous band hop, refused while the retune reads back.
+#[tokio::test(start_paused = true)]
+async fn pan553_refused_band_hop_restores_confirmed_dial() {
+    let w = world(true).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = w.request();
+    let ctx = w.hop_ctx();
+    let (_outcome, hop) = tokio::join!(
+        biased;
+        w.retune(&rig, request),
+        async {
+            drop(w.gate.lock().await);
+            w.split_tx_hz.store(14_081_500, Ordering::Release);
+            execute_band_hop(&ctx, 18_100_000, &reason(), None).await
+        }
+    );
+    assert!(matches!(hop, BandHopOutcome::Waiting(_)), "{hop:?}");
+    assert!(w.last_freq_command.lock().unwrap().is_none());
+    assert_eq!(dial(&rig).await, FT8_20M);
+    assert_eq!(w.op_freq.load(Ordering::Acquire), FT8_20M);
+}
+
+/// Control: the same overlap with room in the Hamlib channel. The QSY is
+/// delivered, nothing rolls back, and the QSY dial stands.
+#[tokio::test(start_paused = true)]
+async fn pan553_delivered_qsy_keeps_its_dial() {
+    let w = world(false).await;
+    let rig = rig_at(FT4_20M).await;
+    let request = w.request();
+    let ctx = w.qsy_ctx();
+    let (_outcome, delivered) = tokio::join!(
+        biased;
+        w.retune(&rig, request),
+        async {
+            drop(w.gate.lock().await);
+            qsy_send(&ctx, ComponentId::Tui, 0, 18_100_000).await
+        }
+    );
+    assert!(delivered.is_some());
+    assert_eq!(
+        w.last_freq_command
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(hz, _)| *hz),
+        Some(18_100_000)
+    );
+    assert_eq!(w.op_freq.load(Ordering::Acquire), 18_100_000);
+}
