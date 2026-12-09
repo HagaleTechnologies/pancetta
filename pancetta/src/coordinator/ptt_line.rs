@@ -741,6 +741,11 @@ impl RigControl for LineKeyedRig {
         self.inner.set_frequency(vfo, freq).await
     }
 
+    async fn set_frequency_once(&self, vfo: Vfo, freq: u64) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_frequency_once(vfo, freq).await
+    }
+
     async fn get_frequency(&self, vfo: Vfo) -> Result<u64> {
         self.inner.get_frequency(vfo).await
     }

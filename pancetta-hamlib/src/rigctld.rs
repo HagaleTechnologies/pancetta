@@ -1168,6 +1168,29 @@ impl RigControl for RigctldClient {
         Ok(())
     }
 
+    /// One `F` write, never retried: a rejected write (`RPRT -n`) or a
+    /// transport error is returned as is. The data-mode path already sends
+    /// its single `F` without retry.
+    #[instrument(skip(self))]
+    async fn set_frequency_once(&self, vfo: Vfo, frequency: u64) -> Result<()> {
+        let _transaction = self.managed_lock().await;
+        if self.data_mode.is_some() {
+            self.begin_mutation().await?;
+            return self.managed_frequency(vfo, frequency).await;
+        }
+        if !matches!(vfo, Vfo::Current | Vfo::A) {
+            self.send_command_with_retry(&format!("V {}", Self::vfo_to_string(vfo)))
+                .await?;
+        }
+        let result = self.send_command(&format!("F {}", frequency)).await;
+        if !matches!(vfo, Vfo::Current | Vfo::A) {
+            let _ = self.send_command_with_retry("V VFOA").await;
+        }
+        result?;
+        self.state.write().await.last_frequency = frequency;
+        Ok(())
+    }
+
     async fn get_frequency(&self, vfo: Vfo) -> Result<u64> {
         let _transaction = self.managed_lock().await;
         if self.data_mode.is_some() && vfo != Vfo::Current {
@@ -3294,3 +3317,7 @@ mod ptt_refusal_tests;
 #[cfg(test)]
 #[path = "rigctld/tests/managed_ptt_authority_tests.rs"]
 mod managed_ptt_authority_tests;
+
+#[cfg(test)]
+#[path = "rigctld/tests/set_frequency_once_tests.rs"]
+mod set_frequency_once_tests;

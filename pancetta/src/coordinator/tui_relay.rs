@@ -930,6 +930,8 @@ struct TuiRelayLoop {
     tx_drive: Arc<super::tx_drive::TxDrive>,
     drive_split_tx_hz: Arc<std::sync::atomic::AtomicU64>,
     meter_capability: Arc<std::sync::Mutex<Option<pancetta_core::tx_meter::TxMeterCapability>>>,
+    /// PAN-532: the latest mode switch, to drop a superseded retune confirmation.
+    mode_dial: Arc<super::mode_dial::ModeDialState>,
     station_lookup: Arc<crate::priority_evaluator::CachedStationLookup>,
     station_coords: Option<(f64, f64)>,
     our_callsign: String,
@@ -1258,6 +1260,34 @@ impl RelayDriverHost for TuiRelayLoop {
             }) => {
                 let _ = tui_msg_tx_relay
                     .send(pancetta_tui::tui_runner::TuiMessage::FrequencyUpdate { vfo, frequency });
+            }
+            MessageType::RigControl(crate::message_bus::RigControlMessage::ModeDialNotice {
+                mode,
+                generation,
+                retuned,
+                ref warning,
+            }) => {
+                // PAN-532: apply a confirmed retune only while its mode switch
+                // is still the latest one.
+                if let Some((from_hz, dial_hz)) = retuned {
+                    if generation == self.mode_dial.current() {
+                        let _ = tui_msg_tx_relay.send(
+                            pancetta_tui::tui_runner::TuiMessage::ModeDialConfirmed {
+                                mode: super::mode_str(mode).to_string(),
+                                from_hz,
+                                dial_hz,
+                            },
+                        );
+                    }
+                }
+                if let Some(text) = warning {
+                    let _ =
+                        tui_msg_tx_relay.send(pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                            component: "Hamlib".to_string(),
+                            status: text.clone(),
+                            level: pancetta_core::DiagnosticLevel::Warn,
+                        });
+                }
             }
             MessageType::RigControl(
                 crate::message_bus::RigControlMessage::ReceiveGainResponse {
@@ -1955,6 +1985,7 @@ impl super::ApplicationCoordinator {
         >::new();
         let relay_live_config = self.config.clone();
         let relay_meter_capability = self.message_bus.tx_meter_capability.clone();
+        let relay_mode_dial = self.message_bus.mode_dial.clone();
         let tui_relay_jh = std::thread::Builder::new()
             .name("tui-relay".to_string())
             .spawn(move || {
@@ -1978,6 +2009,7 @@ impl super::ApplicationCoordinator {
                     tx_drive: relay_tx_drive,
                     drive_split_tx_hz: relay_drive_split_tx_hz,
                     meter_capability: relay_meter_capability,
+                    mode_dial: relay_mode_dial,
                     station_lookup: relay_station_lookup,
                     station_coords,
                     our_callsign: our_callsign_for_relay,
@@ -3082,7 +3114,7 @@ impl super::ApplicationCoordinator {
                             // connected remote peers. See `cycle_tx_policy`.
                             cycle_tx_policy(&cmd_tx_policy_ctx).await;
                         }
-                        pancetta_tui::tui_runner::TuiCommand::CycleOperatingMode => {
+                        pancetta_tui::tui_runner::TuiCommand::CycleOperatingMode { dial_seq } => {
                             // Operator pressed Shift+M: cycle the station-wide
                             // operating mode FT8 → FT4 → FT8 (also FT2 with
                             // the `ft2` feature). Unlike
@@ -3096,20 +3128,29 @@ impl super::ApplicationCoordinator {
                             let next = super::next_operating_mode(current);
                             // PAN-287: a parked spot call's dial was resolved
                             // for the old mode; a successful switch cancels it.
-                            let switched =
-                                super::spot_call::switch_mode_cancelling_parked(&spot_ctx, || {
-                                    super::try_switch_operating_mode(
-                                        next,
-                                        &cmd_active_tx_qsos,
-                                        &cmd_decode_window,
-                                        &cmd_active_protocol_mode,
-                                        &cmd_active_slot_ns,
-                                        &cmd_active_decode_phase_ns,
-                                        &cmd_current_decode_effort,
-                                        &cmd_resolved_hardware_tier,
-                                    )
-                                })
-                                .await;
+                            // PAN-532: a success also advances the mode-dial
+                            // generation under the same lock.
+                            let mut mode_dial_generation = None;
+                            let switched = super::spot_call::switch_mode_cancelling_parked(
+                                &spot_ctx,
+                                super::mode_dial::advancing(
+                                    &cmd_message_bus.mode_dial,
+                                    &mut mode_dial_generation,
+                                    || {
+                                        super::try_switch_operating_mode(
+                                            next,
+                                            &cmd_active_tx_qsos,
+                                            &cmd_decode_window,
+                                            &cmd_active_protocol_mode,
+                                            &cmd_active_slot_ns,
+                                            &cmd_active_decode_phase_ns,
+                                            &cmd_current_decode_effort,
+                                            &cmd_resolved_hardware_tier,
+                                        )
+                                    },
+                                ),
+                            )
+                            .await;
                             match switched {
                                 Ok(cancelled_spot_call) => {
                                     let mode_str = super::mode_str(next).to_string();
@@ -3152,8 +3193,29 @@ impl super::ApplicationCoordinator {
                                     let _ = cmd_tui_msg_tx.send(
                                         pancetta_tui::tui_runner::TuiMessage::ModeUpdate {
                                             mode: mode_str,
+                                            dial_seq,
                                         },
                                     );
+                                    // PAN-532: move a dial parked on the old
+                                    // mode's standard frequency to the new
+                                    // mode's. Hamlib decides from a fresh CAT
+                                    // read, so a hand-tuned dial stays put.
+                                    if let Some(warning) = super::mode_dial::request_retune(
+                                        &cmd_message_bus,
+                                        current,
+                                        next,
+                                        mode_dial_generation,
+                                    )
+                                    .await
+                                    {
+                                        let _ = cmd_tui_msg_tx.send(
+                                            pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                                component: "Hamlib".to_string(),
+                                                status: warning,
+                                                level: pancetta_core::DiagnosticLevel::Warn,
+                                            },
+                                        );
+                                    }
                                     // Last, so no status line above overwrites it.
                                     if let Some(call) = cancelled_spot_call {
                                         super::spot_call::report_mode_change_cancel(
