@@ -5283,6 +5283,9 @@ async fn publish_polled_frequency(
     last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
     last_seen_freq: &mut u64,
 ) {
+    // PAN-545: hold delivery from the check through the readback sends, so a
+    // retune confirmed meanwhile publishes, and tells the TUI, only after them.
+    let delivery = bus.mode_dial.dial_delivery().await;
     if !bus
         .mode_dial
         .publish_polled_dial(dial_epoch, operating_frequency_hz, freq)
@@ -5313,6 +5316,7 @@ async fn publish_polled_frequency(
     // leaves the startup check to the first
     // useful poll, after the dial is shown.
     report_startup_dial(bus, real_cat, freq, active_mode).await;
+    drop(delivery);
 
     // C9 — operator turned the rig's dial. We
     // learn of the new dial freq by polling (not
@@ -5473,6 +5477,9 @@ async fn retune_for_mode(
     )
     .await;
     if let RetuneOutcome::Retuned { to_hz, .. } = outcome {
+        // PAN-545: a poll that accepted an older sample finishes sending it
+        // first, so the confirmation reported below follows that sample.
+        let _delivery = bus.mode_dial.dial_delivery().await;
         bus.mode_dial
             .publish_confirmed_dial(operating_frequency_hz, to_hz);
     }

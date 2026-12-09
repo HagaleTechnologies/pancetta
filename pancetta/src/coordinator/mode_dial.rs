@@ -33,6 +33,10 @@ pub(crate) struct ModeDialState {
     dial_epoch: AtomicU64,
     /// Serializes the poll check/store with confirmed dial publication.
     dial_publication: Mutex<()>,
+    /// PAN-545: held by a poll from its check through its readback sends,
+    /// and by a retune around its confirmed publication. An accepted older
+    /// sample therefore reaches the bus before the confirmation is published.
+    dial_delivery: tokio::sync::Mutex<()>,
 }
 
 impl ModeDialState {
@@ -82,6 +86,12 @@ impl ModeDialState {
         }
         dial.store(frequency, Ordering::Relaxed);
         true
+    }
+
+    /// PAN-545: orders a poll's readback sends before a later confirmed
+    /// publication. Never held across CAT I/O or the PTT gate.
+    pub(crate) async fn dial_delivery(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.dial_delivery.lock().await
     }
 
     /// Advance the fence and publish a rig-confirmed dial as one operation.
