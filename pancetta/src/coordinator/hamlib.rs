@@ -2657,7 +2657,6 @@ impl super::ApplicationCoordinator {
                 let rig_conn_state_poll = rig_conn_state.clone();
                 // C9 dial-poll teardown plumbing.
                 let last_freq_command_poll = last_freq_command.clone();
-                let bus_for_polling = message_bus.clone();
                 let mode_dial_mode_poll = overload_mode.clone();
                 let display_feed_enabled_poll = display_feed_enabled.clone();
                 // PAN-19 round-16 review (Codex P1): "clear readiness as
@@ -2787,107 +2786,18 @@ impl super::ApplicationCoordinator {
                                     .get_frequency(pancetta_hamlib::Vfo::Current)
                                     .await
                                 {
-                                    // Update shared operating frequency for spot reporters
-                                    message_bus.mode_dial.publish_polled_dial(
+                                    publish_polled_frequency(
+                                        &message_bus,
+                                        &display_feed_enabled_poll,
                                         dial_epoch,
                                         &op_freq_for_polling,
                                         freq,
-                                    );
-                                    let message = ComponentMessage::new(
-                                        ComponentId::Hamlib,
-                                        ComponentId::Tui,
-                                        MessageType::RigControl(
-                                            crate::message_bus::RigControlMessage::FrequencyResponse {
-                                                vfo: 0,
-                                                frequency: freq,
-                                            },
-                                        ),
-                                        Instant::now(),
-                                    );
-                                    let _ = message_bus.send_message(message).await;
-                                    super::remote_gateway::relay_to_gateway(
-                                        &message_bus,
-                                        &display_feed_enabled_poll,
-                                        ComponentId::Hamlib,
-                                        MessageType::RigControl(
-                                            crate::message_bus::RigControlMessage::FrequencyResponse {
-                                                vfo: 0,
-                                                frequency: freq,
-                                            },
-                                        ),
-                                    )
-                                    .await;
-                                    // PAN-532: a failed or zero initial read
-                                    // leaves the startup check to the first
-                                    // useful poll, after the dial is shown.
-                                    report_startup_dial(
-                                        &message_bus,
                                         mode_dial_real,
-                                        freq,
                                         &mode_dial_mode_poll,
+                                        &last_freq_command_poll,
+                                        &mut last_seen_freq,
                                     )
                                     .await;
-
-                                    // C9 — operator turned the rig's dial. We
-                                    // learn of the new dial freq by polling (not
-                                    // via the TUI), so this is a band change
-                                    // pancetta did not initiate. If it's a real
-                                    // band change (not a tiny fine-tune wobble)
-                                    // AND not attributable to a freq pancetta
-                                    // itself just commanded (the TUI / autonomous
-                                    // site already fired the teardown, and the
-                                    // rig may still be settling), fire the same
-                                    // BandChanged teardown. `last_seen_freq` is
-                                    // only advanced once we've decided, so a
-                                    // single dial move tears down at most once.
-                                    if super::is_band_change(last_seen_freq, freq) {
-                                        let cmd = last_freq_command_poll
-                                            .lock()
-                                            .ok()
-                                            .and_then(|g| *g);
-                                        let attributable =
-                                            super::band_change_attributable_to_command(
-                                                freq,
-                                                cmd,
-                                                Instant::now(),
-                                            );
-                                        if attributable {
-                                            // pancetta commanded this (or the rig
-                                            // is still slewing to it) — accept the
-                                            // reading without a second teardown.
-                                            last_seen_freq = freq;
-                                        } else {
-                                            info!(
-                                                target: "operator.override",
-                                                "Rig dial band change {} Hz -> {} Hz (operator) — tearing down active QSOs",
-                                                last_seen_freq, freq
-                                            );
-                                            let teardown = ComponentMessage::new(
-                                                ComponentId::Hamlib,
-                                                ComponentId::Qso,
-                                                MessageType::QsoMessage(
-                                                    crate::message_bus::QsoMessage::BandChanged {
-                                                        previous_hz: last_seen_freq,
-                                                        new_hz: freq,
-                                                    },
-                                                ),
-                                                Instant::now(),
-                                            );
-                                            if let Err(e) =
-                                                bus_for_polling.send_message(teardown).await
-                                            {
-                                                warn!(
-                                                    "Rig dial band change: failed to send teardown: {}",
-                                                    e
-                                                );
-                                            }
-                                            last_seen_freq = freq;
-                                        }
-                                    } else if freq != last_seen_freq {
-                                        // Same-band fine-tune / wobble: track the
-                                        // new reading but don't tear anything down.
-                                        last_seen_freq = freq;
-                                    }
 
                                     // Batch 95: real rig S-meter for the
                                     // TUI. Best-effort — a failed read
@@ -5357,6 +5267,97 @@ fn hamlib_install_hint() -> &'static str {
         "install hamlib from https://hamlib.github.io and put rigctld.exe on PATH"
     } else {
         "sudo apt install libhamlib-utils"
+    }
+}
+
+/// Apply one frequency sample only when the dial fence accepts it.
+#[allow(clippy::too_many_arguments)] // Each consumer uses existing station state.
+async fn publish_polled_frequency(
+    bus: &MessageBus,
+    display_feed_enabled: &std::sync::atomic::AtomicBool,
+    dial_epoch: u64,
+    operating_frequency_hz: &std::sync::atomic::AtomicU64,
+    freq: u64,
+    real_cat: bool,
+    active_mode: &std::sync::atomic::AtomicU8,
+    last_freq_command: &std::sync::Mutex<Option<(u64, Instant)>>,
+    last_seen_freq: &mut u64,
+) {
+    if !bus
+        .mode_dial
+        .publish_polled_dial(dial_epoch, operating_frequency_hz, freq)
+    {
+        return;
+    }
+    let message = ComponentMessage::new(
+        ComponentId::Hamlib,
+        ComponentId::Tui,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+            vfo: 0,
+            frequency: freq,
+        }),
+        Instant::now(),
+    );
+    let _ = bus.send_message(message).await;
+    super::remote_gateway::relay_to_gateway(
+        bus,
+        display_feed_enabled,
+        ComponentId::Hamlib,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+            vfo: 0,
+            frequency: freq,
+        }),
+    )
+    .await;
+    // PAN-532: a failed or zero initial read
+    // leaves the startup check to the first
+    // useful poll, after the dial is shown.
+    report_startup_dial(bus, real_cat, freq, active_mode).await;
+
+    // C9 — operator turned the rig's dial. We
+    // learn of the new dial freq by polling (not
+    // via the TUI), so this is a band change
+    // pancetta did not initiate. If it's a real
+    // band change (not a tiny fine-tune wobble)
+    // AND not attributable to a freq pancetta
+    // itself just commanded (the TUI / autonomous
+    // site already fired the teardown, and the
+    // rig may still be settling), fire the same
+    // BandChanged teardown. `last_seen_freq` is
+    // only advanced once we've decided, so a
+    // single dial move tears down at most once.
+    if super::is_band_change(*last_seen_freq, freq) {
+        let cmd = last_freq_command.lock().ok().and_then(|g| *g);
+        let attributable = super::band_change_attributable_to_command(freq, cmd, Instant::now());
+        if attributable {
+            // pancetta commanded this (or the rig
+            // is still slewing to it) — accept the
+            // reading without a second teardown.
+            *last_seen_freq = freq;
+        } else {
+            info!(
+                target: "operator.override",
+                "Rig dial band change {} Hz -> {} Hz (operator) — tearing down active QSOs",
+                *last_seen_freq, freq
+            );
+            let teardown = ComponentMessage::new(
+                ComponentId::Hamlib,
+                ComponentId::Qso,
+                MessageType::QsoMessage(crate::message_bus::QsoMessage::BandChanged {
+                    previous_hz: *last_seen_freq,
+                    new_hz: freq,
+                }),
+                Instant::now(),
+            );
+            if let Err(e) = bus.send_message(teardown).await {
+                warn!("Rig dial band change: failed to send teardown: {}", e);
+            }
+            *last_seen_freq = freq;
+        }
+    } else if freq != *last_seen_freq {
+        // Same-band fine-tune / wobble: track the
+        // new reading but don't tear anything down.
+        *last_seen_freq = freq;
     }
 }
 

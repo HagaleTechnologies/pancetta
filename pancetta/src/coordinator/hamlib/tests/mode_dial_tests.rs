@@ -185,6 +185,74 @@ async fn fresh_poll_updates_the_dial_after_confirmation() {
 }
 
 #[tokio::test]
+async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
+    let station = Station::new(Ft8).await;
+    let (_, gateway_rx) = station
+        .bus
+        .create_channel(ComponentId::RemoteGateway)
+        .await
+        .unwrap();
+    let display_feed_enabled = std::sync::atomic::AtomicBool::new(true);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let old_epoch = station.bus.mode_dial.dial_epoch();
+    station
+        .bus
+        .mode_dial
+        .publish_confirmed_dial(&station.op_freq, FT8_20M);
+    let mut last_seen_freq = FT8_20M;
+
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        old_epoch,
+        &station.op_freq,
+        FT4_20M,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+    assert!(
+        station.tui_messages().is_empty(),
+        "rejected dial reached the TUI"
+    );
+    assert!(gateway_rx.is_empty(), "rejected dial reached the gateway");
+    assert_eq!(last_seen_freq, FT8_20M);
+
+    let fresh_dial = 14_076_000;
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        station.bus.mode_dial.dial_epoch(),
+        &station.op_freq,
+        fresh_dial,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+
+    assert_eq!(station.op_freq.load(Ordering::Acquire), fresh_dial);
+    assert_eq!(last_seen_freq, fresh_dial);
+    assert!(matches!(
+        station.tui_messages().as_slice(),
+        [crate::message_bus::RigControlMessage::FrequencyResponse { frequency, .. }]
+            if *frequency == fresh_dial
+    ));
+    assert!(matches!(
+        gateway_rx.try_recv().unwrap().message_type,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+            frequency,
+            ..
+        }) if frequency == fresh_dial
+    ));
+}
+
+#[tokio::test]
 async fn ft4_to_ft8_retunes_the_confirmed_receive_dial() {
     let station = Station::new(Ft4).await;
     let rig = rig_at(FT4_20M).await;
