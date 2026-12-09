@@ -223,9 +223,12 @@ async fn newer_operator_qsy_supersedes_the_retune() {
     ));
 }
 
+<<<<<<< HEAD
 /// PAN-552: a confirmation a newer QSY refuses still advances the dial epoch,
 /// so a poll that took its epoch during readback cannot publish the outgoing
 /// dial over the QSY.
+=======
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
 #[tokio::test(start_paused = true)]
 async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
     let station = Station::new(Ft4).await;
@@ -234,28 +237,40 @@ async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
     let original_epoch = station.bus.mode_dial.dial_epoch();
     let qsy_hz = 7_074_000;
 
+<<<<<<< HEAD
     let (outcome, poll_epoch) = tokio::join!(
+=======
+    let (outcome, ()) = tokio::join!(
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
         biased;
         station.retune(&rig, request),
         async {
             // The retune holds the gate until its write is acknowledged.
             // MockRig's next read suspends, so the QSY lands during readback.
             let _gate = station.gate.lock().await;
+<<<<<<< HEAD
             // A Hamlib poll starting now passes the pre-write fence and may
             // still read the outgoing FT4 dial.
             let poll_epoch = station.bus.mode_dial.dial_epoch();
             assert_eq!(poll_epoch, original_epoch + 1);
+=======
+            assert_eq!(station.bus.mode_dial.dial_epoch(), original_epoch + 1);
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
             let mut command = station.last_freq_command.lock().unwrap();
             station.op_freq.store(qsy_hz, Ordering::Release);
             let requested_at = *station.requested_at.lock().unwrap();
             *command = Some((qsy_hz, requested_at + Duration::from_millis(1)));
+<<<<<<< HEAD
             poll_epoch
+=======
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
         }
     );
 
     // The newer QSY owns the dial, so the retune reports nothing.
     assert_eq!(outcome, super::super::mode_dial::RetuneOutcome::Stale);
     assert_eq!(station.op_freq.load(Ordering::Acquire), qsy_hz);
+<<<<<<< HEAD
 
     // The refused confirmation still moved the epoch, so that poll's
     // outgoing sample cannot overwrite the QSY.
@@ -277,6 +292,8 @@ async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
         .mode_dial
         .publish_poll_dial(fresh_epoch, fresh_hz, &station.op_freq, || {});
     assert_eq!(station.op_freq.load(Ordering::Acquire), fresh_hz);
+=======
+>>>>>>> 1f05ee6bc4541f9be414b34bc607f492d5c07e3c
 }
 
 /// Validate F4: a write the rig acknowledges without moving publishes no dial,
