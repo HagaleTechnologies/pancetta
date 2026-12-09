@@ -5146,3 +5146,7 @@ mod compound_report_watchdog_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/recheck_repro_tests.rs"]
 mod recheck_repro_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/corrected_report_air_timeline_tests.rs"]
+mod corrected_report_air_timeline_tests;
