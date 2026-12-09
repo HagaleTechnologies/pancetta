@@ -2073,6 +2073,10 @@ impl super::ApplicationCoordinator {
             .map(|v| v.to_lowercase() == "true" || v == "1")
             .unwrap_or(false);
         let rig_enabled = rig_config.interface.enabled && !use_mock;
+        // PAN-532: the mode-switch retune and the startup dial check act on
+        // real CAT only, never on mock or replay frequency data.
+        let mode_dial_real = rig_enabled && !self.replay_mode();
+        let mode_dial_tx_qsos = self.active_tx_qsos.clone();
         self.message_bus
             .data_mode
             .configure(rig_enabled && rig_config.data_mode.is_some());
@@ -2647,6 +2651,7 @@ impl super::ApplicationCoordinator {
                 // C9 dial-poll teardown plumbing.
                 let last_freq_command_poll = last_freq_command.clone();
                 let bus_for_polling = message_bus.clone();
+                let mode_dial_mode_poll = overload_mode.clone();
                 let display_feed_enabled_poll = display_feed_enabled.clone();
                 // PAN-19 round-16 review (Codex P1): "clear readiness as
                 // soon as either Hamlib child exits" -- see the guard
@@ -2796,6 +2801,16 @@ impl super::ApplicationCoordinator {
                                                 frequency: freq,
                                             },
                                         ),
+                                    )
+                                    .await;
+                                    // PAN-532: a failed or zero initial read
+                                    // leaves the startup check to the first
+                                    // useful poll, after the dial is shown.
+                                    report_startup_dial(
+                                        &message_bus,
+                                        mode_dial_real,
+                                        freq,
+                                        &mode_dial_mode_poll,
                                     )
                                     .await;
 
@@ -3263,6 +3278,13 @@ impl super::ApplicationCoordinator {
                                     freq,
                                     freq as f64 / 1_000_000.0
                                 );
+                                report_startup_dial(
+                                    &message_bus_for_connect,
+                                    mode_dial_real,
+                                    freq,
+                                    &overload_mode,
+                                )
+                                .await;
                             }
                             Err(e) => {
                                 warn!("Could not read initial rig frequency: {}", e);
@@ -3989,6 +4011,53 @@ impl super::ApplicationCoordinator {
                                             &last_applied_split_id,
                                             &hamlib_pending_split_for_loop,
                                         );
+                                    }
+                                    crate::message_bus::RigControlMessage::RetuneForMode {
+                                        from,
+                                        to,
+                                        generation,
+                                    } => {
+                                        if !rig_enabled {
+                                            // No CAT: nothing to retune or report.
+                                            continue;
+                                        }
+                                        let request = super::mode_dial::RetuneRequest {
+                                            from: *from,
+                                            to: *to,
+                                            generation: *generation,
+                                        };
+                                        let outcome = retune_for_mode(
+                                            rig_poll.as_ref(),
+                                            request,
+                                            &message_bus_for_connect,
+                                            &overload_gate,
+                                            &overload_mode,
+                                            &ptt_active,
+                                            &ptt_on_since,
+                                            &shutdown,
+                                            &mode_dial_tx_qsos,
+                                            &hamlib_command_in_flight,
+                                            &overload_capture_epoch,
+                                            &split_tx_hz_for_startup,
+                                            &hamlib_pending_frequency_for_loop,
+                                            &operating_frequency_hz,
+                                        )
+                                        .await;
+                                        if let super::mode_dial::RetuneOutcome::Retuned {
+                                            to_hz,
+                                            ..
+                                        } = outcome
+                                        {
+                                            operating_frequency_hz.store(to_hz, Ordering::Relaxed);
+                                            last_gain_band =
+                                                pancetta_core::Band::from_frequency(to_hz);
+                                        }
+                                        report_retune_outcome(
+                                            &message_bus_for_connect,
+                                            request,
+                                            outcome,
+                                        )
+                                        .await;
                                     }
                                     _ => {}
                                 }
@@ -5269,6 +5338,166 @@ fn hamlib_install_hint() -> &'static str {
 /// RIG ✗ badge survives after the status line scrolls away. Previously these
 /// failures were `warn!`-to-file only — invisible under the TUI's alternate
 /// screen. Sends are best-effort (`let _ =`): headless runs have no TUI channel.
+/// PAN-532: the one startup check of a real dial read. Shows the dial first,
+/// then warns when it sits on the other mode's standard frequency. Nothing is
+/// sent to the rig.
+async fn report_startup_dial(
+    bus: &MessageBus,
+    real: bool,
+    freq: u64,
+    active_mode: &std::sync::atomic::AtomicU8,
+) {
+    if !real {
+        return;
+    }
+    let active = pancetta_config::OperatingMode::from_u8(active_mode.load(Ordering::Acquire));
+    let Some(text) = super::mode_dial::startup_check(&bus.mode_dial, freq, active) else {
+        return;
+    };
+    warn!(target: "rig", "{text}");
+    let dial = ComponentMessage::new(
+        ComponentId::Hamlib,
+        ComponentId::Tui,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+            vfo: 0,
+            frequency: freq,
+        }),
+        Instant::now(),
+    );
+    let _ = bus.send_message(dial).await;
+    let notice = ComponentMessage::new(
+        ComponentId::Hamlib,
+        ComponentId::Tui,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::ModeDialNotice {
+            mode: active,
+            generation: bus.mode_dial.current(),
+            retuned: None,
+            warning: Some(text),
+        }),
+        Instant::now(),
+    );
+    let _ = bus.send_message(notice).await;
+}
+
+/// How long a retune waits for the PTT gate before treating the rig as busy.
+const MODE_RETUNE_GATE_WAIT: Duration = Duration::from_secs(2);
+
+/// PAN-532: execute one mode-switch retune at the serialized CAT owner, under
+/// `ptt_sync_gate` so no key-down can start between the checks and the write.
+/// The write is a one-shot `Vfo::Current` set that never enters the pending
+/// replay slots; split is left alone.
+#[allow(clippy::too_many_arguments)] // Each fence is a distinct shared station state.
+async fn retune_for_mode(
+    rig: &dyn pancetta_hamlib::RigControl,
+    request: super::mode_dial::RetuneRequest,
+    bus: &MessageBus,
+    ptt_sync_gate: &tokio::sync::Mutex<()>,
+    active_mode: &std::sync::atomic::AtomicU8,
+    ptt_active: &std::sync::atomic::AtomicBool,
+    ptt_on_since: &tokio::sync::RwLock<Option<Instant>>,
+    shutdown: &std::sync::atomic::AtomicBool,
+    active_tx_qsos: &std::sync::RwLock<std::collections::HashSet<String>>,
+    command_in_flight: &Arc<std::sync::atomic::AtomicU32>,
+    capture_epoch: &std::sync::atomic::AtomicU64,
+    split_tx_hz: &std::sync::atomic::AtomicU64,
+    pending_frequency: &std::sync::Mutex<HashMap<pancetta_hamlib::Vfo, ComponentMessage>>,
+    operating_frequency_hz: &std::sync::atomic::AtomicU64,
+) -> super::mode_dial::RetuneOutcome {
+    use super::mode_dial::RetuneOutcome;
+    let Ok(gate) = tokio::time::timeout(MODE_RETUNE_GATE_WAIT, ptt_sync_gate.lock()).await else {
+        return RetuneOutcome::Keyed;
+    };
+    // Held through the one write only; the readback runs without it.
+    let mut gate = Some(gate);
+    let tracker_keyed = ptt_on_since.read().await.is_some();
+    let _in_flight = HamlibCommandInFlightGuard::new(command_in_flight.clone());
+    capture_epoch.fetch_add(1, Ordering::AcqRel);
+    let port = super::mode_dial::RigDialPort(rig);
+    super::mode_dial::execute_retune(
+        &port,
+        request,
+        || {
+            bus.mode_dial.current() == request.generation
+                && active_mode.load(Ordering::Acquire) == request.to.as_u8()
+        },
+        || tracker_keyed || super::spot_call::rig_is_keyed(ptt_active, bus),
+        || {
+            shutdown.load(Ordering::Acquire)
+                || active_tx_qsos.read().map_or(true, |qsos| !qsos.is_empty())
+                // Split keeps TX on the old dial; the plan leaves it alone.
+                || split_tx_hz.load(Ordering::Acquire) != 0
+                // A failed operator QSY still retrying would move the rig back.
+                || pending_frequency.lock().map_or(true, |p| !p.is_empty())
+        },
+        |hz| {
+            // Publish the commanded dial before a key-down can pass the gate.
+            operating_frequency_hz.store(hz, Ordering::Release);
+            gate.take();
+        },
+    )
+    .await
+}
+
+/// PAN-532: log a retune outcome and tell the TUI relay what to show.
+async fn report_retune_outcome(
+    bus: &MessageBus,
+    request: super::mode_dial::RetuneRequest,
+    outcome: super::mode_dial::RetuneOutcome,
+) {
+    use super::mode_dial::RetuneOutcome;
+    let mode = super::mode_str(request.to);
+    let retuned = match outcome {
+        RetuneOutcome::Retuned { from_hz, to_hz } => {
+            info!(target: "rig", "Retuned the rig for {mode}: {from_hz} Hz -> {to_hz} Hz");
+            Some((from_hz, to_hz))
+        }
+        RetuneOutcome::NotStandard { dial_hz } => {
+            info!(
+                target: "rig",
+                "Mode switch to {mode}: dial {dial_hz} Hz is not the {} standard dial; left alone",
+                super::mode_str(request.from)
+            );
+            None
+        }
+        RetuneOutcome::Stale | RetuneOutcome::Blocked => {
+            debug!(target: "rig", "Mode retune for {mode} skipped: {outcome:?}");
+            None
+        }
+        _ => None,
+    };
+    let warning = outcome.warning(request.to);
+    if let Some(text) = &warning {
+        warn!(target: "rig", "{text} ({outcome:?})");
+    }
+    if retuned.is_none() && warning.is_none() {
+        return;
+    }
+    if let Some((_, hz)) = retuned {
+        let dial = ComponentMessage::new(
+            ComponentId::Hamlib,
+            ComponentId::Tui,
+            MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
+                vfo: 0,
+                frequency: hz,
+            }),
+            Instant::now(),
+        );
+        let _ = bus.send_message(dial).await;
+    }
+    let notice = ComponentMessage::new(
+        ComponentId::Hamlib,
+        ComponentId::Tui,
+        MessageType::RigControl(crate::message_bus::RigControlMessage::ModeDialNotice {
+            mode: request.to,
+            generation: request.generation,
+            retuned,
+            warning,
+        }),
+        Instant::now(),
+    );
+    let _ = bus.send_message(notice).await;
+}
+
 async fn report_rig_error(message_bus: &MessageBus, text: String) {
     let err = ComponentMessage::new(
         ComponentId::Hamlib,
@@ -11808,3 +12037,7 @@ mod rigctld_stderr_tests {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "hamlib/tests/mode_dial_tests.rs"]
+mod mode_dial_tests;

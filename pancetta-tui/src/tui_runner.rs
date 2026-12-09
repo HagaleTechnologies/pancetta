@@ -371,6 +371,18 @@ pub enum TuiMessage {
         /// New mode string (`"FT8"` / `"FT4"` / `"FT2"`).
         mode: String,
     },
+    /// PAN-532: the rig confirmed a mode-switch retune from `from_hz` to
+    /// `dial_hz`, the standard dial for `mode` on the same band. Applied as
+    /// the operating target only while `mode` is still the displayed mode and
+    /// the target is still `from_hz`; a newer band key or Shift+F wins.
+    ModeDialConfirmed {
+        /// Mode the retune was made for (`"FT8"` / `"FT4"`).
+        mode: String,
+        /// Receive dial in Hz before the retune.
+        from_hz: u64,
+        /// Confirmed receive dial in Hz.
+        dial_hz: u64,
+    },
     /// Authoritative decode-effort echo (decoder-speed-overhaul Task 15).
     /// Sent by the coordinator relay both once at startup (so the chip is
     /// correct from frame 1) and after every `CycleDecodeEffort` (operator
@@ -1280,6 +1292,19 @@ impl TuiRunner {
                 // Mirrors the same clear `apply_band_selection` does on a
                 // band change.
                 app.clear_live_decode_lists();
+            }
+            TuiMessage::ModeDialConfirmed {
+                mode,
+                from_hz,
+                dial_hz,
+            } => {
+                let target_hz = (app.station_info.operating_frequency * 1_000_000.0).round() as u64;
+                if app.station_info.mode == mode
+                    && pancetta_core::types::band::same_dial(target_hz, from_hz)
+                {
+                    app.apply_manual_qsy(dial_hz);
+                    app.update_frequency(dial_hz);
+                }
             }
             TuiMessage::DecodeEffortUpdate { effort, budget_ms } => {
                 app.set_decode_effort(effort, budget_ms);
@@ -10420,6 +10445,10 @@ mod waterfall_key_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/tx_drive_tests.rs"]
 mod tx_drive_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/mode_dial_tests.rs"]
+mod mode_dial_tests;
 
 #[cfg(test)]
 #[path = "tui_runner/tests/external_reply_tests.rs"]

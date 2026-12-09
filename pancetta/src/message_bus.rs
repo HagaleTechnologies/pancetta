@@ -831,6 +831,24 @@ pub enum RigControlMessage {
     /// VFO A. When disabled, `tx_frequency` is ignored. Produced by the TUI
     /// SetSplit relay; consumed by the hamlib command loop.
     SetSplit { enabled: bool, tx_frequency: u64 },
+    /// PAN-532: after an accepted FT8/FT4 switch, move the receive dial from
+    /// `from`'s standard frequency to `to`'s, only if a fresh CAT read shows it
+    /// there. Local-only; `generation` fences a newer switch. Never replayed.
+    RetuneForMode {
+        from: pancetta_config::OperatingMode,
+        to: pancetta_config::OperatingMode,
+        generation: u64,
+    },
+    /// PAN-532: Hamlib → TUI relay. `retuned` is `(from_hz, to_hz)` of a
+    /// retune the rig confirmed for `mode` under `generation`; `warning` is
+    /// operator copy for an unconfirmed retune or a startup dial on the other
+    /// mode's frequency.
+    ModeDialNotice {
+        mode: pancetta_config::OperatingMode,
+        generation: u64,
+        retuned: Option<(u64, u64)>,
+        warning: Option<String>,
+    },
 }
 
 /// QSO management messages
@@ -1683,6 +1701,8 @@ pub struct MessageBus {
     /// Shared only by split-command producers and the split poll. PTT routing
     /// never takes this lock (PAN-202).
     pub(crate) split_observation_fence: Arc<SplitObservationFence>,
+    /// PAN-532: mode-switch generation and the one startup dial check.
+    pub(crate) mode_dial: Arc<crate::coordinator::mode_dial::ModeDialState>,
     pub(crate) active_tx_drive_attempt:
         Arc<std::sync::Mutex<Option<Arc<crate::coordinator::tx_meter::TxDriveAttempt>>>>,
     pub(crate) active_drive_calibration:
@@ -1721,6 +1741,7 @@ impl MessageBus {
         Ok(Self {
             config,
             split_observation_fence: Arc::new(SplitObservationFence::default()),
+            mode_dial: Arc::default(),
             active_tx_drive_attempt: Arc::new(std::sync::Mutex::new(None)),
             active_drive_calibration: Arc::new(std::sync::Mutex::new(None)),
             tx_meter_capability: Arc::new(std::sync::Mutex::new(None)),
@@ -1745,6 +1766,7 @@ impl MessageBus {
         Ok(Self {
             config,
             split_observation_fence: Arc::new(SplitObservationFence::default()),
+            mode_dial: Arc::default(),
             active_tx_drive_attempt: Arc::new(std::sync::Mutex::new(None)),
             active_drive_calibration: Arc::new(std::sync::Mutex::new(None)),
             tx_meter_capability: Arc::new(std::sync::Mutex::new(None)),
