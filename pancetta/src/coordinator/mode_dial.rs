@@ -307,7 +307,10 @@ const READBACK_POLL: Duration = Duration::from_millis(100);
 /// confirms, even when it matches. Each readback is bounded by the settle
 /// deadline (`FREQ_COMMAND_SETTLE_MS`). A read still in flight there is
 /// cancelled, which drops the CAT socket the same way the client's own
-/// command timeout does, so the next CAT command redials.
+/// command timeout does, so the next CAT command sent with retries (the poll
+/// loop's dial read) redials. The cancel leaves the client's `connected` flag
+/// as it was, and a managed-PTT key-down, which is never retried, fails closed
+/// until that redial.
 pub(crate) async fn execute_retune(
     port: &(dyn DialPort + '_),
     request: RetuneRequest,

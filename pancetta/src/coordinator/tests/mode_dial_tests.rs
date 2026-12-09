@@ -375,3 +375,37 @@ async fn executor_returns_by_the_settle_deadline_even_when_a_read_hangs() {
         start.elapsed()
     );
 }
+
+/// A readback that resumes past the settle deadline and completes in that same
+/// poll gets `Ok` from `timeout_at`, which polls the read before its own timer.
+/// Only the post-read deadline check keeps that late match from confirming.
+#[tokio::test(start_paused = true)]
+async fn readback_completing_past_the_deadline_in_one_poll_never_confirms() {
+    struct ClockJumpDial(FakeDial);
+    #[async_trait::async_trait]
+    impl DialPort for ClockJumpDial {
+        async fn read_dial(&self) -> anyhow::Result<u64> {
+            if !self.0.writes().is_empty() {
+                // Moves the paused clock past the deadline, yields once, then
+                // completes on the next poll.
+                tokio::time::advance(std::time::Duration::from_millis(
+                    pancetta_core::types::band::FREQ_COMMAND_SETTLE_MS + 1_000,
+                ))
+                .await;
+            }
+            self.0.read_dial().await
+        }
+        async fn write_dial(&self, hz: u64) -> anyhow::Result<()> {
+            self.0.write_dial(hz).await
+        }
+    }
+    let rig = ClockJumpDial(FakeDial::at(FT4_20M));
+    let outcome = execute_retune(&rig, FT4_TO_FT8, || true, || false, || false, |_| {}).await;
+    assert_eq!(outcome, RetuneOutcome::Unconfirmed { target_hz: FT8_20M });
+    assert_eq!(rig.0.writes(), vec![FT8_20M]);
+    assert_eq!(
+        rig.0.dial(),
+        FT8_20M,
+        "the late readback matched the target"
+    );
+}
