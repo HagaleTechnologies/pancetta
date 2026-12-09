@@ -224,7 +224,8 @@ async fn newer_operator_qsy_supersedes_the_retune() {
 }
 
 /// PAN-552: a confirmation a newer QSY refuses still advances the dial epoch,
-/// so a poll that began during readback cannot overwrite the QSY afterwards.
+/// so a poll that took its epoch during readback cannot publish the outgoing
+/// dial over the QSY.
 #[tokio::test(start_paused = true)]
 async fn operator_qsy_during_readback_supersedes_confirmed_dial_publication() {
     let station = Station::new(Ft4).await;
