@@ -119,7 +119,7 @@ axum = { version = "0.8", features = ["ws"] }
 statrs = "0.17"
 
 # Testing utilities
-approx = "0.7"
+approx = "0.5"
 
 [profile.release]
 # Optimize for real-time performance
