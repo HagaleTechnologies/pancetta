@@ -332,7 +332,7 @@ jobs:
           # (Codex round, CAT-318 follow-up). Instead, install from a checked-in
           # package-lock.json (.github/workflows/vendor/workspace-resolvers/) that
           # pins an exact resolved version + integrity hash for the FULL
-          # transitive closure (210 packages) -- `npm ci` refuses to proceed if
+          # transitive closure (211 packages) -- `npm ci` refuses to proceed if
           # anything it downloads doesn't match the lockfile's pinned integrity
           # hash, byte-for-byte, deterministically every run. This is npm's own
           # standard mechanism for exactly this problem, not a hand-rolled one --
