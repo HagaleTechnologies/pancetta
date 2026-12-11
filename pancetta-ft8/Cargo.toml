@@ -89,7 +89,7 @@ cc = "1.2"
 [dev-dependencies]
 # Testing framework
 criterion = { version = "0.8", features = ["html_reports"] }
-approx = "0.5"
+approx = "0.7"
 # Property-based testing
 proptest = "1.11"
 # Random number generation for tests

@@ -185,6 +185,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
+dependencies = [
+ "paste",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2998,7 +3007,7 @@ version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cbf71184cc5ecc2e4e1baccdb21026c20e5fc3dcf63028a086131b3ab00b6e6"
 dependencies = [
- "approx",
+ "approx 0.5.1",
  "fast-srgb8",
  "libm 0.2.16",
  "palette_derive",
@@ -3148,7 +3157,7 @@ dependencies = [
 name = "pancetta-core"
 version = "0.9.7"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "criterion",
  "dirs",
  "jiff",
@@ -3198,7 +3207,7 @@ dependencies = [
 name = "pancetta-dx"
 version = "0.9.6"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "encoding_rs",
  "futures-util",
  "jiff",
@@ -3223,7 +3232,7 @@ dependencies = [
 name = "pancetta-ft8"
 version = "0.9.8"
 dependencies = [
- "approx",
+ "approx 0.7.0",
  "bitvec",
  "cc",
  "cpal",
@@ -3377,6 +3386,12 @@ dependencies = [
  "smallvec",
  "windows-link",
 ]
+
+[[package]]
+name = "paste"
+version = "1.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "percent-encoding"
@@ -5035,7 +5050,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
