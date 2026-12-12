@@ -1971,3 +1971,14 @@ git ls-remote --tags origin 'pancetta-ft8-v0.9.6*' 'pancetta-ft8-v0.9.7*'
 ```
 
 The two peeled `^{}` refs must equal the two full revisions above. Publish `pancetta-ft8-v0.9.8` from the CI-verified merge commit and check its peeled ref against that commit. The crate tags use `pancetta-ft8-v*`; the workspace release workflow only listens to `v*`.
+
+## CodeQL advanced setup (PAN-556, 2026-12-12)
+
+`.github/workflows/codeql.yml` analyses `rust` and `actions` on every PR, merge-group run and push to `main`, weekly (Wednesday 05:37 UTC) and on dispatch.
+
+- **Default setup stays off.** #162 added a CodeQL workflow on 2026-07-18, and #174 removed it the next day because GitHub rejects advanced-config uploads while default setup is on. Turning default setup back on breaks this workflow the same way.
+- **Category `/language:<lang>`.** It matches default setup's category, so the alerts default setup raised close when this analysis stops reporting them. Without it, results are keyed on the workflow path and job, and those alerts never close.
+- **`build-mode: none`, no submodules, no apt packages.** Rust supports only `none`. Extraction succeeds without `ft8_lib` and without ALSA headers.
+- **Not a required check.** A Rust analysis takes about 30 minutes. The required checks stay CI, Supply Chain and Codex review.
+- **Permissions.** The top level is `contents: read`, and only `analyze` holds `security-events: write`. Section 4 of `scripts/ci/test-ci-action-pins.sh` asserts the triggers, the languages and this split.
+- **Rust results are in test code.** A local CodeQL 2.27.6 run on 2026-12-12 found 41 `rust/hard-coded-cryptographic-value` and 8 `rust/cleartext-logging` results, none outside tests. They are dismissed as "used in tests" and are not filtered: 13 sit in inline `#[cfg(test)]` modules that no path filter reaches, and dropping the rule would also hide production code.

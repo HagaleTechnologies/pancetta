@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PAN-311: offline proof of the workflow-hygiene invariants, in four sections:
+# PAN-311: offline proof of the workflow-hygiene invariants, in five sections:
 #
 #   1. fleet scan   -- every `uses:` in .github/workflows/*.yml is a 40-hex
 #                      commit SHA carrying a raw-line `#` version comment, and
@@ -11,7 +11,11 @@
 #                      SHA-pinned actions;
 #   3. retirement   -- docs.yml and the five dead scripts are gone, with no
 #                      references left outside docs/ narrative;
-#   4. verifier     -- the actions-pins verifier, extracted textually from the
+#   4. codeql       -- codeql.yml runs on pull_request, merge_group, push to
+#                      main and a weekly cron, analyses actions and rust, and
+#                      only its analyze job holds security-events: write
+#                      (PAN-556);
+#   5. verifier     -- the actions-pins verifier, extracted textually from the
 #                      shipped supply-chain.yml, fails on an added mutable tag
 #                      (naming file:line), on an unchanged mutable tag under an
 #                      empty diff, on a SHA pin without a version comment, and
@@ -176,7 +180,33 @@ ruby -ryaml <<'RUBY' || struct_fail=1
     expect.call(found.split("\n").empty?, "docs.yml still referenced: #{found.split("\n").join(', ')}")
   end
 
-  # -- 4. verifier extraction -------------------------------------------------
+  # -- 4. codeql (PAN-556) ----------------------------------------------------
+  section = 'codeql'
+  cq = YAML.load_file('.github/workflows/codeql.yml')
+  cq_on = cq['on'] || cq[true]
+  raise 'codeql.yml has no `on:` block' unless cq_on.is_a?(Hash)
+  check.call('codeql/triggers') do
+    %w[pull_request merge_group push schedule].each do |ev|
+      expect.call(cq_on.key?(ev), "codeql.yml on.#{ev} missing")
+    end
+    expect.call(cq_on.dig('push', 'branches') == ['main'],
+                "on.push.branches is #{cq_on.dig('push', 'branches').inspect}, want [\"main\"]")
+    crons = Array(cq_on['schedule']).map { |e| e['cron'].to_s.split }
+    expect.call(crons.size == 1 && crons[0].size == 5 && crons[0][2..3] == %w[* *] && crons[0][4] =~ /\A[0-6]\z/,
+                "on.schedule is #{cq_on['schedule'].inspect}, want one weekly cron")
+  end
+  check.call('codeql/languages') do
+    langs = cq.dig('jobs', 'analyze', 'strategy', 'matrix', 'language')
+    expect.call(Array(langs).sort == %w[actions rust], "analyze matrix.language is #{langs.inspect}, want actions and rust")
+  end
+  check.call('codeql/permissions') do
+    expect.call(cq['permissions'] == { 'contents' => 'read' },
+                "top-level permissions is #{cq['permissions'].inspect}, want only contents: read")
+    writers = cq.fetch('jobs').select { |_, j| j.is_a?(Hash) && j.dig('permissions', 'security-events') == 'write' }.keys
+    expect.call(writers == ['analyze'], "jobs holding security-events: write are #{writers.inspect}, want only analyze")
+  end
+
+  # -- 5. verifier extraction -------------------------------------------------
   step = (sc_jobs.fetch('actions-pins')['steps'] || []).find do |st|
     st.is_a?(Hash) && st['run'].to_s.include?("cat > /tmp/action-pins.py <<'PY'")
   end
@@ -201,13 +231,13 @@ ruby -ryaml <<'RUBY' || struct_fail=1
     warn "#{failures.size} structure check(s) failed, #{count} passed"
     exit 1
   end
-  %w[fleet-scan schedule-structure retirement].each do |sec|
+  %w[fleet-scan schedule-structure retirement codeql].each do |sec|
     puts "PASS: #{sec} section (#{section_counts[sec]} checks)"
   end
   puts "PASS: #{count} structure checks (PAN-311)"
 RUBY
 
-# --- Section 4: verifier scenarios -------------------------------------------
+# --- Section 5: verifier scenarios -------------------------------------------
 [ -s "$VERIFIER" ] || { echo "FAIL: verifier extraction did not produce a file" >&2; exit 1; }
 
 fails=0
