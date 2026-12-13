@@ -1,0 +1,50 @@
+name: CodeQL
+
+# PAN-556: advanced-setup CodeQL for rust and actions. GitHub's default setup
+# must stay off: while it is on, GitHub rejects this workflow's uploads
+# ("CodeQL analyses from advanced configurations cannot be processed when the
+# default setup is enabled", #174). Not a required check, so a ~30 min Rust
+# analysis never holds the merge queue.
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 5 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a PR cancels its older analysis; push, merge_group and
+# schedule runs are never cancelled. Reruns get their own group, as in ci.yml.
+concurrency:
+  group: codeql-${{ github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      # Same category as default setup used, so the July alerts match and
+      # close when this analysis no longer reports them.
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
