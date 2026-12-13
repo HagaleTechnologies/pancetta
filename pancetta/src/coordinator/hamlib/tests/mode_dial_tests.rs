@@ -197,34 +197,140 @@ async fn fresh_poll_updates_the_dial_after_confirmation() {
     assert_eq!(station.op_freq.load(Ordering::Acquire), 14_076_000);
 }
 
+/// PAN-550: a poll that read the dial before a confirmed FT4→FT8 retune
+/// publishes its sample nowhere — the shared dial, the TUI readback, the
+/// gateway feed and the last-seen C9 dial all keep the confirmed value —
+/// while a poll begun after the confirmation still reports a front-panel
+/// tune, with either display-feed setting.
 #[tokio::test]
 async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
-    let station = Station::new(Ft8).await;
-    let (_, gateway_rx) = station
-        .bus
-        .create_channel(ComponentId::RemoteGateway)
-        .await
-        .unwrap();
-    let display_feed_enabled = std::sync::atomic::AtomicBool::new(true);
-    station.op_freq.store(FT4_20M, Ordering::Release);
-    let old_epoch = station.bus.mode_dial.dial_epoch();
-    assert!(station
-        .bus
-        .mode_dial
-        .publish_confirmed_dial(|| publish_retuned_dial(
-            &station.last_freq_command,
-            Instant::now(),
-            &station.bus.mode_dial,
+    for feed_enabled in [true, false] {
+        let station = Station::new(Ft4).await;
+        let (_, gateway_rx) = station
+            .bus
+            .create_channel(ComponentId::RemoteGateway)
+            .await
+            .unwrap();
+        let display_feed_enabled = std::sync::atomic::AtomicBool::new(feed_enabled);
+        station.op_freq.store(FT4_20M, Ordering::Release);
+        let rig = rig_at(FT4_20M).await;
+        // The connected poll snapshots the epoch before its CAT read and
+        // retains the pre-retune sample.
+        let old_epoch = station.bus.mode_dial.dial_epoch();
+        let old_sample = dial(&rig).await;
+
+        // The service's switch to FT8 retunes and confirms the standard dial.
+        let request = station.switch(Ft4, Ft8);
+        let outcome = station.retune(&rig, request).await;
+        report_retune_outcome(&station.bus, request, outcome).await;
+        assert!(matches!(
+            outcome,
+            super::super::mode_dial::RetuneOutcome::Retuned { to_hz: FT8_20M, .. }
+        ));
+        assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+        assert!(matches!(
+            station.tui_messages().as_slice(),
+            [
+                crate::message_bus::RigControlMessage::FrequencyResponse {
+                    frequency: FT8_20M,
+                    ..
+                },
+                crate::message_bus::RigControlMessage::ModeDialNotice {
+                    mode: Ft8,
+                    generation: 1,
+                    retuned: Some((FT4_20M, FT8_20M)),
+                    warning: None,
+                }
+            ]
+        ));
+
+        // The delayed poll publishes its old sample nowhere.
+        let mut last_seen_freq = FT8_20M;
+        publish_polled_frequency(
+            &station.bus,
+            &display_feed_enabled,
+            old_epoch,
             &station.op_freq,
-            [FT4_20M, FT4_20M],
-            FT8_20M,
-        )));
-    let mut last_seen_freq = FT8_20M;
+            old_sample,
+            true,
+            &station.mode,
+            &station.last_freq_command,
+            &mut last_seen_freq,
+        )
+        .await;
+        assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+        assert!(
+            station.tui_messages().is_empty(),
+            "the stale sample reached the TUI"
+        );
+        assert!(
+            gateway_rx.is_empty(),
+            "the stale sample reached the gateway"
+        );
+        assert_eq!(last_seen_freq, FT8_20M);
+
+        // A poll begun after the confirmation still reports the dial the
+        // operator turned to.
+        rig.set_frequency(pancetta_hamlib::Vfo::Current, 14_076_000)
+            .await
+            .unwrap();
+        let fresh_epoch = station.bus.mode_dial.dial_epoch();
+        let fresh_sample = dial(&rig).await;
+        publish_polled_frequency(
+            &station.bus,
+            &display_feed_enabled,
+            fresh_epoch,
+            &station.op_freq,
+            fresh_sample,
+            true,
+            &station.mode,
+            &station.last_freq_command,
+            &mut last_seen_freq,
+        )
+        .await;
+        assert_eq!(station.op_freq.load(Ordering::Acquire), fresh_sample);
+        assert_eq!(last_seen_freq, fresh_sample);
+        assert_eq!(tui_readbacks(station.tui_messages()), [fresh_sample]);
+        if feed_enabled {
+            let message = gateway_rx.try_recv().unwrap();
+            assert!(
+                matches!(
+                    super::super::remote_gateway::translate::server_event_from_bus(
+                        &message.message_type
+                    ),
+                    Some(pancetta_protocol::ServerEvent::Frequency {
+                        vfo: 0,
+                        frequency_hz,
+                    }) if frequency_hz == fresh_sample
+                ),
+                "the gateway frame was {message:?}"
+            );
+            assert!(gateway_rx.is_empty(), "one frame per admitted poll");
+        } else {
+            assert!(
+                gateway_rx.is_empty(),
+                "the disabled feed relayed the admitted poll"
+            );
+        }
+    }
+}
+
+/// PAN-550: a rejected real CAT sample can neither issue nor consume the
+/// one-shot startup dial warning; the first admitted read still warns once.
+#[tokio::test]
+async fn rejected_dial_poll_leaves_startup_check_pending() {
+    let station = Station::new(Ft8).await;
+    let display_feed_enabled = std::sync::atomic::AtomicBool::new(false);
+    station.op_freq.store(FT4_20M, Ordering::Release);
+    let mut last_seen_freq = FT4_20M;
+    let stale_epoch = station.bus.mode_dial.dial_epoch();
+    // A confirmed publication advanced the fence after this poll's snapshot.
+    station.bus.mode_dial.bump_dial_epoch();
 
     publish_polled_frequency(
         &station.bus,
         &display_feed_enabled,
-        old_epoch,
+        stale_epoch,
         &station.op_freq,
         FT4_20M,
         true,
@@ -233,43 +339,149 @@ async fn rejected_dial_poll_does_not_reach_frequency_consumers() {
         &mut last_seen_freq,
     )
     .await;
-
-    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
     assert!(
         station.tui_messages().is_empty(),
-        "rejected dial reached the TUI"
+        "a rejected sample issued the startup warning"
     );
-    assert!(gateway_rx.is_empty(), "rejected dial reached the gateway");
-    assert_eq!(last_seen_freq, FT8_20M);
 
-    let fresh_dial = 14_076_000;
+    // The check is still pending: the first admitted real read warns once.
     publish_polled_frequency(
         &station.bus,
         &display_feed_enabled,
         station.bus.mode_dial.dial_epoch(),
         &station.op_freq,
-        fresh_dial,
+        FT4_20M,
         true,
         &station.mode,
         &station.last_freq_command,
         &mut last_seen_freq,
     )
     .await;
+    let msgs = station.tui_messages();
+    assert!(
+        matches!(
+            msgs.as_slice(),
+            [
+                crate::message_bus::RigControlMessage::FrequencyResponse {
+                    frequency: FT4_20M,
+                    ..
+                },
+                crate::message_bus::RigControlMessage::FrequencyResponse {
+                    frequency: FT4_20M,
+                    ..
+                },
+                crate::message_bus::RigControlMessage::ModeDialNotice {
+                    mode: Ft8,
+                    retuned: None,
+                    warning: Some(w),
+                    ..
+                }
+            ] if w == "FT4 dial 14.080 MHz. FT8 uses 14.074 MHz on 20m."
+        ),
+        "{msgs:?}"
+    );
 
-    assert_eq!(station.op_freq.load(Ordering::Acquire), fresh_dial);
-    assert_eq!(last_seen_freq, fresh_dial);
+    // A later read never warns again.
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        station.bus.mode_dial.dial_epoch(),
+        &station.op_freq,
+        FT4_20M,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+    assert!(
+        matches!(
+            station.tui_messages().as_slice(),
+            [crate::message_bus::RigControlMessage::FrequencyResponse {
+                frequency: FT4_20M,
+                ..
+            }]
+        ),
+        "the one-shot startup warning repeated"
+    );
+}
+
+/// PAN-550: a rejected cross-band sample sends no QSO `BandChanged` and
+/// leaves the last-seen dial intact; a fresh unattributed one on that band
+/// tears down exactly once.
+#[tokio::test]
+async fn rejected_cross_band_dial_poll_does_not_notify_qso() {
+    let station = Station::new(Ft8).await;
+    let (_, qso_rx) = station.bus.create_channel(ComponentId::Qso).await.unwrap();
+    let display_feed_enabled = std::sync::atomic::AtomicBool::new(false);
+    station.op_freq.store(FT8_20M, Ordering::Release);
+    let mut last_seen_freq = FT8_20M;
+    let stale_epoch = station.bus.mode_dial.dial_epoch();
+    // A confirmed publication advanced the fence after this poll's snapshot.
+    assert!(station.bus.mode_dial.publish_confirmed_dial(|| {
+        publish_retuned_dial(
+            &station.last_freq_command,
+            Instant::now(),
+            &station.bus.mode_dial,
+            &station.op_freq,
+            [FT8_20M, FT8_20M],
+            FT8_20M,
+        )
+    }));
+
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        stale_epoch,
+        &station.op_freq,
+        7_074_000,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+    assert!(qso_rx.is_empty(), "a rejected sample tore down the QSOs");
+    assert_eq!(last_seen_freq, FT8_20M);
+    assert_eq!(station.op_freq.load(Ordering::Acquire), FT8_20M);
+
+    // The fresh unattributed cross-band read tears down exactly once.
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        station.bus.mode_dial.dial_epoch(),
+        &station.op_freq,
+        7_074_000,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
     assert!(matches!(
-        station.tui_messages().as_slice(),
-        [crate::message_bus::RigControlMessage::FrequencyResponse { frequency, .. }]
-            if *frequency == fresh_dial
+        qso_rx.try_recv().unwrap().message_type,
+        MessageType::QsoMessage(crate::message_bus::QsoMessage::BandChanged {
+            previous_hz: FT8_20M,
+            new_hz: 7_074_000,
+        })
     ));
-    assert!(matches!(
-        gateway_rx.try_recv().unwrap().message_type,
-        MessageType::RigControl(crate::message_bus::RigControlMessage::FrequencyResponse {
-            frequency,
-            ..
-        }) if frequency == fresh_dial
-    ));
+    assert_eq!(last_seen_freq, 7_074_000);
+    assert_eq!(station.op_freq.load(Ordering::Acquire), 7_074_000);
+
+    // The next poll on the same dial tears down nothing.
+    publish_polled_frequency(
+        &station.bus,
+        &display_feed_enabled,
+        station.bus.mode_dial.dial_epoch(),
+        &station.op_freq,
+        7_074_000,
+        true,
+        &station.mode,
+        &station.last_freq_command,
+        &mut last_seen_freq,
+    )
+    .await;
+    assert!(qso_rx.is_empty(), "a duplicate teardown");
 }
 
 fn tui_readbacks(messages: Vec<crate::message_bus::RigControlMessage>) -> Vec<u64> {

@@ -992,3 +992,129 @@ async fn frequency_modal_rejects_a_dial_that_rounds_to_zero() {
     assert_eq!(state.station_info.operating_frequency, 14.074);
     assert!(state.status_message().starts_with("Invalid RX dial"));
 }
+
+/// Render the title row and require `expected` in it, the same way
+/// `mode_dial_tests` checks the operating target.
+async fn title_contains(app: &Arc<RwLock<App>>, expected: &str) {
+    let app = app.read().await;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
+    terminal
+        .draw(|frame| crate::ui::draw(frame, &app).unwrap())
+        .unwrap();
+    let row: String = (0..160)
+        .map(|x| terminal.backend().buffer()[(x, 0)].symbol())
+        .collect();
+    assert!(row.contains(expected), "title was: {row}");
+}
+
+/// PAN-550: the FT4→FT8 switch's mode echo and the confirmation sequence
+/// Phase 1 proves the poll delivers, applied the way the TUI relay applies
+/// them: the FT4 starting readback, the FT8 echo, the confirmed readback
+/// and its notice.
+async fn confirm_ft8_retune(r: &mut TuiRunner, app: &Arc<RwLock<App>>) {
+    // Bind the sequence first: a read guard held as a temporary inside the
+    // message literal would deadlock against `handle_message`'s write lock.
+    let dial_seq = app.read().await.dial_command_seq();
+    r.handle_message(TuiMessage::ModeUpdate {
+        mode: "FT4".to_string(),
+        dial_seq,
+    })
+    .await
+    .unwrap();
+    r.handle_message(TuiMessage::FrequencyUpdate {
+        vfo: 0,
+        frequency: 14_080_000,
+    })
+    .await
+    .unwrap();
+    let dial_seq = app.read().await.dial_command_seq();
+    r.handle_message(TuiMessage::ModeUpdate {
+        mode: "FT8".to_string(),
+        dial_seq,
+    })
+    .await
+    .unwrap();
+    r.handle_message(TuiMessage::FrequencyUpdate {
+        vfo: 0,
+        frequency: 14_074_000,
+    })
+    .await
+    .unwrap();
+    r.handle_message(TuiMessage::ModeDialConfirmed {
+        mode: "FT8".to_string(),
+        from_hz: 14_080_000,
+        dial_hz: 14_074_000,
+    })
+    .await
+    .unwrap();
+}
+
+/// PAN-550: with the confirmed FT8 readback applied and no stale poll
+/// overwriting it, a matching 14.074 MHz EXT row can be called and engaged.
+/// Only a genuinely later readback at another dial refuses it again.
+#[tokio::test]
+async fn confirmed_ft8_readback_allows_matching_ext_actions() {
+    // Space on the Band Activity row calls the station the confirmation put
+    // pancetta in reach of.
+    let (mut r, cmd_rx, app) = make_runner().await;
+    confirm_ft8_retune(&mut r, &app).await;
+    title_contains(&app, "14.074 MHz 20M | FT8").await;
+    assert_eq!(app.read().await.radio_frequency, Some(14.074));
+    seed_cq_keeping_readback(&app, 14.074, ActivePanel::BandActivity).await;
+    r.handle_key_event(key(' ')).await.unwrap();
+    assert!(
+        matches!(
+            cmd_rx.try_recv(),
+            Ok(TuiCommand::CallStation {
+                ref callsign,
+                frequency: 1234,
+                dx_parity: Some(pancetta_core::slot::SlotParity::Even),
+            }) if callsign == "N4BP"
+        ),
+        "the confirmed readback refused a matching EXT row"
+    );
+    assert_eq!(app.read().await.status_message(), "Calling N4BP...");
+
+    // Shift+H on the DX Hunter row engages the same confirmation.
+    let (mut r, cmd_rx, app) = make_runner().await;
+    confirm_ft8_retune(&mut r, &app).await;
+    seed_cq_keeping_readback(&app, 14.074, ActivePanel::DxHunter).await;
+    r.handle_key_event(key_shift('H')).await.unwrap();
+    assert!(
+        matches!(
+            cmd_rx.try_recv(),
+            Ok(TuiCommand::EngageHound {
+                ref callsign,
+                fox_freq: 1234,
+                dx_parity: Some(pancetta_core::slot::SlotParity::Even),
+                fox_grid: None,
+            }) if callsign == "N4BP"
+        ),
+        "the confirmed readback refused a matching EXT row"
+    );
+    assert_eq!(
+        app.read().await.status_message(),
+        "Hound: engaging N4BP as Fox..."
+    );
+
+    // A genuine later readback still refuses the old EXT dial.
+    let (mut r, cmd_rx, app) = make_runner().await;
+    confirm_ft8_retune(&mut r, &app).await;
+    seed_cq_keeping_readback(&app, 14.074, ActivePanel::BandActivity).await;
+    r.handle_message(TuiMessage::FrequencyUpdate {
+        vfo: 0,
+        frequency: 14_076_000,
+    })
+    .await
+    .unwrap();
+    assert_eq!(app.read().await.radio_frequency, Some(14.076));
+    r.handle_key_event(key(' ')).await.unwrap();
+    assert!(
+        cmd_rx.try_recv().is_err(),
+        "a refused dial must send nothing"
+    );
+    assert_eq!(
+        app.read().await.status_message(),
+        "Can't work N4BP. WSJT-X heard it on 14.074 MHz FT8. Pancetta is on 14.076 MHz FT8."
+    );
+}
