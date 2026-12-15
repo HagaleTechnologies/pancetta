@@ -1,2 +1,6 @@
 torch>=2.13.0
 numpy>=1.24
+# hb187_wav2vec_probe.py. Each floor below is the first release with no OSV advisory (2026-12-15).
+scipy>=1.10.0
+scikit-learn>=1.5.0
+transformers>=5.10.1
