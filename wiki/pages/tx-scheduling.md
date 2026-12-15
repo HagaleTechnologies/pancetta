@@ -167,6 +167,7 @@ every 100 ms for up to 8 s, with a last probe at the deadline (PAN-541).
 A child that exits stops the wait with the "failed to start or exited"
 refusal; one still alive at the deadline is refused as `still not listening
 after 8 s`, and stays refused until Hamlib restarts.
+A test of this wait must not start a listener on a timer while a probe may be pending. Linux refuses a connect to a bound socket that is not listening, but macOS can leave it pending until the listener appears (PAN-555).
 Hamlib checks the CAT port before opening a separate RTS device. If it cannot
 confirm release of an old RTS line, it skips spawning rigctld only when `-r`
 or `-p` would open that device. The first health tick after the line is

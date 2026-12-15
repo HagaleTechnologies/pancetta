@@ -1872,6 +1872,10 @@ impl super::ApplicationCoordinator {
             {
                 return ManagedRigctldBind::Listening(stream);
             }
+            #[cfg(test)]
+            if let Some(hook) = self.test_managed_rigctld_after_failed_probe.as_mut() {
+                hook();
+            }
             match self.managed_rigctld_alive() {
                 Some(true) => {}
                 Some(false) | None => return ManagedRigctldBind::Gone,
