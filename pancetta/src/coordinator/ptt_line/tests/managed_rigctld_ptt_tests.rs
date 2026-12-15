@@ -982,14 +982,16 @@ async fn managed_rigctld_that_exits_while_unbound_reports_not_running() {
 
 /// PAN-541: a managed rigctld that starts listening during the last pause
 /// before the bind deadline is found by the probe at the deadline. The
-/// budget is shorter than one retry interval, so the first probe is refused
-/// and the only pause runs to the deadline. The port is bound from the start
-/// but listens only halfway through that pause, so no other test can take
-/// it. The listen runs on this runtime's timer, which fires before the
-/// deadline timer even if the runtime is late.
+/// budget is shorter than one retry interval, so the wait makes two probes:
+/// one at once and the last at the deadline. The port is bound from the start,
+/// so no other test can take it, and listens only from the hook that runs after
+/// the first probe fails (PAN-555). A timer would not do: Linux refuses a
+/// connect to a bound socket at once, but macOS can leave it pending, and a
+/// pending first probe finds a listener that came up later.
 #[tokio::test]
 async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
     use crate::coordinator::hamlib::ManagedRigctldBind;
+    use std::sync::atomic::AtomicUsize;
 
     let scratch = tempfile::tempdir().unwrap();
     let mut c = new_coordinator(Config::default(), scratch.path()).await;
@@ -1001,26 +1003,38 @@ async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
         .spawn()
         .unwrap();
     c.rigctld_process = Some(Arc::new(Mutex::new(child)));
-    // Bound but not listening: a connect is refused until `listen`.
+    // Bound but not listening, so no probe connects before `listen`.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = socket.local_addr().unwrap().port();
 
     let started = Instant::now();
-    let binder = tokio::spawn(async move {
-        tokio::time::sleep(budget / 2).await;
-        let listener = socket.listen(16).unwrap();
-        (listener, started.elapsed())
-    });
+    let failed_probes = Arc::new(AtomicUsize::new(0));
+    let failed_probes_in_hook = Arc::clone(&failed_probes);
+    let listener = Arc::new(Mutex::new(None));
+    let listener_in_hook = Arc::clone(&listener);
+    let mut socket = Some(socket);
+    c.test_managed_rigctld_after_failed_probe = Some(Box::new(move || {
+        failed_probes_in_hook.fetch_add(1, Ordering::SeqCst);
+        if let Some(socket) = socket.take() {
+            *listener_in_hook.lock().unwrap() =
+                Some((socket.listen(16).unwrap(), started.elapsed()));
+        }
+    }));
     let found = match c.wait_for_managed_rigctld(("127.0.0.1", port)).await {
         ManagedRigctldBind::Listening(_) => Ok(()),
         ManagedRigctldBind::NotListening(wait) => Err(format!("NotListening({wait:?})")),
         ManagedRigctldBind::Gone => Err("Gone".to_string()),
     };
     let waited = started.elapsed();
-    let (_listener, listening_after) = binder.await.unwrap();
+    let failed = failed_probes.load(Ordering::SeqCst);
     let child_kept = c.rigctld_process.is_some();
     drop(c);
+    let (_listener, listening_after) = listener
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the first failed probe starts the listener");
 
     assert!(
         listening_after < waited,
@@ -1031,6 +1045,10 @@ async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
         found,
         Ok(()),
         "a listener up {listening_after:?} into a {budget:?} wait must be found"
+    );
+    assert_eq!(
+        failed, 1,
+        "only the first probe failed, so the probe at the deadline found the listener"
     );
     assert!(
         waited >= budget,

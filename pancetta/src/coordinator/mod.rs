@@ -1005,6 +1005,9 @@ pub struct ApplicationCoordinator {
     /// `start_hamlib_component` gives a freshly spawned managed rigctld.
     #[cfg(test)]
     pub(crate) test_managed_rigctld_bind_wait: Option<Duration>,
+    /// PAN-555 test seam: called after a failed bind probe, before the liveness check.
+    #[cfg(test)]
+    pub(crate) test_managed_rigctld_after_failed_probe: Option<Box<dyn FnMut() + Send + Sync>>,
     /// PAN-89: `true` when `rig_handle` is a real CAT link (rig control
     /// enabled, not `PANCETTA_MOCK_RIG`), set alongside it in
     /// `start_hamlib_component`. A MockRig accepting PTT-off says nothing
@@ -2656,6 +2659,8 @@ impl ApplicationCoordinator {
             test_ptt_line_device: None,
             #[cfg(test)]
             test_managed_rigctld_bind_wait: None,
+            #[cfg(test)]
+            test_managed_rigctld_after_failed_probe: None,
             rig_handle_is_real: false,
             hamlib_children: None,
             hamlib_orphans: Vec::new(),

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-555: internal only. `managed_rigctld_that_binds_in_the_final_pause_is_found` now starts its listener from a test hook that runs after the first probe fails, instead of on a 45 ms timer. It no longer fails on macOS, where a connect to a bound socket that is not yet listening can stay pending, or on a Linux host that stalls the test thread. No behaviour change.
+
 - PAN-506: internal only. A new `pancetta-qso` test runs a manual QSO through alternating TX slots with the 5 s keep-call poll, for FT8 and FT4. Every decode in a timeline arrives the same time after the DX's slot ends: 0.1 to 1.7 s in 0.2 s steps for FT8, 0.1 to 0.5 s in 0.1 s steps for FT4. In those timelines, after the DX corrects its report, the engine targets the R-report at every one of our TX slots and queues the same requests as when the DX stays silent. The test computes each request's target slot and does not run the TX worker. No behaviour change; not checked on air.
 
 - PAN-531: Bump `pancetta-ft8` to 0.9.8 and check 44 dispensa FT8 decoder vectors in CI. Historical 0.9.6 and 0.9.7 crate tags await the post-merge replay and release.
