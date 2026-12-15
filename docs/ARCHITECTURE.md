@@ -17,7 +17,9 @@ Layer 0 — no internal deps (except the PAN-340 note below: config → hamlib's
   pancetta-audio   — real-time audio I/O (cpal + ringbuf)
   pancetta-dsp     — DSP pipeline (FFT, filtering, resampling)
   pancetta-config  — configuration loading and validation; the file watch
-                      live-applies remote-access consent and revocations only
+                      live-applies selected autonomous policy, TX timing,
+                      receive gain presets and remote-access consent and
+                      revocations (operational reload unreleased)
   pancetta-agent   — remote-TX security: arm gating, session binding
 
 Layer 1 — depends on core/ft8:
@@ -35,7 +37,8 @@ Layer 1 — depends on core/ft8:
                       Hunter rows — confirmed non-cyclic, pancetta-qso has no
                       dependency back on pancetta-tui)
   pancetta-research — local-only decoder harness (depends on ft8 + qso);
-                      excluded from CI
+                      excluded from CI except a non-required compile-only
+                      check lane (PAN-372)
 
   PAN-340: pancetta-config also depends on pancetta-hamlib (path dependency,
   default features off) for one thing only — the pure offline
