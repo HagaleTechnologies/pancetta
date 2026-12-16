@@ -371,6 +371,10 @@ pub struct CqdxBridge {
     /// PAN-385: the latest all-band needed-activity snapshot written by the
     /// opportunity poller (`None` until its first successful spots fetch).
     opportunities: Arc<RwLock<Option<PublishedOpportunities>>>,
+    /// PAN-560: counts opportunity-poller passes that finished their band
+    /// loop. Test seam: lets a test wait until the poller has processed the
+    /// responses of a pass (server-side receipt is observable earlier).
+    opportunity_poll_passes: Arc<AtomicU64>,
     /// PAN-359: the worked-station activation book the spot poller fills
     /// from cqdx.io's activation feed, shared with the `QsoManager`. `None`
     /// fetches no activations.
@@ -388,6 +392,52 @@ impl CqdxBridge {
         config: &pancetta_config::network::CqdxConfig,
         cached_lookup: Arc<CachedStationLookup>,
     ) -> Option<Self> {
+        let token = Self::configured_token(config, &cached_lookup)?;
+        let client = match CqdxClient::new(config.base_url.clone(), token.to_string()) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("cqdx.io client creation failed: {}", e);
+                cached_lookup.mark_need_lists_unavailable(&clip(&e.to_string()), false);
+                return None;
+            }
+        };
+        Self::from_config_with_client(config, cached_lookup, client)
+    }
+
+    /// PAN-560: [`CqdxBridge::from_config`] with a caller-built client.
+    ///
+    /// Re-runs the enabled and token checks, so a caller-built client
+    /// cannot bypass them, then marks the needed lists `Loading` and builds
+    /// the bridge. Test seam: the opportunity back-off test passes a client
+    /// built by `CqdxClient::new_without_request_timeout`.
+    pub(crate) fn from_config_with_client(
+        config: &pancetta_config::network::CqdxConfig,
+        cached_lookup: Arc<CachedStationLookup>,
+        client: CqdxClient,
+    ) -> Option<Self> {
+        Self::configured_token(config, &cached_lookup)?;
+        cached_lookup.set_need_lists_loading();
+        Some(Self {
+            client,
+            cache: Arc::new(RwLock::new(CqdxCache::new())),
+            cached_lookup,
+            poll_interval: Duration::from_secs(config.poll_interval_secs),
+            current_band: Arc::new(RwLock::new(None)),
+            operating_frequency_hz: None,
+            pending: std::sync::Mutex::new(PendingLoads::default()),
+            opportunities: Arc::new(RwLock::new(None)),
+            opportunity_poll_passes: Arc::new(AtomicU64::new(0)),
+            worked_references: None,
+        })
+    }
+
+    /// The configured token when cqdx.io is enabled with a non-empty one.
+    /// Disabled logs and returns `None`; an empty token also marks the
+    /// needed lists `Unavailable` without retry.
+    fn configured_token<'a>(
+        config: &'a pancetta_config::network::CqdxConfig,
+        cached_lookup: &CachedStationLookup,
+    ) -> Option<&'a str> {
         if !config.enabled {
             info!("cqdx.io integration disabled");
             return None;
@@ -401,26 +451,7 @@ impl CqdxBridge {
             );
             return None;
         }
-        let client = match CqdxClient::new(config.base_url.clone(), token.to_string()) {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("cqdx.io client creation failed: {}", e);
-                cached_lookup.mark_need_lists_unavailable(&clip(&e.to_string()), false);
-                return None;
-            }
-        };
-        cached_lookup.set_need_lists_loading();
-        Some(Self {
-            client,
-            cache: Arc::new(RwLock::new(CqdxCache::new())),
-            cached_lookup,
-            poll_interval: Duration::from_secs(config.poll_interval_secs),
-            current_band: Arc::new(RwLock::new(None)),
-            operating_frequency_hz: None,
-            pending: std::sync::Mutex::new(PendingLoads::default()),
-            opportunities: Arc::new(RwLock::new(None)),
-            worked_references: None,
-        })
+        Some(token)
     }
 
     /// PAN-385: the latest all-band needed-activity snapshot, if any.
@@ -430,6 +461,14 @@ impl CqdxBridge {
             .await
             .as_ref()
             .and_then(|published| published.current(tokio::time::Instant::now()))
+    }
+
+    /// PAN-560: how many opportunity-poller passes finished their band loop.
+    /// Test seam: a pass count of N proves the poller processed the responses
+    /// of passes 1..=N, which server-side receipt does not.
+    #[cfg(test)]
+    pub(crate) fn opportunity_poll_pass_count(&self) -> u64 {
+        self.opportunity_poll_passes.load(Ordering::Acquire)
     }
 
     /// Attach the coordinator's shared dial-frequency atomic so the spot
@@ -1078,6 +1117,12 @@ impl CqdxBridge {
                         }
                     }
                 }
+                // PAN-560: a pass that finished its band loop has processed
+                // every response it fetched, so its count is the barrier a
+                // test waits on before pausing the clock.
+                bridge
+                    .opportunity_poll_passes
+                    .fetch_add(1, Ordering::Release);
                 if !interrupted {
                     next_band = 0;
                 }
