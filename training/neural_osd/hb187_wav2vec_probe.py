@@ -15,11 +15,20 @@ required. The question this session answers:
 
 Run:
     source training/neural_osd/.venv/bin/activate
-    python training/neural_osd/hb187_wav2vec_probe.py
+    python training/neural_osd/hb187_wav2vec_probe.py [RECORDINGS_DIR]
+
+RECORDINGS_DIR defaults to ~/.pancetta/recordings. A station started with
+`pancetta --data-dir DIR` records to DIR/recordings when its config leaves the
+recording directory blank, so pass that directory:
+
+    python training/neural_osd/hb187_wav2vec_probe.py DIR/recordings
+
+If the config names a recording directory, pass that directory instead.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import time
@@ -32,7 +41,7 @@ import torch
 from sklearn.decomposition import PCA
 from transformers import Wav2Vec2FeatureExtractor, Wav2Vec2Model
 
-RECORDINGS_DIR = Path("~/.pancetta/recordings")
+DEFAULT_RECORDINGS_DIR = Path("~/.pancetta/recordings")
 WAV_GLOB = "ft8_20260530_*.wav"
 NUM_WAVS = 10
 MODEL_ID = "facebook/wav2vec2-base"
@@ -87,12 +96,34 @@ def embed(
     return hidden
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run the Wav2Vec2 probe on ten FT8 recordings."
+    )
+    parser.add_argument(
+        "recordings_dir",
+        nargs="?",
+        type=Path,
+        default=DEFAULT_RECORDINGS_DIR,
+        metavar="RECORDINGS_DIR",
+        help=f"directory holding {WAV_GLOB} (default: {DEFAULT_RECORDINGS_DIR})",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
-    paths = sorted(RECORDINGS_DIR.glob(WAV_GLOB))[:NUM_WAVS]
+    args = parse_args()
+    # pathlib never expands "~" on its own. Expand here, when main() runs, so the
+    # default and a quoted "~/x" argument both resolve against the current home.
+    recordings_dir = args.recordings_dir.expanduser()
+    paths = sorted(recordings_dir.glob(WAV_GLOB))[:NUM_WAVS]
     if len(paths) < NUM_WAVS:
-        print(f"FAIL: only found {len(paths)} WAVs matching {WAV_GLOB}", file=sys.stderr)
+        print(
+            f"FAIL: only found {len(paths)} WAVs matching {WAV_GLOB} in {recordings_dir}",
+            file=sys.stderr,
+        )
         return 2
-    print(f"Loaded {len(paths)} WAVs from {RECORDINGS_DIR}")
+    print(f"Loaded {len(paths)} WAVs from {recordings_dir}")
 
     wavs = load_wavs(paths)
     durations_s = [len(a) / TARGET_SR for _, a in wavs]
