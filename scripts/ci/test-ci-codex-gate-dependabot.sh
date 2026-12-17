@@ -21,10 +21,11 @@ BOT = 'dependabot[bot]'
 HUMAN = 'thagale'
 
 # Minimal GitHub Actions expression evaluator: paths, string/number/boolean/null literals,
-# ! == != && || and parentheses, with GitHub's value-returning && / || and loose equality.
+# ! == != && || and parentheses, contains() and fromJSON(), with GitHub's value-returning
+# && / || and loose equality.
 # Every path must be present in the context hash, so a term the fixture does not model fails.
 class Expr
-  TOKEN_RE = /\G\s*(?:(&&|\|\||==|!=|!|\(|\))|'((?:[^']|'')*)'|(\d+(?:\.\d+)?)|([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*))/
+  TOKEN_RE = /\G\s*(?:(&&|\|\||==|!=|!|\(|\)|,)|'((?:[^']|'')*)'|(\d+(?:\.\d+)?)|([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*))/
 
   def self.evaluate(src, ctx)
     src = src.strip
@@ -135,10 +136,32 @@ class Expr
     end
     return val if kind == :lit
     raise "unexpected operator #{val}" if kind == :op
-    raise "function calls are not modelled: #{val}(" if peek?('(')
+    return call(val) if peek?('(')
     return { 'true' => true, 'false' => false, 'null' => nil }[val] if %w[true false null].include?(val)
     raise "unknown expression term: #{val}" unless @ctx.key?(val)
     @ctx[val]
+  end
+
+  def call(name)
+    @toks.shift
+    args = []
+    unless peek?(')')
+      args << or_expr
+      while peek?(',')
+        @toks.shift
+        args << or_expr
+      end
+    end
+    raise 'missing )' unless @toks.shift == [:op, ')']
+    case name.downcase
+    when 'fromjson' then JSON.parse(args.fetch(0))
+    when 'contains'
+      hay, needle = args
+      if hay.is_a?(Array) then hay.any? { |x| Expr.loose_eq(x, needle) }
+      else env_string(hay).downcase.include?(env_string(needle).downcase)
+      end
+    else raise "function calls are not modelled: #{name}("
+    end
   end
 end
 
@@ -150,7 +173,7 @@ def env_string(v)
   end
 end
 
-def pr_ctx(actor: HUMAN, author: HUMAN, head_repo: REPO, draft: false, event: 'pull_request_target')
+def pr_ctx(actor: HUMAN, author: HUMAN, head_repo: REPO, draft: false, event: 'pull_request_target', assoc: 'OWNER')
   pr = event == 'pull_request_target' || event == 'pull_request'
   {
     'github.event_name' => event,
@@ -160,6 +183,7 @@ def pr_ctx(actor: HUMAN, author: HUMAN, head_repo: REPO, draft: false, event: 'p
     'github.sha' => MAIN_SHA,
     'github.event.pull_request.draft' => pr ? draft : nil,
     'github.event.pull_request.user.login' => pr ? author : nil,
+    'github.event.pull_request.author_association' => pr ? assoc : nil,
     'github.event.pull_request.head.repo.full_name' => pr ? head_repo : nil,
     'github.event.pull_request.head.sha' => pr ? SHA : nil
   }
@@ -185,7 +209,8 @@ rescue StandardError => e
 end
 expect = ->(cond, msg) { raise msg unless cond }
 
-# 1. Producer admission: every non-draft pull_request_target event enters, Dependabot included.
+# 1. Producer admission: every non-draft pull_request_target event from a same-repo head or a
+# trusted author enters, Dependabot included; an untrusted fork never reaches the secrets.
 [
   ['human PR', pr_ctx, true],
   ['Dependabot PR', pr_ctx(actor: BOT, author: BOT), true],
@@ -194,7 +219,11 @@ expect = ->(cond, msg) { raise msg unless cond }
   ['draft Dependabot PR', pr_ctx(actor: BOT, author: BOT, draft: true), false],
   ['issue_comment', pr_ctx(event: 'issue_comment'), false],
   ['merge_group', pr_ctx(event: 'merge_group'), false],
-  ['plain pull_request', pr_ctx(event: 'pull_request'), false]
+  ['plain pull_request', pr_ctx(event: 'pull_request'), false],
+  ['Dependabot PR without association', pr_ctx(actor: BOT, author: BOT, assoc: 'NONE'), true],
+  ['untrusted fork PR', pr_ctx(actor: 'stranger', author: 'stranger', head_repo: FORK, assoc: 'NONE'), false],
+  ['contributor fork PR', pr_ctx(actor: 'stranger', author: 'stranger', head_repo: FORK, assoc: 'CONTRIBUTOR'), false],
+  ['member fork PR', pr_ctx(head_repo: FORK, assoc: 'MEMBER'), true]
 ].each do |label, ctx, want|
   check.call("admission/#{label}") do
     got = Expr.truthy?(Expr.evaluate(producer.fetch('if'), ctx))

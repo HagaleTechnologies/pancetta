@@ -139,7 +139,9 @@ jobs:
     # required Codex check (PAN-249, 2026-11-01)".
     # merge_group is no longer handled here (Q-0068; see codex-review-merge-group-passthrough).
     name: Codex review request (producer)
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false
+    # Fork PRs from untrusted authors never reach this job's secrets (CODEX_REVIEW_PAT, hagale-agent
+    # mint); same-repo heads (Catalyst, Dependabot, thagale) always pass.
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || github.event.pull_request.head.repo.full_name == github.repository)
     # Q-0068: secrets come from the main-only codex-review environment (pull_request_target
     # runs at main).
     environment:
@@ -574,7 +576,7 @@ jobs:
     # author.login -- these two APIs disagree on bot-actor login formatting (the webhook
     # payload reports the [bot]-suffixed form).
     if: |
-      github.event_name == 'issue_comment' && (github.event.comment.user.login == 'chatgpt-codex-connector' || github.event.comment.user.login == 'chatgpt-codex-connector[bot]') && github.event.issue.pull_request != null
+      github.event_name == 'issue_comment' && github.event.comment.user.login == 'chatgpt-codex-connector[bot]' && github.event.issue.pull_request != null
     # Q-0068: secrets come from the main-only codex-review environment (issue_comment runs
     # at main).
     environment:
