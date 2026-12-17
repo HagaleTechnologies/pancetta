@@ -51,16 +51,6 @@ jobs:
           echo "zero-x-breaking=$ZERO_X_BREAKING" >> "$GITHUB_OUTPUT"
 
       # dependabot/fetch-metadata outputs are safe (controlled by GitHub, not user input)
-      - name: Auto-approve minor/patch updates
-        if: steps.classify.outputs.is-breaking == 'false'
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-        run: |
-          gh pr review "$PR_URL" --approve --body "Auto-approved: ${UPDATE_TYPE} update for ${DEP_NAMES}"
-
       - name: Label breaking updates for review
         if: steps.classify.outputs.is-breaking == 'true'
         env:
