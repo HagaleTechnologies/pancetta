@@ -262,6 +262,28 @@ async fn wait_for_snapshot_paused(bridge: &CqdxBridge) -> OpportunitySnapshot {
     }
 }
 
+/// PAN-560: wait, on a paused clock, until the opportunity poller has
+/// finished a pass numbered above `before`. `tokio::time::advance` moves
+/// the clock and wakes the poller's interval burst without running it, so
+/// an assertion made straight after an advance can hold before the poller
+/// has checked any band. One finished pass proves the poller checked
+/// every band at the held clock (the count rises only after the band
+/// loop, and any fetch the pass made has completed by then). Blocking
+/// pacing, as in [`wait_for_snapshot_paused`], holds the clock at the
+/// checkpoint while the pass catches up.
+async fn wait_for_poll_pass_paused(bridge: &CqdxBridge, before: u64) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while bridge.opportunity_poll_pass_count() <= before {
+        assert!(
+            Instant::now() < deadline,
+            "poller did not finish a pass at the held clock"
+        );
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(25)))
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn opportunity_poller_builds_a_snapshot_from_all_band_spots() {
     let server = opportunity_server(200, None).await;
@@ -500,7 +522,17 @@ async fn opportunity_poller_backs_off_and_recovers_from_needed_500s() {
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     assert!(bridge.band_opportunities().await.is_none());
     tokio::time::pause();
+    // Capture the pass count while the clock is still frozen at the pause:
+    // the 59 s checkpoint below must wait for a pass the poller runs AT
+    // that checkpoint, and pre-advance passes can number more than one
+    // when the first pass ran long enough to owe interval catch-up ticks.
+    let passes_before = bridge.opportunity_poll_pass_count();
     tokio::time::advance(Duration::from_secs(59)).await;
+    // Hold the clock at 59 s until the poller has checked both bands:
+    // `advance` wakes the poller's interval burst without running it, so
+    // without this wait the assertion below can pass before the poller
+    // had any chance to retry, proving nothing.
+    wait_for_poll_pass_paused(&bridge, passes_before).await;
     assert_eq!(attempts.load(Ordering::SeqCst), 2, "retry must wait 60 s");
     tokio::time::advance(Duration::from_secs(2)).await;
     let snapshot = wait_for_snapshot_paused(&bridge).await;

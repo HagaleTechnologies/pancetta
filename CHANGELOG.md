@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- PAN-560: internal only. `opportunity_poller_backs_off_and_recovers_from_needed_500s` no longer fails on a loaded machine: it waits for the poller to process both 500 responses before pausing Tokio time, paces its paused-clock polling with blocking sleeps, and builds its HTTP client without the 30 s request timeout (a paused clock can auto-advance across a pending timeout timer). Two internal test seams: `CqdxClient::new_without_request_timeout` and the bridge's opportunity-poll pass count. No behaviour change.
+- PAN-560: internal only. `opportunity_poller_backs_off_and_recovers_from_needed_500s` no longer fails on a loaded machine: it waits for the poller to process both 500 responses before pausing Tokio time, holds the clock at the 59 s checkpoint until the poller has run a pass there (so the no-retry assertion observes the poller's check instead of outrunning it), paces its paused-clock polling with blocking sleeps, and builds its HTTP client without the 30 s request timeout (a paused clock can auto-advance across a pending timeout timer). Two internal test seams: `CqdxClient::new_without_request_timeout` and the bridge's opportunity-poll pass count. No behaviour change.
 
 - PAN-555: internal only. `managed_rigctld_that_binds_in_the_final_pause_is_found` now starts its listener from a test hook that runs after the first probe fails, instead of on a 45 ms timer. It no longer fails on macOS, where a connect to a bound socket that is not yet listening can stay pending, or on a Linux host that stalls the test thread. No behaviour change.
 
