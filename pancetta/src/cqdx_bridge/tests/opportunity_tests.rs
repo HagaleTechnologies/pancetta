@@ -479,13 +479,19 @@ async fn opportunity_poller_backs_off_and_recovers_from_needed_500s() {
     )
     .await;
     let attempts = Arc::new(AtomicUsize::new(0));
+    // PAN-561: when the server served the first 500. The poller stamps that
+    // band's 60 s retry deadline only after reading the response, so every
+    // deadline it holds is later than this instant plus 60 s.
+    let first_500_at = Arc::new(std::sync::OnceLock::<Instant>::new());
     for band in ["20m", "17m"] {
         let attempts = attempts.clone();
+        let first_500_at = first_500_at.clone();
         Mock::given(method("GET"))
             .and(path("/api/v1/entities/needed"))
             .and(query_param("band", band))
             .respond_with(move |_: &wiremock::Request| {
                 if attempts.fetch_add(1, Ordering::SeqCst) < 2 {
+                    first_500_at.get_or_init(Instant::now);
                     ResponseTemplate::new(500)
                 } else {
                     ResponseTemplate::new(200).set_body_json(needed_ids_json(&[(1, false)]))
@@ -521,20 +527,35 @@ async fn opportunity_poller_backs_off_and_recovers_from_needed_500s() {
     }
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     assert!(bridge.band_opportunities().await.is_none());
+    let first_500_at = *first_500_at.get().expect("a 500 was served");
     tokio::time::pause();
+    // PAN-561: read the real time since the first 500 only after pausing,
+    // so it covers at least the gap between that 500 and the frozen clock.
+    let since_first_500 = first_500_at.elapsed();
     // Capture the pass count while the clock is still frozen at the pause:
-    // the 59 s checkpoint below must wait for a pass the poller runs AT
-    // that checkpoint, and pre-advance passes can number more than one
-    // when the first pass ran long enough to owe interval catch-up ticks.
+    // the checkpoint below must wait for a pass the poller runs AT that
+    // checkpoint, and pre-advance passes can number more than one when the
+    // first pass ran long enough to owe interval catch-up ticks.
     let passes_before = bridge.opportunity_poll_pass_count();
-    tokio::time::advance(Duration::from_secs(59)).await;
-    // Hold the clock at 59 s until the poller has checked both bands:
+    // Hold the clock exactly 60 s after the first 500 was served, not 59 s
+    // after the pause: the real time before the pause is uncontrolled, so
+    // a pause-anchored checkpoint sits short of 60 s by that gap and, after
+    // a stall of a second or more, crosses the deadlines. Each deadline is
+    // later than this checkpoint, because the poller stamps it after
+    // reading its 500.
+    let to_checkpoint = Duration::from_secs(60)
+        .checked_sub(since_first_500)
+        .expect("the clock paused within 60 s of the first 500");
+    tokio::time::advance(to_checkpoint).await;
+    // Hold the clock there until the poller has checked both bands:
     // `advance` wakes the poller's interval burst without running it, so
     // without this wait the assertion below can pass before the poller
     // had any chance to retry, proving nothing.
     wait_for_poll_pass_paused(&bridge, passes_before).await;
     assert_eq!(attempts.load(Ordering::SeqCst), 2, "retry must wait 60 s");
-    tokio::time::advance(Duration::from_secs(2)).await;
+    // Move to 61 s after the pause: past both deadlines (each stamped
+    // before the pause) by more than one poll interval.
+    tokio::time::advance(Duration::from_secs(61) - to_checkpoint).await;
     let snapshot = wait_for_snapshot_paused(&bridge).await;
     handle.abort();
     assert_eq!(
