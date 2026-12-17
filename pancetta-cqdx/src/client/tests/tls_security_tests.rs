@@ -9,7 +9,13 @@ mod fixture {
 }
 #[tokio::test]
 async fn tls_untrusted_cqdx() {
-    fixture::rejects_http(CqdxClient::http_builder().no_proxy().build().unwrap()).await;
+    fixture::rejects_http(
+        CqdxClient::http_builder(Some(std::time::Duration::from_secs(30)))
+            .no_proxy()
+            .build()
+            .unwrap(),
+    )
+    .await;
 }
 
 // PAN-501: the accepted rejection wording, both platforms, run on any host.

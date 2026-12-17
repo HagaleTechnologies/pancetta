@@ -199,6 +199,32 @@ async fn started_bridge(
     (bridge, lookup)
 }
 
+/// PAN-560: like `started_bridge`, but the client carries no request
+/// timeout. The back-off test pauses Tokio time while requests are in
+/// flight; a paused clock auto-advances across a pending timeout timer
+/// while the real wiremock response is still on its way, which would turn
+/// the recovery fetch into a transport error and end the pass.
+async fn started_bridge_without_timeout(
+    server: &MockServer,
+    poll_interval_secs: u64,
+) -> (Arc<CqdxBridge>, Arc<CachedStationLookup>) {
+    let lookup = Arc::new(CachedStationLookup::new());
+    let config = pancetta_config::network::CqdxConfig {
+        poll_interval_secs,
+        ..cfg(&server.uri(), Some(TOKEN))
+    };
+    let client = CqdxClient::new_without_request_timeout(
+        config.base_url.clone(),
+        config.token.clone().unwrap_or_default(),
+    )
+    .unwrap();
+    let bridge =
+        Arc::new(CqdxBridge::from_config_with_client(&config, lookup.clone(), client).unwrap());
+    bridge.startup().await.unwrap();
+    assert!(!bridge.pending().blocked);
+    (bridge, lookup)
+}
+
 fn spawn_for(bridge: &Arc<CqdxBridge>) -> tokio::task::JoinHandle<()> {
     bridge.spawn_opportunity_poller(
         Arc::new(AtomicBool::new(false)),
@@ -215,6 +241,46 @@ async fn wait_for_snapshot(bridge: &CqdxBridge) -> OpportunitySnapshot {
         }
         assert!(Instant::now() < deadline, "no snapshot within 2 s");
         tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// PAN-560: `wait_for_snapshot` for a paused clock. Pacing on
+/// `tokio::time::sleep` would hand the paused clock a 25 ms timer to
+/// auto-advance across while a real response is in flight; a blocking
+/// sleep instead inhibits auto-advance, freezing the mock clock while the
+/// poller's real HTTP completes.
+async fn wait_for_snapshot_paused(bridge: &CqdxBridge) -> OpportunitySnapshot {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(snapshot) = bridge.band_opportunities().await {
+            return snapshot;
+        }
+        assert!(Instant::now() < deadline, "no snapshot within 30 s");
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(25)))
+            .await
+            .unwrap();
+    }
+}
+
+/// PAN-560: wait, on a paused clock, until the opportunity poller has
+/// finished a pass numbered above `before`. `tokio::time::advance` moves
+/// the clock and wakes the poller's interval burst without running it, so
+/// an assertion made straight after an advance can hold before the poller
+/// has checked any band. One finished pass proves the poller checked
+/// every band at the held clock (the count rises only after the band
+/// loop, and any fetch the pass made has completed by then). Blocking
+/// pacing, as in [`wait_for_snapshot_paused`], holds the clock at the
+/// checkpoint while the pass catches up.
+async fn wait_for_poll_pass_paused(bridge: &CqdxBridge, before: u64) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while bridge.opportunity_poll_pass_count() <= before {
+        assert!(
+            Instant::now() < deadline,
+            "poller did not finish a pass at the held clock"
+        );
+        tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(25)))
+            .await
+            .unwrap();
     }
 }
 
@@ -439,21 +505,37 @@ async fn opportunity_poller_backs_off_and_recovers_from_needed_500s() {
         )
         .mount(&server)
         .await;
-    let (bridge, _) = started_bridge(&server, 1).await;
+    let (bridge, _) = started_bridge_without_timeout(&server, 1).await;
     let handle = spawn_for(&bridge);
-    for _ in 0..80 {
-        if attempts.load(Ordering::SeqCst) == 2 {
-            break;
-        }
+    // Wait for the poller to have processed both 500 responses, not just
+    // for the server to have served them: the pass count rises only after
+    // the band loop ends, and both stamps happen inside it. Pausing before
+    // the second stamp would freeze that band's 60 s deadline 59 s late.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while bridge.opportunity_poll_pass_count() < 1 {
+        assert!(
+            Instant::now() < deadline,
+            "first poller pass did not finish"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     assert!(bridge.band_opportunities().await.is_none());
     tokio::time::pause();
+    // Capture the pass count while the clock is still frozen at the pause:
+    // the 59 s checkpoint below must wait for a pass the poller runs AT
+    // that checkpoint, and pre-advance passes can number more than one
+    // when the first pass ran long enough to owe interval catch-up ticks.
+    let passes_before = bridge.opportunity_poll_pass_count();
     tokio::time::advance(Duration::from_secs(59)).await;
+    // Hold the clock at 59 s until the poller has checked both bands:
+    // `advance` wakes the poller's interval burst without running it, so
+    // without this wait the assertion below can pass before the poller
+    // had any chance to retry, proving nothing.
+    wait_for_poll_pass_paused(&bridge, passes_before).await;
     assert_eq!(attempts.load(Ordering::SeqCst), 2, "retry must wait 60 s");
     tokio::time::advance(Duration::from_secs(2)).await;
-    let snapshot = wait_for_snapshot(&bridge).await;
+    let snapshot = wait_for_snapshot_paused(&bridge).await;
     handle.abort();
     assert_eq!(
         snapshot.bands,

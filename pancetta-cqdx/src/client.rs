@@ -107,11 +107,14 @@ async fn error_body_text(resp: reqwest::Response) -> String {
 }
 
 impl CqdxClient {
-    fn http_builder() -> reqwest::ClientBuilder {
-        Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+    fn http_builder(timeout: Option<std::time::Duration>) -> reqwest::ClientBuilder {
+        let builder = Client::builder()
             // Never follow redirects: the bearer token must stay on this host.
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        match timeout {
+            Some(timeout) => builder.timeout(timeout),
+            None => builder,
+        }
     }
 
     /// Create a new client for the given base URL and PAT token.
@@ -119,6 +122,24 @@ impl CqdxClient {
     /// The base URL must use `https://` or `http://localhost` (for development).
     /// Returns an error if the URL scheme is not allowed.
     pub fn new(base_url: String, token: String) -> Result<Self> {
+        Self::new_with_timeout(base_url, token, Some(std::time::Duration::from_secs(30)))
+    }
+
+    /// PAN-560: same as [`CqdxClient::new`] but with no request timeout.
+    ///
+    /// Test seam only: the opportunity-poller back-off test pauses Tokio
+    /// time while a request is in flight, and a paused clock can
+    /// auto-advance across a pending timeout timer. Every production
+    /// caller needs the 30 s bound that `new` applies.
+    pub fn new_without_request_timeout(base_url: String, token: String) -> Result<Self> {
+        Self::new_with_timeout(base_url, token, None)
+    }
+
+    fn new_with_timeout(
+        base_url: String,
+        token: String,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Self> {
         // SSRF / token-exfil mitigation: parse the URL properly (a prefix check
         // like `starts_with("http://localhost")` is bypassable by
         // `http://localhost.attacker.com/`). Require https, OR http only for a
@@ -163,7 +184,9 @@ impl CqdxClient {
         // stack is misconfigured. Surface as a Result instead of panicking
         // — pancetta runs as a long-lived daemon and a startup panic here
         // takes the whole TUI down with no operator-visible reason.
-        let http = Self::http_builder().build().map_err(CqdxError::HttpInit)?;
+        let http = Self::http_builder(timeout)
+            .build()
+            .map_err(CqdxError::HttpInit)?;
         Ok(Self {
             http,
             base_url,

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-560: internal only. `opportunity_poller_backs_off_and_recovers_from_needed_500s` no longer fails on a loaded machine: it waits for the poller to process both 500 responses before pausing Tokio time, holds the clock at the 59 s checkpoint until the poller has run a pass there (so the no-retry assertion observes the poller's check instead of outrunning it), paces its paused-clock polling with blocking sleeps, and builds its HTTP client without the 30 s request timeout (a paused clock can auto-advance across a pending timeout timer). Two internal test seams: `CqdxClient::new_without_request_timeout` and the bridge's opportunity-poll pass count. No behaviour change.
+
 - PAN-555: internal only. `managed_rigctld_that_binds_in_the_final_pause_is_found` now starts its listener from a test hook that runs after the first probe fails, instead of on a 45 ms timer. It no longer fails on macOS, where a connect to a bound socket that is not yet listening can stay pending, or on a Linux host that stalls the test thread. No behaviour change.
 
 - PAN-506: internal only. A new `pancetta-qso` test runs a manual QSO through alternating TX slots with the 5 s keep-call poll, for FT8 and FT4. Every decode in a timeline arrives the same time after the DX's slot ends: 0.1 to 1.7 s in 0.2 s steps for FT8, 0.1 to 0.5 s in 0.1 s steps for FT4. In those timelines, after the DX corrects its report, the engine targets the R-report at every one of our TX slots and queues the same requests as when the DX stays silent. The test computes each request's target slot and does not run the TX worker. No behaviour change; not checked on air.
