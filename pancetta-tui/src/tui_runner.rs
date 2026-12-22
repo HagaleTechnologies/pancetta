@@ -546,6 +546,12 @@ pub enum TuiMessage {
 const WATERFALL_FOCUS_HINT: &str =
     "Focus the waterfall (Monitor view, Tab) to change its gain or palette";
 
+/// Status line for `n` / `Shift+N` while another panel is focused (PAN-566).
+const BAND_FILTER_FOCUS_HINT: &str = "Focus Band Activity (1 or Tab) to filter it";
+
+/// Status line when the Band Activity filter-text prompt opens (PAN-566).
+const BAND_FILTER_PROMPT_STATUS: &str = "Filter Band Activity: type part of a call, grid or entity";
+
 /// PAN-419: a jump key (`1`-`5`) focuses its panel only when the screen
 /// shows it; otherwise focus stays put and the status line says why.
 fn focus_jump(app: &mut App, panel: crate::app::ActivePanel, name: &str) {
@@ -1081,6 +1087,9 @@ impl TuiRunner {
             && (last == 0 || now_ms.saturating_sub(last) >= 120_000);
         app.prune_status();
         app.refresh_dx_need(self.dx_need_lookup.as_deref());
+        // PAN-566: the needed filter reads this frame's verdict, so a verdict
+        // change can hide the cursor's station; re-clamp like the other lists.
+        app.clamp_band_activity_selection();
         app.clamp_dx_hunter_selection();
         app.clamp_callers_selection();
     }
@@ -2829,6 +2838,37 @@ impl TuiRunner {
                     pancetta_core::DiagnosticLevel::Info,
                 );
             }
+            // PAN-566: the Band Activity display filter. Display only: none
+            // of these arms sends a TuiCommand.
+            Action::CycleBandFilter => {
+                app.cycle_band_filter();
+                let text = app.band_filter.preset.status().to_string();
+                app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
+            }
+            Action::OpenBandFilterPrompt => {
+                app.open_band_filter_prompt();
+                app.set_local_status(
+                    BAND_FILTER_PROMPT_STATUS.to_string(),
+                    pancetta_core::DiagnosticLevel::Info,
+                );
+            }
+            Action::ClearBandFilter => {
+                app.clear_band_filter();
+                app.set_local_status(
+                    "Band Activity filter cleared".to_string(),
+                    pancetta_core::DiagnosticLevel::Info,
+                );
+            }
+            Action::BandFilterFocusHint => {
+                app.set_local_status(
+                    BAND_FILTER_FOCUS_HINT.to_string(),
+                    pancetta_core::DiagnosticLevel::Info,
+                );
+            }
+            Action::BandFilterChar(c) => app.band_filter_push(c),
+            Action::BandFilterBackspace => app.band_filter_pop(),
+            Action::KeepBandFilterText => app.close_band_filter_prompt(true),
+            Action::CancelBandFilterPrompt => app.close_band_filter_prompt(false),
 
             // === Activity views (Phase 2 TUI redesign) ===
             // v / V - cycle the operator's active view forward/backward
@@ -4805,6 +4845,10 @@ mod key_tests {
             When::NeitherPanel(a, b) => app.active_panel = first_panel(&|q| q != a && q != b),
             When::StopBanner => app.stopped_by_operator = true,
             When::ZoomNoBanner => app.zoomed = true,
+            When::BandFilterClearable => {
+                app.active_panel = ActivePanel::BandActivity;
+                app.band_filter.preset = crate::band_filter::BandFilterPreset::Needed;
+            }
         }
     }
 
@@ -4824,6 +4868,7 @@ mod key_tests {
             Scope::WatchlistModal => app.watchlist_modal.visible = true,
             Scope::FreqModal => app.freq_modal.visible = true,
             Scope::OffsetModal => app.offset_modal.visible = true,
+            Scope::BandFilterPrompt => app.band_filter_prompt.visible = true,
             Scope::Compose => app.compose_mode = true,
             Scope::Diagnostics => app.show_diagnostics = true,
             Scope::Health => app.show_health = true,
@@ -4940,6 +4985,7 @@ mod key_tests {
             Scope::WatchlistModal,
             Scope::FreqModal,
             Scope::OffsetModal,
+            Scope::BandFilterPrompt,
             Scope::Compose,
         ] {
             for model in [false, true] {
@@ -4970,6 +5016,9 @@ mod key_tests {
                                     }
                                     Scope::OffsetModal if c.is_ascii_digit() => {
                                         Some(Action::OffsetModalChar(c))
+                                    }
+                                    Scope::BandFilterPrompt if !c.is_control() => {
+                                        Some(Action::BandFilterChar(c))
                                     }
                                     Scope::Compose => Some(Action::ComposeChar(c)),
                                     _ => None,
@@ -10481,3 +10530,7 @@ mod drawn_focus_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/caller_hash_reply_tests.rs"]
 mod caller_hash_reply_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/band_filter_key_tests.rs"]
+mod band_filter_key_tests;
