@@ -295,11 +295,30 @@ pub enum Action {
     ToggleTxDriveMode,
     /// Shift+C: calibrate this band with a keyed carrier.
     CalibrateTxDrive,
+    /// `n` with Band Activity focused: cycle the display filter preset
+    /// all → needed → not worked → CQ only (PAN-566).
+    CycleBandFilter,
+    /// `Shift+N` with Band Activity focused: open the filter-text prompt (PAN-566).
+    OpenBandFilterPrompt,
+    /// `Esc` with a Band Activity filter on: clear preset and text (PAN-566).
+    ClearBandFilter,
+    /// `n` or `Shift+N` with another panel focused: explain that Band
+    /// Activity must be focused first (PAN-566).
+    BandFilterFocusHint,
+    /// A typed character in the Band Activity filter prompt (PAN-566).
+    BandFilterChar(char),
+    /// Backspace in the Band Activity filter prompt (PAN-566).
+    BandFilterBackspace,
+    /// Enter in the Band Activity filter prompt: close it, keep the text (PAN-566).
+    KeepBandFilterText,
+    /// Esc in the Band Activity filter prompt: close it and restore the text
+    /// and cursor from when it opened (PAN-566).
+    CancelBandFilterPrompt,
 }
 
 impl Action {
     /// Every variant once, in declaration order (`ALL[i].ordinal() == i`).
-    pub const ALL: [Action; 143] = [
+    pub const ALL: [Action; 151] = [
         Action::EmergencyStop,
         Action::OpenQuitConfirm,
         Action::ToggleHelp,
@@ -443,6 +462,14 @@ impl Action {
         Action::TxDriveUp,
         Action::ToggleTxDriveMode,
         Action::CalibrateTxDrive,
+        Action::CycleBandFilter,
+        Action::OpenBandFilterPrompt,
+        Action::ClearBandFilter,
+        Action::BandFilterFocusHint,
+        Action::BandFilterChar('a'),
+        Action::BandFilterBackspace,
+        Action::KeepBandFilterText,
+        Action::CancelBandFilterPrompt,
     ];
 
     /// Position in [`Action::ALL`]. Exhaustive with no `_` arm, so a new
@@ -499,6 +526,14 @@ impl Action {
             Action::TogglePtt => 46,
             Action::ToggleTune => 47,
             Action::CalibrateTxDrive => 142,
+            Action::CycleBandFilter => 143,
+            Action::OpenBandFilterPrompt => 144,
+            Action::ClearBandFilter => 145,
+            Action::BandFilterFocusHint => 146,
+            Action::BandFilterChar(_) => 147,
+            Action::BandFilterBackspace => 148,
+            Action::KeepBandFilterText => 149,
+            Action::CancelBandFilterPrompt => 150,
             Action::FindClearOffset => 48,
             Action::NudgeTxOffset => 49,
             Action::ToggleTxFreqMode => 50,
@@ -744,7 +779,15 @@ impl Action {
             | Action::WaterfallFocusHint
             | Action::TxDriveDown
             | Action::TxDriveUp
-            | Action::ToggleTxDriveMode => false,
+            | Action::ToggleTxDriveMode
+            | Action::CycleBandFilter
+            | Action::OpenBandFilterPrompt
+            | Action::ClearBandFilter
+            | Action::BandFilterFocusHint
+            | Action::BandFilterChar(_)
+            | Action::BandFilterBackspace
+            | Action::KeepBandFilterText
+            | Action::CancelBandFilterPrompt => false,
         }
     }
 }
