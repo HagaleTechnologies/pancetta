@@ -190,7 +190,9 @@ pub(crate) fn server_event_from_bus(msg: &MessageType) -> Option<ServerEvent> {
             at,
         } => Some(ServerEvent::QsoLogged {
             qso_id: qso_id.clone(),
-            destination: super::super::qso_logged::wire_destination(*destination).to_string(),
+            // PAN-570: a destination outside the frame's fixed list (Wavelog)
+            // yields no frame.
+            destination: super::super::qso_logged::wire_destination(*destination)?.to_string(),
             state: *state,
             remote_id: remote_id.clone(),
             at: *at,

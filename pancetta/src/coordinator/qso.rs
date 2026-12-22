@@ -3161,6 +3161,8 @@ impl super::ApplicationCoordinator {
         let lotw_cfg = config.network.lotw.clone();
         let eqsl_cfg = config.network.eqsl.clone();
         let cqdx_cfg = config.network.cqdx.clone();
+        // PAN-570: the operator's own Wavelog server.
+        let wavelog_cfg = config.network.wavelog.clone();
         // PAN-57: the quick-retry schedule for the pending-upload queue.
         let retry_cfg = config.network.reliability.retry.clone();
         // QRZ paid-XML callsign lookup — a gated, best-effort enrichment that
@@ -3299,6 +3301,7 @@ impl super::ApplicationCoordinator {
             cqdx_upload_enabled,
             qrz_xml_enabled,
             replay_mode,
+            wavelog_cfg.enabled,
         );
 
         let qso_lookup = self.cached_lookup.clone();
@@ -3316,6 +3319,7 @@ impl super::ApplicationCoordinator {
             cqdx_upload_enabled,
             replay_mode,
             lotw_cfg.enabled,
+            wavelog_cfg.enabled,
         );
         if upload_enabled && !outbox_dests.is_empty() && self.upload_outbox.is_none() {
             let clients = super::upload_outbox::build_logbook_clients(
@@ -3325,6 +3329,7 @@ impl super::ApplicationCoordinator {
                 &cqdx_cfg,
                 &upload_our_callsign,
                 &lotw_cfg,
+                &wavelog_cfg,
             );
             // PAN-376: the outbox lives in the data directory.
             let path = super::data_dir_for(pancetta_home_override.as_deref())
@@ -7161,6 +7166,8 @@ fn cqdx_logbook_upload_enabled(cfg: &pancetta_config::network::CqdxConfig) -> bo
 /// brand-new contact stamped with today's date — permanent, externally-visible
 /// bad log data. Same gate as the reception/spot paths; see
 /// `ApplicationCoordinator::replay_mode`.
+// One flag per upload target; a struct would only rename the same list.
+#[allow(clippy::too_many_arguments)]
 fn logbook_upload_enabled(
     clublog_enabled: bool,
     qrz_enabled: bool,
@@ -7169,6 +7176,7 @@ fn logbook_upload_enabled(
     cqdx_upload_enabled: bool,
     qrz_xml_enabled: bool,
     replay: bool,
+    wavelog_enabled: bool,
 ) -> bool {
     !replay
         && (clublog_enabled
@@ -7176,7 +7184,8 @@ fn logbook_upload_enabled(
             || lotw_enabled
             || eqsl_enabled
             || cqdx_upload_enabled
-            || qrz_xml_enabled)
+            || qrz_xml_enabled
+            || wavelog_enabled)
 }
 
 /// Build the structured cqdx.io `QsoRecord` for the `POST /api/v1/qsos`
@@ -8298,6 +8307,10 @@ mod adif_subscriber_tests;
 #[cfg(test)]
 #[path = "qso/tests/cqdx_upload_tests.rs"]
 mod cqdx_upload_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/wavelog_upload_tests.rs"]
+mod wavelog_upload_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/qso_logged_subscriber_tests.rs"]

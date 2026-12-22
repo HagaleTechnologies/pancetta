@@ -3,13 +3,21 @@
 //! first line of every troubleshooting doc. Checks are data
 //! ([`DoctorCheck`] entries in [`build_checks`]) so adding one is a
 //! one-liner for later phases.
+//!
+//! The eleventh check, `wavelog upload` (PAN-570), is advisory: with
+//! `[network.wavelog]` enabled it asks the configured host for the token's
+//! scopes and sends one `"dryrun": true` import, so it verifies the URL,
+//! token and station profile without creating a contact.
 
 use crate::mic_access::{microphone_authorization, MicrophoneAuthorization};
 use pancetta_config::Config;
+use pancetta_config::WavelogConfig;
+use pancetta_dx::{WavelogClient, WavelogDryRun, WavelogProbeError};
 use pancetta_lib::clock_skew::{
     clock_fix_hint, sntp_clock_offset, CLOCK_SKEW_FAIL_S, CLOCK_SKEW_WARN_S, NTP_SERVER,
     NTP_SERVER_HOST, SNTP_TIMEOUT,
 };
+use pancetta_lib::coordinator::target_guard::{guard_builder, system_lookup, TargetLookup};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -91,6 +99,7 @@ pub fn build_checks() -> Vec<DoctorCheck> {
         check_network(),
         check_disk(),
         check_microphone(),
+        check_wavelog(),
     ]
 }
 
@@ -1009,6 +1018,311 @@ fn check_network() -> DoctorCheck {
     }
 }
 
+/// PAN-570: the synthetic record the dry run asks Wavelog to parse. It is
+/// never imported; a server that imports it anyway is reported with the
+/// call and date the operator deletes.
+const WAVELOG_DRY_RUN_RECORD: &str =
+    "<CALL:6>N0CALL<QSO_DATE:8>19700101<TIME_ON:6>000000<BAND:3>20m<MODE:3>FT8<EOR>";
+
+/// PAN-570: one deadline for both Wavelog requests.
+const WAVELOG_DEADLINE: Duration = Duration::from_secs(5);
+
+/// The error codes Wavelog documents for API v2. Only these are echoed: a
+/// server-chosen string could carry anything, including the token.
+const WAVELOG_ERROR_CODES: [&str; 14] = [
+    "validation_error",
+    "invalid_json",
+    "unauthorized",
+    "invalid_token",
+    "token_expired",
+    "insufficient_scope",
+    "forbidden",
+    "insufficient_club_permission",
+    "club_access_revoked",
+    "not_found",
+    "method_not_allowed",
+    "conflict",
+    "rate_limited",
+    "internal_error",
+];
+
+fn wavelog_status_text(status: u16, code: Option<&str>) -> String {
+    match code.filter(|code| WAVELOG_ERROR_CODES.contains(code)) {
+        Some(code) => format!("HTTP {status} {code}"),
+        None => format!("HTTP {status}"),
+    }
+}
+
+fn wavelog_fail(detail: String, fix: String) -> CheckOutcome {
+    CheckOutcome {
+        status: CheckStatus::Fail,
+        detail,
+        fix: Some(fix),
+    }
+}
+
+fn wavelog_warn(detail: String, fix: String) -> CheckOutcome {
+    CheckOutcome {
+        status: CheckStatus::Warn,
+        detail,
+        fix: Some(fix),
+    }
+}
+
+fn wavelog_skipped() -> CheckOutcome {
+    CheckOutcome {
+        status: CheckStatus::Pass,
+        detail: "not enabled (skipped)".into(),
+        fix: None,
+    }
+}
+
+/// The checks that need no request: off, or a section `validate()` refuses.
+/// The validation message's reason is the detail and its advice the fix;
+/// neither carries the URL or the token.
+fn wavelog_offline_outcome(cfg: &WavelogConfig) -> Option<CheckOutcome> {
+    if !cfg.enabled {
+        return Some(wavelog_skipped());
+    }
+    let message = cfg.validation_error()?;
+    let (detail, fix) = match message.split_once("; ") {
+        Some((detail, fix)) => (
+            detail.to_string(),
+            fix.trim_end_matches(" to accept it").to_string(),
+        ),
+        None => (
+            message.clone(),
+            "fix [network.wavelog] in the config file".into(),
+        ),
+    };
+    Some(wavelog_fail(detail, fix))
+}
+
+/// `host:port` of the configured Wavelog address, the only part doctor
+/// prints (the URL can carry a sub-path the operator considers private).
+fn wavelog_endpoint(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .map(|u| {
+            format!(
+                "{}:{}",
+                safe_host(u.host_str().unwrap_or("invalid host")),
+                u.port_or_known_default().unwrap_or(0)
+            )
+        })
+        .unwrap_or_else(|| "Wavelog endpoint".into())
+}
+
+/// What the two Wavelog requests established.
+enum WavelogStep {
+    Token(WavelogProbeError),
+    NoWriteScope,
+    DryRun(WavelogProbeError),
+    Imported,
+    Passed {
+        expires_at: Option<String>,
+        parsed: u64,
+    },
+}
+
+async fn wavelog_steps(client: &WavelogClient) -> WavelogStep {
+    let info = match client.token_info().await {
+        Ok(info) => info,
+        Err(error) => return WavelogStep::Token(error),
+    };
+    if !info.scopes.iter().any(|scope| scope == "qso:write") {
+        return WavelogStep::NoWriteScope;
+    }
+    match client.dry_run(WAVELOG_DRY_RUN_RECORD).await {
+        Ok(WavelogDryRun::Parsed(parsed)) => WavelogStep::Passed {
+            expires_at: info.expires_at,
+            parsed,
+        },
+        Ok(WavelogDryRun::Imported) => WavelogStep::Imported,
+        Err(error) => WavelogStep::DryRun(error),
+    }
+}
+
+fn wavelog_no_scope(endpoint: &str) -> CheckOutcome {
+    wavelog_fail(
+        format!("{endpoint} token lacks the qso:write scope"),
+        "create a token with the qso:write scope in Wavelog and set network.wavelog.token".into(),
+    )
+}
+
+/// One failed request as a row. `profile` is set for the dry run, whose 403
+/// means the station profile is not the token owner's.
+fn wavelog_error_outcome(
+    endpoint: &str,
+    error: WavelogProbeError,
+    profile: Option<u32>,
+    token: &str,
+) -> CheckOutcome {
+    let scrub = |text: String| {
+        if token.is_empty() {
+            text
+        } else {
+            text.replace(token, "<redacted>")
+        }
+    };
+    match error {
+        WavelogProbeError::Status { status, code } => {
+            let code = code.as_deref();
+            let http = wavelog_status_text(status, code);
+            match (status, profile) {
+                (300..=399, _) => wavelog_fail(
+                    format!("{endpoint} redirected the request ({http})"),
+                    "set network.wavelog.url to the address the server redirects to".into(),
+                ),
+                (403, _) if code == Some("insufficient_scope") => wavelog_no_scope(endpoint),
+                (403, Some(profile)) => wavelog_fail(
+                    format!("{endpoint} refused station profile {profile} ({http})"),
+                    "set network.wavelog.station_profile_id to a station location owned by the token's user".into(),
+                ),
+                (401 | 403, _) => wavelog_fail(
+                    format!("{endpoint} rejected the token ({http})"),
+                    "create a Wavelog API v2 token (it starts with wl2_; a v1 API key does not work) and set network.wavelog.token".into(),
+                ),
+                (404 | 405, _) => wavelog_fail(
+                    format!("{endpoint} has no Wavelog API v2 ({http})"),
+                    "check network.wavelog.url; Wavelog 3.1.0 or later is needed".into(),
+                ),
+                _ => wavelog_warn(
+                    format!("{endpoint} answered {http}"),
+                    "check the Wavelog server, then re-run `pancetta doctor`".into(),
+                ),
+            }
+        }
+        WavelogProbeError::Unreachable(reason) => wavelog_warn(
+            scrub(format!("{endpoint} unreachable ({reason})")),
+            format!("check DNS, routing and firewall access to {endpoint}"),
+        ),
+        WavelogProbeError::Unrecognised(_) => wavelog_warn(
+            format!("{endpoint} did not answer as a Wavelog API v2 server"),
+            "check network.wavelog.url; Wavelog 3.1.0 or later is needed".into(),
+        ),
+    }
+}
+
+/// The live half: the token's scopes, then one dry-run import, both to the
+/// configured host only (the client never follows a redirect), through the
+/// PAN-361 resolve-time guard, within one `deadline`.
+async fn wavelog_probe(
+    cfg: WavelogConfig,
+    lookup: TargetLookup,
+    deadline: Duration,
+) -> CheckOutcome {
+    if let Some(outcome) = wavelog_offline_outcome(&cfg) {
+        return outcome;
+    }
+    let endpoint = wavelog_endpoint(&cfg.url);
+    let builder = guard_builder(
+        reqwest::Client::builder(),
+        cfg.allow_private_targets,
+        lookup,
+    );
+    let client =
+        match WavelogClient::new(&cfg.url, cfg.token.clone(), cfg.station_profile_id, builder) {
+            Ok(client) => client,
+            Err(_) => {
+                return wavelog_fail(
+                    "network.wavelog.url is not a usable Wavelog address".into(),
+                    "set network.wavelog.url to the http or https address of your Wavelog server"
+                        .into(),
+                )
+            }
+        };
+    let profile = cfg.station_profile_id;
+    match tokio::time::timeout(deadline, wavelog_steps(&client)).await {
+        Err(_) => wavelog_warn(
+            format!("{endpoint} unreachable (timed out)"),
+            format!("check DNS, routing and firewall access to {endpoint}"),
+        ),
+        Ok(WavelogStep::Token(error)) => wavelog_error_outcome(&endpoint, error, None, &cfg.token),
+        Ok(WavelogStep::NoWriteScope) => wavelog_no_scope(&endpoint),
+        Ok(WavelogStep::DryRun(error)) => {
+            wavelog_error_outcome(&endpoint, error, Some(profile), &cfg.token)
+        }
+        Ok(WavelogStep::Imported) => wavelog_fail(
+            format!("{endpoint} imported the test contact instead of a dry run"),
+            format!(
+                "delete the N0CALL contact dated 1970-01-01 from station profile {profile} in Wavelog"
+            ),
+        ),
+        Ok(WavelogStep::Passed { expires_at, parsed }) => {
+            let expiry = match expires_at {
+                Some(at) => format!("expires {}", safe_expiry(&at)),
+                None => "no expiry".into(),
+            };
+            let records = if parsed == 1 { "record" } else { "records" };
+            CheckOutcome {
+                status: CheckStatus::Pass,
+                detail: format!(
+                    "{endpoint} token has qso:write ({expiry}); dry run for station profile {profile} parsed {parsed} {records}, imported nothing"
+                ),
+                fix: None,
+            }
+        }
+    }
+}
+
+/// The server's expiry text, limited to the characters a timestamp uses.
+fn safe_expiry(at: &str) -> String {
+    at.chars()
+        .filter(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | ' ' | 'T' | 'Z' | '+' | '.'))
+        .take(40)
+        .collect()
+}
+
+/// Runs [`wavelog_probe`] on its own thread and current-thread runtime, as
+/// `network services` does: doctor runs inside async main, and a resolver's
+/// blocking work is abandoned after the deadline instead of joined.
+fn wavelog_outcome(cfg: WavelogConfig, lookup: TargetLookup, deadline: Duration) -> CheckOutcome {
+    if let Some(outcome) = wavelog_offline_outcome(&cfg) {
+        return outcome;
+    }
+    let endpoint = wavelog_endpoint(&cfg.url);
+    match std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| ())?;
+        let outcome = runtime.block_on(wavelog_probe(cfg, lookup, deadline));
+        runtime.shutdown_background();
+        Ok::<_, ()>(outcome)
+    })
+    .join()
+    {
+        Ok(Ok(outcome)) => outcome,
+        _ => wavelog_warn(
+            format!("{endpoint} not checked (probe worker unavailable)"),
+            "re-run `pancetta doctor`".into(),
+        ),
+    }
+}
+
+fn check_wavelog() -> DoctorCheck {
+    DoctorCheck {
+        name: "wavelog upload",
+        role: CheckRole::Advisory,
+        run: Box::new(|ctx| {
+            // No config file: nothing enables Wavelog, so there is nothing to send.
+            let Some(cfg) = ctx.config.as_ref() else {
+                return wavelog_skipped();
+            };
+            wavelog_outcome(
+                cfg.network.wavelog.clone(),
+                system_lookup(),
+                WAVELOG_DEADLINE,
+            )
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "doctor/tests/wavelog_check_tests.rs"]
+mod wavelog_check_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1207,24 +1521,29 @@ mod tests {
     #[test]
     fn new_checks_gate_only_hard_failures() {
         let checks = build_checks();
-        assert_eq!(checks.len(), 10);
+        assert_eq!(checks.len(), 11);
         assert_eq!(checks[7].name, "network services");
         assert_eq!(checks[8].name, "log disk space");
         assert_eq!(checks[9].name, "microphone permission");
-        // Network is advisory; disk and microphone are receive prerequisites.
+        assert_eq!(checks[10].name, "wavelog upload");
+        // Network and Wavelog are advisory; disk and microphone are receive
+        // prerequisites.
         assert!(checks[7].role == CheckRole::Advisory);
         assert!(checks[8].role == CheckRole::Receive);
         assert!(checks[9].role == CheckRole::Receive);
+        assert!(checks[10].role == CheckRole::Advisory);
         let ctx = fixture_ctx();
-        let mut statuses = [CheckStatus::Pass; 10];
-        statuses[7] = CheckStatus::Fail;
-        assert_eq!(
-            fixture_report(&ctx, statuses).verdict,
-            Verdict::OnAirReady,
-            "a network failure stays advisory"
-        );
+        for (index, what) in [(7, "a network failure"), (10, "a Wavelog failure")] {
+            let mut statuses = [CheckStatus::Pass; 11];
+            statuses[index] = CheckStatus::Fail;
+            assert_eq!(
+                fixture_report(&ctx, statuses).verdict,
+                Verdict::OnAirReady,
+                "{what} stays advisory"
+            );
+        }
         for index in [8, 9] {
-            let mut statuses = [CheckStatus::Pass; 10];
+            let mut statuses = [CheckStatus::Pass; 11];
             statuses[index] = CheckStatus::Fail;
             let report = fixture_report(&ctx, statuses);
             assert_eq!(report.verdict, Verdict::NotReady, "check {index} is hard");
@@ -1240,6 +1559,12 @@ mod tests {
             Box::new(|_| network_outcome(vec![("cqdx.io:443".into(), Err("timed out".into()))]));
         checks[8].run = Box::new(|_| disk_outcome(std::path::Path::new("/logs"), Ok(0)));
         checks[9].run = Box::new(|_| permission_outcome(true, MicrophoneAuthorization::Denied));
+        checks[10].run = Box::new(|_| {
+            wavelog_fail(
+                "log.example.org:443 rejected the token (HTTP 401 invalid_token)".into(),
+                "create a Wavelog API v2 token (it starts with wl2_; a v1 API key does not work) and set network.wavelog.token".into(),
+            )
+        });
         let results: Vec<_> = checks
             .into_iter()
             .map(|check| {
@@ -1253,9 +1578,11 @@ mod tests {
             "network services",
             "log disk space",
             "microphone permission",
+            "wavelog upload",
         ] {
             assert!(text.contains(label));
         }
+        assert!(text.contains("fix: create a Wavelog API v2 token (it starts with wl2_"));
         assert!(text.contains("fix: check DNS, routing and firewall access to cqdx.io:443"));
         assert!(text
             .contains("fix: free space on the volume containing /logs; keep qsos.adi and qso.db"));
@@ -1263,9 +1590,11 @@ mod tests {
         let fresh = build_checks();
         assert!(!(fresh[8].run)(&ctx).detail.contains("not configured"));
         assert!(!(fresh[9].run)(&ctx).detail.contains("not configured"));
+        // No config file enables nothing, so the Wavelog row sends nothing.
+        assert_eq!((fresh[10].run)(&ctx).detail, "not enabled (skipped)");
     }
 
-    fn fixture_ctx() -> DoctorCtx {
+    pub(super) fn fixture_ctx() -> DoctorCtx {
         let mut config = Config::default();
         config.station.callsign = "K1ABC".into();
         config.rig.interface.enabled = true;
@@ -1276,7 +1605,7 @@ mod tests {
         }
     }
 
-    fn fixture_report(ctx: &DoctorCtx, statuses: [CheckStatus; 10]) -> DoctorReport {
+    pub(super) fn fixture_report(ctx: &DoctorCtx, statuses: [CheckStatus; 11]) -> DoctorReport {
         let checks = build_checks()
             .into_iter()
             .zip(statuses)
@@ -1318,43 +1647,61 @@ mod tests {
         use CheckStatus::*;
         let ctx = fixture_ctx();
         let cases = [
-            ([Pass; 10], Verdict::OnAirReady),
+            ([Pass; 11], Verdict::OnAirReady),
             (
-                [Pass, Warn, Warn, Pass, Fail, Pass, Fail, Pass, Pass, Pass],
+                [
+                    Pass, Warn, Warn, Pass, Fail, Pass, Fail, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::OnAirReady,
             ),
             (
-                [Pass, Fail, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass],
+                [
+                    Pass, Fail, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::NotReady,
             ),
             (
-                [Fail, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass],
+                [
+                    Fail, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::NotReady,
             ),
             (
-                [Pass, Pass, Fail, Pass, Pass, Fail, Pass, Pass, Pass, Pass],
+                [
+                    Pass, Pass, Fail, Pass, Pass, Fail, Pass, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::NotReady,
             ),
             (
-                [Pass, Pass, Pass, Fail, Pass, Fail, Pass, Pass, Pass, Pass],
+                [
+                    Pass, Pass, Pass, Fail, Pass, Fail, Pass, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::NotReady,
             ),
             (
-                [Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass],
+                [
+                    Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass, Pass,
+                ],
                 Verdict::DecodeOnly,
             ),
             // PAN-335: network is advisory, disk and microphone are receive
             // prerequisites.
             (
-                [Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass],
+                [
+                    Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass,
+                ],
                 Verdict::OnAirReady,
             ),
             (
-                [Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail, Pass],
+                [
+                    Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass,
+                ],
                 Verdict::NotReady,
             ),
             (
-                [Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail],
+                [
+                    Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Pass, Fail, Pass,
+                ],
                 Verdict::NotReady,
             ),
         ];
@@ -1363,13 +1710,13 @@ mod tests {
         }
         let missing = build_ctx(Some("/nonexistent/pan338.toml".into()));
         assert_eq!(
-            fixture_report(&missing, [Fail; 10]).verdict,
+            fixture_report(&missing, [Fail; 11]).verdict,
             Verdict::NotConfigured
         );
         let mut invalid = fixture_ctx();
         invalid.config_error = Some("invalid".into());
         assert_eq!(
-            fixture_report(&invalid, [Pass; 10]).verdict,
+            fixture_report(&invalid, [Pass; 11]).verdict,
             Verdict::NotReady
         );
     }
@@ -1379,13 +1726,13 @@ mod tests {
         let mut ctx = fixture_ctx();
         ctx.config.as_mut().unwrap().rig.interface.enabled = false;
         assert_eq!(
-            fixture_report(&ctx, [CheckStatus::Pass; 10]).verdict,
+            fixture_report(&ctx, [CheckStatus::Pass; 11]).verdict,
             Verdict::DecodeOnly
         );
         ctx.config.as_mut().unwrap().rig.interface.enabled = true;
         ctx.config.as_mut().unwrap().station.callsign = "N0CALL".into();
         assert_eq!(
-            fixture_report(&ctx, [CheckStatus::Pass; 10]).verdict,
+            fixture_report(&ctx, [CheckStatus::Pass; 11]).verdict,
             Verdict::DecodeOnly
         );
     }
@@ -1446,13 +1793,13 @@ mod tests {
         let ctx = fixture_ctx();
         let missing = build_ctx(Some("/nonexistent/pan338.toml".into()));
         let fixtures = [
-            (fixture_report(&missing, [Pass; 10]), "NOT CONFIGURED", 2,
+            (fixture_report(&missing, [Pass; 11]), "NOT CONFIGURED", 2,
                 "Result: NOT CONFIGURED. Run `pancetta setup`, then re-run `pancetta doctor`."),
-            (fixture_report(&ctx, [Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass]), "DECODE-ONLY", 1,
+            (fixture_report(&ctx, [Pass, Pass, Pass, Pass, Pass, Fail, Pass, Pass, Pass, Pass, Pass]), "DECODE-ONLY", 1,
                 "Result: DECODE-ONLY. Receive checks passed; fix the transmit prerequisites above to go on-air."),
-            (fixture_report(&ctx, [Pass; 10]), "ON-AIR READY", 0,
+            (fixture_report(&ctx, [Pass; 11]), "ON-AIR READY", 0,
                 "Result: ON-AIR READY. Doctor prerequisites passed; PTT and transmit audio are not tested."),
-            (fixture_report(&ctx, [Pass, Pass, Pass, Fail, Pass, Fail, Pass, Pass, Pass, Pass]), "NOT READY", 3,
+            (fixture_report(&ctx, [Pass, Pass, Pass, Fail, Pass, Fail, Pass, Pass, Pass, Pass, Pass]), "NOT READY", 3,
                 "Result: NOT READY. Fix the failed receive or configuration checks above, then re-run `pancetta doctor`."),
         ];
         let names = [
@@ -1466,6 +1813,7 @@ mod tests {
             "network services",
             "log disk space",
             "microphone permission",
+            "wavelog upload",
         ];
         for (report, label, code, result_line) in fixtures {
             let text = report.text();
@@ -1489,7 +1837,7 @@ mod tests {
                 )));
             }
         }
-        let mut report = fixture_report(&ctx, [Pass; 10]);
+        let mut report = fixture_report(&ctx, [Pass; 11]);
         report.checks[0].fix = None;
         assert!(serde_json::to_value(&report).unwrap()["checks"][0]["fix"].is_null());
     }

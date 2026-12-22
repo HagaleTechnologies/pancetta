@@ -28,7 +28,7 @@ Layer 1 — depends on core/ft8:
   pancetta-qso     — QSO management, priority scoring, autonomous operator
   pancetta-hamlib  — Hamlib CAT/PTT via a rigctld TCP client (native FFI removed)
   pancetta-dx      — DX cluster + PSKReporter + per-QSO logbook upload
-                      (ClubLog/QRZ/LoTW via TQSL/eQSL); the LoTW web-scrape
+                      (ClubLog/QRZ/LoTW via TQSL/eQSL/Wavelog); the LoTW web-scrape
                       module is unused scaffolding
   pancetta-cqdx    — cqdx.io HTTP client, cache, types
   pancetta-tui     — terminal UI (ratatui); depends on pancetta-core,
@@ -170,6 +170,7 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `spot_call.rs` | Space on a network spot: QSY to its dial and call (PAN-287). |
 | `station_agent/` | Station agent component (remote operation, Noise transport). |
 | `swr_guard.rs` | SWR protection trip logic (PAN-251). |
+| `target_guard.rs` | Resolve-time private-target guard for operator-written URLs (PAN-361, PAN-570). |
 | `tests/` | Out-of-line unit tests of the coordinator module itself. |
 | `tier.rs` | Hardware-tier auto-classification at startup. |
 | `tier/` | Hardware-tier auto-classification at startup. |

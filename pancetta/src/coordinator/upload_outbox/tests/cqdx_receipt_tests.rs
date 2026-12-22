@@ -29,6 +29,7 @@ async fn cqdx_acceptance_persists_remote_id() {
                     qrz: None,
                     eqsl: None,
                     cqdx: Some(Arc::new(client)),
+                    wavelog: None,
                 }),
                 schedule(),
                 TIMING,

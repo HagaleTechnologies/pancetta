@@ -90,36 +90,44 @@ const TARGET_INVALID: &str = "is not a valid http or https URL";
 
 impl WebhookAlertConfig {
     /// PAN-361: why `url` is not an https URL on a public host, or `None`
-    /// when it is. The host is judged before the scheme, so
-    /// `http://169.254.169.254/` reports link-local rather than plaintext.
-    /// A URL that does not parse, is not http(s) or has no host returns
-    /// `is not a valid http or https URL`, so callers fail closed.
+    /// when it is. See [`restricted_url`], which this delegates to.
     ///
-    /// This judges the parsed URL only and never resolves a name. The alert
-    /// dispatcher's webhook client applies [`restricted_ip`] to every address
-    /// a name resolves to, so a public name that resolves to a private
-    /// address is refused at connect time instead. It does not read
-    /// `allow_private_targets`; the validator and the alert dispatcher each
-    /// apply the opt-in themselves.
+    /// It does not read `allow_private_targets`; the validator and the alert
+    /// dispatcher each apply the opt-in themselves.
     pub fn restricted_target(&self) -> Option<&'static str> {
-        let Ok(url) = url::Url::parse(&self.url) else {
-            return Some(TARGET_INVALID);
-        };
-        if !matches!(url.scheme(), "http" | "https") {
-            return Some(TARGET_INVALID);
-        }
-        let host_class = match url.host() {
-            None => return Some(TARGET_INVALID),
-            Some(url::Host::Domain(name)) => domain_class(name),
-            Some(url::Host::Ipv4(ip)) => ipv4_class(ip),
-            Some(url::Host::Ipv6(ip)) => ipv6_class(ip),
-        };
-        host_class.or_else(|| (url.scheme() != "https").then_some(TARGET_PLAINTEXT))
+        restricted_url(&self.url)
     }
 }
 
+/// PAN-361 / PAN-570: why `url` is not an https URL on a public host, or
+/// `None` when it is. The one host classifier for every operator-written
+/// target (alert webhooks, the Wavelog upload address). The host is judged
+/// before the scheme, so `http://169.254.169.254/` reports link-local rather
+/// than plaintext. A URL that does not parse, is not http(s) or has no host
+/// returns `is not a valid http or https URL`, so callers fail closed.
+///
+/// This judges the parsed URL only and never resolves a name. The guarded
+/// clients apply [`restricted_ip`] to every address a name resolves to, so a
+/// public name that resolves to a private address is refused at connect time
+/// instead.
+pub fn restricted_url(url: &str) -> Option<&'static str> {
+    let Ok(url) = url::Url::parse(url) else {
+        return Some(TARGET_INVALID);
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return Some(TARGET_INVALID);
+    }
+    let host_class = match url.host() {
+        None => return Some(TARGET_INVALID),
+        Some(url::Host::Domain(name)) => domain_class(name),
+        Some(url::Host::Ipv4(ip)) => ipv4_class(ip),
+        Some(url::Host::Ipv6(ip)) => ipv6_class(ip),
+    };
+    host_class.or_else(|| (url.scheme() != "https").then_some(TARGET_PLAINTEXT))
+}
+
 /// PAN-361: why a resolved webhook address is not a public unicast address,
-/// or `None` when it is. The rules are the ones [`WebhookAlertConfig::restricted_target`]
+/// or `None` when it is. The rules are the ones [`restricted_url`]
 /// applies to an address written in the URL, so IPv4 carried inside IPv6
 /// (mapped, compatible, NAT64, 6to4) is judged by its IPv4 address.
 pub fn restricted_ip(ip: std::net::IpAddr) -> Option<&'static str> {
