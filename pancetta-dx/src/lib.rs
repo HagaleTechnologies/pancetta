@@ -13,7 +13,9 @@
 //!   used by the `dx_cluster` coordinator component to receive spots
 //!   from human operators worldwide.
 //! - [`pskreporter`] — uploads locally-decoded FT8 messages to the
-//!   global PSKReporter database for reciprocal spot visibility.
+//!   global PSKReporter database for reciprocal spot visibility, and
+//!   ([`pskreporter::heard_by`]) asks which stations reported our own
+//!   signal, for the opt-in "heard by" view (PAN-569).
 //!
 //! ## Per-QSO log upload (opt-in)
 //!

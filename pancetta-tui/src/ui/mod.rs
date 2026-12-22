@@ -18,6 +18,7 @@ pub mod band_activity;
 pub mod bar_fit;
 pub mod callers;
 pub mod dx_hunter;
+pub mod heard_by;
 mod need_display;
 pub mod qso_status;
 pub mod readiness_strip;
@@ -1084,8 +1085,37 @@ fn render_tx_strip(f: &mut Frame<'_>, area: Rect, app: &App) {
         spans.push(Span::styled(text, app.theme.warning));
     }
 
-    let paragraph = Paragraph::new(Line::from(spans)).style(app.theme.page);
+    let mut line = Line::from(spans);
+    push_heard_by_summary(&mut line, area.width, app);
+    let paragraph = Paragraph::new(line).style(app.theme.page);
     f.render_widget(paragraph, area);
+}
+
+/// PAN-569: the heard-by summary (`heard by 2, best 10,354 km`), flush right
+/// on the TX strip, only when at least two blank cells stay between it and
+/// the strip's own text. Otherwise nothing is pushed, so the strip is
+/// byte-identical to the one without heard-by. Display only (I46).
+fn push_heard_by_summary(line: &mut Line<'_>, width: u16, app: &App) {
+    let dial_hz = crate::app::dial_hz_from_mhz(app.station_info.operating_frequency);
+    let Some(summary) =
+        crate::heard_by::summary(app.heard_by.as_ref(), dial_hz, crate::render_time::now())
+    else {
+        return;
+    };
+    let used = line.width();
+    let text_width = Span::raw(summary.text.as_str()).width();
+    if used + 2 + text_width > usize::from(width) {
+        return;
+    }
+    let style = if summary.unavailable {
+        app.theme.warning
+    } else {
+        app.theme.info
+    };
+    line.spans.push(Span::raw(
+        " ".repeat(usize::from(width) - used - text_width),
+    ));
+    line.spans.push(Span::styled(summary.text, style));
 }
 
 /// PAN-388: the hint row. The active view's name (pinned, compact first),

@@ -236,3 +236,20 @@ The schema-1 upload outbox saves up to 100 accepted cqdx IDs in insertion order,
 - **D12. Types.** `ActivationReference` (config, on `QsoManagerConfig::activation`), `WorkedReference` and `WorkedReferenceBook` (an `Arc<std::sync::RwLock<..>>` map; synchronous so `confirm_completion_aired` can read it while it holds its own locks; a poisoned lock is recovered). The coordinator creates one book in `ApplicationCoordinator` and passes it to `QsoManager::set_worked_reference_source` and `CqdxBridge::with_worked_references`, because `start_qso_component` runs before the bridge is built.
 
 Out of scope: the dedicated ADIF `MY_POTA_REF`/`POTA_REF`/`MY_SOTA_REF`/`SOTA_REF` fields, SIG in the cqdx.io JSON upload and the N1MM element set, TUI display of a partner's park, hot reload, re-stamping contacts already in `qsos.adi`, and inferring SIG from a `CQ POTA` modifier or a `/P` suffix. Automated coverage only; no live cqdx.io, pota.app, SOTA or logbook-service qualification.
+
+## PSKReporter heard-by (PAN-569)
+
+**Status:** implemented, unreleased. Automated coverage against a local mock server only; not yet checked against pskreporter.info.
+
+When nobody answers, the operator cannot tell a dead band from a transmit problem. PSKReporter knows who heard us, so pancetta asks it and shows the answer in the TUI.
+
+- **Replace, don't patch, the client.** The old JSON query client had no caller, parsed JSON, slept instead of refusing, and armed its rate limit only on success. `pancetta_dx::pskreporter::heard_by::HeardByClient` replaces it. The uploader is untouched.
+- **Request.** `GET https://retrieve.pskreporter.info/query?senderCallsign=<CALL>&flowStartSeconds=-1800&rronly=1&noactive=1`, User-Agent `pancetta/<version>`. No `appcontact`, no email, no grid. No `rptlimit` (the server ignores it), no `lastseqno` (each reply replaces the set), no `mode`.
+- **The floor lives in the client.** `MIN_QUERY_INTERVAL` is 300 s on a monotonic clock, checked and stamped under one lock before any I/O, so a 503, a timeout or a parse failure also holds the next query back. No config key changes it. The coordinator timer is 310 s, because a 300 s timer would be refused every other tick.
+- **Opt-in.** `[network.psk_reporter.heard_by] enabled`, default `false`. Uploads and queries are separate consents. Never under `--replay`, never for `N0CALL` or a callsign the rule rejects; that case logs one Diagnostics warning.
+- **When.** Only within 30 minutes of a key-down (`last_ptt_on_ms`). Start-up never queries, because the stamp is 0.
+- **Bounds and hostile text.** The reply is read through `body::text_within` with a 1 MiB cap, de-duplicated by receiver (newest kept), and capped at the 500 newest reports. A receiver callsign must be 1-20 characters of `A-Z 0-9 / -` after trimming and upper-casing; anything else drops the record rather than stripping it. The TUI applies the same rule again. `receiverRegion` is never read.
+- **Display only.** The task writes a snapshot the TUI relay forwards as `TuiMessage::HeardBy` when its revision moves; nothing reaches the message bus, scoring, power or autonomous choices. The component is `PskReporterHeardBy`, `DegradeOnly`.
+- **Distances.** Computed once per reply from the station grid. An invalid grid, or the shipped `AA00aa`, gives unknown distances.
+
+External step: the operator enables it on the station, calls CQ for a cycle, waits for the next five-minute check, presses `Shift+Y`, and compares the list with pskreporter.info for the same callsign.

@@ -121,3 +121,18 @@ a failed write or publication never prunes old snapshots.
   broadcast. Shutdown does not wait for the task.
 - `<app>` is `N1MM`, not `pancetta`: consumers written for N1MM may filter on
   it.
+
+## PSKReporter heard-by query gotchas (PAN-569)
+
+- The sample reply on pskdev.html has unquoted attributes, but the live
+  server quotes them. quick-xml rejects the unquoted form, so test fixtures
+  must quote.
+- quick-xml decodes `&#27;` inside an attribute into a real ESC (U+001B).
+  Validate callsigns after parsing, and drop a record that fails rather than
+  stripping it (stripping `EVIL\u{1b}[31m` invents `EVIL31M`).
+- `rptlimit` is ignored by the server; cap the report count locally.
+- The reply has one record per receiver, not one per decode.
+- A 300 s timer against a 300 s floor is refused every other tick, because
+  the attempt is stamped a few ms after the tick. The task uses 310 s.
+- The floor must start at every attempt, not only on success, or a 503
+  loop hammers the service.

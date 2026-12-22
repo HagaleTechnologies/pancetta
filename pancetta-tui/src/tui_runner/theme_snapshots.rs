@@ -111,6 +111,7 @@ surfaces! {
     view_hunt => View,
     view_run => View,
     view_monitor_basic => View,
+    view_monitor_heard_by => View,
     too_small => View,
     panel_band_activity => Panel,
     panel_qso_status => Panel,
@@ -134,6 +135,8 @@ surfaces! {
     overlay_health => Overlay,
     overlay_recent_qsos => Overlay,
     overlay_why => Overlay,
+    overlay_heard_by => Overlay,
+    overlay_heard_by_unavailable => Overlay,
 }
 
 // ---------------------------------------------------------------- fixture
@@ -546,6 +549,36 @@ fn populate_fixture(mut app: App) -> App {
     app
 }
 
+/// PAN-569: a heard-by snapshot relative to the render clock: three rows
+/// on 20m, one on 40m, one with no SNR and no distance; `unavailable` marks
+/// the last query failed.
+fn heard_by_fixture(unavailable: bool) -> crate::heard_by::HeardBySnapshot {
+    use crate::heard_by::{HeardByReply, HeardByRow, HeardBySnapshot};
+    let now = crate::render_time::now();
+    let ago = |secs: i64| now - SignedDuration::from_secs(secs);
+    let row = |call: &str, snr: Option<i32>, km: Option<u32>, hz: u64, secs: i64| HeardByRow {
+        callsign: call.to_string(),
+        snr_db: snr,
+        distance_km: km,
+        frequency_hz: hz,
+        heard_at: ago(secs),
+    };
+    HeardBySnapshot {
+        last_good: Some(HeardByReply {
+            checked_at: ago(120),
+            rows: vec![
+                row("JA1BBB", Some(-18), Some(10_354), 14_075_130, 240),
+                row("G4AAA", Some(-10), Some(7_644), 14_075_123, 180),
+                row("W5FFF", None, None, 14_075_110, 200),
+                row("DL4EEE", Some(-12), Some(8_076), 7_075_000, 300),
+            ],
+            total: 4,
+        }),
+        unavailable_since: unavailable.then(|| ago(10)),
+        transmitted_recently: true,
+    }
+}
+
 fn open_overlay(app: &mut App, surface: Surface) {
     match surface {
         Surface::overlay_help => app.help_visible = true,
@@ -585,6 +618,9 @@ fn open_overlay(app: &mut App, surface: Surface) {
         Surface::overlay_health => app.show_health = true,
         Surface::overlay_recent_qsos => app.show_recent_qsos = true,
         Surface::overlay_why => app.show_why = true,
+        Surface::overlay_heard_by | Surface::overlay_heard_by_unavailable => {
+            app.show_heard_by = true
+        }
         _ => unreachable!("{surface:?} is not an overlay"),
     }
 }
@@ -732,6 +768,13 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
                     app.color_capability = ColorCapability::Basic;
                     (100, 30)
                 }
+                Surface::view_monitor_heard_by => {
+                    // PAN-569: the heard-by summary on the TX strip.
+                    app.active_view = ActiveView::Monitor;
+                    app.color_capability = ColorCapability::Basic;
+                    app.apply_heard_by(heard_by_fixture(false));
+                    (100, 30)
+                }
                 Surface::too_small => (60, 16),
                 _ => unreachable!(),
             };
@@ -777,6 +820,14 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
             ) {
                 // Bookmark dialogs sit on the rig modal: keep only their own box.
                 app.rig_selection.visible = true;
+            }
+            // PAN-569: the heard-by snapshot also draws the TX-strip
+            // summary, so it is in place before the base frame and only the
+            // box differs.
+            match surface {
+                Surface::overlay_heard_by => app.apply_heard_by(heard_by_fixture(false)),
+                Surface::overlay_heard_by_unavailable => app.apply_heard_by(heard_by_fixture(true)),
+                _ => {}
             }
             let base = draw_full(app, 100, 30);
             open_overlay(app, surface);
