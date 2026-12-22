@@ -2723,26 +2723,6 @@ impl App {
 
         // Add to band activity
         self.decoded_messages.push_back(message.clone());
-        // PAN-566: only a row that lands in the displayed list (directed, or
-        // kept by Hunt and the filter) shifts the rows below it.
-        let arrival_visible = message.is_directed_at_us
-            || ((self.active_view != crate::view::ActiveView::Hunt
-                || crate::band_filter::is_cq_message(&message.message))
-                && (!self.band_filter.is_active() || self.band_filter_keeps(&message)));
-
-        // Preserve operator's highlight position. The display reverses
-        // (newest first), and `band_activity_scroll` indexes into that
-        // reversed view. A push_back makes a new entry the new "row 0",
-        // so every previously-highlighted row's index shifts by one.
-        // Without this bump, the operator highlights a CQ, a new decode
-        // arrives ~15 seconds later, the highlight visually stays put
-        // but now points at the freshly-arrived decode — Space-press
-        // calls the wrong station. Bumping keeps them on the same
-        // logical message. Special case: scroll == 0 means "track the
-        // newest", which is what the operator wants — leave it alone.
-        if self.band_activity_scroll > 0 && arrival_visible {
-            self.band_activity_scroll += 1;
-        }
 
         // Limit message history. pop_front removes the oldest, which
         // doesn't shift indices counted from the back, so the scroll
@@ -2902,6 +2882,27 @@ impl App {
                     );
                 }
             }
+        }
+
+        // Preserve operator's highlight position. The display reverses
+        // (newest first), and `band_activity_scroll` indexes into that
+        // reversed view. A push_back makes a new entry the new "row 0",
+        // so every previously-highlighted row's index shifts by one.
+        // Without this bump, the operator highlights a CQ, a new decode
+        // arrives ~15 seconds later, the highlight visually stays put
+        // but now points at the freshly-arrived decode — Space-press
+        // calls the wrong station. Bumping keeps them on the same
+        // logical message. Special case: scroll == 0 means "track the
+        // newest", which is what the operator wants — leave it alone.
+        // PAN-566: only a row that lands in the displayed list (directed, or
+        // kept by Hunt and the filter) shifts the rows below it. Checked
+        // after the DX station row above exists, so an entity match counts.
+        let arrival_visible = message.is_directed_at_us
+            || ((self.active_view != crate::view::ActiveView::Hunt
+                || crate::band_filter::is_cq_message(&message.message))
+                && (!self.band_filter.is_active() || self.band_filter_keeps(&message)));
+        if self.band_activity_scroll > 0 && arrival_visible {
+            self.band_activity_scroll += 1;
         }
 
         // A new decode can grow/reorder both the DX-Hunter and Callers lists
@@ -4789,6 +4790,7 @@ impl App {
             text_before: self.band_filter.text.clone(),
             pin_before: self.band_activity_pinned_call.clone(),
         };
+        self.clamp_band_activity_selection();
     }
 
     /// A typed character in the prompt; the list narrows live.
