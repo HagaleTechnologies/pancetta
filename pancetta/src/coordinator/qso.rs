@@ -908,6 +908,28 @@ async fn promote_pending_manual_calls(
                 failed.push(p);
                 continue;
             }
+            // PAN-565: a station listed after its call was queued is dropped
+            // here, never re-queued (a never-call refusal is deterministic).
+            if let Some(hit) = qso_manager.never_call_refusal(&p.callsign).await {
+                let status = pancetta_core::never_call::status_text(&p.callsign, &hit);
+                let text = format!(
+                    "Dropped queued call to {} — on never-call list",
+                    p.callsign.trim().to_uppercase()
+                );
+                warn!(target: "qso.security", "{text} ({status})");
+                crate::coordinator::tx::emit_diagnostic_full(
+                    message_bus,
+                    ComponentId::Qso,
+                    "qso.security",
+                    pancetta_core::DiagnosticLevel::Warn,
+                    text.clone(),
+                    None,
+                    Some(&p.callsign),
+                )
+                .await;
+                emit_status(message_bus, text, pancetta_core::DiagnosticLevel::Warn).await;
+                continue;
+            }
             info!(
                 target: "qso",
                 "Promoting deferred {} call to {} on {:.0} Hz — window is now free",
@@ -2198,6 +2220,49 @@ async fn manual_open_at_capacity(
 /// Warn Diagnostics entry, put the reason on the status bar and, for a remote
 /// request, relay a `TxDenied` to the gateway (additive-only: gated on
 /// `display_feed_enabled`, like every other gateway send).
+/// PAN-565: refuse a manual or remote open for a station on the never-call
+/// list: log, a Warn `qso.security` diagnostic, the Warn status line
+/// `"DL1ABC is on the never-call list"`, and for a remote origin the
+/// existing `TxDenied` relay. Built like [`refuse_manual_open_at_capacity`].
+async fn refuse_never_call(
+    message_bus: &MessageBus,
+    display_feed_enabled: &std::sync::atomic::AtomicBool,
+    callsign: &str,
+    hit: &pancetta_core::never_call::NeverCallHit,
+    remote_origin: bool,
+) {
+    let status = pancetta_core::never_call::status_text(callsign, hit);
+    warn!(target: "qso.security", "Refusing call: {status} (remote={remote_origin})");
+    crate::coordinator::tx::emit_diagnostic_full(
+        message_bus,
+        ComponentId::Qso,
+        "qso.security",
+        pancetta_core::DiagnosticLevel::Warn,
+        format!("Refused call: {status}"),
+        None,
+        Some(callsign),
+    )
+    .await;
+    emit_status(
+        message_bus,
+        status.clone(),
+        pancetta_core::DiagnosticLevel::Warn,
+    )
+    .await;
+    if remote_origin {
+        super::remote_gateway::relay_to_gateway(
+            message_bus,
+            display_feed_enabled,
+            ComponentId::Qso,
+            MessageType::TxDenied {
+                reason: status,
+                qso_id: None,
+            },
+        )
+        .await;
+    }
+}
+
 async fn refuse_manual_open_at_capacity(
     message_bus: &MessageBus,
     display_feed_enabled: &std::sync::atomic::AtomicBool,
@@ -2416,6 +2481,22 @@ async fn maybe_answer_caller(
         .await
     {
         debug!(target: "qso", "Not auto-answering {} — active or recently-completed QSO exists", answer.their_call);
+        return;
+    }
+
+    // PAN-565: a station on the never-call list gets no automatic answer,
+    // whether or not autonomous mode is on. Runs after the active-or-recent
+    // return above, so a contact in progress is not affected here.
+    if let Some(hit) = qso_manager.never_call_refusal(&answer.their_call).await {
+        info!(target: "qso", "Not auto-answering {} — on never-call list ({})", answer.their_call, hit.entry);
+        emit_skip_diagnostic(
+            message_bus,
+            SkipSite::AutoAnswerNeverCall {
+                callsign: answer.their_call.clone(),
+                entry: hit.entry,
+            },
+        )
+        .await;
         return;
     }
 
@@ -2643,6 +2724,8 @@ fn failure_reason_text(reason: &pancetta_qso::QsoFailureReason) -> String {
         R::ControlTransferred => "remote control passed to another client".to_string(),
         // PAN-280: a QSO opened at 73 whose 73 never aired; nothing logged.
         R::CloseNotAired => "closing 73 not sent, not logged".to_string(),
+        // PAN-565: the partner was listed before they answered.
+        R::NeverCall => "on never-call list".to_string(),
     }
 }
 
@@ -2701,6 +2784,9 @@ pub(crate) enum SkipSite {
         cap: usize,
         fox_mode: bool,
     },
+    /// PAN-565: an automatic answer refused because the caller is on the
+    /// never-call list.
+    AutoAnswerNeverCall { callsign: String, entry: String },
     /// PAN-78: a manual open refused because it would exceed the cap.
     ManualOpenAtCapacity {
         open: ManualOpen,
@@ -2731,6 +2817,14 @@ pub(crate) fn skip_diagnostic(site: SkipSite) -> SkipDiagnostic {
         }
         SkipSite::AutoAnswerCrossParity { callsign, active_side } => SkipDiagnostic { target: "qso", level: L::Info, text: format!("Skipped auto-answer to {callsign} — cross-parity (active side {active_side:?}); queue manually to override"), callsign: Some(callsign) },
         SkipSite::AutoAnswerAtCapacity { callsign, active, cap, fox_mode } => SkipDiagnostic { target: "qso", level: L::Info, text: format!("Skipped auto-answer to {callsign} — at capacity {active}/{cap}{}", if fox_mode { " (Fox mode)" } else { "" }), callsign: Some(callsign) },
+        SkipSite::AutoAnswerNeverCall { callsign, entry } => {
+            let text = if entry.eq_ignore_ascii_case(&callsign) {
+                format!("Not answering {callsign} — on never-call list")
+            } else {
+                format!("Not answering {callsign} — on never-call list ({entry})")
+            };
+            SkipDiagnostic { target: "qso", level: L::Info, text, callsign: Some(callsign) }
+        }
         SkipSite::ManualOpenAtCapacity { open, callsign, active, cap, fox_mode } => {
             let what = manual_open_object(open, callsign.as_deref());
             let limit = capacity_limit_label(fox_mode);
@@ -3480,6 +3574,9 @@ impl super::ApplicationCoordinator {
         // with a listed activator logs SIG / SIG_INFO. Set before the
         // supervisor clone below so that handle reads the same book.
         qso_manager.set_worked_reference_source(self.worked_references.clone());
+        // PAN-565: share the coordinator's never-call list before the
+        // supervisor clone below, so every handle refuses the same stations.
+        qso_manager.set_never_call_source(self.never_call.clone());
         // PAN-358: the watchdog reads the coordinator's one slot clock (over
         // the same `active_slot_ns` atomic) and takes its PAN-296 budget
         // resets from that clock's events, not a detector of its own. Set
@@ -5138,6 +5235,23 @@ impl super::ApplicationCoordinator {
                                                 .await;
                                                 continue;
                                             }
+                                            // PAN-565: refuse a station on the never-call
+                                            // list before parity or capacity, so the refusal
+                                            // reads well and the call is never queued. A
+                                            // contact the partner already answered finishes.
+                                            if let Some(hit) =
+                                                qso_manager.never_call_refusal(&callsign).await
+                                            {
+                                                refuse_never_call(
+                                                    &message_bus,
+                                                    &display_feed_for_admission,
+                                                    &callsign,
+                                                    &hit,
+                                                    remote_origin,
+                                                )
+                                                .await;
+                                                continue;
+                                            }
                                             info!(
                                                 "Starting QSO with {} on {} Hz (manual)",
                                                 callsign, frequency
@@ -5884,6 +5998,20 @@ impl super::ApplicationCoordinator {
                                                 .await;
                                                 continue;
                                             };
+                                            // PAN-565: same never-call refusal as StartQso.
+                                            if let Some(hit) =
+                                                qso_manager.never_call_refusal(&callsign).await
+                                            {
+                                                refuse_never_call(
+                                                    &message_bus,
+                                                    &display_feed_for_admission,
+                                                    &callsign,
+                                                    &hit,
+                                                    remote_origin,
+                                                )
+                                                .await;
+                                                continue;
+                                            }
                                             info!(
                                                 "Responding to caller {} on {} Hz at step {:?} \
                                                  (manual)",
@@ -8496,3 +8624,7 @@ impl HarnessOutcomes {
 #[cfg(test)]
 #[path = "qso/tests/n1mm_udp_wiring_tests.rs"]
 mod n1mm_udp_wiring_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/never_call_admission_tests.rs"]
+mod never_call_admission_tests;

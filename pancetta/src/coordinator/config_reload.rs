@@ -253,6 +253,29 @@ impl ReloadApplyPlan {
     }
 }
 
+/// PAN-565: add every reloaded never-call entry to the shared list (live
+/// tightening) and return the list's entries, which keep any entry the file
+/// removed until restart. A poisoned lock is left as is: the matcher already
+/// fails closed on it.
+pub(crate) fn merge_never_call_reload(
+    list: &pancetta_core::never_call::SharedNeverCallList,
+    new_calls: &[String],
+) -> Vec<String> {
+    match list.write() {
+        Ok(mut guard) => {
+            for entry in new_calls {
+                let _ = guard.insert(entry);
+            }
+            guard.entries()
+        }
+        Err(_) => new_calls.to_vec(),
+    }
+}
+
+#[cfg(test)]
+#[path = "config_reload/tests/never_call_reload_tests.rs"]
+mod never_call_reload_tests;
+
 /// Exact live policy allowlist. Hardware bindings and stateful helpers stay latched.
 fn is_operational_key(key: &str) -> bool {
     matches!(
@@ -806,6 +829,14 @@ impl super::ApplicationCoordinator {
             debug!("Config file event with no content change — nothing to apply");
             self.emit_config_reload_lines(warning_lines).await;
             return;
+        }
+
+        // PAN-565: never-call additions apply live (tighten now); a removal
+        // stays in force until restart and is reported as restart-required
+        // below, because the running config keeps the union.
+        {
+            let union = merge_never_call_reload(&self.never_call, &new.never_call.calls);
+            self.config.write().await.never_call.calls = union;
         }
 
         // A key already holding the saved value in the running config was

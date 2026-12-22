@@ -1062,3 +1062,29 @@ fn headless_startup_refuses_an_unimplemented_ptt_method() {
     assert!(!all.contains("Connecting to rigctld"), "{all}");
     assert!(!all.contains("Starting Hamlib component"), "{all}");
 }
+
+/// PAN-565 (AC13): a station pinned on the watchlist and covered by the
+/// never-call list prints one `WARNING:` line per pinned call, then PASS.
+#[test]
+fn config_validate_warns_when_a_station_is_on_both_lists() {
+    let s = Scratch::new();
+    let path = s.write_file(
+        "both-lists.toml",
+        "[station]\ncallsign = 'K5TEST'\ngrid_square = 'EM10'\n\
+         [watchlist]\npinned = ['DL1ABC', 'X91AA', 'K1ABC']\n\
+         [never_call]\ncalls = ['DL1ABC', 'X9*']\n",
+    );
+    let out = s.validate(Some(&path));
+    let so = stdout(&out);
+    let all = format!("{so}{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    let first = "WARNING: [never_call] DL1ABC is also pinned in [watchlist]: never-call wins, \
+                 so pancetta alerts on it but never calls it";
+    let second = "WARNING: [never_call] X91AA is also pinned in [watchlist] (matched by X9*): \
+                  never-call wins, so pancetta alerts on it but never calls it";
+    let a = so.find(first).unwrap_or_else(|| panic!("{all}"));
+    let b = so.find(second).unwrap_or_else(|| panic!("{all}"));
+    assert!(a < b, "warnings follow pinned order: {all}");
+    assert!(!so.contains("K1ABC is also pinned"), "{all}");
+    assert!(so.contains("Configuration validation: PASS"), "{all}");
+}

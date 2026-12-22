@@ -1516,6 +1516,12 @@ pub struct ApplicationCoordinator {
     /// (ADIF `SIG` / `SIG_INFO`).
     worked_references: pancetta_qso::WorkedReferenceBook,
 
+    /// PAN-565: the operator's never-call list. One handle, shared with the
+    /// QSO manager (every named-partner open, the `CallingCq` latch and the
+    /// rearm pass) and the autonomous operator. Coordinator-owned so it
+    /// survives a supervised restart of either component (I35).
+    never_call: pancetta_core::never_call::SharedNeverCallList,
+
     /// Rig split-TX dial in Hz (0 = simplex). Written by the TUI SetSplit relay,
     /// read by the QSO RF stamp (effective TX dial). RX dial stays
     /// `operating_frequency_hz`.
@@ -2420,6 +2426,9 @@ impl ApplicationCoordinator {
         );
 
         let autonomous_config_enabled = Arc::new(AtomicBool::new(config.autonomous.enabled));
+        // PAN-565: the one never-call list handle, built from the loaded
+        // config before any component starts.
+        let never_call = pancetta_core::never_call::shared(config.never_call.list());
         let tx_late_max_ms_live = Arc::new(std::sync::atomic::AtomicU64::new(
             config.station.tx_late_max_ms,
         ));
@@ -2601,6 +2610,7 @@ impl ApplicationCoordinator {
             operating_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             // PAN-359: empty until the cqdx bridge's first activation fetch.
             worked_references: pancetta_qso::WorkedReferenceBook::new(),
+            never_call,
             // 0 = simplex; the TUI SetSplit relay writes the split TX dial when
             // the operator enables split mode on the rig.
             split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),

@@ -1678,7 +1678,9 @@ fn recent_qso_failure_style(reason: &pancetta_qso::QsoFailureReason, theme: &The
         | R::FrequencyConflict
         | R::ProtocolError(_)
         | R::MessageUnencodable(_) => theme.error,
-        R::Duplicate | R::UserCancelled | R::Superseded | R::ControlTransferred => theme.secondary,
+        R::Duplicate | R::UserCancelled | R::Superseded | R::ControlTransferred | R::NeverCall => {
+            theme.secondary
+        }
     }
 }
 

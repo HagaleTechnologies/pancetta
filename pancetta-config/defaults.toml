@@ -295,6 +295,9 @@ instance_id = "WSJT-X - pancetta"
 multicast_interface = ""
 multicast_ttl = 3
 
+[never_call]
+calls = []
+
 [rig]
 mode = "FT8"
 model = "Generic"

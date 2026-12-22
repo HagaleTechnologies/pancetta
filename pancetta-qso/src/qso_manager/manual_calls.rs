@@ -372,6 +372,12 @@ impl QsoManager {
             })?
             .to_string();
 
+        // PAN-565: the never-call backstop. A contact the partner already
+        // answered finishes (see `never_call_refusal`).
+        if let Some(err) = self.never_call_error(&target).await {
+            return Err(err);
+        }
+
         // Grid is exactly the historical manual-call behavior; route through
         // the existing path so there is a single source of truth for it.
         if step == ResponseStep::Grid {
@@ -1055,6 +1061,11 @@ impl QsoManager {
         // `DEFAULT_SLOT_NS`, so mode=FT8 stays byte-identical; see
         // [`QsoManager::set_active_slot_ns_source`].
         let slot_millis = self.rearm_slot_millis();
+
+        // PAN-565: retire every unanswered QSO whose partner is now on the
+        // never-call list before collecting re-sends, so a keep-calling or
+        // auto re-send never goes out to a listed station.
+        self.retire_unanswered_never_call_qsos().await;
 
         // SM-F6: bounded resend cap for AUTONOMOUS QSOs -- see the
         // module-level [`AUTO_RESEND_MAX_CALLS`] const's doc comment (hoisted

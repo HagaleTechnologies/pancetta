@@ -2708,6 +2708,15 @@ impl super::super::ApplicationCoordinator {
                                             &qso_manager_watch,
                                         )
                                         .await;
+                                        // PAN-565: the unanswered partner (and the
+                                        // never-call list handle), resolved here for the
+                                        // same reason; the list itself is read
+                                        // synchronously in Step 4d below.
+                                        let final_gate_unanswered = resolve_unanswered_partner(
+                                            qso_id.as_deref(),
+                                            &qso_manager_watch,
+                                        )
+                                        .await;
 
                                         // --- Step 3 (moved): build the audio buffer,
                                         // refreshed against real time ---
@@ -3116,7 +3125,10 @@ impl super::super::ApplicationCoordinator {
                                             &active_tx_qsos,
                                             final_gate_callsign.as_deref(),
                                             &cross_time_state,
-                                        ) {
+                                        )
+                                        .or_else(|| {
+                                            never_call_gate_denial(final_gate_unanswered.as_ref())
+                                        }) {
                                             last_ptt_off_ms.store(
                                                 super::super::now_epoch_ms(),
                                                 Ordering::Release,

@@ -465,14 +465,31 @@ pub enum OperatorAction {
 /// continent; `modifier` is the canonical uppercase code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SkipReason {
-    AtCapacity { active: u32, cap: u32 },
-    DxBusy { window_secs: u64 },
+    AtCapacity {
+        active: u32,
+        cap: u32,
+    },
+    DxBusy {
+        window_secs: u64,
+    },
     RecentlyResponded,
     BelowPounceTier,
-    CallsignContinuity { dx_score: f64 },
-    ContentScore { score: f64, threshold: f64 },
+    CallsignContinuity {
+        dx_score: f64,
+    },
+    ContentScore {
+        score: f64,
+        threshold: f64,
+    },
     FrequencyClash,
-    CqExcludesUs { modifier: &'static str },
+    CqExcludesUs {
+        modifier: &'static str,
+    },
+    /// PAN-565: the station is on the operator's never-call list; `entry`
+    /// is the list entry that covered it.
+    NeverCall {
+        entry: String,
+    },
 }
 
 /// A CQ candidate rejected by an autonomous selection filter.
@@ -1485,6 +1502,9 @@ pub struct AutonomousOperator {
     /// jitter is suppressed. `Auto` re-enables both. Defaults to a private
     /// `Hold` atomic so any caller that never injects a source holds frequency.
     tx_freq_mode: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// PAN-565: the operator's never-call list, shared from the coordinator.
+    /// Private empty default: with no injected source nothing is skipped.
+    never_call: pancetta_core::never_call::SharedNeverCallList,
     /// Bumped by the coordinator every time it stores a new value into
     /// `tx_freq_mode` (i.e. once per Hold/Auto transition), shared from the
     /// coordinator. `decide_at` compares this against the generation it last
@@ -1603,6 +1623,7 @@ impl AutonomousOperator {
             tx_freq_mode: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(
                 pancetta_core::TxFreqMode::Hold.as_u8(),
             )),
+            never_call: pancetta_core::never_call::shared(Default::default()),
             tx_freq_mode_generation: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             last_seen_tx_freq_mode_generation: 0,
             offset_generation: 0,
@@ -1902,6 +1923,15 @@ impl AutonomousOperator {
     /// autonomously).
     pub fn set_tx_freq_mode_source(&mut self, source: std::sync::Arc<std::sync::atomic::AtomicU8>) {
         self.tx_freq_mode = source;
+    }
+
+    /// PAN-565: share the coordinator's never-call list. If never called, the
+    /// operator keeps a private empty list and skips nothing.
+    pub fn set_never_call_source(
+        &mut self,
+        source: pancetta_core::never_call::SharedNeverCallList,
+    ) {
+        self.never_call = source;
     }
 
     /// Share the coordinator's TX-frequency-mode generation counter (PAN-39)
@@ -2216,7 +2246,13 @@ impl AutonomousOperator {
                             self.watchlist
                                 .refresh(call, grid.as_deref(), tiered.tier, now);
                             // PAN-385: a needed caller restarts the idle clock.
-                            self.band_strategy.note_needed_heard(now);
+                            // PAN-565: a station we will never call cannot
+                            // hold the band (alerts above still refresh).
+                            if pancetta_core::never_call::shared_check(&self.never_call, call)
+                                .is_none()
+                            {
+                                self.band_strategy.note_needed_heard(now);
+                            }
                         }
                     }
 
@@ -3040,6 +3076,24 @@ impl AutonomousOperator {
                         .filter(|cq| match self.config.pounce_min_tier {
                             Some(min_tier) => cq.tier >= min_tier,
                             None => cq.dx_score >= threshold,
+                        })
+                        // PAN-565: never call a station on the operator's
+                        // never-call list. A content gate, first in line so
+                        // the reported reason is stable.
+                        .filter(|cq| {
+                            let hit = pancetta_core::never_call::shared_check(
+                                &self.never_call,
+                                &cq.callsign,
+                            );
+                            if let Some(hit) = &hit {
+                                slot_skips.borrow_mut().push(CqSkipRecord {
+                                    callsign: Some(cq.callsign.clone()),
+                                    reason: SkipReason::NeverCall {
+                                        entry: hit.entry.clone(),
+                                    },
+                                });
+                            }
+                            hit.is_none()
                         })
                         // PAN-292: honour `CQ DX` and `CQ NA`/`SA`/`EU`/`AS`/
                         // `AF`/`OC`. A content gate, so it runs before the
@@ -9129,3 +9183,7 @@ mod band_hop_tests;
 #[cfg(test)]
 #[path = "autonomous/tests/slot_parity_clock_tests.rs"]
 mod slot_parity_clock_tests;
+
+#[cfg(test)]
+#[path = "autonomous/tests/never_call_tests.rs"]
+mod never_call_tests;

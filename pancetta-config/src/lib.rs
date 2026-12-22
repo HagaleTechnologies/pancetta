@@ -70,6 +70,7 @@ pub mod hound;
 pub mod loader;
 pub mod logging;
 pub mod network;
+pub mod never_call;
 pub mod rig;
 pub mod station;
 pub mod tx_placement;
@@ -88,6 +89,7 @@ pub use hound::*;
 pub use loader::*;
 pub use logging::*;
 pub use network::*;
+pub use never_call::*;
 pub use rig::*;
 pub use station::*;
 pub use tx_placement::*;
@@ -188,6 +190,9 @@ pub struct Config {
     pub alerts: AlertsConfig,
     #[serde(default)]
     pub watchlist: WatchlistConfig,
+    /// Stations pancetta never calls or answers (PAN-565).
+    #[serde(default)]
+    pub never_call: NeverCallConfig,
 
     /// Hound (DXpedition chaser) audio-region configuration
     #[serde(default)]
@@ -264,6 +269,7 @@ impl Default for Config {
             autonomous: AutonomousConfig::default(),
             alerts: AlertsConfig::default(),
             watchlist: WatchlistConfig::default(),
+            never_call: NeverCallConfig::default(),
             hound: hound::HoundConfig::default(),
             fox: fox::FoxConfig::default(),
             tx_placement: tx_placement::TxPlacementConfig::default(),
@@ -308,6 +314,17 @@ fn append_band_plan_warning(config: &Config, warnings: &mut Vec<String>) {
     if let Some(warning) = config.autonomous.band_plan_warning() {
         warnings.push(warning);
     }
+}
+
+/// Push one PAN-565 warning per `[watchlist] pinned` call that is also on
+/// the never-call list (never-call wins). Called beside
+/// [`append_band_plan_warning`] by every config loader that returns warnings.
+fn append_never_call_overlap_warning(config: &Config, warnings: &mut Vec<String>) {
+    warnings.extend(
+        config
+            .never_call
+            .watchlist_overlap_warnings(&config.watchlist),
+    );
 }
 
 impl Config {
@@ -360,6 +377,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings, loader.loaded_files()))
     }
 
@@ -381,6 +399,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings, loader.loaded_files()))
     }
 
@@ -392,6 +411,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: loader.loaded_files(),
             searched: loader.search_paths().to_vec(),
@@ -410,6 +430,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: loader.loaded_files(),
             searched: loader.search_paths().to_vec(),
@@ -434,6 +455,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: vec![path.to_path_buf()],
             searched: Vec::new(),
@@ -470,6 +492,7 @@ impl Config {
         }
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings))
     }
 
@@ -500,6 +523,7 @@ impl Config {
         self.autonomous.validate_section()?;
         self.alerts.validate_section()?;
         self.watchlist.validate_section()?;
+        self.never_call.validate_section()?;
         self.hound.validate_section()?;
         self.fox.validate_section()?;
         self.tx_placement.validate_section()?;
@@ -528,6 +552,7 @@ impl Config {
         self.autonomous.merge_with(other.autonomous);
         self.alerts.merge_with(other.alerts);
         self.watchlist.merge_with(other.watchlist);
+        self.never_call.merge_with(other.never_call);
         self.hound.merge_with(other.hound);
         self.fox.merge_with(other.fox);
         self.tx_placement.merge_with(other.tx_placement);
@@ -2460,6 +2485,11 @@ mod merge_guard {
         assert_carries_all::<WatchlistConfig>(
             "WatchlistConfig",
             &[("pinned", json!(["VP8PJ"]))],
+            |a, b| a.merge_with(b),
+        );
+        assert_carries_all::<NeverCallConfig>(
+            "NeverCallConfig",
+            &[("calls", json!(["DL1ABC", "X9*"]))],
             |a, b| a.merge_with(b),
         );
 

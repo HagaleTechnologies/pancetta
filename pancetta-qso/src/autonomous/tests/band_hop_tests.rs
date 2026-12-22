@@ -1168,3 +1168,36 @@ fn pan449_needed_hop_held_by_an_exchange_is_reported_as_waiting() {
         assert!(h.op.take_held_band_hop().is_none(), "t0 + {} s", 15 * k);
     }
 }
+
+/// PAN-565 (AC16): a needed station on the never-call list does not restart
+/// the idle clock, so it cannot hold the band. Same feed as
+/// `pan385_needed_caller_resets_the_idle_clock`, with VP8PJ listed: the hop
+/// stays at t0 + 600 s.
+#[test]
+fn listed_needed_station_does_not_hold_the_band() {
+    let mut h = Harness::new(AC1_BANDS, vec![], Some("FN42"), |_| {});
+    h.op.set_never_call_source(pancetta_core::never_call::shared(
+        pancetta_core::never_call::NeverCallList::from_entries(["VP8PJ"]),
+    ));
+    h.dial = 14_074_000;
+    let mut first = None;
+    for k in 0..=60 {
+        let now = t0() + secs(15 * k);
+        let mut msgs = two_cqs();
+        if k == 20 {
+            msgs.push(cq("VP8PJ", "GD18"));
+        }
+        let actions = h.slot(now, &msgs, Some(ac1_snapshot(now)));
+        if k == 20 {
+            // Its CQ still refreshes the DX watchlist (alerts never transmit).
+            assert!(h.op.watchlist_callsigns().contains(&"VP8PJ".to_string()));
+        }
+        if let Some((dial, reason)) = hop_of(&actions) {
+            first = Some((k, dial, reason));
+            break;
+        }
+    }
+    let (k, dial, _) = first.expect("a hop");
+    assert_eq!(k * 15, 600, "a listed needed caller must not hold the band");
+    assert_eq!(dial, 18_100_000);
+}

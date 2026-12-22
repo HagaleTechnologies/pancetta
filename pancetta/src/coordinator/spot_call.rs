@@ -421,6 +421,17 @@ pub(crate) async fn handle_spot_call(ctx: &SpotCallCtx, call: SpotCall) {
         )
         .await;
     }
+    // PAN-565: refuse a never-call station before any QSY, so the rig never
+    // moves for a call the StartQso handler would refuse anyway.
+    let manager = ctx.qso_manager_watch.borrow().clone();
+    if let Some(manager) = manager {
+        if let Some(hit) = manager.never_call_refusal(&call.callsign).await {
+            let line = pancetta_core::never_call::status_text(&call.callsign, &hit);
+            info!(target: "qso.security", "Spot call refused: {}", line);
+            ctx.qsy.status(line, pancetta_core::DiagnosticLevel::Warn);
+            return;
+        }
+    }
     match ctx.admit(&call, ctx.keyed()).await {
         SpotAdmission::Refuse(line) => {
             info!(target: "tx.policy", "Spot call refused: {}", line);

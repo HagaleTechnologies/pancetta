@@ -1981,6 +1981,31 @@ five minutes. Tier alerts suppress uncertain cqdx fallback evidence during
 need-list outages, while locally established band needs and pins remain usable.
 These settings require a restart, like existing autonomous score settings.
 
+## Never-call list
+
+`[never_call]` lists stations pancetta never calls or answers (PAN-565). It
+covers the autonomous pounce, the automatic answer to a station calling us,
+a reply to our own CQ, manual calls (Space, Callers Enter, `Shift+H`), remote
+calls from the station agent and WSJT-X UDP, queued manual calls and
+keep-calling re-sends. A contact the station has already answered finishes.
+The list only removes transmissions; it never relaxes another gate.
+
+```toml
+[never_call]
+# Stations pancetta never calls or answers. An exact call also covers its
+# portable forms (DL1ABC covers DL1ABC/P and W1/DL1ABC). A trailing * matches
+# a prefix (X9* covers X91AA). A contact the station has already answered
+# finishes. Default: empty.
+calls = ["DL1ABC", "X9*"]
+```
+
+Entries are trimmed and uppercased. Letters, digits and `/` are allowed, plus
+one `*` at the end. An empty entry, a bare `*`, a `*` anywhere but the end, or
+any other character fails loading with
+`Invalid value for field never_call.calls`. A station that is also pinned in
+`[watchlist]` keeps its alerts but is never called; `pancetta config
+--validate` prints one `WARNING:` line per such call.
+
 ## Contest scoring
 
 Contest scoring is off when `[contest]` is absent. It is startup-only and
