@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-562: cqdx.io live spots now reach DX Hunter. With `[network.cqdx]` enabled and the TUI running, each spot poll adds or refreshes a `NET` row that shows the spot's band in the Band column, and Space on that row takes the existing PAN-287 spot call. A station pancetta already hears keeps its own SNR, audio offset and band. Headless runs are unchanged. The live-spots response shape is still unverified against the live cqdx.io API.
+
 - PAN-566: Band Activity can now be filtered. With Band Activity focused, `n` cycles the preset (all, needed, not worked on this band, CQ only), `Shift+N` opens a prompt on the panel's bottom border that matches part of a call, grid or entity (Enter keeps the text, Esc puts back the old text), and `Esc` clears the filter. The title shows the filter and how many rows remain, for example `Band Activity — needed 4/30`, and a filter that hides every row reads `No match` / `Esc clears filter`. A station calling us is never hidden. The filter is display only and not saved: autonomous mode, alerts, spots, logging and the UDP feed still see every decode, and every launch starts with it off. Not yet checked on a real terminal.
 
 - PAN-561: internal only. `opportunity_poller_backs_off_and_recovers_from_needed_500s` now holds its no-retry checkpoint 60 s after the server served the first 500, instead of 59 s after the test paused Tokio time. The old checkpoint sat short of 60 s by the real time before the pause, so a retry up to about a second early still passed, and a stall of a second or more before the pause failed a correct poller. No behaviour change.

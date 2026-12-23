@@ -1818,6 +1818,27 @@ fn toggle_autonomous_with_permission(
 }
 
 impl super::ApplicationCoordinator {
+    /// Open the TUI message channel and keep a sender on the coordinator
+    /// (`tui_msg_tx`) for producers that start after the TUI pipeline, such
+    /// as the cqdx spot poller (PAN-562). Called once, from
+    /// `start_tui_pipeline`; headless runs never call it, so `tui_msg_tx`
+    /// stays `None` there.
+    ///
+    /// The channel is UNBOUNDED (PAN-316): a stalled TUI consumer must never
+    /// block the relay — reliable events (decodes, QSO and control traffic)
+    /// are retained in memory while low-value waterfall/audio samples are
+    /// dropped behind counters at the output pressure limit.
+    pub(super) fn open_tui_message_channel(
+        &mut self,
+    ) -> (
+        crossbeam_channel::Sender<pancetta_tui::tui_runner::TuiMessage>,
+        crossbeam_channel::Receiver<pancetta_tui::tui_runner::TuiMessage>,
+    ) {
+        let (tx, rx) = crossbeam_channel::unbounded::<pancetta_tui::tui_runner::TuiMessage>();
+        self.tui_msg_tx = Some(tx.clone());
+        (tx, rx)
+    }
+
     /// Start TUI component with point-to-point decoded message channel
     // rationale: wires many independent channel endpoints and shared handles into
     // the TUI task; a params struct would just relocate the same fields.
@@ -1845,14 +1866,10 @@ impl super::ApplicationCoordinator {
         let tui_last_input = self.last_operator_input_ms.clone();
 
         // Create TUI message/command channels for the TuiRunner. The
-        // message channel is UNBOUNDED (PAN-316): a stalled TUI consumer
-        // must never block the relay — reliable events (decodes, QSO and
-        // control traffic) are retained in memory while low-value
-        // waterfall/audio samples are dropped behind counters at the
-        // output pressure limit. The command channel stays bounded
-        // (TUI → coordinator, small).
-        let (tui_msg_tx, tui_msg_rx) =
-            crossbeam_channel::unbounded::<pancetta_tui::tui_runner::TuiMessage>();
+        // message channel comes from `open_tui_message_channel`, which keeps
+        // a sender for the cqdx spot poller (PAN-562). The command channel
+        // stays bounded (TUI → coordinator, small).
+        let (tui_msg_tx, tui_msg_rx) = self.open_tui_message_channel();
         let (tui_cmd_tx, tui_cmd_rx) =
             crossbeam_channel::bounded::<pancetta_tui::tui_runner::TuiCommand>(1000);
         let initial_band =

@@ -1554,3 +1554,7 @@ mod tests {
 #[cfg(test)]
 #[path = "dx_hunter/tests/external_source_tests.rs"]
 mod external_source_tests;
+
+#[cfg(test)]
+#[path = "dx_hunter/tests/network_spot_band_tests.rs"]
+mod network_spot_band_tests;
