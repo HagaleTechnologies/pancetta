@@ -757,6 +757,21 @@ pub(super) fn never_call_gate_denial(
     pancetta_core::never_call::shared_check(list, partner).map(|_| FinalGateDenial::NeverCall)
 }
 
+/// PAN-565: [`resolve_unanswered_partner`] for every bundle member, in the
+/// same order as `ids`. Awaited beside [`resolve_callsigns`], before Step 3's
+/// trim; [`super::bundle::never_call_member_mask`] then reads the list
+/// synchronously at Step 4b and Step 4d.
+pub(super) async fn resolve_unanswered_partners(
+    ids: &[Option<String>],
+    qso_manager_watch: &tokio::sync::watch::Receiver<Option<pancetta_qso::QsoManager>>,
+) -> Vec<Option<(String, pancetta_core::never_call::SharedNeverCallList)>> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        out.push(resolve_unanswered_partner(id.as_deref(), qso_manager_watch).await);
+    }
+    out
+}
+
 /// PAN-141 (Step 4b) / PAN-148 (Step 4d): resolves every id's DX callsign —
 /// the batch form of [`resolve_their_callsign`] for a multi-TX bundle.
 /// Callers running this for the Step 4d final gate MUST call it BEFORE

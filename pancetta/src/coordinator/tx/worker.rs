@@ -5297,6 +5297,14 @@ impl super::super::ApplicationCoordinator {
                                     let step_4b_callsigns =
                                         resolve_callsigns(&encoded_qso_ids, &qso_manager_watch)
                                             .await;
+                                    // PAN-565: every member's unanswered partner, resolved
+                                    // in the same async pass; the list is read
+                                    // synchronously below.
+                                    let step_4b_unanswered = resolve_unanswered_partners(
+                                        &encoded_qso_ids,
+                                        &qso_manager_watch,
+                                    )
+                                    .await;
                                     let (live_mask, parity_hold_mask) = bundle_live_mask(
                                         &encoded_qso_ids,
                                         &step_4b_callsigns,
@@ -5364,6 +5372,39 @@ impl super::super::ApplicationCoordinator {
                                             )
                                             .await;
                                         }
+                                    }
+
+                                    // PAN-565: a member whose unanswered partner is now on
+                                    // the never-call list is folded into `live_mask` as
+                                    // not-live, so the per-item drop + re-encode below airs
+                                    // the remaining members. `never_call_drop_mask` only
+                                    // steers the per-item reason text below.
+                                    let never_call_drop_mask =
+                                        never_call_member_mask(&step_4b_unanswered);
+                                    for (item, (live, &listed)) in items
+                                        .iter()
+                                        .zip(live_mask.iter_mut().zip(never_call_drop_mask.iter()))
+                                    {
+                                        if !*live || !listed {
+                                            continue;
+                                        }
+                                        *live = false;
+                                        info!(
+                                            target: "pancetta::tx.policy",
+                                            "dropping multi-TX item at key-time: '{}' (partner is on the never-call list)",
+                                            item.message_text
+                                        );
+                                        emit_diagnostic(
+                                            &message_bus,
+                                            "tx.policy",
+                                            pancetta_core::DiagnosticLevel::Info,
+                                            format!(
+                                                "dropping multi-TX item at key-time: '{}' (on the never-call list)",
+                                                item.message_text
+                                            ),
+                                            item.qso_id.as_deref(),
+                                        )
+                                        .await;
                                     }
 
                                     if !live_mask.iter().any(|&live| live) {
@@ -5605,12 +5646,16 @@ impl super::super::ApplicationCoordinator {
                                             // Partial staleness: report the dropped item(s), then
                                             // re-encode just the still-live subset.
                                             for (
-                                                ((item, &live), &held_for_binding),
+                                                (
+                                                    ((item, &live), &held_for_binding),
+                                                    &never_call_dropped,
+                                                ),
                                                 (&parity_held, &band_dropped),
                                             ) in items
                                                 .iter()
                                                 .zip(live_mask.iter())
                                                 .zip(identity_hold_mask.iter())
+                                                .zip(never_call_drop_mask.iter())
                                                 .zip(
                                                     parity_hold_mask
                                                         .iter()
@@ -5634,6 +5679,14 @@ impl super::super::ApplicationCoordinator {
                                                         info!(
                                                             target: "pancetta::tx.policy",
                                                             "holding multi-TX item at key-time for QSO {}: its remote binding changed during the pre-PTT wait and conflicts with the bundle's: '{}'",
+                                                            item.qso_id.as_deref().unwrap_or("?"),
+                                                            item.message_text
+                                                        );
+                                                    } else if never_call_dropped {
+                                                        // PAN-565: diagnostic already emitted when the never-call mask was folded.
+                                                        info!(
+                                                            target: "pancetta::tx.policy",
+                                                            "dropping multi-TX item at key-time for QSO {}: on the never-call list: '{}'",
                                                             item.qso_id.as_deref().unwrap_or("?"),
                                                             item.message_text
                                                         );
@@ -5992,6 +6045,14 @@ impl super::super::ApplicationCoordinator {
                                         &qso_manager_watch,
                                     )
                                     .await;
+                                    // PAN-565: every survivor's unanswered partner, resolved
+                                    // here for the same reason; the list itself is read
+                                    // synchronously in Step 4d below.
+                                    let final_gate_unanswered = resolve_unanswered_partners(
+                                        &encoded_qso_ids_final,
+                                        &qso_manager_watch,
+                                    )
+                                    .await;
 
                                     // --- Step 3 (final): build the audio buffer,
                                     // refreshed against real time ---
@@ -6206,6 +6267,16 @@ impl super::super::ApplicationCoordinator {
                                             &active_tx_qsos,
                                             &cross_time_state,
                                         );
+                                    // PAN-565: a member listed since Step 4b aborts the
+                                    // bundle, as a stale member does. Synchronous: nothing
+                                    // is awaited between this read and the PTT-on it gates.
+                                    let final_never_call_mask =
+                                        never_call_member_mask(&final_gate_unanswered);
+                                    let final_live_mask: Vec<bool> = final_live_mask
+                                        .iter()
+                                        .zip(final_never_call_mask.iter())
+                                        .map(|(&live, &listed)| live && !listed)
+                                        .collect();
                                     if !final_live_mask.iter().all(|&live| live) {
                                         last_ptt_off_ms
                                             .store(super::super::now_epoch_ms(), Ordering::Release);
@@ -6225,6 +6296,14 @@ impl super::super::ApplicationCoordinator {
                                             .count();
                                         let hold_summary =
                                             bundle_hold_summary(&final_parity_hold_mask);
+                                        let never_call_listed =
+                                            final_never_call_mask.iter().filter(|&&l| l).count();
+                                        if never_call_listed > 0 {
+                                            info!(
+                                                target: "pancetta::tx.policy",
+                                                "{never_call_listed} multi-TX bundle member(s) put on the never-call list since the key-time check"
+                                            );
+                                        }
                                         info!(
                                             target: "pancetta::tx.policy",
                                             "dropping multi-TX bundle at final pre-PTT check: {newly_stale} of {} item(s) ended or held ({hold_summary}) since the key-time check ({held} held)",

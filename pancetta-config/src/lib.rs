@@ -1156,6 +1156,35 @@ impl Config {
         Ok(())
     }
 
+    /// PAN-565: replace `[never_call] calls`, creating the section when it is
+    /// absent and preserving other config keys and comments. Each entry is
+    /// normalized (trimmed, uppercased) first; a malformed entry is refused
+    /// and nothing is written, so the file always loads afterwards.
+    pub fn set_never_call_in_file<P: AsRef<std::path::Path>>(
+        &self,
+        path: P,
+        calls: &[String],
+    ) -> ConfigResult<()> {
+        let path = path.as_ref();
+        let mut normalized = Vec::with_capacity(calls.len());
+        for raw in calls {
+            let entry = pancetta_core::never_call::normalize_entry(raw).map_err(|e| {
+                ConfigError::InvalidValue {
+                    field: "never_call.calls".into(),
+                    value: e.entry,
+                }
+            })?;
+            normalized.push(toml::Value::String(entry));
+        }
+        let mut doc = Self::read_edit_doc(path)?;
+        let table = Self::edit_table_at(doc.as_item_mut(), &["never_call"], "")?
+            .as_table_like_mut()
+            .expect("table");
+        Self::set_edit_leaf(table, "calls", &toml::Value::Array(normalized))?;
+        Self::write_secure_atomic(path, &doc.to_string())?;
+        Ok(())
+    }
+
     /// Replace the full per-band receive-gain map, preserving unrelated
     /// configuration and comments through the secure atomic writer.
     pub fn set_rig_receive_gain_presets_in_file<P: AsRef<std::path::Path>>(
