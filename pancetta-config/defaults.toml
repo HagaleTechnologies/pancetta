@@ -244,6 +244,9 @@ enabled_modes = [
     "JS8",
 ]
 
+[network.psk_reporter.heard_by]
+enabled = false
+
 [network.psk_reporter.reporter_info]
 software_name = "Pancetta"
 software_version = "0.9.6"
