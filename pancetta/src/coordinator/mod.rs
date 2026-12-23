@@ -24,6 +24,7 @@ mod autonomous;
 mod band_hop;
 mod clock_monitor;
 mod config_reload;
+mod cqdx;
 mod desense;
 mod dsp;
 mod dx_cluster;
@@ -1413,6 +1414,11 @@ pub struct ApplicationCoordinator {
     /// cqdx.io integration bridge (None = degraded mode).
     cqdx_bridge: Option<std::sync::Arc<crate::cqdx_bridge::CqdxBridge>>,
 
+    /// TUI message sender kept by `open_tui_message_channel` when
+    /// `start_tui_pipeline` opens the channel; `None` when headless. Read by
+    /// `start_cqdx_component` so cqdx live spots reach DX Hunter (PAN-562).
+    tui_msg_tx: Option<crossbeam_channel::Sender<pancetta_tui::tui_runner::TuiMessage>>,
+
     /// Sender for waterfall data to the autonomous operator. Created at
     /// construction time (alongside `waterfall_to_auto_rx`) so it's already
     /// `Some` by the time `start_pipeline()` spawns the FT8 thread that
@@ -2595,6 +2601,7 @@ impl ApplicationCoordinator {
                 ),
             ),
             cqdx_bridge: None,
+            tui_msg_tx: None,
             waterfall_to_auto_tx: Some(waterfall_to_auto_tx),
             waterfall_to_auto_rx: Some(waterfall_to_auto_rx),
             active_qso_ap: std::sync::Arc::new(std::sync::RwLock::new(Vec::new())),
@@ -2852,72 +2859,7 @@ impl ApplicationCoordinator {
         self.start_qso_component().await?;
 
         // Initialize cqdx.io integration (before autonomous, so rarity/needed data is available)
-        {
-            let config = self.config.read().await;
-            if let Some(bridge) = crate::cqdx_bridge::CqdxBridge::from_config(
-                &config.network.cqdx,
-                self.cached_lookup.clone(),
-            )
-            .map(|b| {
-                b.with_operating_frequency(self.operating_frequency_hz.clone())
-                    .with_worked_references(self.worked_references.clone())
-            }) {
-                drop(config);
-                // PAN-93: the bridge registers and its poller runs whether or
-                // not this first attempt succeeds. Whatever did not load is
-                // marked unavailable on the lookup (readiness strip) and the
-                // poller retries it; spot polling waits for the needed list.
-                let bridge = std::sync::Arc::new(bridge);
-                match bridge.startup().await {
-                    Ok(()) => info!("cqdx.io integration initialized"),
-                    Err(e) => warn!(
-                        "cqdx.io startup incomplete ({e}); needed lists unavailable, retrying in the background"
-                    ),
-                }
-                let poller_handle = bridge.spawn_spot_poller(
-                    self.shutdown_signal.clone(),
-                    self.last_decode_timestamp.clone(),
-                    None,
-                    None, // TUI tx — set up later in pipeline if available
-                );
-                // Wrap the JoinHandle<()> into JoinHandle<Result<()>> for named_task_handles
-                let wrapped = tokio::spawn(async move {
-                    poller_handle
-                        .await
-                        .map_err(|e| anyhow::anyhow!("cqdx poller join error: {}", e))?;
-                    Ok(())
-                });
-                self.named_task_handles
-                    .push((ComponentId::DxCluster, wrapped));
-                // PAN-385: the all-band needed-activity poll feeds the band
-                // hopper's needed trigger, so it runs only when that is on.
-                let opportunity_candidates = {
-                    let config = self.config.read().await;
-                    let hopping = &config.autonomous.band_hopping;
-                    (hopping.enabled && hopping.needed_activity)
-                        .then(|| band_hop::opportunity_candidate_bands(&config.autonomous))
-                };
-                if let Some(candidates) = opportunity_candidates {
-                    let opportunity_handle = bridge.spawn_opportunity_poller(
-                        self.shutdown_signal.clone(),
-                        self.last_decode_timestamp.clone(),
-                        candidates,
-                    );
-                    let wrapped = tokio::spawn(async move {
-                        opportunity_handle.await.map_err(|e| {
-                            anyhow::anyhow!("cqdx opportunity poller join error: {}", e)
-                        })?;
-                        Ok(())
-                    });
-                    self.named_task_handles
-                        .push((ComponentId::DxCluster, wrapped));
-                }
-                self.cqdx_bridge = Some(bridge);
-            } else {
-                drop(config);
-                info!("cqdx.io integration not configured, running in degraded mode");
-            }
-        }
+        self.start_cqdx_component().await;
 
         // hb-062 + Phase-5 hardening #1: build production FP filter.
         // Sources:
@@ -5903,3 +5845,7 @@ mod tui_slot_timing_tests;
 #[cfg(test)]
 #[path = "tests/data_dir_tests.rs"]
 mod data_dir_tests;
+
+#[cfg(test)]
+#[path = "tests/cqdx_spot_feed_tests.rs"]
+mod cqdx_spot_feed_tests;

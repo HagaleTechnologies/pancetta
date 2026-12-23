@@ -73,10 +73,14 @@
   the rig and calls at the spot's offset (`docs/DECISIONS/tui.md`). Left open:
   - ~~The rig's data mode is not set on a QSY (A13 / review L4-24).~~ Covered by PAN-276: with
     `[rig] data_mode` set, rigctld reapplies the mode after every commanded frequency change.
-  - cqdx spots do not reach DX Hunter yet (`spawn_spot_poller(…, None, None)`, review L4-10);
-    once wired they take the same path.
-  - DX Hunter rows on another band carry no band tag, so the operator learns that Space will QSY
-    only from the keypress status line.
+  - ~~cqdx spots do not reach DX Hunter yet (`spawn_spot_poller(…, None, None)`, review L4-10);
+    once wired they take the same path.~~ Fixed by PAN-562 (2026-12): `start_tui_pipeline` keeps
+    the TUI sender on the coordinator (`open_tui_message_channel`) and `start_cqdx_component`
+    hands it to the poller. cqdx rows take the PAN-287 path unchanged, and headless runs pass
+    `None`.
+  - ~~DX Hunter rows on another band carry no band tag, so the operator learns that Space will QSY
+    only from the keypress status line.~~ Covered by PAN-345: DX Hunter's Band column shows each
+    row's band.
   - An autonomous band hop can undo a manual spot QSY. Since PAN-385 a `[[autonomous.band_plan]]`
     window acts only on entry, so it leaves a manual QSY alone until the next window starts, but a
     needed-activity hop can still move away from it after `needed_idle_secs`.

@@ -6147,6 +6147,13 @@ impl App {
             entry.last_seen_network = Some(spot.last_seen);
             // PAN-287: keep the spot RF current (the DX can move).
             entry.spot_rf_hz = Some(spot.frequency_hz);
+            // PAN-562: a network-only row has no local band, so its Band
+            // column follows the latest spot, the band Space tunes to. A
+            // locally heard row keeps its own band and frequency.
+            if matches!(entry.source, SpotSource::Network) {
+                entry.frequency = spot.frequency_hz as f64 / 1_000_000.0;
+                entry.band = pancetta_core::Band::from_frequency(spot.frequency_hz);
+            }
             // cqdx is authoritative for needs; keep them current each tick.
             entry.needed = spot.needed;
             entry.atno = spot.atno;
@@ -12777,3 +12784,7 @@ mod select_band_tests;
 #[cfg(test)]
 #[path = "app/tests/band_filter_tests.rs"]
 mod band_filter_tests;
+
+#[cfg(test)]
+#[path = "app/tests/network_spot_merge_tests.rs"]
+mod network_spot_merge_tests;
