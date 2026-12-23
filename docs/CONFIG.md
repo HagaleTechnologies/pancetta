@@ -576,6 +576,7 @@ slot_parity = "auto"       # "even", "odd", or "auto"
 cq_after_idle_cycles = 10  # Idle TX cycles before calling CQ (~150 s at 10)
 cq_no_response_switch_after = 4 # Consecutive no-response self-CQs before switching TX frequency (Auto mode only)
 qso_stall_switch_after = 4 # Consecutive stalled mid-QSO cycles before switching/reverting TX offset (Auto mode only)
+hold_when_busy = false     # Hold a manual call's repeats while the DX works someone else (restart required)
 max_concurrent_qsos = 1    # Cap on simultaneous in-flight QSOs
 tx_offset_hz = 1500.0      # Preferred TX audio offset (100–3000 Hz)
 min_dx_score = 0.3         # Minimum DX score (0–1) to answer a CQ
@@ -594,6 +595,7 @@ recent_failure_window_secs = 1800 # Seconds after the latest failed QSO; 0 disab
 | `cq_after_idle_cycles` | integer | `10` | TX cycles with nothing to do before calling CQ. Must be ≥ 1. |
 | `cq_no_response_switch_after` | integer | `4` | Consecutive self-CQs with zero responses before switching TX frequency. Auto mode only (Hold mode tracks but never acts). Must be ≥ 1. |
 | `qso_stall_switch_after` | integer | `4` | Consecutive stalled mid-QSO cycles before switching/reverting the QSO's TX offset. Auto mode only. Threaded into `pancetta_qso::QsoManagerConfig::TimeoutConfig::qso_stall_switch_after` by the coordinator. Must be ≥ 1. |
+| `hold_when_busy` | bool | `false` | Hold repeat calls of a manual call while the DX is in a report exchange with another station. Resumes when the DX sends RR73, RRR, 73, RR or CQ, or after 90 s with no busy decode. Applies with autonomous mode off. Never applies to Hound calls. Never raises the call limit or extends the 5-minute call watchdog. The opening call and a call already handed to the transmitter still go out. Requires restart. |
 | `max_concurrent_qsos` | integer | `1` | Simultaneous active QSOs (multi-stream TX). Also caps manual opens (PAN-78): a new manual call, caller reply, Hound engage or CQ is refused while this many QSOs are active (Fox mode uses `[fox].max_streams`). Must be ≥ 1. |
 | `tx_offset_hz` | float | `1500.0` | Validated to 100–3000 Hz. |
 | `min_dx_score` | float | `0.3` | 0.0–1.0. Decoded CQs scoring below this are not answered. |
@@ -1694,7 +1696,7 @@ revocation does not depend on cqdx availability.
 **Explicitly restart-required (a diagnostic says so on save):**
 
 - Autonomous `slot_parity`, `needed_means`, `unattended_policy`,
-  `max_concurrent_qsos`, `tx_offset_hz`, `qso_stall_switch_after`, `frequency.*`,
+  `max_concurrent_qsos`, `tx_offset_hz`, `qso_stall_switch_after`, `hold_when_busy`, `frequency.*`,
   `listen_cycle.*`, `band_hopping.*`, `band_plan` and `priorities.*`.
 - Station identity and `power_watts` (log metadata), and every rig setting
   except receive gain presets, including hardware bindings, band plans and
