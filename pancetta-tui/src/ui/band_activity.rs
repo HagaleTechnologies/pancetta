@@ -281,10 +281,19 @@ fn create_message_row<'a>(
         .filter(|_| !msg.is_own_tx)
         .map(|call| app.dx_need_flags_shown(call, msg.needed, msg.atno))
         .unwrap_or((false, false));
+    // PAN-565: a station on the never-call list leads its Call cell with
+    // `⊘ ` in place of `→ ` / `● ` and takes `theme.muted` below. Own-TX
+    // rows never change. Rows stay visible; nothing is hidden.
+    let never_call_listed = !msg.is_own_tx
+        && msg
+            .call_sign
+            .as_deref()
+            .is_some_and(|c| app.never_call_hit(c).is_some());
     let call_str = if msg.is_own_tx {
         "» TX".to_string()
     } else {
         match msg.call_sign.as_deref() {
+            Some(c) if never_call_listed => format!("⊘ {}", c),
             Some(c) if msg.is_directed_at_us => format!("→ {}", c),
             Some(c) if is_engaged => format!("● {}", c),
             Some(c) => c.to_string(),
@@ -366,6 +375,8 @@ fn create_message_row<'a>(
 
     let call_style = if msg.is_own_tx {
         own_tx_style
+    } else if never_call_listed {
+        app.theme.muted
     } else if msg.is_directed_at_us {
         directed_style
     } else if is_globally_focused {
@@ -389,7 +400,8 @@ fn create_message_row<'a>(
     // BOLD. A filled focus (HighContrast) keeps its pair
     // (`Theme::engaged_call`).
     let call_style = if is_engaged {
-        let base_is_focus = is_globally_focused && !msg.is_own_tx && !msg.is_directed_at_us;
+        let base_is_focus =
+            is_globally_focused && !msg.is_own_tx && !msg.is_directed_at_us && !never_call_listed;
         app.theme.engaged_call(call_style, base_is_focus)
     } else {
         call_style
@@ -1100,3 +1112,7 @@ mod external_tag_tests;
 #[cfg(test)]
 #[path = "band_activity/tests/filter_title_tests.rs"]
 mod filter_title_tests;
+
+#[cfg(test)]
+#[path = "band_activity/tests/never_call_marker_tests.rs"]
+mod never_call_marker_tests;

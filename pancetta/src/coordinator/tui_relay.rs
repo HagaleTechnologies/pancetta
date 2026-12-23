@@ -1867,6 +1867,17 @@ impl super::ApplicationCoordinator {
             mode: initial_drive.mode,
             available: initial_drive.available,
         });
+        // PAN-565: seed the TUI's display copy of the never-call list so
+        // listed rows show the excluded marker. Display only: every refusal
+        // still reads `self.never_call`, which fails closed when poisoned.
+        let never_call_entries = self
+            .never_call
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries();
+        let _ = tui_msg_tx.send(pancetta_tui::tui_runner::TuiMessage::NeverCallUpdate {
+            entries: never_call_entries,
+        });
 
         // Set up station coordinates for distance/bearing calculation
         let station_coords = {

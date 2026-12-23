@@ -59,6 +59,21 @@ pub(super) fn bundle_live_mask(
     (live_mask, parity_hold_mask)
 }
 
+/// PAN-565: per-member never-call mask for a multi-TX bundle, SYNCHRONOUS.
+/// `true` marks a member whose unanswered partner (resolved earlier by
+/// [`resolve_unanswered_partners`], same order as the bundle) is on the
+/// never-call list now, so it must not air. A member with no unanswered
+/// partner (CQ, answered contact, no QSO) is never marked. A poisoned list
+/// lock marks every member that has an unanswered partner (fails closed).
+pub(super) fn never_call_member_mask(
+    unanswered: &[Option<(String, pancetta_core::never_call::SharedNeverCallList)>],
+) -> Vec<bool> {
+    unanswered
+        .iter()
+        .map(|member| never_call_gate_denial(member.as_ref()).is_some())
+        .collect()
+}
+
 /// Build the TX-strip status items for a multi-TX bundle, tagging every item
 /// with the SAME `deferred` flag — a bundle either defers as a whole or
 /// doesn't (all its items share one parity/slot, per the bundling logic).

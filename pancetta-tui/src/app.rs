@@ -1842,6 +1842,11 @@ pub struct App {
     pub offset_modal: OffsetModalState,
     pub watchlist_modal: OffsetModalState,
     pub pinned_callsigns: std::collections::HashSet<String>,
+    /// PAN-565: the never-call list as last relayed by the coordinator
+    /// (`TuiMessage::NeverCallUpdate`). Display only: rows it covers show
+    /// the `⊘` marker. The coordinator's shared list stays authoritative
+    /// for every refusal.
+    pub never_call: pancetta_core::never_call::NeverCallList,
     /// Held TX audio offset in Hz, or `None` when in Auto mode. Set
     /// optimistically on the TUI side when the operator applies the offset
     /// modal; the coordinator echo is authoritative.
@@ -2169,6 +2174,7 @@ impl App {
             offset_modal: OffsetModalState::default(),
             watchlist_modal: OffsetModalState::default(),
             pinned_callsigns: Default::default(),
+            never_call: Default::default(),
             tx_offset_hold_hz: None,
             split_tx_hz: 0,
             out_of_band_warned: false,
@@ -4549,6 +4555,19 @@ impl App {
             station.watchlisted =
                 station.pinned || watchlisted.contains(&station.call_sign.to_uppercase());
         }
+    }
+
+    /// PAN-565: bulk-replace the TUI's copy of the never-call list from
+    /// `TuiMessage::NeverCallUpdate`. Entries the matcher rejects are
+    /// skipped (the coordinator only relays normalized entries).
+    pub fn apply_never_call(&mut self, entries: &[String]) {
+        self.never_call = pancetta_core::never_call::NeverCallList::from_entries(entries);
+    }
+
+    /// PAN-565: the never-call entry covering `call`, if any, read from the
+    /// TUI's copy of the list (base call and `X9*` prefix rules included).
+    pub fn never_call_hit(&self, call: &str) -> Option<pancetta_core::never_call::NeverCallHit> {
+        self.never_call.check(call)
     }
 
     pub fn update_component_status(

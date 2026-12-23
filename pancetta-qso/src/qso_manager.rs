@@ -5396,14 +5396,13 @@ mod recheck_repro_tests;
 mod corrected_report_air_timeline_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "qso_manager/tests/never_call_tests.rs"]
 mod never_call_tests;
-=======
+
+#[cfg(test)]
 #[path = "qso_manager/tests/busy_hold_classify_tests.rs"]
 mod busy_hold_classify_tests;
 
 #[cfg(test)]
 #[path = "qso_manager/tests/busy_hold_tests.rs"]
 mod busy_hold_tests;
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0

@@ -518,6 +518,11 @@ pub enum TuiMessage {
         callsigns: Vec<String>,
         pinned: Vec<String>,
     },
+    /// PAN-565: the never-call list's normalized entries. Full resync each
+    /// time; `App::apply_never_call` bulk-replaces. Display only.
+    NeverCallUpdate {
+        entries: Vec<String>,
+    },
     /// Ring the configured terminal bell.
     AlertBell,
     /// A station's US state/territory became known (PAN-85). Sent at most
@@ -1474,6 +1479,9 @@ impl TuiRunner {
             }
             TuiMessage::DxWatchlistUpdate { callsigns, pinned } => {
                 app.apply_dx_watchlist(&callsigns, &pinned);
+            }
+            TuiMessage::NeverCallUpdate { entries } => {
+                app.apply_never_call(&entries);
             }
             TuiMessage::StationState { callsign, state } => {
                 app.set_station_state(&callsign, &state);

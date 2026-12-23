@@ -2006,7 +2006,9 @@ one `*` at the end. An empty entry, a bare `*`, a `*` anywhere but the end, or
 any other character fails loading with
 `Invalid value for field never_call.calls`. A station that is also pinned in
 `[watchlist]` keeps its alerts but is never called; `pancetta config
---validate` prints one `WARNING:` line per such call.
+--validate` prints one `WARNING:` line per such call. In Band Activity a
+listed station's Call cell leads with `⊘` in the muted colour, from the list
+as loaded at startup.
 
 ## Contest scoring
 
