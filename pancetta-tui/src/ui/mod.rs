@@ -1361,20 +1361,33 @@ fn waterfall_title(
 
 /// Create a styled block for panels
 pub fn create_panel_block<'a>(title: &'a str, is_active: bool, app: &App) -> Block<'a> {
+    create_panel_block_spans(
+        vec![Span::styled(title, panel_title_style(is_active, app))],
+        is_active,
+        app,
+    )
+}
+
+/// The panel title style: the focused title style when active, else `title`.
+pub fn panel_title_style(is_active: bool, app: &App) -> Style {
+    if is_active {
+        app.theme.focus.add_modifier(Modifier::BOLD)
+    } else {
+        app.theme.title
+    }
+}
+
+/// A styled panel block whose title is several spans (PAN-566: Band
+/// Activity's filter label). The caller styles each span.
+pub fn create_panel_block_spans<'a>(title: Vec<Span<'a>>, is_active: bool, app: &App) -> Block<'a> {
     let border_style = if is_active {
         app.theme.focus.add_modifier(Modifier::BOLD)
     } else {
         app.theme.border
     };
 
-    let title_style = if is_active {
-        app.theme.focus.add_modifier(Modifier::BOLD)
-    } else {
-        app.theme.title
-    };
-
     Block::default()
-        .title(Span::styled(title, title_style))
+        .title(Line::from(title))
         .borders(Borders::ALL)
         .border_style(border_style)
 }
@@ -4772,6 +4785,10 @@ mod view_render_tests {
 #[cfg(test)]
 #[path = "tests/footer_tests.rs"]
 mod footer_tests;
+
+#[cfg(test)]
+#[path = "tests/busy_hold_row_tests.rs"]
+mod busy_hold_row_tests;
 
 /// Task 19: pure geometry tests for `view_rects`/`hit_test` — the shared
 /// rect map that makes mouse clicking reliable. No terminal/Frame involved;

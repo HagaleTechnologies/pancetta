@@ -37,6 +37,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod app;
+pub mod band_filter;
 pub mod config;
 pub mod dx_need;
 pub mod dx_reason;

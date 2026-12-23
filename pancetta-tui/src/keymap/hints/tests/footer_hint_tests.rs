@@ -23,6 +23,7 @@ fn every_footer_hint_resolves_to_its_action() {
                     zoomed,
                     stopped_by_operator,
                     rig_field_is_model: false,
+                    band_filter_on: false,
                 };
                 for h in footer_hints(panel) {
                     assert!(!h.binds.is_empty(), "{panel:?} hint {} binds no key", h.key);

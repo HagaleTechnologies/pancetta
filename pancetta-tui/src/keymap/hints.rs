@@ -91,6 +91,14 @@ const BAND_ACTIVITY: &[FooterHint] = &[
         4,
         &[(KeyCode::Char('d'), NONE, Action::OpenDevicePicker)],
     ),
+    // PAN-566: ranked below `v:View` (9) so the 80 and 100 column footers
+    // stay as they were; it shows only once everything else fits.
+    hint(
+        "n",
+        ":Filter",
+        10,
+        &[(KeyCode::Char('n'), NONE, Action::CycleBandFilter)],
+    ),
 ];
 
 const DX_HUNTER: &[FooterHint] = &[

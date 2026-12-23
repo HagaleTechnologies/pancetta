@@ -150,6 +150,25 @@ pub(super) const SCENARIOS: &[Scenario] = &[
         rich: true,
         setup: |a| a.tx_policy = pancetta_core::TxPolicy::Disabled,
     },
+    // PAN-566: a Band Activity filter on (Esc clears it), and its open
+    // filter-text prompt (a text-entry scope).
+    Scenario {
+        name: "rich/band/filtered",
+        rich: true,
+        setup: |a| {
+            a.active_panel = ActivePanel::BandActivity;
+            a.band_filter.preset = crate::band_filter::BandFilterPreset::Needed;
+        },
+    },
+    Scenario {
+        name: "rich/band-filter-prompt",
+        rich: true,
+        setup: |a| {
+            a.active_panel = ActivePanel::BandActivity;
+            a.band_filter.text = "DL".to_string();
+            a.band_filter_prompt.visible = true;
+        },
+    },
     Scenario {
         name: "rich/out-of-band-ack",
         rich: true,
@@ -610,6 +629,11 @@ fn snapshot(app: &App) -> Vec<(&'static str, String)> {
         (
             "band_activity_scroll",
             format!("{:?}", app.band_activity_scroll),
+        ),
+        ("band_filter", format!("{:?}", app.band_filter)),
+        (
+            "band_filter_prompt",
+            format!("{:?}", app.band_filter_prompt),
         ),
         ("callers_scroll", format!("{:?}", app.callers_scroll)),
         ("dx_hunter_scroll", format!("{:?}", app.dx_hunter_scroll)),

@@ -18,6 +18,7 @@ fn enter_resolves_per_panel() {
             zoomed: false,
             stopped_by_operator: false,
             rig_field_is_model: false,
+            band_filter_on: false,
         };
         assert_eq!(
             resolve(&ctx, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),

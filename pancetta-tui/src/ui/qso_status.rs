@@ -247,11 +247,19 @@ fn render_multi_qso_table(f: &mut Frame<'_>, area: Rect, app: &App) {
         let mut row = vec![
             Span::styled(format!("{}{:<10}", marker, call), call_style),
             Span::styled(format!("{:>7}  ", freq), app.theme.emphasis),
-            Span::styled(format!("{:<13}", state), app.theme.info),
-            Span::styled(format!("{:<7} ", step), app.theme.emphasis),
+        ];
+        // PAN-572: a label wider than the State cell ("waiting, DX busy")
+        // takes the Step cell too, so SNR and Exch stay under their headers.
+        if state.chars().count() > 13 {
+            row.push(Span::styled(format!("{:<21}", state), app.theme.info));
+        } else {
+            row.push(Span::styled(format!("{:<13}", state), app.theme.info));
+            row.push(Span::styled(format!("{:<7} ", step), app.theme.emphasis));
+        }
+        row.extend([
             Span::styled(format!("{:>4}  ", snr), app.theme.success),
             Span::styled(format!("{:>3}", qso.exchange_count), app.theme.text),
-        ];
+        ]);
         // PAN-142 (Codex P1 on PR #371, round 4): fixed-width status badges
         // (Hound, drift candidate) go BEFORE the variable-width watchdog
         // text, not after — in the default 120-column layout this table's

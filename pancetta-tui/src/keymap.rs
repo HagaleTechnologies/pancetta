@@ -43,6 +43,8 @@ pub enum Scope {
     WatchlistModal,
     FreqModal,
     OffsetModal,
+    /// The Band Activity filter-text prompt (PAN-566).
+    BandFilterPrompt,
     Compose,
     Diagnostics,
     Health,
@@ -65,6 +67,7 @@ pub struct ScopeFlags {
     pub watchlist: bool,
     pub freq: bool,
     pub offset: bool,
+    pub band_filter_prompt: bool,
     pub compose: bool,
     pub diagnostics: bool,
     pub health: bool,
@@ -86,6 +89,7 @@ impl Scope {
         Self::WatchlistModal,
         Self::FreqModal,
         Self::OffsetModal,
+        Self::BandFilterPrompt,
         Self::Compose,
         Self::Diagnostics,
         Self::Health,
@@ -125,6 +129,9 @@ impl Scope {
         if f.offset {
             return Self::OffsetModal;
         }
+        if f.band_filter_prompt {
+            return Self::BandFilterPrompt;
+        }
         if f.compose {
             return Self::Compose;
         }
@@ -147,7 +154,7 @@ impl Scope {
     }
     pub fn text_entry(self) -> TextEntry {
         match self {
-            Self::RigBookmarkName => TextEntry::NonControl,
+            Self::RigBookmarkName | Self::BandFilterPrompt => TextEntry::NonControl,
             Self::RigForm => TextEntry::NonControlInModelField,
             Self::WatchlistModal | Self::Compose => TextEntry::AnyChar,
             Self::FreqModal => TextEntry::DigitOrDot,
@@ -173,6 +180,7 @@ impl Scope {
             Self::WatchlistModal => Some(Action::WatchlistChar(c)),
             Self::FreqModal => Some(Action::FreqModalChar(c)),
             Self::OffsetModal => Some(Action::OffsetModalChar(c)),
+            Self::BandFilterPrompt => Some(Action::BandFilterChar(c)),
             Self::Compose => Some(Action::ComposeChar(c)),
             _ => None,
         }
@@ -229,6 +237,9 @@ pub enum When {
     /// Zoomed and no operator-stop banner (the banner's Esc wins).
     ZoomNoBanner,
     RigModelField,
+    /// Band Activity focused with a filter on, not zoomed and no
+    /// operator-stop banner (those keep their own Esc) (PAN-566).
+    BandFilterClearable,
 }
 
 impl When {
@@ -242,6 +253,12 @@ impl When {
             When::NeitherPanel(a, b) => ctx.panel != a && ctx.panel != b,
             When::StopBanner => ctx.stopped_by_operator,
             When::ZoomNoBanner => ctx.zoomed && !ctx.stopped_by_operator,
+            When::BandFilterClearable => {
+                ctx.panel == ActivePanel::BandActivity
+                    && ctx.band_filter_on
+                    && !ctx.zoomed
+                    && !ctx.stopped_by_operator
+            }
         }
     }
 }
@@ -314,6 +331,8 @@ pub struct KeyContext {
     pub zoomed: bool,
     pub stopped_by_operator: bool,
     pub rig_field_is_model: bool,
+    /// A Band Activity display filter is on (PAN-566).
+    pub band_filter_on: bool,
 }
 
 impl KeyContext {
@@ -331,6 +350,7 @@ impl KeyContext {
                 watchlist: app.watchlist_modal.visible,
                 freq: app.freq_modal.visible,
                 offset: app.offset_modal.visible,
+                band_filter_prompt: app.band_filter_prompt.visible,
                 compose: app.compose_mode,
                 diagnostics: app.show_diagnostics,
                 health: app.show_health,
@@ -342,6 +362,7 @@ impl KeyContext {
             zoomed: app.zoomed,
             stopped_by_operator: app.stopped_by_operator,
             rig_field_is_model: app.rig_selection.active_field == crate::app::RigField::Model,
+            band_filter_on: app.band_filter.is_active(),
         }
     }
 }
@@ -622,6 +643,20 @@ pub const MODAL_BINDINGS: &[Chord] = &[
         Action::SubmitOffsetModal,
     ),
     ch(
+        Scope::BandFilterPrompt,
+        KeyCode::Backspace,
+        Mods::Any,
+        When::Always,
+        Action::BandFilterBackspace,
+    ),
+    ch(
+        Scope::BandFilterPrompt,
+        KeyCode::Enter,
+        Mods::Any,
+        When::Always,
+        Action::KeepBandFilterText,
+    ),
+    ch(
         Scope::Compose,
         KeyCode::Backspace,
         Mods::Any,
@@ -761,6 +796,7 @@ pub fn resolve_global(key: KeyEvent) -> Option<Action> {
         zoomed: false,
         stopped_by_operator: false,
         rig_field_is_model: false,
+        band_filter_on: false,
     };
     resolve(&ctx, key)
 }
@@ -1292,6 +1328,44 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         ],
     ),
     kb(
+        "n / Shift+N",
+        "Band Activity filter: n cycles needed / not worked / CQ only / all; Shift+N filters by call, grid or entity text; Esc clears",
+        Category::ModesViews,
+        false,
+        &[
+            main_when(
+                c('n'),
+                Mods::NoCtrlAlt,
+                When::Panel(ActivePanel::BandActivity),
+                Action::CycleBandFilter,
+            ),
+            main_when(
+                c('N'),
+                Mods::NoCtrlAlt,
+                When::Panel(ActivePanel::BandActivity),
+                Action::OpenBandFilterPrompt,
+            ),
+            main_when(
+                c('n'),
+                Mods::NoCtrlAlt,
+                When::NotPanel(ActivePanel::BandActivity),
+                Action::BandFilterFocusHint,
+            ),
+            main_when(
+                c('N'),
+                Mods::NoCtrlAlt,
+                When::NotPanel(ActivePanel::BandActivity),
+                Action::BandFilterFocusHint,
+            ),
+            main_when(
+                KeyCode::Esc,
+                Mods::Any,
+                When::BandFilterClearable,
+                Action::ClearBandFilter,
+            ),
+        ],
+    ),
+    kb(
         "a",
         "Toggle autonomous mode",
         Category::ModesViews,
@@ -1622,6 +1696,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 Action::CancelOffsetModal,
             ),
             ch(
+                Scope::BandFilterPrompt,
+                KeyCode::Esc,
+                Mods::Any,
+                When::Always,
+                Action::CancelBandFilterPrompt,
+            ),
+            ch(
                 Scope::Diagnostics,
                 KeyCode::Esc,
                 Mods::Any,
@@ -1745,13 +1826,16 @@ mod tests {
             for zoomed in [false, true] {
                 for stopped_by_operator in [false, true] {
                     for rig_field_is_model in [false, true] {
-                        out.push(KeyContext {
-                            scope,
-                            panel,
-                            zoomed,
-                            stopped_by_operator,
-                            rig_field_is_model,
-                        });
+                        for band_filter_on in [false, true] {
+                            out.push(KeyContext {
+                                scope,
+                                panel,
+                                zoomed,
+                                stopped_by_operator,
+                                rig_field_is_model,
+                                band_filter_on,
+                            });
+                        }
                     }
                 }
             }
@@ -1807,7 +1891,11 @@ mod tests {
                 health: bit(12),
                 recent_qsos: bit(13),
                 why: bit(14),
+<<<<<<< HEAD
                 heard_by: bit(15),
+=======
+                band_filter_prompt: bit(15),
+>>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0
             };
             let rig = if bit(5) {
                 Scope::RigBookmarkName
@@ -1825,6 +1913,7 @@ mod tests {
                 (bit(7), Scope::WatchlistModal),
                 (bit(8), Scope::FreqModal),
                 (bit(9), Scope::OffsetModal),
+                (bit(15), Scope::BandFilterPrompt),
                 (bit(10), Scope::Compose),
                 (bit(11), Scope::Diagnostics),
                 (bit(12), Scope::Health),

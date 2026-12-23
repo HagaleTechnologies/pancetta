@@ -56,6 +56,7 @@ Press `?` inside the TUI for the same list as an overlay.
 |---|---|
 | `v / V` | Cycle activity view: Operate/Hunt/Run/Monitor |
 | `z` | Zoom focused panel (again/Esc to restore) |
+| `n / Shift+N` | Band Activity filter: n cycles needed / not worked / CQ only / all; Shift+N filters by call, grid or entity text; Esc clears |
 | `a` | Toggle autonomous mode |
 | `Shift+P` | Pause / resume autonomous |
 | `Shift+M` | Cycle operating mode (FT8 → FT4; waits for coordinator confirm) |
