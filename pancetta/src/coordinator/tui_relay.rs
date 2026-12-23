@@ -954,7 +954,7 @@ struct TuiRelayLoop {
     readiness_sources: super::readiness::ReadinessSources,
     qso_upload_statuses: super::qso_upload_status::SharedUploadStatusRegistry,
     /// PAN-569: the heard-by snapshot the PSKReporter query task publishes,
-    /// and the revision this relay last sent (display only, I46).
+    /// and the revision this relay last sent (display only, I47).
     heard_by: super::heard_by::SharedHeardBy,
     heard_by_sent: Option<u64>,
     health_audio_alive: Arc<std::sync::atomic::AtomicBool>,

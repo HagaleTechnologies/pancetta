@@ -1802,7 +1802,7 @@ pub struct ApplicationCoordinator {
     /// paths. Snapshotted by the TUI relay on its health tick.
     pub(crate) qso_upload_statuses: qso_upload_status::SharedUploadStatusRegistry,
     /// PAN-569: the display-only PSKReporter heard-by snapshot, written by
-    /// the heard-by task and read by the TUI relay (I46).
+    /// the heard-by task and read by the TUI relay (I47).
     pub(crate) heard_by: heard_by::SharedHeardBy,
     /// PAN-569: wakes the heard-by task when the operator opens the view.
     pub(crate) heard_by_refresh: Arc<tokio::sync::Notify>,

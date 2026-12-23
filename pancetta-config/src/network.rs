@@ -677,7 +677,7 @@ pub struct PskReporterConfig {
 }
 
 /// `[network.psk_reporter.heard_by]`: ask pskreporter.info which stations
-/// reported our signal (PAN-569, I46).
+/// reported our signal (PAN-569, I47).
 ///
 /// Off by default because turning it on sends `[station].callsign` to a third
 /// party. It sends the callsign and nothing else (no email address, no grid),

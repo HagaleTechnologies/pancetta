@@ -75,6 +75,29 @@ async fn apply_drops_rows_with_unsafe_callsigns() {
     }
 }
 
+/// PAN-571 moved the coordinator-message handler into `App::apply_message`,
+/// shared by the full-screen TUI and `--plain`; the heard-by snapshot must
+/// still reach `apply_heard_by` through it, callsign checks included.
+#[tokio::test]
+async fn apply_message_routes_heard_by_snapshot() {
+    let mut app = App::new(crate::config::Config::default(), None)
+        .await
+        .unwrap();
+    assert!(app.heard_by.is_none());
+    let snap = snapshot(
+        vec![
+            row("G4AAA", Some(-10), Some(7_644), 14_075_123, CHECKED),
+            row("EVIL\u{1b}[31m", Some(-1), None, 14_075_000, CHECKED),
+        ],
+        true,
+    );
+    app.apply_message(crate::tui_runner::TuiMessage::HeardBy(snap))
+        .await;
+    let stored = app.heard_by.as_ref().unwrap().last_good.as_ref().unwrap();
+    let calls: Vec<&str> = stored.rows.iter().map(|r| r.callsign.as_str()).collect();
+    assert_eq!(calls, vec!["G4AAA"]);
+}
+
 #[test]
 fn callsign_rule_table() {
     for (raw, want) in [

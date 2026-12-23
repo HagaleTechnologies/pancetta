@@ -237,7 +237,7 @@ diagnostics (bind, bind-failure, refusal and drop-summary lines), and with it of
 `pancetta-tui` behavior stays byte-identical whether or not `[network.wsjtx_udp]` is
 enabled.
 
-The PSKReporter heard-by task (`pancetta/src/coordinator/heard_by.rs`, PAN-569, I46) is
+The PSKReporter heard-by task (`pancetta/src/coordinator/heard_by.rs`, PAN-569, I47) is
 display only. With `[network.psk_reporter.heard_by] enabled = true`, a live callsign and
 no `--replay`, it fires on a 310 s timer and when the TUI sends
 `TuiCommand::RefreshHeardBy` (the `Shift+Y` view opening, relayed through a

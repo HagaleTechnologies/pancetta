@@ -1,7 +1,7 @@
 //! PAN-569: the "heard by" model. Which stations PSKReporter says heard our
 //! signal, as the coordinator's heard-by task last saw them.
 //!
-//! Display only (I46): nothing here feeds scoring, power, band or offset
+//! Display only (I47): nothing here feeds scoring, power, band or offset
 //! choice, or any autonomous decision. The coordinator relays a
 //! [`HeardBySnapshot`] over `TuiMessage::HeardBy`; this module turns it into
 //! the rows, status line and TX-strip summary the renderer draws. Remote text
