@@ -1475,6 +1475,24 @@ async fn qso_stall_switch_after_threads_from_autonomous_config() {
     );
 }
 
+/// PAN-572: `[autonomous] hold_when_busy` reaches the QSO engine's
+/// `TimeoutConfig`, the same way `qso_stall_switch_after` does.
+#[tokio::test]
+async fn hold_when_busy_threads_from_autonomous_config() {
+    let mut coordinator = test_coordinator().await;
+    assert!(!coordinator.config.read().await.autonomous.hold_when_busy);
+    coordinator.config.write().await.autonomous.hold_when_busy = true;
+
+    coordinator.start_qso_component().await.unwrap();
+    let manager = coordinator.qso_manager_for_supervisor.clone().unwrap();
+
+    assert!(
+        manager.config().timeouts.hold_when_busy,
+        "operator's autonomous.hold_when_busy must reach the QsoManager's \
+         TimeoutConfig, not the Rust-side default"
+    );
+}
+
 /// PAN-72 (Task 8): the QSO event-forwarding task (this file, the
 /// `match qso_events.recv().await { ... }` loop spawned in
 /// `start_qso_component`) must push `QsoEvent::TxOffsetActionNeeded`

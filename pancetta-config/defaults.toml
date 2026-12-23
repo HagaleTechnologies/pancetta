@@ -111,6 +111,7 @@ cq_direction = ""
 cq_no_response_switch_after = 4
 dry_run = false
 enabled = false
+hold_when_busy = false
 max_concurrent_qsos = 1
 min_dx_score = 0.3
 min_multi_slot_score = 0.7

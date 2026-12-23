@@ -1418,6 +1418,7 @@ mod tests {
             "autonomous.listen_cycle.enabled",
             "autonomous.band_hopping.enabled",
             "autonomous.band_plan",
+            "autonomous.hold_when_busy",
             "autonomous.band_hopping.needed_activity",
             "autonomous.band_hopping.needed_idle_secs",
             "autonomous.band_hopping.grey_line",
