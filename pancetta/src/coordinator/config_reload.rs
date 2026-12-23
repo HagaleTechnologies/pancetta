@@ -254,9 +254,12 @@ impl ReloadApplyPlan {
 }
 
 /// PAN-565: add every reloaded never-call entry to the shared list (live
-/// tightening) and return the list's entries, which keep any entry the file
-/// removed until restart. A poisoned lock is left as is: the matcher already
-/// fails closed on it.
+/// tightening) and return the running entries: the file's entries in file
+/// order, then any entry the file removed, which stays in force until
+/// restart. Keeping file order means an addition anywhere in the list, or a
+/// reorder, leaves the running config equal to the file, so only a removal
+/// is reported as restart-required. A poisoned lock is left as is: the
+/// matcher already fails closed on it.
 pub(crate) fn merge_never_call_reload(
     list: &pancetta_core::never_call::SharedNeverCallList,
     new_calls: &[String],
@@ -266,7 +269,18 @@ pub(crate) fn merge_never_call_reload(
             for entry in new_calls {
                 let _ = guard.insert(entry);
             }
-            guard.entries()
+            let running = guard.entries();
+            let mut merged: Vec<String> = new_calls
+                .iter()
+                .filter(|entry| running.contains(entry))
+                .cloned()
+                .collect();
+            for entry in running {
+                if !merged.contains(&entry) {
+                    merged.push(entry);
+                }
+            }
+            merged
         }
         Err(_) => new_calls.to_vec(),
     }
