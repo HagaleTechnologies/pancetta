@@ -62,6 +62,7 @@ pub mod audio;
 pub mod autonomous;
 pub mod contest;
 pub mod database;
+pub mod decode_history;
 pub mod decoder;
 pub mod duplicate_check;
 pub mod fox;
@@ -82,6 +83,7 @@ pub use audio::*;
 pub use autonomous::*;
 pub use contest::*;
 pub use database::*;
+pub use decode_history::*;
 pub use decoder::*;
 pub use duplicate_check::*;
 pub use fox::*;
@@ -222,6 +224,10 @@ pub struct Config {
     #[serde(default)]
     pub logging: LoggingConfig,
 
+    /// Monthly WSJT-X style ALL.TXT decode and TX history (PAN-567).
+    #[serde(default)]
+    pub decode_history: decode_history::DecodeHistoryConfig,
+
     /// Contest scoring (PAN-50). Optional startup-only opt-in; absent means
     /// contest scoring is disabled and nothing changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +283,7 @@ impl Default for Config {
             duplicate_checking: duplicate_check::DuplicateCheckingConfig::default(),
             database: database::DatabaseConfig::default(),
             logging: LoggingConfig::default(),
+            decode_history: decode_history::DecodeHistoryConfig::default(),
             contest: None,
             metadata: Some(ConfigMetadata {
                 version: "1.0".to_string(),
@@ -531,6 +538,7 @@ impl Config {
         self.duplicate_checking.validate_section()?;
         self.database.validate_section()?;
         self.logging.validate_section()?;
+        self.decode_history.validate_section()?;
 
         if let Some(contest) = &self.contest {
             contest.validate_section()?;
@@ -560,6 +568,7 @@ impl Config {
         self.duplicate_checking.merge_with(other.duplicate_checking);
         self.database.merge_with(other.database);
         self.logging.merge_with(other.logging);
+        self.decode_history.merge_with(other.decode_history);
 
         // [contest] replaces as a unit; an overlay without the section leaves
         // the base's contest untouched (absent ≠ disabled — the explicit
@@ -2521,6 +2530,11 @@ mod merge_guard {
         assert_carries_all::<database::DatabaseConfig>("DatabaseConfig", &[], |a, b| {
             a.merge_with(b)
         });
+        assert_carries_all::<decode_history::DecodeHistoryConfig>(
+            "DecodeHistoryConfig",
+            &[],
+            |a, b| a.merge_with(b),
+        );
 
         assert_carries_all::<contest::ContestScoringConfig>(
             "ContestScoringConfig",

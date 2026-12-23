@@ -331,6 +331,65 @@ fn replay_never_records_even_when_recording_is_enabled() {
     );
 }
 
+/// PAN-567: a replay must neither write its decodes into the live decode
+/// history nor run the history's retention over the live files.
+#[test]
+fn replay_never_writes_or_prunes_decode_history() {
+    let station = ScratchStation::new("");
+    let history = station.home.path().join(".pancetta/history");
+    std::fs::create_dir_all(&history).unwrap();
+    let planted = history.join("2020-01-ALL.TXT");
+    let content = "200105_123015     7.074 Rx FT8     -7  0.2 1450 CQ K1ABC FN42\n";
+    std::fs::write(&planted, content).unwrap();
+    let dir = station.wav_dir();
+    // >= one full 12.64 s window of non-silent audio.
+    write_short_wav(&dir.join("a.wav"), 12000, 16.0);
+
+    // Same worst case as `replay_never_records_even_when_recording_is_enabled`.
+    let mut cmd = station.command();
+    cmd.args(["--headless", "--replay"])
+        .arg(&dir)
+        .timeout(Duration::from_secs(90));
+
+    let output = cmd.assert().success().get_output().clone();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        log.contains("Replay mode: decode history disabled"),
+        "replay must state that the decode history is disabled:\n{log}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&planted).unwrap(),
+        content,
+        "replay must not prune or append to the live history"
+    );
+
+    let mut all_txt = Vec::new();
+    collect_all_txt(station.home.path(), &mut all_txt);
+    assert_eq!(all_txt, vec![planted], "replay wrote a history file");
+}
+
+/// Every `*-ALL.TXT` under `dir`.
+fn collect_all_txt(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_all_txt(&path, out);
+        } else if path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().ends_with("-ALL.TXT"))
+        {
+            out.push(path);
+        }
+    }
+}
+
 /// Every `*.wav` under `root` except the `exclude` subtree.
 fn collect_wavs(dir: &std::path::Path, exclude: &std::path::Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {

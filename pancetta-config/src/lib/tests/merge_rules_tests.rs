@@ -621,6 +621,17 @@ fn populated_base_merge_follows_each_fields_rule() {
         assert_rules::<LoggingConfig>("LoggingConfig", &[], &[], REPLACE, |a, b| a.merge_with(b)),
         REPLACE,
     ));
+    sections.push((
+        "decode_history",
+        assert_rules::<decode_history::DecodeHistoryConfig>(
+            "DecodeHistoryConfig",
+            &[],
+            &[],
+            REPLACE,
+            |a, b| a.merge_with(b),
+        ),
+        REPLACE,
+    ));
 
     let contest = assert_rules::<contest::ContestScoringConfig>(
         "ContestScoringConfig",
