@@ -1327,6 +1327,9 @@ pub struct ApplicationCoordinator {
     /// remain intentional.
     pub(crate) audio_path_supervised: bool,
     headless: bool,
+    /// PAN-571: run the plain, line-by-line front end (`--plain`) in the
+    /// TUI's place. Same relay, command task and presence atomic (I46).
+    plain_front_end: bool,
 
     /// WAV file playback path (if set, runs in playback mode)
     wav_path: Option<PathBuf>,
@@ -2233,6 +2236,14 @@ impl ApplicationCoordinator {
         self.tx_drive_config_path = path;
     }
 
+    /// PAN-571: select the plain, line-by-line front end (`--plain`) instead
+    /// of the full-screen TUI. It is spawned at the same site with the same
+    /// message stream, command channel and presence atomic, so every gate
+    /// applies unchanged. Has no effect with `--headless`.
+    pub fn set_plain_front_end(&mut self, plain: bool) {
+        self.plain_front_end = plain;
+    }
+
     /// Create a new application coordinator
     // rationale: the coordinator constructor takes many independent dependencies;
     // a builder/params struct would relocate the same fields without simplifying.
@@ -2560,6 +2571,7 @@ impl ApplicationCoordinator {
             no_audio,
             audio_path_supervised: false,
             headless,
+            plain_front_end: false,
             wav_path,
             replay_path,
             tx_drive_config_path: config_path.clone(),
