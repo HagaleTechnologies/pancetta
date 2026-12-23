@@ -321,6 +321,10 @@ mod worker_unkey_tests;
 mod tx_log_worker_tests;
 
 #[cfg(test)]
+#[path = "tx/tests/decode_history_worker_tests.rs"]
+mod decode_history_worker_tests;
+
+#[cfg(test)]
 #[path = "tx/tests/dx_parity_clock_step_tests.rs"]
 mod dx_parity_clock_step_tests;
 /// PAN-146: the DX-parity gate, through the real TX worker, scopes its a7

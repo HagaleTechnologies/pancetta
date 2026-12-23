@@ -169,6 +169,11 @@ adif_backup_enabled = true
 adif_backup_retain_count = 7
 persist_qso_timeline = false
 
+[decode_history]
+directory = "history"
+enabled = true
+retention_months = 12
+
 [decoder]
 ap_eval_mode = false
 effort = "auto"
