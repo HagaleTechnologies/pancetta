@@ -12,6 +12,10 @@ use crate::config::Config;
 use crate::theme::Theme;
 use pancetta_qso::priority::PriorityFactors;
 
+/// PAN-571: `App::apply_message`, the coordinator-message handler shared by
+/// the full-screen TUI and the plain front end.
+mod apply_message;
+
 /// PAN-291: a TX meter reading counts as live this many seconds after it
 /// arrives. Readings arrive every 500 ms while keyed.
 pub const TX_METER_LIVE_SECS: i64 = 2;
@@ -1500,6 +1504,20 @@ impl ActivePanel {
             ActiveView::Monitor => &[ActivePanel::Waterfall, ActivePanel::BandActivity],
         }
     }
+}
+
+/// PAN-571: what Space does for the current focus, as one value: the
+/// command to send (if any) and the status line to show. Built by
+/// [`App::space_outcome`]; the TUI's Space key and the plain front end's
+/// `call N` both use it, so the decision and its words cannot drift.
+#[derive(Debug, Clone)]
+pub struct SpaceOutcome {
+    /// The command Space sends, or `None` when it refuses.
+    pub command: Option<crate::tui_runner::TuiCommand>,
+    /// The status line Space shows.
+    pub status: String,
+    /// The status line's level.
+    pub level: pancetta_core::DiagnosticLevel,
 }
 
 /// What the Space key should DO for the currently-selected station — resolved
@@ -3517,6 +3535,34 @@ impl App {
         dial
     }
 
+    /// PAN-571: index of the configured band named `name` (ASCII
+    /// case-insensitive, so `20m` finds `20M`), or `None`.
+    pub fn band_index_by_name(&self, name: &str) -> Option<usize> {
+        self.config
+            .bands
+            .bands
+            .iter()
+            .position(|b| b.name.eq_ignore_ascii_case(name))
+    }
+
+    /// PAN-571: switch to the band at `idx`, with exactly the effects of
+    /// [`Self::band_up`] / [`Self::band_down`] (stash the leaving band, clear
+    /// the live lists, note the commanded dial). Returns the new dial in Hz.
+    /// An out-of-range `idx` changes nothing and returns the current dial.
+    pub fn select_band(&mut self, idx: usize) -> u64 {
+        let num_bands = self.config.bands.bands.len();
+        if idx >= num_bands {
+            return (self.station_info.operating_frequency * 1_000_000.0) as u64;
+        }
+        let old_band = self.config.bands.bands[self.current_band_index]
+            .name
+            .clone();
+        self.current_band_index = idx;
+        let dial = self.apply_band_selection(Some(old_band));
+        self.note_commanded_dial(dial);
+        dial
+    }
+
     /// Apply the current band selection, updating operating frequency.
     /// Returns the FT8 dial frequency in Hz.
     ///
@@ -5035,6 +5081,101 @@ impl App {
                     .as_deref()
                     .is_some_and(|c| c.eq_ignore_ascii_case(callsign))
         })
+    }
+
+    /// PAN-571: Space's full outcome for the current focus: the command
+    /// [`Self::resolve_space_action`] maps to, and the exact status text the
+    /// TUI shows for it (including the three "nothing to do" texts).
+    pub fn space_outcome(&self) -> SpaceOutcome {
+        use crate::tui_runner::TuiCommand;
+        use pancetta_core::DiagnosticLevel;
+        match self.resolve_space_action() {
+            Some(SpaceAction::Reply {
+                callsign,
+                frequency,
+                dx_parity,
+                step,
+                snr,
+            }) => SpaceOutcome {
+                status: format!("Replying {} to {}", reply_step_label(step), callsign),
+                command: Some(TuiCommand::RespondToCaller {
+                    callsign,
+                    frequency,
+                    dx_parity,
+                    step,
+                    snr,
+                }),
+                level: DiagnosticLevel::Info,
+            },
+            Some(SpaceAction::Call {
+                callsign,
+                frequency,
+                dx_parity,
+            }) => SpaceOutcome {
+                status: format!("Calling {}...", callsign),
+                command: Some(TuiCommand::CallStation {
+                    callsign,
+                    frequency,
+                    dx_parity,
+                }),
+                level: DiagnosticLevel::Info,
+            },
+            // PAN-287: a DX Hunter network spot; the coordinator QSYs to its
+            // dial (after PTT-off when keyed), then calls.
+            Some(SpaceAction::CallSpot {
+                callsign,
+                band,
+                dial_hz,
+                audio_offset_hz,
+            }) => {
+                let offset = match audio_offset_hz {
+                    Some(o) => format!("{o} Hz"),
+                    None => "auto offset".to_string(),
+                };
+                SpaceOutcome {
+                    status: format!(
+                        "Calling {} \u{2014} {} {:.3} MHz @ {}...",
+                        callsign,
+                        band,
+                        dial_hz as f64 / 1_000_000.0,
+                        offset
+                    ),
+                    command: Some(TuiCommand::CallNetworkSpot {
+                        callsign,
+                        band,
+                        dial_hz,
+                        audio_offset_hz,
+                    }),
+                    level: DiagnosticLevel::Info,
+                }
+            }
+            // PAN-287: the spot can't be called in the active mode; nothing
+            // is sent.
+            Some(SpaceAction::Refused { message }) => SpaceOutcome {
+                command: None,
+                status: message,
+                level: DiagnosticLevel::Warn,
+            },
+            None => {
+                let status = match self.focused_callsign() {
+                    Some(call) if self.is_engaged(&call) => {
+                        format!(
+                            "{} already has an active QSO \u{2014} cancel it first",
+                            call
+                        )
+                    }
+                    _ if self.has_unresolved_caller_hash() => {
+                        "Callsign hash unresolved".to_string()
+                    }
+                    _ => "No station selected".to_string(),
+                };
+                SpaceOutcome {
+                    command: None,
+                    status,
+                    level: DiagnosticLevel::Warn,
+                }
+            }
+        }
     }
 
     /// Resolve what the Space key should do for the current global focus
@@ -12627,6 +12768,18 @@ mod settled_rig_band_tests;
 #[cfg(test)]
 #[path = "app/tests/caller_hash_identity_tests.rs"]
 mod caller_hash_identity_tests;
+
+#[cfg(test)]
+#[path = "app/tests/apply_message_tests.rs"]
+mod apply_message_tests;
+
+#[cfg(test)]
+#[path = "app/tests/space_outcome_tests.rs"]
+mod space_outcome_tests;
+
+#[cfg(test)]
+#[path = "app/tests/select_band_tests.rs"]
+mod select_band_tests;
 
 #[cfg(test)]
 #[path = "app/tests/band_filter_tests.rs"]
