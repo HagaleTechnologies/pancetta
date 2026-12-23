@@ -1233,8 +1233,14 @@ def fill_submodule(repo: Path, wt: Path) -> None:
                     shutil.copyfileobj(archive.stdout, tmp)
                     name = tmp.name
                 archive.wait()
-                with tarfile.open(name) as tar:
-                    tar.extractall(dst)
+                try:
+                    with tarfile.open(name) as tar:
+                        # filter="data" rejects path traversal and device
+                        # nodes; older Pythons (3.9 before .17) lack it.
+                        tar.extractall(dst, filter="data")
+                except TypeError:
+                    with tarfile.open(name) as tar:
+                        tar.extractall(dst)
                 os.unlink(name)
                 return
     out = subprocess.run(
