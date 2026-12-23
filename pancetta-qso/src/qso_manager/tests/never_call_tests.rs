@@ -283,3 +283,91 @@ async fn rearm_leaves_unlisted_qso_alone() {
     let qso = manager.get_qso(id).await.unwrap();
     assert!(!qso.state.is_terminal());
 }
+
+/// Codex P1 on PR #870: a manual reply that supersedes an answered
+/// autonomous contact with a listed partner keeps the answer, so the
+/// replacement QSO still finishes instead of being retired as unanswered.
+#[tokio::test]
+async fn manual_takeover_of_answered_autonomous_contact_keeps_the_answer() {
+    for grid_step in [false, true] {
+        let (manager, list) = manager_with(&[]);
+        let auto_id = manager
+            .respond_to_cq("DL1ABC".into(), FREQ, Some(SlotParity::Even))
+            .await
+            .unwrap();
+        report_from(&manager, "DL1ABC").await;
+        list.write().unwrap().insert("DL1ABC").unwrap();
+
+        let manual_id = if grid_step {
+            manager
+                .respond_to_cq_manual("DL1ABC".into(), FREQ, Some(SlotParity::Even))
+                .await
+                .unwrap()
+        } else {
+            reply_to_caller(&manager, "DL1ABC").await.unwrap()
+        };
+        assert_ne!(
+            manual_id, auto_id,
+            "the manual open supersedes the auto QSO"
+        );
+        let qso = manager.get_qso(manual_id).await.unwrap();
+        assert!(
+            qso.partner_has_answered(),
+            "grid_step={grid_step}: the takeover lost the answer: {:?}",
+            qso.state_history
+        );
+        assert!(manager.retire_unanswered_never_call_qsos().await.is_empty());
+        let qso = manager.get_qso(manual_id).await.unwrap();
+        assert!(!qso.state.is_terminal(), "grid_step={grid_step}");
+    }
+}
+
+/// An unlisted partner's manual takeover is unchanged: it starts a fresh
+/// history, as it did before PAN-565.
+#[tokio::test]
+async fn manual_takeover_of_unlisted_contact_starts_fresh_history() {
+    let (manager, _list) = manager_with(&["X9*"]);
+    manager
+        .respond_to_cq("DL1ABC".into(), FREQ, Some(SlotParity::Even))
+        .await
+        .unwrap();
+    report_from(&manager, "DL1ABC").await;
+    let manual_id = reply_to_caller(&manager, "DL1ABC").await.unwrap();
+    let qso = manager.get_qso(manual_id).await.unwrap();
+    assert!(qso.state_history.is_empty(), "{:?}", qso.state_history);
+}
+
+/// Self-review: only a manual takeover keeps the answer. With duplicate
+/// checking off, an autonomous re-call of a listed partner reaches the
+/// supersede; it starts unanswered, so the rearm pass retires it instead of
+/// letting autonomous mode call a listed station again.
+#[tokio::test]
+async fn autonomous_recall_of_listed_partner_does_not_inherit_the_answer() {
+    let mut manager = QsoManager::new(QsoManagerConfig {
+        our_callsign: US.into(),
+        our_grid: Some("EM12".into()),
+        duplicate_checking: DuplicateCheckConfig {
+            enabled: false,
+            ..DuplicateCheckConfig::default()
+        },
+        ..QsoManagerConfig::default()
+    });
+    let list = shared(NeverCallList::from_entries(std::iter::empty::<&str>()));
+    manager.set_never_call_source(list.clone());
+    manager
+        .respond_to_cq("DL1ABC".into(), FREQ, Some(SlotParity::Even))
+        .await
+        .unwrap();
+    report_from(&manager, "DL1ABC").await;
+    list.write().unwrap().insert("DL1ABC").unwrap();
+    let recall = manager
+        .respond_to_cq("DL1ABC".into(), FREQ, Some(SlotParity::Even))
+        .await
+        .unwrap();
+    let qso = manager.get_qso(recall).await.unwrap();
+    assert!(!qso.partner_has_answered(), "{:?}", qso.state_history);
+    assert_eq!(
+        manager.retire_unanswered_never_call_qsos().await,
+        vec![recall]
+    );
+}

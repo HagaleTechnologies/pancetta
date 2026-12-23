@@ -704,7 +704,7 @@ impl QsoManager {
             }
         }
         let closing_text = raw_text.clone();
-        let progress = QsoProgress {
+        let mut progress = QsoProgress {
             state: state.clone(),
             state_history: vec![],
             messages: vec![QsoMessage {
@@ -754,6 +754,9 @@ impl QsoManager {
                 .unwrap_or_default();
             let superseded =
                 Self::supersede_active_locked(&mut qsos, &candidate_ids, &new_band, self.now_utc());
+            // PAN-565: taking over an answered contact with a listed partner
+            // keeps its answer, so the reply is not dropped as unanswered.
+            progress.state_history = self.never_call_answered_history(&target, &superseded);
             qsos.insert(qso_id, progress);
             let attempt_id = self.next_attempt_id();
             // PAN-280: an open at the close holds its QsoCompleted until the
@@ -921,7 +924,15 @@ impl QsoManager {
     /// every active QSO shares the RF band, so in practice this collapses to
     /// "same callsign"; deriving the band keeps the rule correct should
     /// per-QSO RF frequencies ever be threaded through.
-    pub(super) async fn supersede_active_qsos_for(&self, callsign: &str, frequency: f64) {
+    ///
+    /// PAN-565: returns the history the new QSO carries over (see
+    /// [`Self::never_call_answered_history`]); empty unless `callsign` is on
+    /// the never-call list and a superseded QSO had been answered.
+    pub(super) async fn supersede_active_qsos_for(
+        &self,
+        callsign: &str,
+        frequency: f64,
+    ) -> Vec<StateTransition> {
         let new_band = crate::utils::frequency_to_band(frequency);
         // Look up case-insensitively (Batch 2 #7) so a case/format mismatch
         // can't leak a duplicate active QSO past supersede.
@@ -937,7 +948,9 @@ impl QsoManager {
                 .unwrap_or_default();
             Self::supersede_active_locked(&mut qsos, &candidate_ids, &new_band, self.now_utc())
         };
+        let carried_history = self.never_call_answered_history(callsign, &superseded);
         self.emit_superseded(callsign, &new_band, superseded).await;
+        carried_history
     }
 
     /// PAN-280: the mutating core of [`Self::supersede_active_qsos_for`],

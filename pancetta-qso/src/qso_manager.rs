@@ -2485,6 +2485,35 @@ impl QsoManager {
             })
     }
 
+    /// PAN-565: the history a manual open carries over from the QSOs it
+    /// superseded. A manual reply to a listed partner passes
+    /// [`Self::never_call_refusal`] only because an active QSO with that
+    /// partner has been answered. When that QSO is autonomous, the manual
+    /// open supersedes it, and the replacement must keep the answer or the
+    /// TX gate and [`Self::retire_unanswered_never_call_qsos`] drop the
+    /// contact that is allowed to finish. Returns the answered QSO's
+    /// `state_history` when `target` is listed; otherwise nothing, so an
+    /// unlisted open starts with an empty history as before.
+    fn never_call_answered_history(
+        &self,
+        target: &str,
+        superseded: &[SupersededQso],
+    ) -> Vec<StateTransition> {
+        if self.never_call_hit(target).is_none() {
+            return Vec::new();
+        }
+        // The same test as `QsoProgress::partner_has_answered`.
+        superseded
+            .iter()
+            .find(|s| {
+                s.state_history
+                    .iter()
+                    .any(|t| matches!(t.reason, TransitionReason::MessageReceived(_)))
+            })
+            .map(|s| s.state_history.clone())
+            .unwrap_or_default()
+    }
+
     /// PAN-565: retire every unanswered QSO whose partner is on the
     /// never-call list. Selects and removes under one `qsos` write lock (as
     /// [`Self::retire_qsos_bound_to_other_remote_clients`] does), then emits
@@ -3242,8 +3271,18 @@ impl QsoManager {
         // callsign, use the state of whichever is more recent." We retire the
         // older one (→ Failed{Superseded}, mapping removed) so exactly one QSO
         // per (callsign, band) remains active.
-        self.supersede_active_qsos_for(&target_callsign, frequency)
+        // PAN-565: a manual open that supersedes an answered contact with a
+        // listed partner keeps that contact's history (see
+        // `never_call_answered_history`). An autonomous open never does, so
+        // autonomous mode cannot restart a contact with a listed station.
+        let carried_history = self
+            .supersede_active_qsos_for(&target_callsign, frequency)
             .await;
+        let carried_history = if initiated_by == CallInitiation::Manual {
+            carried_history
+        } else {
+            Vec::new()
+        };
 
         let qso_id = Uuid::new_v4();
         let now = self.now_utc();
@@ -3331,7 +3370,7 @@ impl QsoManager {
         let raw_text = self.render_sent_text(&message);
         let progress = QsoProgress {
             state: state.clone(),
-            state_history: vec![],
+            state_history: carried_history,
             messages: vec![QsoMessage {
                 timestamp: now,
                 direction: MessageDirection::Sent,

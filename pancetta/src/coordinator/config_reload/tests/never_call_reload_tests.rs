@@ -51,3 +51,52 @@ fn reordered_list_is_not_reported_as_restart_required() {
     let union = merge_never_call_reload(&list, &file);
     assert_eq!(union, file);
 }
+
+/// Codex P2 on PR #870: an entry saved after the startup load but before the
+/// watcher started reaches `reconcile_startup_window`, not
+/// `apply_config_reload`. It must block the station there too, and must not
+/// be reported as restart-required.
+#[tokio::test]
+async fn startup_window_addition_applies_live() {
+    use super::tests::{diagnostics, test_coordinator, tui_rx};
+    let (mut c, _audit) = test_coordinator(pancetta_config::Config::default()).await;
+    let rx = tui_rx(&c).await;
+    let mut saved = c.config.read().await.clone();
+    saved.metadata = None;
+    saved.never_call.calls = vec!["DL1ABC".into()];
+    c.reconcile_startup_window(&saved).await;
+
+    assert!(shared_check(&c.never_call, "DL1ABC").is_some());
+    assert_eq!(c.config.read().await.never_call.calls, ["DL1ABC"]);
+    let lines = diagnostics(&rx);
+    assert!(
+        !lines
+            .iter()
+            .any(|(_, t)| t.starts_with(super::MSG_RESTART_REQUIRED_PREFIX)),
+        "a live addition was reported as restart-required: {lines:?}"
+    );
+}
+
+/// A removal saved in the startup window stays in force until restart and is
+/// reported as restart-required.
+#[tokio::test]
+async fn startup_window_removal_waits_for_restart() {
+    use super::tests::{diagnostics, test_coordinator, tui_rx};
+    let mut config = pancetta_config::Config::default();
+    config.never_call.calls = vec!["DL1ABC".into()];
+    let (mut c, _audit) = test_coordinator(config).await;
+    let rx = tui_rx(&c).await;
+    let mut saved = c.config.read().await.clone();
+    saved.metadata = None;
+    saved.never_call.calls = Vec::new();
+    c.reconcile_startup_window(&saved).await;
+
+    assert!(shared_check(&c.never_call, "DL1ABC").is_some());
+    let lines = diagnostics(&rx);
+    assert!(
+        lines.iter().any(|(_, t)| {
+            t.starts_with(super::MSG_RESTART_REQUIRED_PREFIX) && t.contains("never_call")
+        }),
+        "a removal must be reported as restart-required: {lines:?}"
+    );
+}

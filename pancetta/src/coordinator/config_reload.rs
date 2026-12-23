@@ -896,13 +896,30 @@ impl super::ApplicationCoordinator {
             return;
         }
         warn!("{MSG_CHANGED_DURING_STARTUP}");
+        // PAN-565: a never-call addition saved before the watcher existed
+        // applies live here too, as in `apply_config_reload`; a removal stays
+        // in force until restart and is still reported as restart-required.
+        {
+            let union = merge_never_call_reload(&self.never_call, &saved.never_call.calls);
+            self.config.write().await.never_call.calls = union;
+        }
+        let restart_keys: Vec<String> = {
+            let mut running = self.config.read().await.clone();
+            running.metadata = None;
+            let not_yet_running = changed_keys(&running, &saved);
+            plan.restart_required_keys
+                .iter()
+                .filter(|k| not_yet_running.contains(k))
+                .cloned()
+                .collect()
+        };
         self.patch_live_reload(&plan, baseline).await;
         let mut lines = vec![(
             DiagnosticLevel::Warn,
             MSG_CHANGED_DURING_STARTUP.to_string(),
         )];
         lines.extend(self.apply_security_config(&plan.apply_security).await);
-        lines.extend(restart_required_line(&plan.restart_required_keys));
+        lines.extend(restart_required_line(&restart_keys));
         self.emit_config_reload_lines(lines).await;
     }
 
@@ -1706,7 +1723,7 @@ mod tests {
     /// returns the audit path's guard — bind it
     /// (`let (coordinator, _audit_tmp) = …`) so the file is deleted at test
     /// end instead of accumulating in TMPDIR.
-    async fn test_coordinator(
+    pub(super) async fn test_coordinator(
         mut config: Config,
     ) -> (
         ApplicationCoordinator,
@@ -1736,7 +1753,7 @@ mod tests {
         (coordinator, audit_tmp)
     }
 
-    async fn tui_rx(
+    pub(super) async fn tui_rx(
         coordinator: &ApplicationCoordinator,
     ) -> crossbeam_channel::Receiver<crate::message_bus::ComponentMessage> {
         coordinator
@@ -1747,7 +1764,7 @@ mod tests {
             .1
     }
 
-    fn diagnostics(
+    pub(super) fn diagnostics(
         rx: &crossbeam_channel::Receiver<crate::message_bus::ComponentMessage>,
     ) -> Vec<(DiagnosticLevel, String)> {
         let mut out = Vec::new();
