@@ -283,6 +283,15 @@ pub struct AutonomousConfig {
     /// (PAN-72, counted per own TX slot since PAN-128). Default 4.
     #[serde(default = "default_qso_stall_switch_after")]
     pub qso_stall_switch_after: u32,
+    /// PAN-572: hold a manual call's repeat calls while the DX is in a
+    /// report exchange with another station; resume when the DX sends
+    /// RR73, RRR, 73, RR or CQ, or after 90 s with no busy decode. Governs
+    /// manual calls with autonomous mode off too, never Hound calls, and
+    /// never raises the call limit or extends the call watchdog. Threaded
+    /// by the coordinator into `pancetta_qso::TimeoutConfig::hold_when_busy`.
+    /// Default off. Restart required.
+    #[serde(default)]
+    pub hold_when_busy: bool,
     /// Maximum concurrent QSOs (default 1, capability for 2).
     pub max_concurrent_qsos: u32,
     /// Our TX audio offset in Hz within the FT8 sub-band.
@@ -328,6 +337,7 @@ impl Default for AutonomousConfig {
             cq_after_idle_cycles: 10,
             cq_no_response_switch_after: default_cq_no_response_switch_after(),
             qso_stall_switch_after: default_qso_stall_switch_after(),
+            hold_when_busy: false,
             max_concurrent_qsos: 1,
             tx_offset_hz: 1500.0,
             min_dx_score: 0.3,
@@ -470,6 +480,10 @@ impl ConfigSection for AutonomousConfig {
 #[cfg(test)]
 #[path = "autonomous/tests/band_plan_tests.rs"]
 mod band_plan_tests;
+
+#[cfg(test)]
+#[path = "autonomous/tests/hold_when_busy_tests.rs"]
+mod hold_when_busy_tests;
 
 #[cfg(test)]
 // rationale: test-only builder structs assigned field-by-field after
