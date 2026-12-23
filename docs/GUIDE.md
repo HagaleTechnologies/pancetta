@@ -448,6 +448,72 @@ GridTracker stays off unless you turn it on.
   load. `Shift+D` shows the listener's bind line and any dropped-datagram
   summary under `remote.wsjtx`.
 
+### …use pancetta with a screen reader?
+
+Start the station with `pancetta --plain` (or `pancetta run --plain`). The
+full-screen view redraws constantly, which a screen reader cannot follow.
+`--plain` replaces it with plain text: pancetta prints one line for each
+event and reads commands you type, one per line, ending with Enter. Lines
+are never redrawn or overwritten, and there is no colour, box drawing,
+emoji or prompt character. Your own screen reader (VoiceOver, NVDA, Orca)
+reads the output; pancetta has no built-in speech. `--plain` works with
+`--replay` and `--no-audio`, but not with `--headless` or `--wav`.
+
+Commands (upper or lower case; `?` also means `help`):
+
+- `help`: read the list of commands.
+- `list`: read the stations heard recently, with their numbers. Stations
+  calling you come first, then needed stations, then the rest by signal
+  strength; at most 20 are read, then `and N more not read.`
+- `needed`: read only the needed stations heard recently.
+- `call N`: call station number N. It makes the same decision as Space in
+  the full-screen view: answer a station calling you, call a CQ, or refuse
+  with the same reason (for example a station that already has an active
+  QSO).
+- `cq`: call CQ at your TX offset.
+- `stop`: stop the current transmission (the full-screen view's `h`).
+- `estop`: emergency stop (the full-screen view's `Shift+Q`). It stops
+  transmitting, turns autonomous off, sets the TX policy to Disabled and
+  cancels every QSO.
+- `band 20m`: change band (`20m`, `20M` and `20` all work). Bands: 160m
+  80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m.
+- `status`: read band, dial frequency, mode, TX policy, autonomous state,
+  whether pancetta is transmitting, the transmit readiness check, each
+  active QSO, and the last decode period's counts.
+- `quiet`: read only stations calling you and needed stations. This is
+  the default.
+- `all`: read every decode.
+- `quit`: stop transmitting and exit.
+
+**Station numbers.** Each station heard gets a number, and keeps it until
+the band or mode changes; then numbering starts again at 1. So `call 3`
+reaches the station you just heard as 3, even after a newer decode
+period. `list` and `needed` read the stations heard in the last three
+decode periods, because FT8 stations transmit every other period.
+
+**Quiet and all.** In the default quiet mode pancetta reads, after each
+decode period, the stations calling you first, then needed stations, at
+most four decode lines, then one summary such as `35 decoded, 2 needed,
+1 calling you. Type list to hear the rest.` when some were not read. A
+period with nobody calling you and nothing needed prints nothing; `status`
+still reports its counts. Type `all` to hear every decode, and `quiet` to
+go back. Transmit start and end, what is being sent, and each QSO step are
+always read, one line each.
+
+**`stop` versus `estop`.** `stop` ends the frame on the air now, but an
+active QSO can transmit again next period; pancetta reminds you of this
+when a QSO is active. `estop` stops everything. `--plain` has no command to
+turn transmit back on after `estop`: restart pancetta to transmit again.
+
+**Ending.** `quit`, or the end of input (Ctrl+D; Ctrl+Z then Enter on
+Windows; or a closed pipe), stops transmitting and exits cleanly. Ctrl+C
+also shuts down through the usual path.
+
+**Presence.** Every line you type, even an empty or unknown one, counts as
+being at the console, exactly like a key press in the full-screen view;
+presence lasts 120 s from your last line. Printed output never counts.
+See `docs/fcc-part97-compliance.md`.
+
 ### …see why something isn't working?
 
 1. `pancetta doctor` from a shell — config, clock, audio, decoder, rig.

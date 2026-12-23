@@ -1133,6 +1133,7 @@ impl TuiRunner {
 
     /// Handle incoming message
     async fn handle_message(&mut self, message: TuiMessage) -> Result<()> {
+<<<<<<< HEAD
         let mut app = self.app.write().await;
 
         match message {
@@ -1497,8 +1498,16 @@ impl TuiRunner {
             } => {
                 app.refresh_local_rank_from(&callsign, score, factors, external);
             }
+=======
+        // PAN-571: App state lives in `App::apply_message`, shared with the
+        // plain front end; only the terminal bell stays here.
+        if let TuiMessage::AlertBell = message {
+            io::stdout().write_all(b"\x07")?;
+            io::stdout().flush()?;
+            return Ok(());
+>>>>>>> e5095a146d84977c18b277864199c8718b5d6e85
         }
-
+        self.app.write().await.apply_message(message).await;
         Ok(())
     }
 
@@ -3023,94 +3032,15 @@ impl TuiRunner {
             // pending, `resolve_space_action` returns `None` rather than a
             // `Call` that would supersede it — surface a specific status
             // message so the operator knows why nothing happened.
-            Action::CallOrReplySelected => match app.resolve_space_action() {
-                Some(crate::app::SpaceAction::Reply {
-                    callsign,
-                    frequency,
-                    dx_parity,
-                    step,
-                    snr,
-                }) => {
-                    self.message_tx.send(TuiCommand::RespondToCaller {
-                        callsign: callsign.clone(),
-                        frequency,
-                        dx_parity,
-                        step,
-                        snr,
-                    })?;
-                    {
-                        let text = format!(
-                            "Replying {} to {}",
-                            crate::app::reply_step_label(step),
-                            callsign
-                        );
-                        app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
-                    };
+            // PAN-571: one function decides Space's command and its status
+            // words, shared with the plain front end's `call N`.
+            Action::CallOrReplySelected => {
+                let outcome = app.space_outcome();
+                if let Some(command) = outcome.command {
+                    self.message_tx.send(command)?;
                 }
-                Some(crate::app::SpaceAction::Call {
-                    callsign,
-                    frequency,
-                    dx_parity,
-                }) => {
-                    self.message_tx.send(TuiCommand::CallStation {
-                        callsign: callsign.clone(),
-                        frequency,
-                        dx_parity,
-                    })?;
-                    {
-                        let text = format!("Calling {}...", callsign);
-                        app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
-                    };
-                }
-                // PAN-287: a DX Hunter network spot — the coordinator QSYs
-                // to its dial (after PTT-off when keyed), then calls.
-                Some(crate::app::SpaceAction::CallSpot {
-                    callsign,
-                    band,
-                    dial_hz,
-                    audio_offset_hz,
-                }) => {
-                    let offset = match audio_offset_hz {
-                        Some(o) => format!("{o} Hz"),
-                        None => "auto offset".to_string(),
-                    };
-                    app.set_local_status(
-                        format!(
-                            "Calling {} — {} {:.3} MHz @ {}...",
-                            callsign,
-                            band,
-                            dial_hz as f64 / 1_000_000.0,
-                            offset
-                        ),
-                        pancetta_core::DiagnosticLevel::Info,
-                    );
-                    self.message_tx.send(TuiCommand::CallNetworkSpot {
-                        callsign,
-                        band,
-                        dial_hz,
-                        audio_offset_hz,
-                    })?;
-                }
-                // PAN-287: the spot can't be called in the active mode;
-                // nothing is sent.
-                Some(crate::app::SpaceAction::Refused { message }) => {
-                    app.set_local_status(message, pancetta_core::DiagnosticLevel::Warn);
-                }
-                None => {
-                    {
-                        let text = match app.focused_callsign() {
-                            Some(call) if app.is_engaged(&call) => {
-                                format!("{} already has an active QSO — cancel it first", call)
-                            }
-                            _ if app.has_unresolved_caller_hash() => {
-                                "Callsign hash unresolved".to_string()
-                            }
-                            _ => "No station selected".to_string(),
-                        };
-                        app.set_local_status(text, pancetta_core::DiagnosticLevel::Warn);
-                    };
-                }
-            },
+                app.set_local_status(outcome.status, outcome.level);
+            }
 
             // Enter - confirm the selected caller reply. When the Callers panel
             // is focused and a caller is selected, this commits the reply at the
@@ -10569,6 +10499,10 @@ mod drawn_focus_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/caller_hash_reply_tests.rs"]
 mod caller_hash_reply_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/plain_space_parity_tests.rs"]
+mod plain_space_parity_tests;
 
 #[cfg(test)]
 #[path = "tui_runner/tests/band_filter_key_tests.rs"]

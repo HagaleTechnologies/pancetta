@@ -36,6 +36,8 @@ Layer 1 — depends on core/ft8:
                       use of PriorityScorer/WorkedStationLookup to score DX
                       Hunter rows — confirmed non-cyclic, pancetta-qso has no
                       dependency back on pancetta-tui)
+                      It also holds the `--plain` line-by-line front end
+                      for screen readers (PAN-571, `pancetta-tui/src/plain.rs`).
   pancetta-research — local-only decoder harness (depends on ft8 + qso);
                       excluded from CI except a non-required compile-only
                       check lane (PAN-372)

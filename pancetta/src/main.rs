@@ -107,6 +107,10 @@ struct Cli {
     #[arg(long, global = true)]
     headless: bool,
 
+    /// Plain text interface for screen readers: one line per event, typed commands, no full-screen view
+    #[arg(long, global = true, conflicts_with_all = ["headless", "wav"])]
+    plain: bool,
+
     /// Measure receive gain for 1..3600 seconds (600 when omitted).
     #[arg(long, global = true, num_args = 0..=1, default_missing_value = "600",
         value_parser = clap::value_parser!(u64).range(1..=3600),
@@ -516,6 +520,7 @@ fn receiving_service_flag_on_subcommand(cli: &Cli) -> Option<&'static str> {
         (cli.wav.is_some(), "--wav"),
         (cli.replay.is_some(), "--replay"),
         (cli.test_tx.is_some(), "--test-tx"),
+        (cli.plain, "--plain"),
     ]
     .into_iter()
     .find_map(|(given, flag)| given.then_some(flag))
@@ -693,6 +698,8 @@ async fn run_application(cli: Cli) -> Result<()> {
     )
     .await?;
     coordinator.set_tx_drive_config_path(tx_drive_config_path);
+    // PAN-571: `--plain` replaces the full-screen TUI at its one spawn site.
+    coordinator.set_plain_front_end(cli.plain);
     if let Some((seconds, path)) = gain_options {
         coordinator.configure_gain_sweep(seconds, path)?;
     }
