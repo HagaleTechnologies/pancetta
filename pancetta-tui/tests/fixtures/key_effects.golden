@@ -32,6 +32,7 @@ empty/band | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/band | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 empty/band | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/band | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/band | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/band | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -99,6 +100,7 @@ empty/qso | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/qso | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: QsoStatus -> Waterfall; active_view: Operate -> Monitor
 empty/qso | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/qso | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/qso | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/qso | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/qso | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/qso | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -166,6 +168,7 @@ empty/callers | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/callers | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: Callers -> Waterfall; active_view: Operate -> Monitor
 empty/callers | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/callers | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/callers | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/callers | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/callers | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/callers | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -233,6 +236,7 @@ empty/dx | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/dx | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: DxHunter -> Waterfall; active_view: Operate -> Monitor
 empty/dx | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/dx | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/dx | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/dx | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/dx | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/dx | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -300,6 +304,7 @@ empty/placement | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/placement | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: TxPlacement -> Waterfall; active_view: Operate -> Monitor
 empty/placement | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/placement | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/placement | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/placement | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/placement | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/placement | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -365,6 +370,7 @@ empty/waterfall | Char('T') | none,shift | cmds=["ToggleTune"]
 empty/waterfall | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Run view"; active_panel: Waterfall -> TxPlacement; active_view: Monitor -> Run
 empty/waterfall | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/waterfall | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+empty/waterfall | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 empty/waterfall | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 empty/waterfall | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 empty/waterfall | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -433,6 +439,7 @@ rich/band | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -501,6 +508,7 @@ rich/qso | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/qso | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: QsoStatus -> Waterfall; active_view: Operate -> Monitor
 rich/qso | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/qso | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/qso | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/qso | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/qso | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/qso | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -569,6 +577,7 @@ rich/callers | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/callers | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: Callers -> Waterfall; active_view: Operate -> Monitor
 rich/callers | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/callers | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/callers | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/callers | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/callers | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/callers | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -637,6 +646,7 @@ rich/dx | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/dx | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: DxHunter -> Waterfall; active_view: Operate -> Monitor
 rich/dx | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "VK9XX" }
 rich/dx | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/dx | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/dx | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/dx | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/dx | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -705,6 +715,7 @@ rich/placement | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/placement | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: TxPlacement -> Waterfall; active_view: Operate -> Monitor
 rich/placement | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/placement | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/placement | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/placement | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/placement | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/placement | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -772,6 +783,7 @@ rich/waterfall | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/waterfall | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Run view"; active_panel: Waterfall -> TxPlacement; active_view: Monitor -> Run
 rich/waterfall | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/waterfall | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/waterfall | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/waterfall | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/waterfall | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/waterfall | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -840,6 +852,7 @@ rich/band/ext-off-band | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band/ext-off-band | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/ext-off-band | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/ext-off-band | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/ext-off-band | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/ext-off-band | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/ext-off-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/ext-off-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -908,6 +921,7 @@ rich/callers/ext-off-band | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/callers/ext-off-band | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: Callers -> Waterfall; active_view: Operate -> Monitor
 rich/callers/ext-off-band | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/callers/ext-off-band | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/callers/ext-off-band | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/callers/ext-off-band | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/callers/ext-off-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/callers/ext-off-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -976,6 +990,7 @@ rich/callers/ext-on-band | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/callers/ext-on-band | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_panel: Callers -> Waterfall; active_view: Operate -> Monitor
 rich/callers/ext-on-band | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/callers/ext-on-band | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/callers/ext-on-band | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/callers/ext-on-band | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/callers/ext-on-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/callers/ext-on-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -1044,6 +1059,7 @@ rich/band/zoomed | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band/zoomed | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/zoomed | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/zoomed | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/zoomed | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/zoomed | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/zoomed | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/zoomed | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -1113,6 +1129,7 @@ rich/band/stopped | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band/stopped | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/stopped | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/stopped | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/stopped | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/stopped | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/stopped | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/stopped | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -1182,6 +1199,7 @@ rich/band/zoomed+stopped | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band/zoomed+stopped | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/zoomed+stopped | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/zoomed+stopped | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/zoomed+stopped | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/zoomed+stopped | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/zoomed+stopped | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/zoomed+stopped | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -1251,6 +1269,7 @@ rich/band/tx-disabled | Char('T') | none,shift | status_message: "Pancetta TUI R
 rich/band/tx-disabled | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/tx-disabled | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/tx-disabled | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/tx-disabled | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/tx-disabled | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/tx-disabled | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/tx-disabled | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -2084,12 +2103,16 @@ rich/why | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_me
 rich/why | Char('w') | none,shift,ctrl,alt,ctrl+shift | show_why: true -> false
 rich/why | Esc | none,shift,ctrl,alt,ctrl+shift | show_why: true -> false
 rich/why | Down | none,shift,ctrl,alt,ctrl+shift | why_scroll: 0 -> 1
+rich/heard-by | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
+rich/heard-by | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: true -> false
+rich/heard-by | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
+rich/heard-by | Esc | none,shift,ctrl,alt,ctrl+shift | show_heard_by: true -> false
 rich/help | Char('?') | none,shift,ctrl,alt,ctrl+shift | help_visible: true -> false
 rich/help | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
 rich/help | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
 rich/help | Esc | none,shift,ctrl,alt,ctrl+shift | help_visible: true -> false
 rich/help | Down | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 1
-rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 58
+rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 60
 rich/help | PageDown | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 17
 rich/compose | Char(' ') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST "; tx_input_buffer: "CQ TEST" -> "CQ TEST "; tx_input_cursor: 7 -> 8
 rich/compose | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST!"; tx_input_buffer: "CQ TEST" -> "CQ TEST!"; tx_input_cursor: 7 -> 8

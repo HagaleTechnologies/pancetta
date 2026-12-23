@@ -1,4 +1,4 @@
-// PAN-315. TLS trust for the PSKReporter client: a server certificate
+// PAN-315. TLS trust for the PSKReporter heard-by client (PAN-569): a server certificate
 // the rustls verifier does not trust is rejected (test-support/tls.rs).
 use super::*;
 mod fixture {
@@ -10,7 +10,7 @@ mod fixture {
 #[tokio::test]
 async fn tls_untrusted_pskreporter() {
     fixture::rejects_http(
-        PskReporterClient::http_builder(&PskReporterConfig::default())
+        heard_by::HeardByClient::http_builder()
             .no_proxy()
             .build()
             .unwrap(),

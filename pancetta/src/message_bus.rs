@@ -66,6 +66,9 @@ pub enum ComponentId {
     /// supervised apart from the companion so its failure is reported on its
     /// own (PAN-434).
     WsjtxDecodeListener,
+    /// Display-only PSKReporter heard-by query: who reports our signal
+    /// (PAN-569, I46).
+    PskReporterHeardBy,
 }
 
 impl std::fmt::Display for ComponentId {
@@ -87,6 +90,7 @@ impl std::fmt::Display for ComponentId {
             ComponentId::StationAgent => write!(f, "station_agent"),
             ComponentId::WsjtxUdp => write!(f, "WsjtxUdp"),
             ComponentId::WsjtxDecodeListener => write!(f, "WsjtxDecodeListener"),
+            ComponentId::PskReporterHeardBy => write!(f, "PSKReporterHeardBy"),
         }
     }
 }

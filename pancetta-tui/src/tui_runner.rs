@@ -290,6 +290,10 @@ pub enum TuiMessage {
     /// correctness never relies on an individual best-effort transition;
     /// merged by UUID and revision in `App::apply_qso_upload_statuses`.
     QsoUploadStatuses(Vec<crate::upload_status::QsoUploadStatus>),
+    /// PAN-569: the coordinator's heard-by snapshot (who PSKReporter says
+    /// heard our signal), sent only when it changed. Display only (I46);
+    /// stored by `App::apply_heard_by`, which re-checks every callsign.
+    HeardBy(crate::heard_by::HeardBySnapshot),
     /// Waterfall display data (normalized power rows, each Vec<f32> is one time-slice)
     WaterfallUpdate {
         rows: Vec<Vec<f32>>,
@@ -694,6 +698,10 @@ pub enum TuiCommand {
     /// asynchronously; until the reply lands the picker shows the
     /// last-known list.
     RequestRigConfig,
+    /// PAN-569: ask the heard-by task for a fresh PSKReporter query, sent
+    /// when the heard-by view opens with heard-by on. The client refuses it
+    /// inside its five-minute floor, so the view then shows the saved reports.
+    RefreshHeardBy,
     /// User requested quit
     Quit,
     /// Operator pressed the emergency-stop key (`Q` / `q` with Shift).
@@ -1456,6 +1464,9 @@ impl TuiRunner {
             TuiMessage::QsoUploadStatuses(statuses) => {
                 app.apply_qso_upload_statuses(statuses, UtcTimestamp::now());
             }
+            TuiMessage::HeardBy(snapshot) => {
+                app.apply_heard_by(snapshot);
+            }
             TuiMessage::TxPlacementUpdate { view } => {
                 app.apply_placement(view);
             }
@@ -2159,6 +2170,18 @@ impl TuiRunner {
 
             Action::WhyDown => app.why_scroll = app.why_scroll.saturating_add(1),
 
+            Action::CloseHeardBy => app.show_heard_by = false,
+
+            Action::HeardByUp => app.heard_by_scroll = app.heard_by_scroll.saturating_sub(1),
+
+            Action::HeardByDown => {
+                let inner_height = crate::ui::heard_by::modal_area(self.overlay_viewport())
+                    .height
+                    .saturating_sub(2);
+                let max = crate::ui::heard_by::max_scroll(&app, inner_height);
+                app.heard_by_scroll = (app.heard_by_scroll + 1).min(max);
+            }
+
             Action::ClearStopBanner => {
                 app.stopped_by_operator = false;
                 {
@@ -2473,6 +2496,17 @@ impl TuiRunner {
             Action::OpenRecentQsos => {
                 app.show_recent_qsos = true;
                 app.recent_qsos_scroll = app.recent_qsos.len().saturating_sub(1);
+            }
+            // Shift+Y — the PAN-569 heard-by view. With heard-by on (a
+            // snapshot has arrived) it also asks the task for a fresh query,
+            // which the client refuses inside its five-minute floor; the view
+            // then shows the saved reports with their ages.
+            Action::OpenHeardBy => {
+                app.show_heard_by = true;
+                app.heard_by_scroll = 0;
+                if app.heard_by.is_some() {
+                    self.message_tx.send(TuiCommand::RefreshHeardBy)?;
+                }
             }
             // Shift+H — Engage Hound mode on the selected DX-Hunter station.
             // Lowercase `h` is taken by StopTx (halt TX), so Hound uses H.
@@ -3792,6 +3826,8 @@ pub(crate) fn draw_frame(f: &mut Frame, app: &mut App) {
         crate::ui::render_recent_qsos_panel(f, f.area(), app);
     } else if app.show_why {
         crate::ui::why::render_why_overlay(f, f.area(), app);
+    } else if app.show_heard_by {
+        crate::ui::heard_by::render_heard_by_overlay(f, f.area(), app);
     }
 }
 
@@ -4829,6 +4865,7 @@ mod key_tests {
             Scope::Health => app.show_health = true,
             Scope::RecentQsos => app.show_recent_qsos = true,
             Scope::Why => app.show_why = true,
+            Scope::HeardBy => app.show_heard_by = true,
         }
     }
 
@@ -6313,7 +6350,7 @@ mod key_tests {
     async fn shift_q_emergency_stops_through_every_overlay() {
         type Open = fn(&mut crate::app::App);
         type IsOpen = fn(&crate::app::App) -> bool;
-        let cases: [(&str, Open, IsOpen); 15] = [
+        let cases: [(&str, Open, IsOpen); 16] = [
             (
                 "watchlist",
                 |a| a.watchlist_modal.visible = true,
@@ -6383,6 +6420,7 @@ mod key_tests {
                 |a| a.show_recent_qsos,
             ),
             ("why", |a| a.show_why = true, |a| a.show_why),
+            ("heard by", |a| a.show_heard_by = true, |a| a.show_heard_by),
         ];
         for (name, open, is_open) in cases {
             let (mut r, cmd_rx, app) = make_runner().await;
@@ -7408,7 +7446,7 @@ mod key_tests {
     // === UX audit Batch 1 ===========================================
 
     /// Build a minimal active-QSO banner for the r/k panel-gating tests.
-    fn banner(call: &str, qso_id: &str) -> crate::app::ActiveQsoBanner {
+    pub(super) fn banner(call: &str, qso_id: &str) -> crate::app::ActiveQsoBanner {
         crate::app::ActiveQsoBanner {
             their_callsign: call.to_string(),
             state: "wait rpt".to_string(),
@@ -7709,6 +7747,7 @@ mod key_tests {
             |a: &mut crate::app::App| a.show_why = true,
             |a: &mut crate::app::App| a.show_health = true,
             |a: &mut crate::app::App| a.help_visible = true,
+            |a: &mut crate::app::App| a.show_heard_by = true,
         ] {
             for modified_key in [key_ctrl('k'), key_alt('k')] {
                 let (mut r, cmd_rx, app) = make_runner().await;
@@ -10481,3 +10520,7 @@ mod drawn_focus_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/caller_hash_reply_tests.rs"]
 mod caller_hash_reply_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/heard_by_key_tests.rs"]
+mod heard_by_key_tests;

@@ -40,6 +40,7 @@ pub mod app;
 pub mod config;
 pub mod dx_need;
 pub mod dx_reason;
+pub mod heard_by;
 pub mod keymap;
 mod presentation;
 pub mod readiness;

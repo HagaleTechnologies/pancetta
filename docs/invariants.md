@@ -227,3 +227,7 @@ The startup index rebuild builds `qso.db.new`, checkpoints the old index, keeps 
 
 TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit.
 
+<a id="i46"></a>
+### I46. PSKReporter heard-by (PAN-569)
+
+The heard-by query runs only with `[network.psk_reporter.heard_by] enabled`, never under `--replay` or for `N0CALL`, and only within 30 min of a key-down (`last_ptt_on_ms`). It sends the station callsign and no other station data. `HeardByClient` refuses any attempt within 300 s of the previous one, failed attempts included. Its reports reach only the TUI relay snapshot (`TuiMessage::HeardBy`), never the message bus, scoring, power or autonomous decisions.
