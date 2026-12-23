@@ -10098,10 +10098,9 @@ mod drawn_focus_tests;
 mod caller_hash_reply_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "tui_runner/tests/plain_space_parity_tests.rs"]
 mod plain_space_parity_tests;
-=======
+
+#[cfg(test)]
 #[path = "tui_runner/tests/band_filter_key_tests.rs"]
 mod band_filter_key_tests;
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0

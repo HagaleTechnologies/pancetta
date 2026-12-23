@@ -234,7 +234,14 @@ impl<W: Write> PlainFrontEnd<W> {
     }
 
     /// Send one command; `false` when the command channel is closed.
+    ///
+    /// Sending forgets the last status text of every component, so the
+    /// coordinator's answer to this command is read even when it repeats
+    /// the previous answer word for word (a second `cq` refused by the same
+    /// TX policy). Unsolicited repeats between commands stay quiet.
     fn send(&mut self, command: TuiCommand) -> bool {
+        self.last_status.clear();
+        self.last_coded.clear();
         let delivered = self.message_tx.send(command).is_ok();
         if !delivered {
             warn!("plain front end: command channel closed");

@@ -12763,7 +12763,6 @@ mod settled_rig_band_tests;
 mod caller_hash_identity_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "app/tests/apply_message_tests.rs"]
 mod apply_message_tests;
 
@@ -12774,7 +12773,7 @@ mod space_outcome_tests;
 #[cfg(test)]
 #[path = "app/tests/select_band_tests.rs"]
 mod select_band_tests;
-=======
+
+#[cfg(test)]
 #[path = "app/tests/band_filter_tests.rs"]
 mod band_filter_tests;
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0

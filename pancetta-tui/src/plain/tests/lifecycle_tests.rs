@@ -159,3 +159,43 @@ async fn repeated_status_text_prints_once_per_component() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_repeated_refusal_after_a_typed_command_is_read_again() {
+    let (mut fe, _rx, _) = front_end().await;
+    let now = Instant::now();
+    use pancetta_core::DiagnosticLevel::Warn;
+    let refusal = || TuiMessage::StatusUpdate {
+        component: "TX".into(),
+        status: "Can't start CQ \u{2014} TX policy is Disabled (press g for Full)".into(),
+        level: Warn,
+    };
+    let coded = || TuiMessage::CodedStatusUpdate {
+        component: "TX".into(),
+        status: "Can't call DL1ABC".into(),
+        level: Warn,
+        code: 7,
+    };
+    fe.on_input(InputEvent::Line("cq".to_string()));
+    fe.on_message(refusal(), now).await;
+    fe.on_message(coded(), now).await;
+    // Unsolicited repeats with no command between them stay quiet.
+    fe.on_message(refusal(), now).await;
+    fe.on_message(coded(), now).await;
+    // A second command's identical answer is read again.
+    fe.on_input(InputEvent::Line("cq".to_string()));
+    fe.on_message(refusal(), now).await;
+    fe.on_message(coded(), now).await;
+    // Typed lines that send nothing keep the de-duplication.
+    fe.on_input(InputEvent::Line("help".to_string()));
+    let help_lines = text::help_lines(&fe.app).len();
+    fe.on_message(refusal(), now).await;
+    let out = lines(fe);
+    let refusal_line = "warning: Can't start CQ - TX policy is Disabled (press g for Full)";
+    let coded_line = "warning: Can't call DL1ABC";
+    assert_eq!(out.len(), 4 + help_lines, "{out:?}");
+    assert_eq!(
+        out[..4],
+        [refusal_line, coded_line, refusal_line, coded_line]
+    );
+}

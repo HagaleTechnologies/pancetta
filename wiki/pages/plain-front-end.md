@@ -21,7 +21,9 @@ unchanged ([I46](../../docs/invariants.md#i46)). These are the traps.
    `StatusUpdate { component: "Autonomous", .. }` with every
    `AutonomousStatus`. `--plain` prints a status text only when it differs
    from the last one printed for the same component, or the operator hears
-   the same line every 15 s.
+   the same line every 15 s. Every command it sends forgets those texts, so a
+   refusal that repeats word for word (a second `cq` under a Disabled policy)
+   is still read.
 4. **Stations alternate periods.** An FT8 station transmits every other
    period, so one period shows only half the band. `list` and `needed` read
    callsigns heard in the pending period and the last two flushed ones, and a
