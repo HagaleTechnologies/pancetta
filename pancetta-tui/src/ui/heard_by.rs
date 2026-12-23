@@ -2,7 +2,7 @@
 //! `Shift+Y` overlay (who PSKReporter says heard our signal) here, and the
 //! TX-strip summary in `ui::push_heard_by_summary`. Every string drawn comes
 //! from `crate::heard_by`, every colour from the theme (I37). Display only
-//! (I46): nothing drawn here feeds a TX decision.
+//! (I47): nothing drawn here feeds a TX decision.
 use ratatui::{
     layout::Rect,
     text::{Line, Span},

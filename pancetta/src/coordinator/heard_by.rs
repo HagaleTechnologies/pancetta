@@ -1,4 +1,4 @@
-//! PSKReporter heard-by query task (PAN-569, I46).
+//! PSKReporter heard-by query task (PAN-569, I47).
 //!
 //! When nobody answers, the operator needs to know whether the signal is
 //! getting out. This task asks pskreporter.info which stations reported our
@@ -8,7 +8,7 @@
 //! and writes only the shared snapshot. It never feeds scoring, power, band
 //! or offset choice, or any autonomous decision, and it holds no bus handle.
 //!
-//! Rules (I46):
+//! Rules (I47):
 //! - It runs only with `[network.psk_reporter.heard_by] enabled`, never under
 //!   `--replay`, and never for `N0CALL` or a callsign the rule rejects.
 //! - It queries only within 30 minutes of a key-down.

@@ -23,7 +23,7 @@
 //! - **URL-free errors.** Errors never contain the request URL, the
 //!   `senderCallsign` parameter or the callsign.
 //!
-//! The reports are for display only (invariant I46): nothing in pancetta
+//! The reports are for display only (invariant I47): nothing in pancetta
 //! feeds them to scoring, power or autonomous choices.
 
 use crate::{body, DxError, DxErrorInner, Result};

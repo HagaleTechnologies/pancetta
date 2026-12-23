@@ -67,7 +67,7 @@ pub enum ComponentId {
     /// own (PAN-434).
     WsjtxDecodeListener,
     /// Display-only PSKReporter heard-by query: who reports our signal
-    /// (PAN-569, I46).
+    /// (PAN-569, I47).
     PskReporterHeardBy,
 }
 

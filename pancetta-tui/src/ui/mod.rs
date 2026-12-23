@@ -1094,7 +1094,7 @@ fn render_tx_strip(f: &mut Frame<'_>, area: Rect, app: &App) {
 /// PAN-569: the heard-by summary (`heard by 2, best 10,354 km`), flush right
 /// on the TX strip, only when at least two blank cells stay between it and
 /// the strip's own text. Otherwise nothing is pushed, so the strip is
-/// byte-identical to the one without heard-by. Display only (I46).
+/// byte-identical to the one without heard-by. Display only (I47).
 fn push_heard_by_summary(line: &mut Line<'_>, width: u16, app: &App) {
     let dial_hz = crate::app::dial_hz_from_mhz(app.station_info.operating_frequency);
     let Some(summary) =
