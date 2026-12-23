@@ -729,10 +729,15 @@ pub(super) enum FinalGateDenial {
 }
 
 /// PAN-565: the partner of `qso_id`, with the never-call list handle, when
-/// the QSO exists, is not terminal and its partner has NOT answered. Resolved
-/// asynchronously beside [`resolve_their_callsign`], before Step 3's trim;
+/// the QSO exists and its partner has NOT answered. Resolved asynchronously
+/// beside [`resolve_their_callsign`], before Step 3's trim;
 /// [`never_call_gate_denial`] then reads the list synchronously at the last
 /// instant. A QSO whose partner answered finishes, so it resolves to `None`.
+/// A terminal QSO resolves only while its completion still holds an unaired
+/// closing frame (PAN-280): a manual open at the close is created `Completed`
+/// with no answer, and its queued 73 must not air once the partner is listed
+/// (Codex P1 on PR #870). A close that already aired, such as the auto 73
+/// resend of a logged contact, stays unchecked.
 pub(super) async fn resolve_unanswered_partner(
     qso_id: Option<&str>,
     qso_manager_watch: &tokio::sync::watch::Receiver<Option<pancetta_qso::QsoManager>>,
@@ -740,7 +745,10 @@ pub(super) async fn resolve_unanswered_partner(
     let id = qso_id?.parse::<pancetta_qso::QsoId>().ok()?;
     let manager = qso_manager_watch.borrow().clone()?;
     let progress = manager.get_qso(id).await.ok()?;
-    if progress.state.is_terminal() || progress.partner_has_answered() {
+    if progress.partner_has_answered() {
+        return None;
+    }
+    if progress.state.is_terminal() && !manager.completion_close_pending(id).await {
         return None;
     }
     let partner = progress.partner_callsign()?.to_string();

@@ -3604,6 +3604,23 @@ impl QsoManager {
             .collect()
     }
 
+    /// PAN-565: is `qso_id` a completion still holding its unaired closing
+    /// frame (PAN-280)? The same record test as
+    /// [`Self::active_qsos_and_pending_completion_partners`]: a record whose
+    /// QSO no longer holds the state it created does not count.
+    pub async fn completion_close_pending(&self, qso_id: QsoId) -> bool {
+        // Lock order matches `hold_completion`: `qsos`, then the pending map.
+        let qsos = self.qsos.read().await;
+        let pending = self
+            .pending_completions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match (qsos.get(&qso_id), pending.get(&qso_id)) {
+            (Some(progress), Some(record)) => progress.state == record.completed_state,
+            _ => false,
+        }
+    }
+
     /// PAN-287: every active QSO, plus the partners of every QSO whose
     /// completion queued a closing frame that has not aired or been settled
     /// yet (PAN-280). Such a QSO is `Completed`, so it is not in the active
