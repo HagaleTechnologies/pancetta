@@ -151,6 +151,17 @@ station row visible at 132x24. Waterfall updates, including empty ones, sweep
 24-hour-old station data and orphan normalized state keys. They do not clear
 persistent watchlist pins or the QRZ cache.
 
+## Band Activity filter gotchas (PAN-566)
+
+A list filter that reads the per-frame need verdict (`refresh_dx_need`) can
+hide the cursor's station between decodes, so its cursor must be re-clamped
+in `TuiRunner::prepare_frame`, as Band Activity, DX Hunter and Callers are.
+In tests, move the Band Activity cursor with `scroll_down`/`scroll_up` (or the
+Down/Up keys), which pin the station: Space follows `band_activity_pinned_call`
+before `band_activity_scroll`, so assigning the index alone makes Space target
+a different station than the highlighted row. See
+[the PAN-566 decision](../../docs/DECISIONS/tui.md#band-activity-filter-pan-566-2026-12-22).
+
 ## Themes (PAN-387)
 
 Every colour comes from a semantic token in `pancetta-tui/src/theme.rs`

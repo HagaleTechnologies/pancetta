@@ -113,6 +113,8 @@ surfaces! {
     view_monitor_basic => View,
     too_small => View,
     panel_band_activity => Panel,
+    panel_band_activity_filtered => Panel,
+    panel_band_activity_filter_prompt => Panel,
     panel_qso_status => Panel,
     panel_callers => Panel,
     panel_dx_hunter => Panel,
@@ -644,7 +646,9 @@ fn draw_panel(app: &App, surface: Surface) -> Buffer {
             let area = f.area();
             f.render_widget(Block::default().style(app.theme.page), area);
             let r = match surface {
-                Surface::panel_band_activity => {
+                Surface::panel_band_activity
+                | Surface::panel_band_activity_filtered
+                | Surface::panel_band_activity_filter_prompt => {
                     crate::ui::band_activity::render_band_activity(f, area, app)
                 }
                 Surface::panel_qso_status => crate::ui::qso_status::render_qso_status(f, area, app),
@@ -746,7 +750,9 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
             // and selection highlight show.
             use crate::app::ActivePanel;
             app.active_panel = match surface {
-                Surface::panel_band_activity => ActivePanel::BandActivity,
+                Surface::panel_band_activity
+                | Surface::panel_band_activity_filtered
+                | Surface::panel_band_activity_filter_prompt => ActivePanel::BandActivity,
                 Surface::panel_qso_status => ActivePanel::QsoStatus,
                 Surface::panel_callers => ActivePanel::Callers,
                 Surface::panel_dx_hunter => ActivePanel::DxHunter,
@@ -755,6 +761,16 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
                 }
                 _ => app.active_panel,
             };
+            // PAN-566: the Band Activity filter label, and its open prompt.
+            if matches!(
+                surface,
+                Surface::panel_band_activity_filtered | Surface::panel_band_activity_filter_prompt
+            ) {
+                app.band_filter.text = "DL".to_string();
+                app.band_filter_prompt.visible =
+                    surface == Surface::panel_band_activity_filter_prompt;
+                app.clamp_band_activity_selection();
+            }
             if surface == Surface::panel_qso_status {
                 // Three active QSOs select the multi-QSO list, with the hound
                 // and drift badges; the single-QSO detail is in the views.
