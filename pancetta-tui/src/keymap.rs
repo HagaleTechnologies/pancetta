@@ -77,7 +77,7 @@ pub struct ScopeFlags {
 }
 
 impl Scope {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Global,
         Self::OutOfBandAck,
         Self::QuitConfirm,
@@ -1873,7 +1873,7 @@ mod tests {
 
     #[test]
     fn scope_precedence_matches_the_legacy_if_chain() {
-        for mask in 0u32..(1 << 16) {
+        for mask in 0u32..(1 << 17) {
             let bit = |n: u32| mask & (1u32 << n) != 0u32;
             let f = ScopeFlags {
                 out_of_band_ack: bit(0),
@@ -1891,11 +1891,8 @@ mod tests {
                 health: bit(12),
                 recent_qsos: bit(13),
                 why: bit(14),
-<<<<<<< HEAD
-                heard_by: bit(15),
-=======
                 band_filter_prompt: bit(15),
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0
+                heard_by: bit(16),
             };
             let rig = if bit(5) {
                 Scope::RigBookmarkName
@@ -1919,7 +1916,7 @@ mod tests {
                 (bit(12), Scope::Health),
                 (bit(13), Scope::RecentQsos),
                 (bit(14), Scope::Why),
-                (bit(15), Scope::HeardBy),
+                (bit(16), Scope::HeardBy),
                 (true, Scope::Main),
             ]
             .into_iter()
@@ -2119,7 +2116,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 53);
+        assert_eq!(KEYBINDINGS.len(), 54);
     }
 
     #[test]

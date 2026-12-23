@@ -7,11 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-569: Operators can now see which stations are hearing their signal, to tell a dead band from a transmit problem. `Shift+Y` opens a "Heard by" list of the stations that reported your signal to pskreporter.info in the last 30 minutes on the band the rig is on, farthest first, with SNR, distance and age. The TX strip shows `heard by N, best X km` when it has room, and `PSKReporter unavailable` (keeping the last good reports) when a query fails. Opt-in with `[network.psk_reporter.heard_by] enabled = true` (off by default, restart required): it sends only `[station].callsign`, never under `--replay` or for `N0CALL`, at most once every 5 minutes (the client holds that floor, failed attempts included), and only within 30 minutes of a transmission. Display only: nothing here changes scoring, power, band, offset or autonomous choices. The old unused JSON PSKReporter query client in `pancetta-dx` is replaced by `pskreporter::heard_by`, which reads the XML reply, caps it at 1 MiB and 500 reports, and drops receiver callsigns with anything but `A-Z 0-9 / -`. Local mock server only; not yet checked against pskreporter.info.
-=======
+
 - PAN-566: Band Activity can now be filtered. With Band Activity focused, `n` cycles the preset (all, needed, not worked on this band, CQ only), `Shift+N` opens a prompt on the panel's bottom border that matches part of a call, grid or entity (Enter keeps the text, Esc puts back the old text), and `Esc` clears the filter. The title shows the filter and how many rows remain, for example `Band Activity — needed 4/30`, and a filter that hides every row reads `No match` / `Esc clears filter`. A station calling us is never hidden. The filter is display only and not saved: autonomous mode, alerts, spots, logging and the UDP feed still see every decode, and every launch starts with it off. Not yet checked on a real terminal.
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0
 
 - PAN-561: internal only. `opportunity_poller_backs_off_and_recovers_from_needed_500s` now holds its no-retry checkpoint 60 s after the server served the first 500, instead of 59 s after the test paused Tokio time. The old checkpoint sat short of 60 s by the real time before the pause, so a retry up to about a second early still passed, and a stall of a second or more before the pause failed a correct poller. No behaviour change.
 

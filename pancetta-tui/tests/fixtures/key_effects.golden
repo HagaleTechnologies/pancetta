@@ -1377,6 +1377,7 @@ rich/band/filtered | Char('T') | none,shift | cmds=["ToggleTune"]
 rich/band/filtered | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
 rich/band/filtered | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/band/filtered | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/filtered | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
 rich/band/filtered | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
 rich/band/filtered | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
 rich/band/filtered | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
@@ -2319,11 +2320,7 @@ rich/help | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergenc
 rich/help | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
 rich/help | Esc | none,shift,ctrl,alt,ctrl+shift | help_visible: true -> false
 rich/help | Down | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 1
-<<<<<<< HEAD
-rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 60
-=======
-rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 61
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0
+rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 63
 rich/help | PageDown | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 17
 rich/compose | Char(' ') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST "; tx_input_buffer: "CQ TEST" -> "CQ TEST "; tx_input_cursor: 7 -> 8
 rich/compose | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST!"; tx_input_buffer: "CQ TEST" -> "CQ TEST!"; tx_input_cursor: 7 -> 8

@@ -10571,10 +10571,9 @@ mod drawn_focus_tests;
 mod caller_hash_reply_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
-#[path = "tui_runner/tests/heard_by_key_tests.rs"]
-mod heard_by_key_tests;
-=======
 #[path = "tui_runner/tests/band_filter_key_tests.rs"]
 mod band_filter_key_tests;
->>>>>>> 8c5c1d58b803d998ad76afd3adfd140bf0f176c0
+
+#[cfg(test)]
+#[path = "tui_runner/tests/heard_by_key_tests.rs"]
+mod heard_by_key_tests;
