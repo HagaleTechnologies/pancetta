@@ -228,6 +228,13 @@ The startup index rebuild builds `qso.db.new`, checkpoints the old index, keeps 
 TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit.
 
 <a id="i46"></a>
+<<<<<<< HEAD
 ### I46. Never-call list (PAN-565)
 
 Never-call (PAN-565): every named-partner open (`respond_to_cq_with_outcome` for autonomous, manual and Hound calls, `respond_to_caller_with_outcome`), the `CallingCq` latch, the coordinator's automatic answer, `StartQso`/`RespondToCaller` admission, queued-call promotion, the keep-calling rearm pass and the TX worker's Step 4d final pre-PTT gate for a single frame (`never_call_gate_denial`, read synchronously after the trim) refuse a station that `pancetta_core::never_call` matches. Only a QSO whose partner has answered (`QsoProgress::partner_has_answered`, a `MessageReceived` transition) finishes. The check reads one coordinator-owned `SharedNeverCallList`; a poisoned lock fails closed and refuses every call. The list only removes transmissions and never relaxes another gate; an empty list leaves every path unchanged.
+=======
+### I46. Plain front end (PAN-571)
+
+Plain front end (PAN-571): `--plain` replaces only the TUI runner at the `start_tui_pipeline` spawn site; it drives the station only through `TuiCommand` values on the TUI's command channel and the shared presence atomic, stamps presence only from typed input lines, never sends `RequestStatus`, halts (`StopTx` then `Quit`) on end of input, `quit` or an output failure, and writes only printable-ASCII lines to stdout (the `AlertBell` BEL stays in `TuiRunner`).
+
+>>>>>>> e5095a146d84977c18b277864199c8718b5d6e85

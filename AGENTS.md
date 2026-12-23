@@ -79,7 +79,11 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - Slot clock (PAN-358): slot timing reads time only through the coordinator's one `SlotClock`; a step of 1 s or more resyncs its timers and the TX worker drops older-epoch frames (PAN-483, PAN-489, PAN-484, PAN-114, PAN-477). [I43](docs/invariants.md#i43)
 - The startup index rebuild keeps an old `qso.db` holding contacts ADIF lacks before renaming over; staleness compares contacts, never mtimes (PAN-282). [I44](docs/invariants.md#i44)
 - TX-worker aborts (PAN-322): Step 6/8 sleeps go through `on_sleep_outcome`, Step 4 waits through `on_ptt_wait`; an abort change re-blesses `tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit. [I45](docs/invariants.md#i45)
+<<<<<<< HEAD
 - Never-call (PAN-565): every named-partner open, latch, automatic answer, promotion, rearm and single-frame final pre-PTT gate refuses a `pancetta_core::never_call` match; only a QSO whose partner has answered finishes; a poisoned list fails closed. [I46](docs/invariants.md#i46)
+=======
+- Plain front end (PAN-571): `--plain` swaps only the TUI runner, acts only through `TuiCommand` and the presence atomic, stamps presence only from typed lines, halts on end of input, and prints only ASCII lines. [I46](docs/invariants.md#i46)
+>>>>>>> e5095a146d84977c18b277864199c8718b5d6e85
 
 ## Where Things Live
 

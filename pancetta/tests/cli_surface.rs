@@ -298,6 +298,8 @@ fn receiving_service_flags_are_rejected_on_other_subcommands() {
         (vec!["doctor", "--audio-device", "foo"], "--audio-device"),
         (vec!["config", "--show", "--no-audio"], "--no-audio"),
         (vec!["info", "--test-tx-offset", "900"], "--test-tx"),
+        // PAN-571: the plain front end is a receiving-service front end too.
+        (vec!["info", "--plain"], "--plain"),
     ] {
         Scratch::new()
             .command()
