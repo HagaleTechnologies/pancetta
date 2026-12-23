@@ -1015,6 +1015,10 @@ impl super::ApplicationCoordinator {
         let decode_last_elapsed_ms = self.decode_last_elapsed_ms.clone();
         let decode_last_budget_exhausted = self.decode_last_budget_exhausted.clone();
 
+        // PAN-567: the one decode history, shared with the TX worker and
+        // reused across supervisor restarts (I47).
+        let decode_history = self.ensure_decode_history().await;
+
         // Run FT8 decoder on a dedicated thread to avoid tokio starvation
         let initialized = self.service_notify.decoder.clone();
         let handle = tokio::task::spawn_blocking(move || {
@@ -2208,17 +2212,16 @@ impl super::ApplicationCoordinator {
                             // Send to TUI via point-to-point channel, tagged with the
                             // dial frequency THIS window's audio was captured on (PAN-67:
                             // never a live re-read at relay time, which races an
-                            // in-flight decode against a since-happened band switch).
-                            if ft8_to_tui_tx
-                                .send(super::pipeline::RelayedDecode {
-                                    message: decoded_msg.clone(),
-                                    dial_hz,
-                                    origin: super::pipeline::DecodeOrigin::Native,
-                                })
-                                .is_err()
-                            {
-                                warn!("TUI channel disconnected");
-                            }
+                            // in-flight decode against a since-happened band switch),
+                            // then queue its decode-history line (PAN-567, I47).
+                            relay_native_decode(
+                                &ft8_to_tui_tx,
+                                &decode_history,
+                                decoded_msg,
+                                dial_hz,
+                                window_slot.start,
+                                last_protocol,
+                            );
 
                             // Forward to other components via message bus (fire-and-forget
                             // to avoid stalling the decoder thread with block_on)
@@ -2391,6 +2394,37 @@ impl super::ApplicationCoordinator {
 }
 
 // =============================================================================
+
+/// PAN-567: relay one native decode to the TUI channel, exactly as before,
+/// then queue its decode-history line. The history call never blocks (I47);
+/// this is the only place an Rx history line is built, so external WSJT-X
+/// decodes (which share `ft8_to_tui_tx`) are never written.
+pub(super) fn relay_native_decode(
+    ft8_to_tui_tx: &crossbeam_channel::Sender<super::pipeline::RelayedDecode>,
+    history: &super::decode_history::DecodeHistory,
+    decoded_msg: &pancetta_ft8::DecodedMessage,
+    dial_hz: u64,
+    slot_start: UtcTimestamp,
+    protocol: pancetta_ft8::Protocol,
+) {
+    if ft8_to_tui_tx
+        .send(super::pipeline::RelayedDecode {
+            message: decoded_msg.clone(),
+            dial_hz,
+            origin: super::pipeline::DecodeOrigin::Native,
+        })
+        .is_err()
+    {
+        warn!("TUI channel disconnected");
+    }
+    history.record(super::decode_history::HistoryLine::rx(
+        slot_start,
+        dial_hz,
+        protocol,
+        decoded_msg,
+    ));
+}
+
 // hb-237 Session 3 — coordinator-side cross-sequence A7 invocation tests
 // =============================================================================
 //
@@ -3742,6 +3776,10 @@ mod fp_filter_poison_tests;
 #[cfg(test)]
 #[path = "ft8/tests/window_slot_tests.rs"]
 mod window_slot_tests;
+
+#[cfg(test)]
+#[path = "ft8/tests/decode_history_tap_tests.rs"]
+mod decode_history_tap_tests;
 
 #[cfg(test)]
 #[path = "ft8/tests/compound_partner_seed_tests.rs"]

@@ -1455,6 +1455,8 @@ impl super::super::ApplicationCoordinator {
             let tx_requeue = self.tx_requeue.clone();
             // PAN-122: one writer per coordinator, reused across restarts.
             let tx_frame_log = self.ensure_tx_frame_log();
+            // PAN-567: the decode history the decode thread also writes (I47).
+            let decode_history = self.ensure_decode_history().await;
             #[cfg(any(test, feature = "test-harness"))]
             let tx_before_ptt_gate = self.tx_before_ptt_gate.clone();
             #[cfg(test)]
@@ -3961,22 +3963,26 @@ impl super::super::ApplicationCoordinator {
                                                     &message_text,
                                                 )
                                                 .await;
+                                                let record = TxFrameRecord::new(
+                                                    tx_logged_at,
+                                                    active_protocol,
+                                                    tx_log_dial_hz(
+                                                        &operating_frequency_hz,
+                                                        &split_tx_frequency_hz,
+                                                    ),
+                                                    frequency_offset,
+                                                    message_text.clone(),
+                                                    origin,
+                                                    qso_id.clone(),
+                                                );
+                                                // PAN-567: never waits (I47).
+                                                decode_history.record(
+                                                    crate::coordinator::decode_history::HistoryLine::tx(
+                                                        &record,
+                                                    ),
+                                                );
                                                 let _ = tx_frame_log
-                                                    .append(
-                                                        vec![TxFrameRecord::new(
-                                                            tx_logged_at,
-                                                            active_protocol,
-                                                            tx_log_dial_hz(
-                                                                &operating_frequency_hz,
-                                                                &split_tx_frequency_hz,
-                                                            ),
-                                                            frequency_offset,
-                                                            message_text.clone(),
-                                                            origin,
-                                                            qso_id.clone(),
-                                                        )],
-                                                        TX_LOG_ACK_WAIT,
-                                                    )
+                                                    .append(vec![record], TX_LOG_ACK_WAIT)
                                                     .await;
                                                 log_tx_frame(
                                                     &message_bus,
@@ -6878,7 +6884,7 @@ impl super::super::ApplicationCoordinator {
                                                 &operating_frequency_hz,
                                                 &split_tx_frequency_hz,
                                             );
-                                            let records = items
+                                            let records: Vec<TxFrameRecord> = items
                                                 .iter()
                                                 .map(|item| {
                                                     TxFrameRecord::new(
@@ -6895,6 +6901,15 @@ impl super::super::ApplicationCoordinator {
                                                     )
                                                 })
                                                 .collect();
+                                            // PAN-567: one Tx history line per item,
+                                            // never waiting (I47).
+                                            for record in &records {
+                                                decode_history.record(
+                                                    crate::coordinator::decode_history::HistoryLine::tx(
+                                                        record,
+                                                    ),
+                                                );
+                                            }
                                             let _ =
                                                 tx_frame_log.append(records, TX_LOG_ACK_WAIT).await;
                                             for item in &items {

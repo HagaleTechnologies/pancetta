@@ -24,6 +24,7 @@ mod autonomous;
 mod band_hop;
 mod clock_monitor;
 mod config_reload;
+mod decode_history;
 mod desense;
 mod dsp;
 mod dx_cluster;
@@ -1679,6 +1680,13 @@ pub struct ApplicationCoordinator {
     /// supervisor restart, so the file never has two writers. `None` until then.
     pub(crate) tx_frame_log: Option<Arc<tx_log::TxFrameLog>>,
 
+    /// PAN-567: the monthly WSJT-X style `ALL.TXT` decode and TX history.
+    /// Created once by `ensure_decode_history` (the first of
+    /// `start_ft8_pipeline` / `start_transmitter_component`) and shared by the
+    /// decode thread and the TX worker, so the files never have two writers.
+    /// Disabled under `--replay` and `[decode_history] enabled = false`.
+    pub(crate) decode_history: Option<Arc<decode_history::DecodeHistory>>,
+
     /// Test handshake after waveform construction, immediately before the gate wait.
     #[cfg(any(test, feature = "test-harness"))]
     pub(crate) tx_before_ptt_gate: Arc<tokio::sync::Notify>,
@@ -2650,6 +2658,7 @@ impl ApplicationCoordinator {
             relocation_epochs: Arc::new(pancetta_qso::qso_manager::TxRelocationEpochs::default()),
             tx_requeue: tx::TxRequeue::default(),
             tx_frame_log: None,
+            decode_history: None,
             #[cfg(any(test, feature = "test-harness"))]
             tx_before_ptt_gate: Arc::new(tokio::sync::Notify::new()),
             #[cfg(test)]
@@ -3193,6 +3202,10 @@ impl ApplicationCoordinator {
     /// - Local TX log (`tx.rs`, `ensure_tx_frame_log`) — `~/.pancetta/tx-log.jsonl`
     ///   is not opened. Replay starts no Hamlib, so no frame is really
     ///   transmitted.
+    /// - Decode history (`decode_history.rs`, `ensure_decode_history`) —
+    ///   `<data-dir>/history/*-ALL.TXT` is not opened and retention does not
+    ///   run, so a replayed decode is never written as today's traffic and no
+    ///   live history file is deleted.
     /// - WAV recording (`dsp.rs`'s `resolve_wav_recording`, which also gates
     ///   `audio.rs`'s raw 48 kHz diagnostic capture) — never enabled, even
     ///   with `[audio.recording] auto_record = true`, so a replayed window

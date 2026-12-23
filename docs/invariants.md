@@ -232,3 +232,8 @@ TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep
 
 Plain front end (PAN-571): `--plain` replaces only the TUI runner at the `start_tui_pipeline` spawn site; it drives the station only through `TuiCommand` values on the TUI's command channel and the shared presence atomic, stamps presence only from typed input lines, never sends `RequestStatus`, halts (`StopTx` then `Quit`) on end of input, `quit` or an output failure, and writes only printable-ASCII lines to stdout (the `AlertBell` BEL stays in `TuiRunner`).
 
+
+<a id="i47"></a>
+### I47. Decode history (PAN-567)
+
+Decode history (PAN-567): lines are recorded only from the native decode loop's `relay_native_decode` (after the decode reaches the TUI channel) and the two TX-log append sites in the TX worker, through the non-blocking `DecodeHistory::record`, which only calls `try_send` on a bounded queue and counts what does not fit. Nothing on the decode or TX path waits on the history writer or its disk. External WSJT-X UDP decodes never reach it. `--replay` and `[decode_history] enabled = false` start no writer, write no line and delete no file. `producer_guard_tests.rs` and the WSJT-X ingest source guard (`ingest_source_names_no_bus_or_tx_path`) enforce the producer list.
