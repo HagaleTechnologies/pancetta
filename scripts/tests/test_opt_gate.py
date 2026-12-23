@@ -1,0 +1,788 @@
+"""Standard-library unit tests for scripts/opt_gate.py (PAN-582).
+
+Run: python3 -I -m unittest discover -s scripts/tests -p 'test_opt_gate.py'
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "opt_gate.py")
+REPO = os.path.join(os.path.dirname(__file__), "..", "..")
+
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import opt_gate  # noqa: E402
+
+
+def entry(text, snr, freq, dt=0.5):
+    return {"text": text, "snr_db": snr, "freq_hz": freq, "dt_s": dt}
+
+
+def window(path="jtdx/190227_155815.wav", reference=(), native=(), delivered=()):
+    return {
+        "path": path,
+        "decoded_samples": 180000,
+        "reference": list(reference),
+        "native": list(native),
+        "delivered": list(delivered),
+        "reference_ms": 20.0,
+        "native_ms": 3000.0,
+        "wall_ms": 3000.0,
+        "cpu_ms": 3100.0,
+        "instructions": None,
+        "budget_exhausted": False,
+        "passes_run": 1,
+        "stages": [
+            ["S1-floor", 100, 4, 0],
+            ["fft-fallback", 12, 17000, 58],
+            ["S4-cross-cycle", 8, 1, 0],
+        ],
+    }
+
+
+def run_file(
+    label="base",
+    revision="e5095a146d84977c18b277864199c8718b5d6e85",
+    budgets=(0,),
+    windows=None,
+    recordings=None,
+    host=None,
+    ldpc=100,
+    collector_id="same",
+    counters=None,
+):
+    if windows is None:
+        windows = [window()]
+    passes = []
+    for b in budgets:
+        snap = counters if counters is not None else None
+        passes.append({"budget_ms": b, "windows": windows, "counters": snap})
+    if recordings is None:
+        recordings = [
+            {"path": "jtdx/190227_155815.wav", "sha256": "h1", "samples": 180000,
+             "decoded_samples": 180000}
+        ]
+    return {
+        "schema": 1,
+        "kind": "pancetta-opt-gate-run",
+        "label": label,
+        "revision": revision,
+        "collector_id": collector_id,
+        "host": host
+        or {
+            "os": "linux",
+            "arch": "x86_64",
+            "cpu_model": "Test CPU 5950X",
+            "rustc": "rustc 1.98",
+            "rayon_threads": 1,
+            "debug_assertions": False,
+            "cpu_source": "getrusage(RUSAGE_SELF)",
+            "instructions": {"available": False, "reason": "perf_event_open failed with EPERM (kernel.perf_event_paranoid = 4; 2 or lower allows user-space counting)", "multiplexed": False},
+            "ft8lib_available": True,
+        },
+        "config": {
+            "protocol": "ft8",
+            "mode": "prod",
+            "window": "recorded",
+            "budgets_ms": list(budgets),
+            "ldpc_iterations": ldpc,
+            "ap_context": "default",
+            "budget_anchor": "dispatch",
+            "counters": "unavailable",
+        },
+        "recordings": recordings,
+        "passes": passes,
+    }
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base_path = os.path.join(self.tmp.name, "base.json")
+        self.head_path = os.path.join(self.tmp.name, "head.json")
+        with open(self.base_path, "w") as f:
+            json.dump(run_file(label="base"), f)
+        with open(self.head_path, "w") as f:
+            json.dump(run_file(label="head"), f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def compare(self, extra=()):
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path,
+             "--head", self.head_path, *extra],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        return out
+
+    def test_identical_results_pass(self):
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        self.assertIn("RESULT: PASS", out.stdout)
+        self.assertIn("unlimited reference, native and delivered sets match", out.stdout)
+        self.assertIn("lost 0  gained 0", out.stdout)
+        self.assertIn("max |dSNR| 0.00 dB, max |dfreq| 0.00 Hz", out.stdout)
+
+    def test_lost_delivered_decode_fails_and_is_named(self):
+        delivered = [
+            entry("IE2JUO ZP1EUJ R HL33", -12.7, 2615.6),
+            entry("W0RSJ EA3BMU RR73", -5.0, 800.0),
+        ]
+        base = run_file(label="base", windows=[window(delivered=delivered)])
+        head = run_file(
+            label="head",
+            windows=[window(delivered=delivered[1:])],
+        )
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("RESULT: FAIL", out.stdout)
+        self.assertIn("LOST", out.stdout)
+        self.assertIn("delivered", out.stdout)
+        self.assertIn("jtdx/190227_155815.wav", out.stdout)
+        self.assertIn('"IE2JUO ZP1EUJ R HL33"', out.stdout)
+
+    def test_snr_shift_over_tolerance_fails(self):
+        base_msg = [entry("CQ RT4S LO36", 1.0, 400.0)]
+        head_msg = [entry("CQ RT4S LO36", 4.76, 400.0)]
+        base = run_file(label="base", windows=[window(reference=base_msg)])
+        head = run_file(label="head", windows=[window(reference=head_msg)])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("SHIFT", out.stdout)
+        self.assertIn("SNR +3.76 dB (limit 0.10)", out.stdout)
+        self.assertIn("reference", out.stdout)
+        self.assertIn('"CQ RT4S LO36"', out.stdout)
+
+    def test_snr_shift_within_tolerance_passes(self):
+        base_msg = [entry("CQ RT4S LO36", 1.0, 400.0)]
+        head_msg = [entry("CQ RT4S LO36", 1.1, 400.0)]
+        base = run_file(label="base", windows=[window(reference=base_msg)])
+        head = run_file(label="head", windows=[window(reference=head_msg)])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("RESULT: PASS", out.stdout)
+
+    def test_frequency_shift_fails(self):
+        base_msg = [entry("W0RSJ EA3BMU RR73", -5.0, 800.0)]
+        head_msg = [entry("W0RSJ EA3BMU RR73", -5.0, 800.5)]
+        base = run_file(label="base", windows=[window(native=base_msg)])
+        head = run_file(label="head", windows=[window(native=head_msg)])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("SHIFT", out.stdout)
+        self.assertIn("freq +0.50 Hz (limit 0.10)", out.stdout)
+
+    def test_native_only_loss_fails(self):
+        native_msg = [entry("VO1AE KA3KQO FM29", -10.0, 300.0)]
+        base = run_file(label="base", windows=[window(native=native_msg)])
+        head = run_file(label="head", windows=[window(native=[])])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("LOST", out.stdout)
+        self.assertIn("native", out.stdout)
+        self.assertIn('"VO1AE KA3KQO FM29"', out.stdout)
+
+    def test_reference_only_loss_fails(self):
+        ref_msg = [entry("I07OGE LC1TVY EI22", -13.0, 500.0)]
+        base = run_file(label="base", windows=[window(reference=ref_msg)])
+        head = run_file(label="head", windows=[window(reference=[])])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("LOST", out.stdout)
+        self.assertIn("reference", out.stdout)
+        self.assertIn('"I07OGE LC1TVY EI22"', out.stdout)
+
+    def test_gained_decode_reported_not_failed(self):
+        gained = [entry("K1ABC W9XYZ FN20", 3.0, 700.0)]
+        head = run_file(label="head", windows=[window(delivered=gained)])
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("gained 1", out.stdout)
+        self.assertIn("GAINED", out.stdout)
+        self.assertIn('"K1ABC W9XYZ FN20"', out.stdout)
+        self.assertIn("RESULT: PASS", out.stdout)
+
+    def test_duplicate_texts_matched_by_frequency_order(self):
+        # The same text twice in one recording: keyed in frequency order,
+        # so a frequency swap is a shift on the shared decodes.
+        base_dups = [
+            entry("CQ RT4S LO36", 1.0, 400.0),
+            entry("CQ RT4S LO36", 2.0, 500.0),
+        ]
+        head_dups = [
+            entry("CQ RT4S LO36", 1.0, 500.0),
+            entry("CQ RT4S LO36", 2.0, 400.0),
+        ]
+        base = run_file(label="base", windows=[window(reference=base_dups)])
+        head = run_file(label="head", windows=[window(reference=head_dups)])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("SHIFT", out.stdout)
+        # No lost/gained: both occurrences exist on both sides.
+        self.assertIn("lost 0  gained 0", out.stdout)
+
+class Accept(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base_path = os.path.join(self.tmp.name, "base.json")
+        self.head_path = os.path.join(self.tmp.name, "head.json")
+        delivered = [
+            entry("IE2JUO ZP1EUJ R HL33", -12.7, 2615.6),
+            entry("W0RSJ EA3BMU RR73", -5.0, 800.0),
+        ]
+        with open(self.base_path, "w") as f:
+            json.dump(run_file(label="base", windows=[window(delivered=delivered)]), f)
+        with open(self.head_path, "w") as f:
+            json.dump(run_file(label="head", windows=[window(delivered=delivered[1:])]), f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def compare(self, extra=()):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path,
+             "--head", self.head_path, *extra],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+
+    def test_accept_named_loss_passes(self):
+        out = self.compare(["--accept", "jtdx/190227_155815.wav::IE2JUO ZP1EUJ R HL33"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS (1 accepted)", out.stdout)
+        self.assertIn("ACCEPTED", out.stdout)
+
+    def test_accept_file_with_comments(self):
+        accept_file = os.path.join(self.tmp.name, "accept.txt")
+        with open(accept_file, "w") as f:
+            f.write("# named differences to accept\n")
+            f.write("jtdx/190227_155815.wav::IE2JUO ZP1EUJ R HL33\n")
+            f.write("\n")
+        out = self.compare(["--accept-file", accept_file])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS (1 accepted)", out.stdout)
+
+    def test_stale_accept_fails(self):
+        out = self.compare(["--accept", "jtdx/190227_155815.wav::NOT A REAL DECODE"])
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("accepted difference not found", out.stdout)
+        self.assertIn("NOT A REAL DECODE", out.stdout)
+
+
+class Budgets(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base_path = os.path.join(self.tmp.name, "base.json")
+        self.head_path = os.path.join(self.tmp.name, "head.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, base, head):
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+
+    def compare(self, extra=()):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path,
+             "--head", self.head_path, *extra],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+
+    def test_default_budgets_per_protocol(self):
+        # The report renders one section per configured budget, FT8
+        # defaults unlimited/1000/250 and FT4 unlimited/800/250.
+        for protocol, budgets in (
+            ("ft8", (0, 1000, 250)),
+            ("ft4", (0, 800, 250)),
+        ):
+            base = run_file(label="base", budgets=budgets)
+            head = run_file(label="head", budgets=budgets)
+            for r in (base, head):
+                r["config"]["protocol"] = protocol
+            self.write(base, head)
+            out = self.compare()
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("== unlimited (gate) ==", out.stdout)
+            for b in budgets[1:]:
+                self.assertIn(f"== {b} ms ==", out.stdout)
+        # FT4's second budget is 800 ms, never 1000 ms.
+        self.assertNotIn("== 1000 ms ==", out.stdout)
+
+    def test_budgeted_loss_reported_not_failed(self):
+        unlimited = window()
+        budgeted = window(reference=[entry("KD3ACB KB9DED R-03", -12.7, 2615.6)])
+        base = run_file(label="base", budgets=(0, 250))
+        # First pass unlimited, second budgeted.
+        base["passes"][0]["windows"] = [unlimited]
+        base["passes"][1]["windows"] = [budgeted]
+        head = run_file(label="head", budgets=(0, 250))
+        head["passes"][0]["windows"] = [unlimited]
+        head["passes"][1]["windows"] = [window()]
+        self.write(base, head)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("== 250 ms ==", out.stdout)
+        self.assertIn("lost (in every base run, in no head run)", out.stdout)
+        self.assertIn("KD3ACB KB9DED R-03", out.stdout)
+        self.assertIn("RESULT: PASS", out.stdout)
+
+    def test_budgeted_lost_means_every_base_run_no_head_run(self):
+        lost = [entry("KD3ACB KB9DED R-03", -12.7, 2615.6)]
+        # Present in base run 1, absent in base run 2: not "in every base
+        # run", so not listed as a budgeted loss.
+        base_budgeted_1 = window(reference=lost)
+        base_budgeted_2 = window()
+        base = run_file(label="base", budgets=(0, 250))
+        head = run_file(label="head", budgets=(0, 250))
+        base["passes"][1]["windows"] = [base_budgeted_1]
+        head["passes"][1]["windows"] = [window()]
+        # A second run on each side with the decode absent from base.
+        base2 = json.loads(json.dumps(base))
+        base2["passes"][1]["windows"] = [base_budgeted_2]
+        head2 = json.loads(json.dumps(head))
+        self.write(base, head)
+        base2_path = os.path.join(self.tmp.name, "base2.json")
+        head2_path = os.path.join(self.tmp.name, "head2.json")
+        with open(base2_path, "w") as f:
+            json.dump(base2, f)
+        with open(head2_path, "w") as f:
+            json.dump(head2, f)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare",
+             "--base", self.base_path, base2_path,
+             "--head", self.head_path, head2_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("lost (in every base run, in no head run): none", out.stdout)
+
+    def test_budgets_without_unlimited_is_usage_error(self):
+        base = run_file(label="base", budgets=(250,))
+        head = run_file(label="head", budgets=(250,))
+        self.write(base, head)
+        out = self.compare()
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("the gate needs the unlimited budget", out.stderr)
+
+
+class Identity(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base_path = os.path.join(self.tmp.name, "base.json")
+        self.head_path = os.path.join(self.tmp.name, "head.json")
+        with open(self.base_path, "w") as f:
+            json.dump(run_file(label="base"), f)
+        with open(self.head_path, "w") as f:
+            json.dump(run_file(label="head"), f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rewrite_head(self, mutate):
+        data = json.loads(open(self.head_path).read())
+        mutate(data)
+        with open(self.head_path, "w") as f:
+            json.dump(data, f)
+
+    def compare(self):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path,
+             "--head", self.head_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+
+    def test_platform_mismatch_refused(self):
+        self.rewrite_head(
+            lambda d: d["host"].update({"os": "macos", "arch": "aarch64"})
+        )
+        out = self.compare()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("platform mismatch", out.stderr)
+
+    def test_cpu_model_mismatch_refused(self):
+        self.rewrite_head(lambda d: d["host"].update({"cpu_model": "Apple M2"}))
+        out = self.compare()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("platform mismatch on cpu_model", out.stderr)
+
+    def test_corpus_mismatch_refused(self):
+        def mutate(d):
+            d["recordings"][0]["sha256"] = "different"
+
+        self.rewrite_head(mutate)
+        out = self.compare()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("corpus mismatch", out.stderr)
+
+    def test_thread_mismatch_refused(self):
+        self.rewrite_head(lambda d: d["host"].update({"rayon_threads": 4}))
+        out = self.compare()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("host mismatch on rayon_threads", out.stderr)
+
+    def test_collector_id_mismatch_refused(self):
+        self.rewrite_head(lambda d: d.update({"collector_id": "other"}))
+        out = self.compare()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("collector id mismatch", out.stderr)
+
+    def test_missing_or_empty_input_exit_2(self):
+        missing = os.path.join(self.tmp.name, "missing.json")
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", missing, "--head", self.head_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("input missing", out.stderr)
+        empty = os.path.join(self.tmp.name, "empty.json")
+        with open(empty, "w") as f:
+            f.write("   ")
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", empty, "--head", self.head_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("input empty", out.stderr)
+        notjson = os.path.join(self.tmp.name, "notjson.json")
+        with open(notjson, "w") as f:
+            f.write("this is not json")
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", notjson, "--head", self.head_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("not valid JSON", out.stderr)
+
+    def test_runs_on_one_side_must_share_revision(self):
+        other = os.path.join(self.tmp.name, "base2.json")
+        with open(other, "w") as f:
+            json.dump(run_file(label="base", revision="0" * 40), f)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path, other,
+             "--head", self.head_path],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("disagree on revision", out.stderr)
+
+    def test_config_variant_fields_allowed(self):
+        # ldpc_iterations, revision and rustc may differ between sides.
+        def mutate(d):
+            d["config"]["ldpc_iterations"] = 5
+            d["revision"] = "1" * 40
+            d["host"]["rustc"] = "rustc 1.90"
+
+        self.rewrite_head(mutate)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("ldpc base 100 / head 5", out.stdout)
+
+
+class Report(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base_path = os.path.join(self.tmp.name, "base.json")
+        self.head_path = os.path.join(self.tmp.name, "head.json")
+        with open(self.base_path, "w") as f:
+            json.dump(run_file(label="base"), f)
+        with open(self.head_path, "w") as f:
+            json.dump(run_file(label="head"), f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def compare(self, extra=()):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", self.base_path,
+             "--head", self.head_path, *extra],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+
+    def test_cost_lines_rendered(self):
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("cost per window", out.stdout)
+        self.assertIn("CPU (median run)", out.stdout)
+        self.assertIn("wall mean / p95", out.stdout)
+        self.assertIn("instructions", out.stdout)
+
+    def test_instructions_unavailable_rendered(self):
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn(
+            "instructions           unavailable: perf_event_open failed with EPERM",
+            out.stdout,
+        )
+        self.assertIn("kernel.perf_event_paranoid = 4", out.stdout)
+
+    def test_stage_table_includes_every_label(self):
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("stages (sum over windows", out.stdout)
+        for label in ("S1-floor", "fft-fallback", "S4-cross-cycle"):
+            self.assertIn(label, out.stdout)
+        self.assertIn("(inside S1/S2; sweep trials done)", out.stdout)
+
+    def test_counters_rendered(self):
+        # --counters was requested and both sides carry snapshots: the
+        # histograms render.
+        counters = {
+            "bp_converged_at": [0] * 256,
+            "bp_not_converged": 3,
+            "bp_continuations": 1,
+            "sweeps_started": 21,
+            "sweep_success": [[0] * 3 for _ in range(7)],
+            "sweep_success_trial": [0] * 21,
+        }
+        counters["bp_converged_at"][4] = 7
+        counters["sweep_success"][6][2] = 1
+        counters["sweep_success_trial"][20] = 1
+        base = run_file(label="base", counters=counters)
+        head = run_file(label="head", counters=counters)
+        for r in (base, head):
+            r["config"]["counters"] = "on"
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        # --counters is a run-subcommand flag; the compare report shows it
+        # when the runs carry counters.
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("counters (base, unlimited) BP runs histogram", out.stdout)
+        self.assertIn("iterations    5-8: 7", out.stdout)
+        self.assertIn("not converged: 3", out.stdout)
+        self.assertIn("continuation runs: 1", out.stdout)
+        self.assertIn("sweep success trial ordinals: 21:1", out.stdout)
+        self.assertIn("[6,2]=1", out.stdout)
+        self.assertIn("sweeps started 21", out.stdout)
+
+    def test_counters_unavailable_side(self):
+        counters = {
+            "bp_converged_at": [0] * 256,
+            "bp_not_converged": 3,
+            "bp_continuations": 1,
+            "sweeps_started": 21,
+            "sweep_success": [[0] * 3 for _ in range(7)],
+            "sweep_success_trial": [0] * 21,
+        }
+        base = run_file(label="base", counters=counters)
+        base["config"]["counters"] = "on"
+        head = run_file(label="head", counters=None)
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("counters (base, unlimited) BP runs histogram", out.stdout)
+        self.assertIn("counters (head): unavailable (build lacks decode-counters)", out.stdout)
+
+    def test_geometry_note_when_longer_than_station_window(self):
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn(
+            "note: the station decodes 162000-sample FT8 windows; "
+            "--window production matches it",
+            out.stdout,
+        )
+
+
+def make_repo(with_libc=True, with_feature=True):
+    """A tiny git repo shaped like pancetta for runner dry-run tests."""
+    tmp = tempfile.TemporaryDirectory()
+    root = os.path.join(tmp.name, "repo")
+    os.makedirs(os.path.join(root, "pancetta-ft8", "examples", "opt_profile"))
+    os.makedirs(os.path.join(root, "pancetta-ft8", "tests", "fixtures", "wav"))
+    os.makedirs(os.path.join(root, ".github", "workflows"))
+    manifest = [
+        "[package]",
+        "name = 'pancetta-ft8'",
+        "version = '0.9.8'",
+        "",
+        "[dev-dependencies]",
+        "serde_json = '1.0'",
+    ]
+    if with_libc:
+        manifest.append("libc = '0.2'")
+    manifest += ["", "[features]", "default = []"]
+    if with_feature:
+        manifest.append("decode-counters = []")
+    with open(os.path.join(root, "pancetta-ft8", "Cargo.toml"), "w") as f:
+        f.write("\n".join(manifest) + "\n")
+    with open(os.path.join(root, "pancetta-ft8", "Cargo.lock"), "w") as f:
+        f.write("[root]\n")
+    with open(os.path.join(root, "pancetta-ft8", "examples", "opt_profile", "main.rs"), "w") as f:
+        f.write("fn main() {}\n")
+    with open(os.path.join(root, "pancetta-ft8", "examples", "opt_profile", "cost.rs"), "w") as f:
+        f.write("pub fn x() {}\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"],
+                 ["branch", "-M", "main"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    # A second commit so --base HEAD~1 differs from HEAD.
+    with open(os.path.join(root, "note.txt"), "w") as f:
+        f.write("second\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "second"], cwd=root, check=True, capture_output=True)
+    return tmp, root
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.root = make_repo()
+        self.work = os.path.join(self.tmp.name, "work")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def dry_run(self, extra=()):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "run", "--base", "HEAD", "--head", "HEAD",
+             "--repeat", "2", "--dry-run", "--work-dir", self.work, *extra],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+
+    def steps(self, out):
+        return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+    def test_run_dry_run_same_commit_plans_two_builds(self):
+        out = self.dry_run()
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        steps = self.steps(out)
+        kinds = [s["kind"] for s in steps]
+        self.assertEqual(kinds.count("worktree"), 2)
+        self.assertEqual(kinds.count("build"), 2)
+        self.assertEqual(kinds.count("submodule"), 2)
+        self.assertEqual(kinds.count("collector-copy"), 1)
+        sides = [s["side"] for s in steps if s["kind"] == "build"]
+        self.assertEqual(sides, ["base", "head"])
+        # Two runs per side, same collector id on every run command.
+        runs = [s for s in steps if s["kind"] == "run"]
+        self.assertEqual(len(runs), 4)
+        ids = {arg for s in runs for arg in [s["args"][s["args"].index("--collector-id") + 1]]}
+        self.assertEqual(len(ids), 1)
+
+    def test_run_same_build_plans_one_build(self):
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "run", "--same-build", "--base", "HEAD",
+             "--repeat", "2", "--dry-run", "--work-dir", self.work],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        steps = self.steps(out)
+        kinds = [s["kind"] for s in steps]
+        self.assertEqual(kinds.count("build"), 1)
+        self.assertEqual(kinds.count("worktree"), 0)
+        # Both sides still run, alternating.
+        sides = [s["side"] for s in steps if s["kind"] == "run"]
+        self.assertEqual(sides, ["base", "head", "base", "head"])
+
+    def test_run_dry_run_populates_submodule_in_worktrees(self):
+        out = self.dry_run()
+        steps = self.steps(out)
+        submodule_steps = [s for s in steps if s["kind"] == "submodule"]
+        self.assertEqual(len(submodule_steps), 2)
+        for s in submodule_steps:
+            self.assertIn("fill pancetta-ft8/vendor/ft8_lib", s["command"])
+            self.assertTrue(s["worktree"].endswith(f"wt-{s['side']}"))
+
+    def test_run_dry_run_counters_feature_only_when_declared(self):
+        out = self.dry_run(["--counters"])
+        steps = self.steps(out)
+        for s in steps:
+            if s["kind"] == "build":
+                self.assertIn("--features decode-counters", s["command"])
+        # Now a repo without the feature: no --features on any build.
+        self.tmp.cleanup()
+        self.tmp, self.root = make_repo(with_libc=True, with_feature=False)
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        for s in self.steps(out):
+            if s["kind"] == "build":
+                self.assertNotIn("--features", s["command"])
+
+    def test_run_dry_run_alternates_base_and_head(self):
+        out = self.dry_run()
+        sides = [s["side"] for s in self.steps(out) if s["kind"] == "run"]
+        self.assertEqual(sides, ["base", "head", "base", "head"])
+
+    def test_run_refuses_base_without_libc_dev_dependency(self):
+        self.tmp.cleanup()
+        self.tmp, self.root = make_repo(with_libc=False)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "run", "--base", "HEAD", "--head", "HEAD",
+             "--dry-run", "--work-dir", self.work],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("predates PAN-582", out.stderr)
+        self.assertIn("no libc dev-dependency", out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

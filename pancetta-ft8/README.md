@@ -145,7 +145,9 @@ Compatibility policy:
 - `Ft8Config` is deliberately not `#[non_exhaustive]`. That attribute would
   forbid the `..Ft8Config::default()` construction from outside the crate.
 - The promise covers the default-feature build. `transmit`, `gpio` and
-  `benchmark` leave these items unchanged. `ft2` adds `Protocol::Ft2`, and
+  `benchmark` leave these items unchanged, and so does `decode-counters`
+  (process-global profiling counters behind `#[cfg]`, never on in a
+  station build). `ft2` adds `Protocol::Ft2`, and
   Cargo unifies features, so any crate in the build that turns `ft2` on adds
   the variant for every consumer. Match `Protocol` with a wildcard arm.
 - Decode results are not part of this list. The parity tolerances above and
@@ -424,6 +426,58 @@ Ablation env vars: `ABL_LDPC_ITERS`, `ABL_SYNC_CANDS`, `ABL_MULTIPASS`,
 `ABL_CROSS_CYCLE` (0/1), `ABL_JOINT_PAIR` (0/1).
 
 See `CONTRIBUTING.md` in the [repository](https://github.com/HagaleTechnologies/pancetta).
+
+### Decoder cost gate (PAN-582)
+
+```bash
+python3 scripts/opt_gate.py run   # from the repository root
+```
+
+One local command that proves a decoder change is cheaper and decodes the
+same signals: it builds two revisions (default base = `git merge-base HEAD
+origin/main`, head = your working tree; `--base REV --head REV` to name
+them, `--same-build --head-args "--ldpc-iterations 5"` to compare two
+config variants of one build), decodes the corpus through the shipped
+window path (the ft8_lib reference pass overlapped with the budgeted
+native pass, then the PAN-110 merge) at every budget, and prints the
+base-versus-head report: decode counts, lost/gained decodes, SNR and
+frequency shifts, CPU/wall/instructions per window on one rayon worker
+(`--threads`), and the summed per-stage budget report. It exits 1 when
+the unlimited-budget reference, native or delivered set loses a decode or
+a shared decode's SNR moves by more than 0.1 dB (or frequency by more
+than 0.1 Hz), unless `--accept "<recording>::<text>"` (repeatable, or one
+name per line in `--accept-file`) names that difference. Gained decodes
+and budgeted passes are reported, never failed. Exit codes: 0 pass, 1
+gate failure, 2 usage/identity/environment error.
+
+The default corpus is the 13 fixture WAVs under `tests/fixtures/wav/`,
+decoded as recorded; pass `--corpus <dir>` for an off-air directory of
+12 kHz mono recordings. `--window production` truncates to the station's
+162,000-sample FT8 (84,000 FT4) window instead — geometry changes cost by
+about 1.8x and moves decodes, so pick one and keep it. `--protocol ft4`
+needs `--corpus` (the repository has no FT4 recordings). `--repeat N`
+(default 3) re-runs both sides alternately. `--counters` builds sides
+whose manifest declares the `decode-counters` cargo feature with it and
+adds the belief-propagation iteration histogram and the fallback-sweep
+success positions to each budget section.
+
+Instruction counts need a hardware counter: on Linux the gate uses an
+inherited `perf_event_open` counter, which an unprivileged user gets
+after `sudo sysctl kernel.perf_event_paranoid=2` (2 or lower); on macOS
+it reads `proc_pid_rusage`. Without it the report says
+`instructions unavailable: <reason>` and everything else still works.
+CPU time is `getrusage` process CPU, so the ft8_lib overlap thread counts.
+
+The original per-window profile command still works and writes a TSV:
+
+```bash
+RAYON_NUM_THREADS=1 cargo run --release -p pancetta-ft8 --example opt_profile -- \
+  <wav-dir> prod 0 1 out.tsv
+```
+
+This gate is local-only, like the research harness: it is never run in
+required CI (a guard test keeps it out of the workflows), and it is
+unsupported as a published-package interface.
 
 ## License
 
