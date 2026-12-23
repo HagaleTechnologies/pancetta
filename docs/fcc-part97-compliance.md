@@ -100,6 +100,8 @@ calls addressed to this station require recent console activity unless the
 operator selects `respond_only` and restarts. The opt-in relaxes only that
 presence condition; runtime TX policy and all other admission and transmitter
 checks still apply. Established exchanges can continue after presence expires.
+A line typed in the `--plain` screen-reader interface (PAN-571) counts as
+console activity exactly like a TUI key press; printed output does not.
 
 This direct-call-only decision is narrower than the older recommendation below,
 which proposed allowing pounce too. Autonomous self-CQ and pounce both remain

@@ -36,6 +36,8 @@ Layer 1 — depends on core/ft8:
                       use of PriorityScorer/WorkedStationLookup to score DX
                       Hunter rows — confirmed non-cyclic, pancetta-qso has no
                       dependency back on pancetta-tui)
+                      It also holds the `--plain` line-by-line front end
+                      for screen readers (PAN-571, `pancetta-tui/src/plain.rs`).
   pancetta-research — local-only decoder harness (depends on ft8 + qso);
                       excluded from CI except a non-required compile-only
                       check lane (PAN-372)
@@ -123,6 +125,7 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `clock_monitor.rs` | Live-session clock-skew monitor (PAN-114). |
 | `config_reload.rs` | Applying saved config edits: live security fields, restart list. |
 | `contest.rs` | Durable contest scoring refresh. |
+| `cqdx.rs` | cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562). |
 | `desense.rs` | Window-based evidence for TX-induced receive desense. |
 | `dsp.rs` | Receive audio downmix, subsampling, decode windows and waterfall. |
 | `dsp/` | Receive audio downmix, subsampling, decode windows and waterfall. |

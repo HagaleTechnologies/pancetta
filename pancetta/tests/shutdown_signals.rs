@@ -122,7 +122,41 @@ fn wait_for_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     }
 }
 
+/// What ends the station in `assert_shutdown`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    /// A `--headless` station receives this Unix signal.
+    Signal(libc::c_int),
+    /// PAN-571: a `--plain` station's stdin is closed (end of input).
+    PlainStdinEof,
+}
+
+/// Every line of every daily log file under `<home>/.pancetta/logs/`. A
+/// `--plain` station writes tracing only there, never to its console.
+fn log_file_text(home: &std::path::Path) -> String {
+    let Ok(entries) = fs::read_dir(home.join(".pancetta").join("logs")) else {
+        return String::new();
+    };
+    let mut paths: Vec<_> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("pancetta.log"))
+        })
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|p| fs::read_to_string(p).unwrap_or_default())
+        .collect()
+}
+
 fn assert_signal_shutdown(signal: libc::c_int, reply_delay: Duration) {
+    assert_shutdown(Trigger::Signal(signal), reply_delay);
+}
+
+fn assert_shutdown(trigger: Trigger, reply_delay: Duration) {
+    let plain = trigger == Trigger::PlainStdinEof;
     let scratch = tempfile::tempdir().unwrap();
     let config = scratch.path().join("pancetta.toml");
     fs::write(
@@ -154,15 +188,26 @@ fn assert_signal_shutdown(signal: libc::c_int, reply_delay: Duration) {
         .env("RUST_LOG", "info")
         .args(["--config"])
         .arg(&config)
-        .args(["--headless", "--no-audio"])
-        .stdin(Stdio::null())
+        .args([if plain { "--plain" } else { "--headless" }, "--no-audio"])
+        // A `--plain` station reads typed commands; its stdin stays open
+        // until the trigger closes it.
+        .stdin(if plain { Stdio::piped() } else { Stdio::null() })
         .stdout(output.try_clone().unwrap())
         .stderr(output);
+    // `--plain` keeps tracing off the console: read the log file instead.
+    let read_logs = || {
+        if plain {
+            log_file_text(scratch.path())
+        } else {
+            fs::read_to_string(&output_path).unwrap()
+        }
+    };
     // Declared after the rig so failure cleanup kills/reaps before joining it.
     let mut child = ChildGuard(command.spawn().unwrap());
+    let stdin = child.0.stdin.take();
     let startup_deadline = Instant::now() + Duration::from_secs(45);
     loop {
-        let logs = fs::read_to_string(&output_path).unwrap();
+        let logs = read_logs();
         assert!(
             child.0.try_wait().unwrap().is_none(),
             "child exited before readiness:\n{logs}"
@@ -178,11 +223,17 @@ fn assert_signal_shutdown(signal: libc::c_int, reply_delay: Duration) {
     }
 
     assert!(rig.keyed.load(Ordering::Acquire), "rig must start keyed");
-    let pid = libc::pid_t::try_from(child.0.id()).unwrap();
-    // SAFETY: this is our live, unreaped child PID, never a process group.
-    assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    match trigger {
+        Trigger::Signal(signal) => {
+            let pid = libc::pid_t::try_from(child.0.id()).unwrap();
+            // SAFETY: this is our live, unreaped child PID, never a process group.
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        }
+        // End of input: the plain front end halts (StopTx) and quits.
+        Trigger::PlainStdinEof => drop(stdin.expect("--plain stdin is piped")),
+    }
     let status = wait_for_exit(&mut child.0, Duration::from_secs(30));
-    let logs = fs::read_to_string(&output_path).unwrap();
+    let logs = read_logs();
     assert_eq!(
         status.and_then(|s| s.code()),
         Some(0),
@@ -221,7 +272,15 @@ fn assert_signal_shutdown(signal: libc::c_int, reply_delay: Duration) {
         assert!(at > logs.find("Starting graceful shutdown").unwrap());
         assert!(at < logs.find("Graceful shutdown completed").unwrap());
     }
-    assert_eq!(logs.contains("Received Ctrl+C"), signal == libc::SIGINT);
+    assert_eq!(
+        logs.contains("Received Ctrl+C"),
+        trigger == Trigger::Signal(libc::SIGINT)
+    );
+    if plain {
+        let console = fs::read_to_string(&output_path).unwrap();
+        assert!(console.contains("end of input"), "{console}");
+        assert!(console.contains("transmit stopped"), "{console}");
+    }
 }
 
 #[test]
@@ -256,6 +315,14 @@ fn sigterm_unkeys_rig_and_completes_shutdown() {
 #[test]
 fn sigint_unkeys_rig_and_completes_shutdown() {
     assert_signal_shutdown(libc::SIGINT, Duration::ZERO);
+}
+
+/// PAN-571: closing a `--plain` station's stdin (Ctrl+D, or a closed pipe)
+/// unkeys the rig and runs the same graceful shutdown SIGTERM does. The plain
+/// station sends the fake rig only `f` and `T 0`, like the headless one.
+#[test]
+fn plain_stdin_eof_unkeys_rig_and_completes_shutdown() {
+    assert_shutdown(Trigger::PlainStdinEof, Duration::ZERO);
 }
 
 #[test]

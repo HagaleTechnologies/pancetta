@@ -36,6 +36,20 @@ pub fn is_exchange_payload(tok: &str) -> bool {
     false
 }
 
+/// Is `tok` the payload of a *closing* frame: `RR73`, `RRR`, `73` or `RR`
+/// (case-insensitive)?
+///
+/// Every closing payload is an [`is_exchange_payload`]; the difference is
+/// the signed report, which keeps an exchange open. PAN-572's manual busy
+/// hold reads this to tell "the DX is still working someone" (a report)
+/// from "the DX just finished with them" (a closing frame from the DX).
+/// [`is_exchange_payload`] is unchanged, so the autonomous `DxBusy` skip and
+/// the TUI's caller-busy detector keep counting closings as busy.
+pub fn is_closing_payload(tok: &str) -> bool {
+    let u = tok.to_uppercase();
+    u == "RR73" || u == "RRR" || u == "73" || u == "RR"
+}
+
 /// Can the FT8 *encoder* pack `token` as a CQ modifier?
 ///
 /// The packable policy (unchanged from `pancetta_ft8::encoder`'s private
@@ -219,3 +233,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ft8_tokens/tests/closing_payload_tests.rs"]
+mod closing_payload_tests;
