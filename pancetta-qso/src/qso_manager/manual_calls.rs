@@ -1043,6 +1043,15 @@ impl QsoManager {
     /// (PAN-128).
     /// Failed TX outcomes can reverse accounting via [`Self::roll_back_unsent_attempt_at`].
     /// The ledger emission anchor preserves cadence even when accounting is restored.
+    ///
+    /// PAN-572: with `timeouts.hold_when_busy` on, a Manual `RespondingToCq`
+    /// call (not Hound, not Fox) whose DX reads busy in the busy-hold book is
+    /// skipped right after the call-cap check, before any bookkeeping, so a
+    /// held pass spends no call, writes no `last_call_at` and never moves the
+    /// watchdog. Once the DX reads free the QSO falls through to the
+    /// unchanged pacing, reaches-the-air and accounting path. Each change of
+    /// a QSO's held flag emits one same-state `StateChanged` (before this
+    /// pass's frames) so the snapshot shows or clears "waiting, DX busy".
     pub async fn rearm_manual_calls_at(&self, now: UtcTimestamp) {
         // Re-arm only when at least one transmit slot has elapsed since the
         // last call, to keep ~one call per slot.
@@ -1125,12 +1134,22 @@ impl QsoManager {
         // doc comment.
         let hamlib_hard_muted = (self.hamlib_hard_muted)();
 
+        // PAN-572: read the busy-hold flag once per pass. With it off the
+        // book is never locked and this loop is exactly what it was.
+        let hold_when_busy = self.config.timeouts.hold_when_busy;
+        // QSOs whose held flag flipped this pass, refreshed after the locks
+        // drop: (id, state, now held).
+        let mut hold_flips: Vec<(QsoId, QsoState, bool)> = Vec::new();
+
         {
             let mut qsos = self.qsos.write().await;
             let mut ledger = self
                 .keep_call_ledger
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
+            // Lock order: qsos, keep_call_ledger, then busy_hold.
+            let mut busy_book =
+                hold_when_busy.then(|| self.busy_hold.lock().unwrap_or_else(|e| e.into_inner()));
             let cutoff =
                 now - SignedDuration::from_millis(UNSENT_ATTEMPT_RETENTION_SLOTS * slot_millis);
             for entry in ledger.values_mut() {
@@ -1235,6 +1254,39 @@ impl QsoManager {
                 };
                 if progress.metadata.call_count >= max_calls {
                     continue;
+                }
+
+                // PAN-572: hold the repeat while the DX works someone else.
+                // Placed before every mutation below, so holding only ever
+                // removes a transmission.
+                if let Some(book) = busy_book.as_mut() {
+                    if busy_hold::busy_hold_applies(progress) {
+                        let target = busy_hold::busy_hold_target(progress).unwrap_or_default();
+                        let band = crate::utils::frequency_to_band(
+                            self.current_rf_frequency(progress.metadata.frequency),
+                        );
+                        if book.is_busy(target, &band, now) {
+                            if book.held.insert(qso_id) {
+                                info!(
+                                    target: "qso.busy_hold",
+                                    qso_id = %qso_id,
+                                    dx = %target,
+                                    "Holding manual call: DX busy with another station"
+                                );
+                                hold_flips.push((qso_id, progress.state.clone(), true));
+                            }
+                            continue;
+                        }
+                        if book.held.remove(&qso_id) {
+                            info!(
+                                target: "qso.busy_hold",
+                                qso_id = %qso_id,
+                                dx = %target,
+                                "Resuming manual call: DX free"
+                            );
+                            hold_flips.push((qso_id, progress.state.clone(), false));
+                        }
+                    }
                 }
 
                 // Millisecond resolution so a 7.5 s FT4 slot is expressible;
@@ -1435,6 +1487,24 @@ impl QsoManager {
                 ));
             }
             ledger.retain(|id, _| qsos.get(id).is_some_and(|p| p.state.is_active()));
+            if let Some(book) = busy_book.as_mut() {
+                book.held
+                    .retain(|id| qsos.get(id).is_some_and(busy_hold::busy_hold_applies));
+                book.prune(now);
+            }
+        }
+
+        // PAN-572: refresh the snapshot for every QSO whose hold changed,
+        // before this pass's frames go out. Emitted under a `qsos` read
+        // guard and only while the QSO is still in the state the flip saw,
+        // so a QSO that failed or advanced since the write guard dropped
+        // never gets a stale same-state event after its real transition.
+        for (qso_id, state, held) in hold_flips {
+            let qsos = self.qsos.read().await;
+            if qsos.get(&qso_id).is_some_and(|p| p.state == state) {
+                debug!(qso_id = %qso_id, held, "busy hold changed");
+                self.emit_state_change(qso_id, state.clone(), state).await;
+            }
         }
 
         for (
