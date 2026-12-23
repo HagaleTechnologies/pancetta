@@ -38,6 +38,7 @@ use tokio::time::{interval, Duration as TokioDuration, Interval};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+mod busy_hold;
 mod manual_calls;
 mod relevance;
 mod relocation;
@@ -895,6 +896,16 @@ pub struct TimeoutConfig {
     /// "adaptive TX behavior" knob from the operator's point of view.
     #[serde(default = "default_qso_stall_switch_after")]
     pub qso_stall_switch_after: u32,
+
+    /// PAN-572: hold a manual call's repeats while the DX is in a report
+    /// exchange with another station. Applies only to a Manual QSO in
+    /// `RespondingToCq` that is neither a Hound call nor a Fox-role stream.
+    /// Remove-only: a held pass spends no call and never moves the
+    /// watchdog; the call resumes through the normal arming path when the
+    /// DX sends RR73, RRR, 73, RR or CQ, or 90 s after the last busy decode.
+    /// Off by default; exposed as `[autonomous] hold_when_busy`.
+    #[serde(default)]
+    pub hold_when_busy: bool,
 }
 
 /// Default for [`TimeoutConfig::repetitive_tx_timeout_secs`] (5 minutes).
@@ -1247,6 +1258,7 @@ impl Default for TimeoutConfig {
             manual_call_max_calls: 25,
             repetitive_tx_timeout_secs: default_repetitive_tx_timeout_secs(),
             qso_stall_switch_after: default_qso_stall_switch_after(),
+            hold_when_busy: false,
         }
     }
 }
@@ -1744,6 +1756,11 @@ pub struct QsoManager {
 
     /// PAN-75 accounting only. Lock after `qsos`, never across an await.
     keep_call_ledger: Arc<std::sync::Mutex<HashMap<QsoId, KeepCallLedger>>>,
+
+    /// PAN-572: the manual busy-hold book (DX activity marks and held QSOs).
+    /// Lock order: `qsos`, then `keep_call_ledger`, then this. Never held
+    /// across an await, never held while acquiring the ledger.
+    busy_hold: Arc<std::sync::Mutex<busy_hold::BusyHoldState>>,
 
     /// PAN-280: completions held until their closing frame airs. Lock after
     /// `qsos`, never across an await, never together with `keep_call_ledger`.
@@ -2262,6 +2279,7 @@ impl QsoManager {
             qsos: Arc::new(RwLock::new(HashMap::new())),
             watchdog_anchors: Arc::new(std::sync::Mutex::new(HashMap::new())),
             keep_call_ledger: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            busy_hold: Arc::new(std::sync::Mutex::new(busy_hold::BusyHoldState::default())),
             pending_completions: Arc::new(std::sync::Mutex::new(HashMap::new())),
             completion_reverted_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
             attempt_id_counter: Arc::new(AtomicU64::new(0)),
@@ -3302,6 +3320,13 @@ impl QsoManager {
         self.maybe_confirm_frequency_drift(&message_type, frequency)
             .await;
 
+        // PAN-572: third-party frames are dropped by the relevance router
+        // below, so the busy hold reads every decode here first. Gated on
+        // the flag so the default path does exactly what it did before.
+        if self.config.timeouts.hold_when_busy {
+            self.observe_dx_activity(&message_type, &raw_text, frequency, timestamp);
+        }
+
         // Find relevant QSO(s)
         let qso_ids = self.find_qsos_for_message(&message_type, frequency).await;
 
@@ -3320,6 +3345,63 @@ impl QsoManager {
         }
 
         Ok(())
+    }
+
+    /// PAN-572: record what one decode says about who is busy or free, on
+    /// the band the decode was heard on.
+    fn observe_dx_activity(
+        &self,
+        message: &MessageType,
+        raw_text: &str,
+        audio_hz: f64,
+        at: UtcTimestamp,
+    ) {
+        let marks = busy_hold::classify_for_busy_hold(message, raw_text, &self.config.our_callsign);
+        if marks.is_empty() {
+            return;
+        }
+        let band = crate::utils::frequency_to_band(self.current_rf_frequency(audio_hz));
+        let mut book = self.busy_hold.lock().unwrap_or_else(|e| e.into_inner());
+        for (call, activity) in marks {
+            book.record(&call, &band, activity, at);
+        }
+    }
+
+    /// PAN-572: the QSOs whose repeat call is on hold because their DX is
+    /// working someone else. Only QSOs that still qualify for the hold
+    /// (Manual `RespondingToCq`, not Hound, not Fox) are returned, so a QSO
+    /// that just advanced never shows as held.
+    pub async fn busy_held_qso_ids(&self) -> std::collections::HashSet<QsoId> {
+        let qsos = self.qsos.read().await;
+        let book = self.busy_hold.lock().unwrap_or_else(|e| e.into_inner());
+        book.held
+            .iter()
+            .filter(|id| qsos.get(id).is_some_and(busy_hold::busy_hold_applies))
+            .copied()
+            .collect()
+    }
+
+    /// PAN-572: an explicit operator send for this QSO (re-press or
+    /// re-send) overrides the busy evidence: the QSO leaves the held set and
+    /// the marks for its DX are forgotten. Runs under the caller's `qsos`
+    /// guard, after the ledger is released. Returns whether it was held, so
+    /// the caller emits one refresh once the guard drops.
+    fn cancel_busy_hold_locked(&self, qso_id: QsoId, progress: &QsoProgress) -> bool {
+        let mut book = self.busy_hold.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(target) = busy_hold::busy_hold_target(progress) {
+            book.forget(target);
+        }
+        book.held.remove(&qso_id)
+    }
+
+    /// PAN-572 test probe: how many DX activity marks the book holds.
+    #[cfg(test)]
+    fn busy_hold_mark_count(&self) -> usize {
+        self.busy_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .marks
+            .len()
     }
 
     /// Get QSO status
@@ -3680,7 +3762,15 @@ impl QsoManager {
             let Some(message) = frame(progress) else {
                 return ManualCallOutcome::NothingToResend;
             };
-            self.charge_frame_locked(qso_id, progress, now, message)
+            let charged = self.charge_frame_locked(qso_id, progress, now, message);
+            // PAN-572: the operator's press overrides the busy hold. The
+            // refresh is emitted under the `qsos` guard so it can never land
+            // after a later transition of this QSO.
+            if self.cancel_busy_hold_locked(qso_id, progress) {
+                let state = progress.state.clone();
+                self.emit_state_change(qso_id, state.clone(), state).await;
+            }
+            charged
         };
         self.send_attempt_message(qso_id, message, frequency, attempt_id)
             .await;
@@ -4268,7 +4358,15 @@ impl QsoManager {
             let progress = qsos
                 .get_mut(&qso_id)
                 .ok_or(QsoManagerError::QsoNotFound { qso_id })?;
-            self.charge_resend_locked(qso_id, progress, now)
+            let emit = self.charge_resend_locked(qso_id, progress, now);
+            // PAN-572: an operator re-send overrides the busy hold; the
+            // refresh is emitted under the `qsos` guard (see
+            // `resend_existing_where`).
+            if emit.is_some() && self.cancel_busy_hold_locked(qso_id, progress) {
+                let state = progress.state.clone();
+                self.emit_state_change(qso_id, state.clone(), state).await;
+            }
+            emit
         };
         match emit {
             Some((message, frequency, attempt_id)) => {
@@ -5021,6 +5119,7 @@ impl Clone for QsoManager {
             qsos: Arc::clone(&self.qsos),
             watchdog_anchors: Arc::clone(&self.watchdog_anchors),
             keep_call_ledger: Arc::clone(&self.keep_call_ledger),
+            busy_hold: Arc::clone(&self.busy_hold),
             pending_completions: Arc::clone(&self.pending_completions),
             completion_reverted_at: Arc::clone(&self.completion_reverted_at),
             attempt_id_counter: Arc::clone(&self.attempt_id_counter),
@@ -5150,3 +5249,11 @@ mod recheck_repro_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/corrected_report_air_timeline_tests.rs"]
 mod corrected_report_air_timeline_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/busy_hold_classify_tests.rs"]
+mod busy_hold_classify_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/busy_hold_tests.rs"]
+mod busy_hold_tests;
