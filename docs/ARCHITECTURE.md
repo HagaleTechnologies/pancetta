@@ -125,8 +125,12 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `clock_monitor.rs` | Live-session clock-skew monitor (PAN-114). |
 | `config_reload.rs` | Applying saved config edits: live security fields, restart list. |
 | `contest.rs` | Durable contest scoring refresh. |
+<<<<<<< HEAD
 | `decode_history.rs` | Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567). |
 | `decode_history/` | Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567). |
+=======
+| `cqdx.rs` | cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562). |
+>>>>>>> 84b7998011b80a17d2f5a3b26e9159084cdf7e3e
 | `desense.rs` | Window-based evidence for TX-induced receive desense. |
 | `dsp.rs` | Receive audio downmix, subsampling, decode windows and waterfall. |
 | `dsp/` | Receive audio downmix, subsampling, decode windows and waterfall. |
