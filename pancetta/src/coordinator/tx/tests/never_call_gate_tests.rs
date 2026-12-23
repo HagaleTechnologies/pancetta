@@ -112,3 +112,44 @@ fn never_call_gate_fails_closed_on_poison() {
         Some(FinalGateDenial::NeverCall)
     );
 }
+
+/// AC10 bundle half, helper level: of two bundle members queued before the
+/// listing, only the one whose unanswered partner was then listed is marked
+/// for dropping at Step 4b / Step 4d; a member with no QSO is never marked.
+/// (The worker-harness test that drives a whole bundle through PTT is not
+/// written.)
+#[tokio::test]
+async fn bundle_mask_marks_only_the_listed_member() {
+    let mut m = manager();
+    let list = shared(NeverCallList::new());
+    m.set_never_call_source(list.clone());
+    let listed = m
+        .respond_to_cq_manual("DL1ABC".into(), 1500.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let kept = m
+        .respond_to_cq_manual("K1ABC".into(), 1800.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let ids = vec![Some(listed), None, Some(kept)];
+    let unanswered = resolve_unanswered_partners(&ids, &watch(&m)).await;
+    assert_eq!(unanswered.len(), 3);
+    assert_eq!(never_call_member_mask(&unanswered), [false, false, false]);
+    list.write().unwrap().insert("DL1ABC").unwrap();
+    assert_eq!(never_call_member_mask(&unanswered), [true, false, false]);
+}
+
+#[test]
+fn bundle_mask_fails_closed_on_poison() {
+    let list = shared(NeverCallList::new());
+    let poisoner = std::sync::Arc::clone(&list);
+    let _ = std::thread::spawn(move || {
+        let _guard = poisoner.write().unwrap();
+        panic!("poison the never-call lock");
+    })
+    .join();
+    let unanswered = vec![Some(("K1ABC".to_string(), list)), None];
+    assert_eq!(never_call_member_mask(&unanswered), [true, false]);
+}
