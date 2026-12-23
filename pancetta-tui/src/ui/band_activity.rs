@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{create_panel_block, format_distance_cell};
+use super::{create_panel_block_spans, format_distance_cell, panel_title_style};
 use crate::app::{ActivePanel, App, DecodedMessageView};
 
 /// Single source of truth for Band Activity's column set (Task 20b). Header
@@ -87,9 +87,74 @@ fn visible_columns(width: u16) -> Vec<BandActivityColumn> {
     cols
 }
 
+/// Band Activity's panel name, the title's first part.
+const BAND_ACTIVITY_TITLE: &str = "Band Activity";
+
+/// Shown on the bottom border beside the open filter prompt when it fits.
+const BAND_FILTER_PROMPT_HINT: &str = " · Enter keeps · Esc cancels";
+
+/// The title spans (PAN-566): `Band Activity` alone with no filter;
+/// `Band Activity — <label>` when that fits in `free` cells; else the label
+/// alone. The label takes the focused title style when the panel is active,
+/// else `theme.emphasis` so a filter on an unfocused panel still stands out.
+fn title_spans(app: &App, is_active: bool, free: usize) -> Vec<Span<'static>> {
+    let title_style = panel_title_style(is_active, app);
+    let Some(label) = app.band_filter_label() else {
+        return vec![Span::styled(BAND_ACTIVITY_TITLE, title_style)];
+    };
+    let label_style = if is_active {
+        title_style
+    } else {
+        app.theme.emphasis
+    };
+    let prefix = format!("{BAND_ACTIVITY_TITLE} — ");
+    if prefix.chars().count() + label.chars().count() <= free {
+        vec![
+            Span::styled(prefix, title_style),
+            Span::styled(label, label_style),
+        ]
+    } else {
+        vec![Span::styled(label, label_style)]
+    }
+}
+
+/// The open filter prompt's bottom-border text (PAN-566): ` Filter: <text>_ `,
+/// with the Enter/Esc hint when it fits in `free` cells.
+fn filter_prompt_text(text: &str, free: usize) -> String {
+    let base = format!(" Filter: {text}_");
+    let with_hint = format!("{base}{BAND_FILTER_PROMPT_HINT} ");
+    if with_hint.chars().count() <= free {
+        with_hint
+    } else {
+        format!("{base} ")
+    }
+}
+
 pub fn render_band_activity(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<()> {
     let is_active = matches!(app.active_panel, ActivePanel::BandActivity);
-    let block = create_panel_block("Band Activity", is_active, app);
+    // Walk the App's displayed-order iterator: directed-at-us decodes
+    // pinned to the top in newest-first order, then everything else in
+    // newest-first order. Both this renderer and App::get_selected_station
+    // walk the same ordering so the highlighted row matches the selected
+    // callsign on Space-press. PAN-566: the operator's filter is applied
+    // there, never here.
+    let displayed = app.displayed_messages();
+    let show_counter = displayed.len() > (area.height as usize).saturating_sub(4);
+    let scroll_info = format!("{}/{}", app.band_activity_scroll + 1, displayed.len());
+    let border_free = area.width.saturating_sub(2) as usize;
+    let title_free = if show_counter {
+        border_free.saturating_sub(scroll_info.len() + 2)
+    } else {
+        border_free
+    };
+    let mut block =
+        create_panel_block_spans(title_spans(app, is_active, title_free), is_active, app);
+    if app.band_filter_prompt.visible {
+        block = block.title_bottom(Line::from(Span::styled(
+            filter_prompt_text(&app.band_filter.text, border_free),
+            panel_title_style(true, app),
+        )));
+    }
 
     // Task 20a/20b: `Freq`/`Mode` were dropped outright (per-row-constant,
     // no information); the remaining columns adaptively hide at narrow
@@ -102,23 +167,24 @@ pub fn render_band_activity(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<
 
     let header = Row::new(header_cells).height(1).bottom_margin(0);
 
-    // Walk the App's displayed-order iterator: directed-at-us decodes
-    // pinned to the top in newest-first order, then everything else in
-    // newest-first order. Both this renderer and App::get_selected_station
-    // walk the same ordering so the highlighted row matches the selected
-    // callsign on Space-press.
-    let displayed = app.displayed_messages();
     let mut rows: Vec<Row> = displayed
         .iter()
         .map(|msg| create_message_row(msg, app, &columns))
         .collect();
 
-    // If no messages, show placeholder
+    // If no messages, show placeholder. PAN-566: when the filter hid rows
+    // that exist, say so and how to get them back.
     if rows.is_empty() {
+        let filtered_out = app.band_filter.is_active() && app.band_filter_counts().1 > 0;
+        let (call_text, msg_text) = if filtered_out {
+            ("No match", "Esc clears filter")
+        } else {
+            ("No messages", "Monitoring...")
+        };
         rows.push(Row::new(columns.iter().map(|c| {
             let text = match c {
-                BandActivityColumn::Call => "No messages",
-                BandActivityColumn::Msg => "Monitoring...",
+                BandActivityColumn::Call => call_text,
+                BandActivityColumn::Msg => msg_text,
                 _ => "",
             };
             Cell::from(text).style(app.theme.muted)
@@ -147,9 +213,7 @@ pub fn render_band_activity(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<
     // (the view-filtered count, e.g. Hunt's CQs-only filter) rather than
     // the raw `app.decoded_messages` count, so the "N/total" denominator
     // matches what's actually visible in this view.
-    if displayed.len() > (area.height as usize).saturating_sub(4) {
-        let scroll_info = format!("{}/{}", app.band_activity_scroll + 1, displayed.len());
-
+    if show_counter {
         let scroll_area = Rect {
             x: area.x + area.width.saturating_sub(scroll_info.len() as u16 + 2),
             y: area.y,
@@ -1032,3 +1096,7 @@ mod tests {
 #[cfg(test)]
 #[path = "band_activity/tests/external_tag_tests.rs"]
 mod external_tag_tests;
+
+#[cfg(test)]
+#[path = "band_activity/tests/filter_title_tests.rs"]
+mod filter_title_tests;

@@ -66,6 +66,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         ),
         ("contest", "Durable contest scoring refresh."),
         (
+            "cqdx",
+            "cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562).",
+        ),
+        (
             "desense",
             "Window-based evidence for TX-induced receive desense.",
         ),

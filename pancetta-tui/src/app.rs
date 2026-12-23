@@ -12,6 +12,10 @@ use crate::config::Config;
 use crate::theme::Theme;
 use pancetta_qso::priority::PriorityFactors;
 
+/// PAN-571: `App::apply_message`, the coordinator-message handler shared by
+/// the full-screen TUI and the plain front end.
+mod apply_message;
+
 /// PAN-291: a TX meter reading counts as live this many seconds after it
 /// arrives. Readings arrive every 500 ms while keyed.
 pub const TX_METER_LIVE_SECS: i64 = 2;
@@ -1502,6 +1506,20 @@ impl ActivePanel {
     }
 }
 
+/// PAN-571: what Space does for the current focus, as one value: the
+/// command to send (if any) and the status line to show. Built by
+/// [`App::space_outcome`]; the TUI's Space key and the plain front end's
+/// `call N` both use it, so the decision and its words cannot drift.
+#[derive(Debug, Clone)]
+pub struct SpaceOutcome {
+    /// The command Space sends, or `None` when it refuses.
+    pub command: Option<crate::tui_runner::TuiCommand>,
+    /// The status line Space shows.
+    pub status: String,
+    /// The status line's level.
+    pub level: pancetta_core::DiagnosticLevel,
+}
+
 /// What the Space key should DO for the currently-selected station — resolved
 /// by [`App::resolve_space_action`]. Space means "do the right next thing":
 ///
@@ -1735,6 +1753,11 @@ pub struct App {
     /// station. Same pattern as `dx_hunter_pinned_call` / `qso_pinned_id`.
     /// `None` = not yet pinned (track whatever is at `band_activity_scroll`).
     band_activity_pinned_call: Option<String>,
+    /// PAN-566: the Band Activity display filter (preset plus text). Applied
+    /// only inside `displayed_messages()`; never saved, never leaves the TUI.
+    pub band_filter: crate::band_filter::BandFilter,
+    /// PAN-566: the open filter-text prompt and what its Esc restores.
+    pub band_filter_prompt: crate::band_filter::BandFilterPrompt,
     pub dx_hunter_scroll: usize,
     /// The callsign the DX-Hunter cursor is pinned to. The DX-Hunter list
     /// re-sorts and grows under the cursor (needed-first / priority-desc),
@@ -2127,6 +2150,8 @@ impl App {
             dx_need: HashMap::new(),
             band_activity_scroll: 0,
             band_activity_pinned_call: None,
+            band_filter: crate::band_filter::BandFilter::default(),
+            band_filter_prompt: crate::band_filter::BandFilterPrompt::default(),
             dx_hunter_scroll: 0,
             dx_hunter_pinned_call: None,
             callers_scroll: 0,
@@ -2717,20 +2742,6 @@ impl App {
         // Add to band activity
         self.decoded_messages.push_back(message.clone());
 
-        // Preserve operator's highlight position. The display reverses
-        // (newest first), and `band_activity_scroll` indexes into that
-        // reversed view. A push_back makes a new entry the new "row 0",
-        // so every previously-highlighted row's index shifts by one.
-        // Without this bump, the operator highlights a CQ, a new decode
-        // arrives ~15 seconds later, the highlight visually stays put
-        // but now points at the freshly-arrived decode — Space-press
-        // calls the wrong station. Bumping keeps them on the same
-        // logical message. Special case: scroll == 0 means "track the
-        // newest", which is what the operator wants — leave it alone.
-        if self.band_activity_scroll > 0 {
-            self.band_activity_scroll += 1;
-        }
-
         // Limit message history. pop_front removes the oldest, which
         // doesn't shift indices counted from the back, so the scroll
         // position stays valid through pruning.
@@ -2889,6 +2900,27 @@ impl App {
                     );
                 }
             }
+        }
+
+        // Preserve operator's highlight position. The display reverses
+        // (newest first), and `band_activity_scroll` indexes into that
+        // reversed view. A push_back makes a new entry the new "row 0",
+        // so every previously-highlighted row's index shifts by one.
+        // Without this bump, the operator highlights a CQ, a new decode
+        // arrives ~15 seconds later, the highlight visually stays put
+        // but now points at the freshly-arrived decode — Space-press
+        // calls the wrong station. Bumping keeps them on the same
+        // logical message. Special case: scroll == 0 means "track the
+        // newest", which is what the operator wants — leave it alone.
+        // PAN-566: only a row that lands in the displayed list (directed, or
+        // kept by Hunt and the filter) shifts the rows below it. Checked
+        // after the DX station row above exists, so an entity match counts.
+        let arrival_visible = message.is_directed_at_us
+            || ((self.active_view != crate::view::ActiveView::Hunt
+                || crate::band_filter::is_cq_message(&message.message))
+                && (!self.band_filter.is_active() || self.band_filter_keeps(&message)));
+        if self.band_activity_scroll > 0 && arrival_visible {
+            self.band_activity_scroll += 1;
         }
 
         // A new decode can grow/reorder both the DX-Hunter and Callers lists
@@ -3498,6 +3530,34 @@ impl App {
             .name
             .clone();
         self.current_band_index = (self.current_band_index + num_bands - 1) % num_bands;
+        let dial = self.apply_band_selection(Some(old_band));
+        self.note_commanded_dial(dial);
+        dial
+    }
+
+    /// PAN-571: index of the configured band named `name` (ASCII
+    /// case-insensitive, so `20m` finds `20M`), or `None`.
+    pub fn band_index_by_name(&self, name: &str) -> Option<usize> {
+        self.config
+            .bands
+            .bands
+            .iter()
+            .position(|b| b.name.eq_ignore_ascii_case(name))
+    }
+
+    /// PAN-571: switch to the band at `idx`, with exactly the effects of
+    /// [`Self::band_up`] / [`Self::band_down`] (stash the leaving band, clear
+    /// the live lists, note the commanded dial). Returns the new dial in Hz.
+    /// An out-of-range `idx` changes nothing and returns the current dial.
+    pub fn select_band(&mut self, idx: usize) -> u64 {
+        let num_bands = self.config.bands.bands.len();
+        if idx >= num_bands {
+            return (self.station_info.operating_frequency * 1_000_000.0) as u64;
+        }
+        let old_band = self.config.bands.bands[self.current_band_index]
+            .name
+            .clone();
+        self.current_band_index = idx;
         let dial = self.apply_band_selection(Some(old_band));
         self.note_commanded_dial(dial);
         dial
@@ -4663,7 +4723,17 @@ impl App {
     /// scroll indices stay in sync between visible row and selected
     /// callsign — without that, an arriving directed-at-us decode would
     /// silently slide the highlight onto the wrong call.
+    ///
+    /// PAN-566: the operator's Band Activity filter narrows the non-directed
+    /// rows here too (after Hunt), so every index reader follows it and a
+    /// station calling us is never hidden.
     pub fn displayed_messages(&self) -> Vec<&DecodedMessageView> {
+        self.band_rows(true)
+    }
+
+    /// The Band Activity rows, with (`user_filter`) or without the operator's
+    /// display filter. Hunt's CQ narrowing applies either way.
+    fn band_rows(&self, user_filter: bool) -> Vec<&DecodedMessageView> {
         let mut directed: Vec<&DecodedMessageView> = self
             .decoded_messages
             .iter()
@@ -4683,10 +4753,117 @@ impl App {
         // the renderer) so the cursor, the renderer, and Space all agree on
         // the same filtered list.
         if self.active_view == crate::view::ActiveView::Hunt {
-            others.retain(|m| m.message.trim_start().starts_with("CQ"));
+            others.retain(|m| crate::band_filter::is_cq_message(&m.message));
+        }
+        if user_filter && self.band_filter.is_active() {
+            others.retain(|m| self.band_filter_keeps(m));
         }
         directed.extend(others);
         directed
+    }
+
+    /// Whether the operator's Band Activity filter keeps a non-directed row
+    /// (PAN-566). Preset first, then text. Text matches the sender's call
+    /// (a resolved `<K1ABC>` counts as `K1ABC`), the row's grid or the
+    /// entity name, case-insensitively, and never the message body.
+    fn band_filter_keeps(&self, m: &DecodedMessageView) -> bool {
+        use crate::band_filter::{contains_ignore_ascii_case, BandFilterPreset};
+        // Own TX rows are directed in practice; keep them whatever the filter.
+        if m.is_own_tx {
+            return true;
+        }
+        let call = m.call_sign.as_deref();
+        let identity = call.and_then(pancetta_core::callsign::resolve_hash_render);
+        let preset_keeps = match self.band_filter.preset {
+            BandFilterPreset::All => true,
+            BandFilterPreset::Needed => call
+                .filter(|_| identity.is_some())
+                .is_some_and(|c| self.dx_need_flags_shown(c, m.needed, m.atno).0),
+            BandFilterPreset::NotWorked => identity.is_some() && !m.worked_before,
+            BandFilterPreset::CqOnly => crate::band_filter::is_cq_message(&m.message),
+        };
+        if !preset_keeps {
+            return false;
+        }
+        let Some(needle) = self.band_filter.needle() else {
+            return true;
+        };
+        if identity.is_some_and(|id| contains_ignore_ascii_case(id, needle)) {
+            return true;
+        }
+        if m.grid_square
+            .as_deref()
+            .is_some_and(|g| contains_ignore_ascii_case(g, needle))
+        {
+            return true;
+        }
+        call.and_then(|c| self.dx_stations.get(dx_row_call(c)))
+            .and_then(DxStation::display_entity)
+            .is_some_and(|e| contains_ignore_ascii_case(e, needle))
+    }
+
+    /// `(shown, total)` for the Band Activity filter label: rows shown now,
+    /// and rows the panel would show in this view with no filter.
+    pub fn band_filter_counts(&self) -> (usize, usize) {
+        (self.band_rows(true).len(), self.band_rows(false).len())
+    }
+
+    /// The Band Activity title label, `None` when no filter is on.
+    pub fn band_filter_label(&self) -> Option<String> {
+        if !self.band_filter.is_active() {
+            return None;
+        }
+        let (shown, total) = self.band_filter_counts();
+        self.band_filter.label(shown, total)
+    }
+
+    /// `n`: advance the preset (all → needed → not worked → CQ only → all).
+    pub fn cycle_band_filter(&mut self) {
+        self.band_filter.preset = self.band_filter.preset.next();
+        self.clamp_band_activity_selection();
+    }
+
+    /// `Esc` on Band Activity: clear the preset and the text.
+    pub fn clear_band_filter(&mut self) {
+        self.band_filter = crate::band_filter::BandFilter::default();
+        self.clamp_band_activity_selection();
+    }
+
+    /// `Shift+N`: open the filter-text prompt, remembering what Esc restores.
+    pub fn open_band_filter_prompt(&mut self) {
+        self.band_filter_prompt = crate::band_filter::BandFilterPrompt {
+            visible: true,
+            text_before: self.band_filter.text.clone(),
+            pin_before: self.band_activity_pinned_call.clone(),
+        };
+        self.clamp_band_activity_selection();
+    }
+
+    /// A typed character in the prompt; the list narrows live.
+    pub fn band_filter_push(&mut self, c: char) {
+        if self.band_filter.push_char(c) {
+            self.clamp_band_activity_selection();
+        }
+    }
+
+    /// Backspace in the prompt.
+    pub fn band_filter_pop(&mut self) {
+        if self.band_filter.text.pop().is_some() {
+            self.clamp_band_activity_selection();
+        }
+    }
+
+    /// Close the prompt. `keep = false` (Esc) puts back the text and the
+    /// cursor's station from when the prompt opened.
+    pub fn close_band_filter_prompt(&mut self, keep: bool) {
+        let prompt = std::mem::take(&mut self.band_filter_prompt);
+        if !keep {
+            self.band_filter.text = prompt.text_before;
+            if prompt.pin_before.is_some() {
+                self.band_activity_pinned_call = prompt.pin_before;
+            }
+        }
+        self.clamp_band_activity_selection();
     }
 
     /// DX stations in display order — the single source of truth for both
@@ -4904,6 +5081,101 @@ impl App {
                     .as_deref()
                     .is_some_and(|c| c.eq_ignore_ascii_case(callsign))
         })
+    }
+
+    /// PAN-571: Space's full outcome for the current focus: the command
+    /// [`Self::resolve_space_action`] maps to, and the exact status text the
+    /// TUI shows for it (including the three "nothing to do" texts).
+    pub fn space_outcome(&self) -> SpaceOutcome {
+        use crate::tui_runner::TuiCommand;
+        use pancetta_core::DiagnosticLevel;
+        match self.resolve_space_action() {
+            Some(SpaceAction::Reply {
+                callsign,
+                frequency,
+                dx_parity,
+                step,
+                snr,
+            }) => SpaceOutcome {
+                status: format!("Replying {} to {}", reply_step_label(step), callsign),
+                command: Some(TuiCommand::RespondToCaller {
+                    callsign,
+                    frequency,
+                    dx_parity,
+                    step,
+                    snr,
+                }),
+                level: DiagnosticLevel::Info,
+            },
+            Some(SpaceAction::Call {
+                callsign,
+                frequency,
+                dx_parity,
+            }) => SpaceOutcome {
+                status: format!("Calling {}...", callsign),
+                command: Some(TuiCommand::CallStation {
+                    callsign,
+                    frequency,
+                    dx_parity,
+                }),
+                level: DiagnosticLevel::Info,
+            },
+            // PAN-287: a DX Hunter network spot; the coordinator QSYs to its
+            // dial (after PTT-off when keyed), then calls.
+            Some(SpaceAction::CallSpot {
+                callsign,
+                band,
+                dial_hz,
+                audio_offset_hz,
+            }) => {
+                let offset = match audio_offset_hz {
+                    Some(o) => format!("{o} Hz"),
+                    None => "auto offset".to_string(),
+                };
+                SpaceOutcome {
+                    status: format!(
+                        "Calling {} \u{2014} {} {:.3} MHz @ {}...",
+                        callsign,
+                        band,
+                        dial_hz as f64 / 1_000_000.0,
+                        offset
+                    ),
+                    command: Some(TuiCommand::CallNetworkSpot {
+                        callsign,
+                        band,
+                        dial_hz,
+                        audio_offset_hz,
+                    }),
+                    level: DiagnosticLevel::Info,
+                }
+            }
+            // PAN-287: the spot can't be called in the active mode; nothing
+            // is sent.
+            Some(SpaceAction::Refused { message }) => SpaceOutcome {
+                command: None,
+                status: message,
+                level: DiagnosticLevel::Warn,
+            },
+            None => {
+                let status = match self.focused_callsign() {
+                    Some(call) if self.is_engaged(&call) => {
+                        format!(
+                            "{} already has an active QSO \u{2014} cancel it first",
+                            call
+                        )
+                    }
+                    _ if self.has_unresolved_caller_hash() => {
+                        "Callsign hash unresolved".to_string()
+                    }
+                    _ => "No station selected".to_string(),
+                };
+                SpaceOutcome {
+                    command: None,
+                    status,
+                    level: DiagnosticLevel::Warn,
+                }
+            }
+        }
     }
 
     /// Resolve what the Space key should do for the current global focus
@@ -5875,6 +6147,13 @@ impl App {
             entry.last_seen_network = Some(spot.last_seen);
             // PAN-287: keep the spot RF current (the DX can move).
             entry.spot_rf_hz = Some(spot.frequency_hz);
+            // PAN-562: a network-only row has no local band, so its Band
+            // column follows the latest spot, the band Space tunes to. A
+            // locally heard row keeps its own band and frequency.
+            if matches!(entry.source, SpotSource::Network) {
+                entry.frequency = spot.frequency_hz as f64 / 1_000_000.0;
+                entry.band = pancetta_core::Band::from_frequency(spot.frequency_hz);
+            }
             // cqdx is authoritative for needs; keep them current each tick.
             entry.needed = spot.needed;
             entry.atno = spot.atno;
@@ -12489,3 +12768,23 @@ mod settled_rig_band_tests;
 #[cfg(test)]
 #[path = "app/tests/caller_hash_identity_tests.rs"]
 mod caller_hash_identity_tests;
+
+#[cfg(test)]
+#[path = "app/tests/apply_message_tests.rs"]
+mod apply_message_tests;
+
+#[cfg(test)]
+#[path = "app/tests/space_outcome_tests.rs"]
+mod space_outcome_tests;
+
+#[cfg(test)]
+#[path = "app/tests/select_band_tests.rs"]
+mod select_band_tests;
+
+#[cfg(test)]
+#[path = "app/tests/band_filter_tests.rs"]
+mod band_filter_tests;
+
+#[cfg(test)]
+#[path = "app/tests/network_spot_merge_tests.rs"]
+mod network_spot_merge_tests;

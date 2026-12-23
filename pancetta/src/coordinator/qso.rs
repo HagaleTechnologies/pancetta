@@ -3224,6 +3224,8 @@ impl super::ApplicationCoordinator {
         // setting (Task 6) actually reaches the QSO engine's Rust default
         // (Task 2) instead of being silently overridden by it.
         let qso_stall_switch_after = config.autonomous.qso_stall_switch_after;
+        // PAN-572: the opt-in manual busy hold, threaded the same way.
+        let hold_when_busy = config.autonomous.hold_when_busy;
         // PAN-128 PR review: the stall ledger's current-slot acceptance must
         // mirror the TX scheduler's own late-start window, so the operator's
         // `[station] tx_late_max_ms` reaches `keep_call_tx_slot` — the same
@@ -3467,10 +3469,12 @@ impl super::ApplicationCoordinator {
                     ..Default::default()
                 },
                 // PAN-72 (Task 7): thread the operator's TOML
-                // autonomous.qso_stall_switch_after through; every other
-                // TimeoutConfig field keeps the qso-side default.
+                // autonomous.qso_stall_switch_after through, and (PAN-572)
+                // autonomous.hold_when_busy; every other TimeoutConfig
+                // field keeps the qso-side default.
                 timeouts: TimeoutConfig {
                     qso_stall_switch_after,
+                    hold_when_busy,
                     ..Default::default()
                 },
                 activation,
@@ -6935,15 +6939,22 @@ async fn build_active_qso_snapshot(
             })
     });
 
+    // PAN-572: manual calls on hold while their DX works someone else.
+    let busy_held = qso_manager.busy_held_qso_ids().await;
     let qsos: Vec<crate::message_bus::ActiveQsoSnapshotItem> = progresses
         .iter()
         .filter_map(|p| {
             let item = snapshot_item_from_progress(p, max_calls, watchdog_minutes)?;
             // #41: enrich with what the DX is doing band-wide.
             let dx_last_activity = lookup_dx_activity(dx_activity, &item.their_callsign, now);
-            Some(crate::message_bus::ActiveQsoSnapshotItem {
+            let item = crate::message_bus::ActiveQsoSnapshotItem {
                 dx_last_activity,
                 ..item
+            };
+            Some(if busy_held.contains(&p.metadata.qso_id) {
+                with_busy_hold_label(item)
+            } else {
+                item
             })
         })
         .collect();
@@ -6965,6 +6976,25 @@ async fn build_active_qso_snapshot(
     };
 
     (qsos, pending)
+}
+
+/// PAN-572: the state shown for a manual call held while its DX is busy.
+const BUSY_HOLD_STATE_LABEL: &str = "waiting, DX busy";
+/// PAN-572: the "Next:" line shown for a held manual call.
+const BUSY_HOLD_NEXT_LINE: &str = "call when the DX is free";
+
+/// PAN-572: relabel a held manual call's snapshot row. Only the existing
+/// human-readable `state`, `now_line` and `next_line` change, so remote
+/// consoles see the hold with no new field (I4).
+fn with_busy_hold_label(
+    item: crate::message_bus::ActiveQsoSnapshotItem,
+) -> crate::message_bus::ActiveQsoSnapshotItem {
+    crate::message_bus::ActiveQsoSnapshotItem {
+        state: BUSY_HOLD_STATE_LABEL.to_string(),
+        now_line: BUSY_HOLD_STATE_LABEL.to_string(),
+        next_line: BUSY_HOLD_NEXT_LINE.to_string(),
+        ..item
+    }
 }
 
 /// Flatten one `QsoProgress` into the bus snapshot item. Pure read of
@@ -7116,6 +7146,10 @@ mod ft8_message_classification_tests;
 #[cfg(test)]
 #[path = "qso/tests/snapshot_tests.rs"]
 mod snapshot_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/busy_hold_snapshot_tests.rs"]
+mod busy_hold_snapshot_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/auto_73_tests.rs"]

@@ -1,5 +1,7 @@
 # pancetta wiki index
 
+- [What will bite you about the cqdx spot feed into DX Hunter?](pages/cqdx-spot-feed.md) — PAN-562: the TUI sender lives on the coordinator and needs `start_pipeline` first; `rarity` is 0.5 for an unseen call; `try_recv` not `recv_timeout` in a current-thread test; one row per call; `mode: None` admits CW/SSB rows that Space refuses.
+- [What will bite you about the manual busy hold?](pages/manual-busy-hold.md) — PAN-572: third-party decodes never reach a QSO, so the hook sits before `find_qsos_for_message`; the shared busy rule counts RR73 as busy, so the hold adds `is_closing_payload`; the CONFIG.md Notes-cell identifier rule.
 - [What will bite you about the shared radio vocabulary?](pages/shared-radio-vocabulary.md) — PAN-330: grid shape versus validity (`ZZ99`), decoded versus packable CQ modifiers (`12` vs `ABCD`), the one band table with the ADIF case adapter, and callsign identity for directed decodes.
 - [pancetta — what is this and where do things live?](pages/overview.md) — pancetta is an autonomous FT8/FT4 ham-radio station in Rust: it decodes,
 - [How do operating modes (FT8/FT4/FT2, Hound) work?](pages/modes.md) — pancetta runs a single station-wide operating mode — FT8, FT4, or FT2 — chosen
@@ -30,3 +32,4 @@
 - [What will bite you about shutdown PTT-off?](pages/shutdown-ptt-off.md) — PAN-277: enqueue versus unkey, drain ordering, and direct-client timeouts.
 - [What will bite you about out-of-line test modules?](pages/out-of-line-test-modules.md) — PAN-326: `#[path]` is relative to the declaring file's directory (`qso_manager/tests/` from `qso_manager.rs`, `tests/` from `mod.rs`), `include_str!` resolves from the test file, and renaming a test module renames its tests.
 - [What will bite you about WSJT-X decode ingest?](pages/wsjtx-decode-ingest.md) — PAN-381: the dial comes only from WSJT-X's Status (never a 14.074 fallback); external decodes reach only `ft8_to_tui_tx`, never the bus; Space and Callers Enter are gated by dial (PAN-443); `try_send` and a 250-per-15 s budget protect the native decoder's blocking send; own-Id echo and a free-text callsign guard.
+- [What will bite you about the plain front end?](pages/plain-front-end.md) — PAN-571: the BEL write stays in `TuiRunner`, never in `App::apply_message`; a `spawn_blocking` stdin reader holds exit open; the per-slot Autonomous status repeats; stations alternate periods, so lists span three; `h` is not a halt; presence only from typed lines.

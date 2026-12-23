@@ -227,3 +227,8 @@ The startup index rebuild builds `qso.db.new`, checkpoints the old index, keeps 
 
 TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit.
 
+<a id="i46"></a>
+### I46. Plain front end (PAN-571)
+
+Plain front end (PAN-571): `--plain` replaces only the TUI runner at the `start_tui_pipeline` spawn site; it drives the station only through `TuiCommand` values on the TUI's command channel and the shared presence atomic, stamps presence only from typed input lines, never sends `RequestStatus`, halts (`StopTx` then `Quit`) on end of input, `quit` or an output failure, and writes only printable-ASCII lines to stdout (the `AlertBell` BEL stays in `TuiRunner`).
+

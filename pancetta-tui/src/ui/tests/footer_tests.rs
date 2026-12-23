@@ -3,7 +3,33 @@ use super::view_render_tests::{default_app, render_app, row_text};
 use super::*;
 
 /// Band Activity's footer tokens that must not appear on DX Hunter.
-const BAND_ACTIVITY_TOKENS: [&str; 4] = ["Arrows:TX", "=/-:Band", "g:TX-policy", "d:Audio"];
+const BAND_ACTIVITY_TOKENS: [&str; 5] = [
+    "Arrows:TX",
+    "=/-:Band",
+    "g:TX-policy",
+    "d:Audio",
+    "n:Filter",
+];
+
+/// PAN-566: Band Activity's `n:Filter` hint shows once everything else fits,
+/// at 120 columns, and leaves the 80 and 100 column footers as they were.
+#[tokio::test]
+async fn footer_band_activity_shows_filter_hint_at_120_columns() {
+    let mut app = default_app().await;
+    app.active_view = crate::view::ActiveView::Operate;
+    app.active_panel = ActivePanel::BandActivity;
+    let buf = render_app(&app, 120, 40);
+    let row = row_text(&buf, 39);
+    assert_eq!(
+        row.trim_end(),
+        "Operate view | Space:Call/Reply | Arrows:TX | =/-:Band | g:TX-policy | d:Audio | n:Filter | v:View | ?:Help | q:Quit"
+    );
+    for (w, h) in [(80, 24), (100, 30)] {
+        let buf = render_app(&app, w, h);
+        let row = row_text(&buf, h - 1);
+        assert!(!row.contains("n:Filter"), "{w}x{h}: {row}");
+    }
+}
 
 /// PAN-388 scenario 1: DX Hunter's footer lists its own actions.
 #[tokio::test]
