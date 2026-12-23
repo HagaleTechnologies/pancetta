@@ -1,10 +1,7 @@
 # pancetta wiki index
 
-<<<<<<< HEAD
 - [What will bite you about the decode history?](pages/decode-history.md) — PAN-567: hook the producer side because `ft8_to_tui_tx` also carries WSJT-X decodes; `record` never waits; a writer thread reaches a test log capture only through dispatcher propagation; `/dev/full` fails the rollback with EINVAL; the CONFIG.md Notes-cell identifier rule.
-=======
 - [What will bite you about the cqdx spot feed into DX Hunter?](pages/cqdx-spot-feed.md) — PAN-562: the TUI sender lives on the coordinator and needs `start_pipeline` first; `rarity` is 0.5 for an unseen call; `try_recv` not `recv_timeout` in a current-thread test; one row per call; `mode: None` admits CW/SSB rows that Space refuses.
->>>>>>> 84b7998011b80a17d2f5a3b26e9159084cdf7e3e
 - [What will bite you about the manual busy hold?](pages/manual-busy-hold.md) — PAN-572: third-party decodes never reach a QSO, so the hook sits before `find_qsos_for_message`; the shared busy rule counts RR73 as busy, so the hold adds `is_closing_payload`; the CONFIG.md Notes-cell identifier rule.
 - [What will bite you about the shared radio vocabulary?](pages/shared-radio-vocabulary.md) — PAN-330: grid shape versus validity (`ZZ99`), decoded versus packable CQ modifiers (`12` vs `ABCD`), the one band table with the ADIF case adapter, and callsign identity for directed decodes.
 - [pancetta — what is this and where do things live?](pages/overview.md) — pancetta is an autonomous FT8/FT4 ham-radio station in Rust: it decodes,

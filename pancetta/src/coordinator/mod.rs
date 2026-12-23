@@ -24,11 +24,8 @@ mod autonomous;
 mod band_hop;
 mod clock_monitor;
 mod config_reload;
-<<<<<<< HEAD
-mod decode_history;
-=======
 mod cqdx;
->>>>>>> 84b7998011b80a17d2f5a3b26e9159084cdf7e3e
+mod decode_history;
 mod desense;
 mod dsp;
 mod dx_cluster;
