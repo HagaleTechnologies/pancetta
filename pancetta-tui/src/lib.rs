@@ -41,6 +41,7 @@ pub mod config;
 pub mod dx_need;
 pub mod dx_reason;
 pub mod keymap;
+pub mod plain;
 mod presentation;
 pub mod readiness;
 mod render_time;

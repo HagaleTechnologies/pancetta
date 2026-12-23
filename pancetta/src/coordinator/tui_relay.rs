@@ -4649,19 +4649,36 @@ impl super::ApplicationCoordinator {
 
         let dx_need_lookup = self.cached_lookup.clone();
 
+        // PAN-571 (I46): `--plain` swaps only the front end. It gets the same
+        // message stream, command channel, shutdown flag and presence atomic,
+        // so every presence, policy and TX gate applies unchanged.
+        let plain_front_end = self.plain_front_end;
+
         // Start TUI runner in a blocking task so it can own the terminal
         let tui_handle = tokio::task::spawn_blocking(move || {
             let rt = tokio::runtime::Handle::current();
             rt.block_on(async {
-                pancetta_tui::tui_runner::run_tui_with_message_bus_and_need(
-                    tui_config,
-                    tui_msg_rx,
-                    tui_cmd_tx,
-                    shutdown,
-                    tui_last_input,
-                    Some(dx_need_lookup),
-                )
-                .await
+                if plain_front_end {
+                    pancetta_tui::plain::run_plain_with_message_bus_and_need(
+                        tui_config,
+                        tui_msg_rx,
+                        tui_cmd_tx,
+                        shutdown,
+                        tui_last_input,
+                        Some(dx_need_lookup),
+                    )
+                    .await
+                } else {
+                    pancetta_tui::tui_runner::run_tui_with_message_bus_and_need(
+                        tui_config,
+                        tui_msg_rx,
+                        tui_cmd_tx,
+                        shutdown,
+                        tui_last_input,
+                        Some(dx_need_lookup),
+                    )
+                    .await
+                }
             })
         });
 
@@ -4682,7 +4699,11 @@ impl super::ApplicationCoordinator {
         self.named_task_handles
             .push((ComponentId::Tui, tui_wrapper));
 
-        info!("TUI component started");
+        if plain_front_end {
+            info!("Plain front end started");
+        } else {
+            info!("TUI component started");
+        }
         Ok(())
     }
 }

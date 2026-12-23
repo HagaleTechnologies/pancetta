@@ -302,6 +302,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | `pancetta benchmark-decode <wav-or-dir>` | Native decoder vs. ft8_lib on WAV captures. |
 | `pancetta --wav <file>` | Decode one 15-s WAV and exit (no audio hardware). |
 | `pancetta --replay <wav-dir>` | Feed a directory of WAVs through the full TUI pipeline. |
+| `pancetta --plain` | Line-by-line text interface for screen readers: typed commands, one printed line per event, no full-screen view. See [the guide](docs/GUIDE.md). |
 | `pancetta --headless` | No TUI; logs to `~/.pancetta/logs/`. |
 | `pancetta --headless --log-format json` | The same, with one JSON object per log line on stderr and in the log file (for journald, jq or a log shipper). |
 | `pancetta --headless --gain-sweep-seconds 600 --gain-sweep-report gain.json` | Measure per-band receive gain and save an advisory report. [Limits and timing](docs/receive-gain-sweep.md). |
@@ -405,6 +406,7 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | LoTW upload (through TQSL) | Integration-tested, *Unreleased* | Durable outbox retries; fake tqsl verifies actual argv, optional certificate password and duplicate exits 8/9. Needs installed tqsl, certificate and station location; live-account qualification pending | [subprocess tests](pancetta-dx/tests/lotw_upload.rs) |
 | eQSL upload | Experimental | Field mapping and request form still need a live-account check | [upload clients](pancetta-dx/src/qso_upload.rs) |
 | TUI QRZ station lookup | Implemented, *Unreleased* | Shift+L looks up the focused callsign with configured XML credentials. Name, QTH, grid and entity appear in the station card; results are cached for the session with a two-second network deadline. Mock-tested; live-account qualification pending | [lookup handler](pancetta/src/coordinator/qrz_lookup.rs) |
+| Screen-reader plain mode (`--plain`) | Implemented, *Unreleased* | PAN-571: calling, CQ, band change, status and stop only; tested with scripted input and captured output; no screen-reader user trial yet | [plain front end](pancetta-tui/src/plain.rs), [process tests](pancetta/tests/plain_mode.rs) |
 | TUI themes | Implemented, *Unreleased* | Dark (unchanged), Light and HighContrast palettes selected by `[ui] theme` or `[ui.accessibility] high_contrast`; restart required. Contrast checked by tests on the xterm default palette; not yet checked on a real terminal | [theme tokens](pancetta-tui/src/theme.rs) |
 | Per-target upload state in Recent QSOs | Implemented, *Unreleased* | Row glyphs per enabled target (QRZ/ClubLog/eQSL/cqdx.io/LoTW), selected-contact detail card and a typed completion toast. No live three-service qualification run recorded | [upload status registry](pancetta/src/coordinator/qso_upload_status.rs) |
 | PSKReporter reporting | Implemented | Opt-in; not checked against pskreporter.info. Queue bounds and datagram chunking are tested; live delivery is unverified | [PSKReporter client](pancetta-dx/src/pskreporter.rs) |
