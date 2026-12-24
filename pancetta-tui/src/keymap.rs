@@ -1317,10 +1317,11 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 When::Panel(ActivePanel::BandActivity),
                 Action::OpenBandFilterPrompt,
             ),
+            // PAN-590: `n` in DX Hunter toggles network spots (row below).
             main_when(
                 c('n'),
                 Mods::NoCtrlAlt,
-                When::NotPanel(ActivePanel::BandActivity),
+                When::NeitherPanel(ActivePanel::BandActivity, ActivePanel::DxHunter),
                 Action::BandFilterFocusHint,
             ),
             main_when(
@@ -1336,6 +1337,18 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 Action::ClearBandFilter,
             ),
         ],
+    ),
+    kb(
+        "n (DX Hunter)",
+        "DX Hunter: show or hide network-only rows (cqdx.io and DX cluster spots)",
+        Category::ModesViews,
+        false,
+        &[main_when(
+            c('n'),
+            Mods::NoCtrlAlt,
+            When::Panel(ActivePanel::DxHunter),
+            Action::ToggleNetworkSpots,
+        )],
     ),
     kb(
         "a",
@@ -2063,7 +2076,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 53);
+        assert_eq!(KEYBINDINGS.len(), 54);
     }
 
     #[test]

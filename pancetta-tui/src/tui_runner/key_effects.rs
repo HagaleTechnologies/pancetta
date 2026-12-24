@@ -595,6 +595,10 @@ fn snapshot(app: &App) -> Vec<(&'static str, String)> {
         ),
         ("band_filter", format!("{:?}", app.band_filter)),
         (
+            "show_network_spots",
+            format!("{:?}", app.show_network_spots),
+        ),
+        (
             "band_filter_prompt",
             format!("{:?}", app.band_filter_prompt),
         ),

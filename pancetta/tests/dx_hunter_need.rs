@@ -109,6 +109,7 @@ async fn completed_and_logged_contact_clears_existing_rows_across_bands_and_rest
     cache.seed_display_history(&empty).await;
     cache.record_state("W5ABC", "AR"); // knowledge alone is not a contact
     let mut app = App::new(Config::default(), None).await.unwrap();
+    app.show_network_spots = true;
     app.station_info.operating_frequency = 14.074;
     add_rows(&mut app).await;
     let before = render(&mut app, &cache);
@@ -203,6 +204,7 @@ async fn completed_and_logged_contact_clears_existing_rows_across_bands_and_rest
 async fn unavailable_history_preserves_known_values_but_empty_history_enables_need() {
     let cache = CachedStationLookup::new();
     let mut app = App::new(Config::default(), None).await.unwrap();
+    app.show_network_spots = true;
     app.station_info.operating_frequency = 14.074;
     add_rows(&mut app).await;
     let loading = render(&mut app, &cache);

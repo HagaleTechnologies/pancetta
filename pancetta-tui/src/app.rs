@@ -1758,6 +1758,13 @@ pub struct App {
     pub band_filter: crate::band_filter::BandFilter,
     /// PAN-566: the open filter-text prompt and what its Esc restores.
     pub band_filter_prompt: crate::band_filter::BandFilterPrompt,
+    /// PAN-590: whether DX Hunter lists rows for stations only the network
+    /// (cqdx.io or the DX cluster) reported, which neither pancetta nor its
+    /// same-host WSJT-X heard. Seeded from `[ui.dx_hunter]
+    /// show_network_spots` (default off) and flipped for the session by `n`
+    /// in DX Hunter. Display only: applied inside `displayed_dx_stations()`;
+    /// hidden rows stay in `dx_stations` and keep receiving network data.
+    pub show_network_spots: bool,
     pub dx_hunter_scroll: usize,
     /// The callsign the DX-Hunter cursor is pinned to. The DX-Hunter list
     /// re-sorts and grows under the cursor (needed-first / priority-desc),
@@ -2152,6 +2159,7 @@ impl App {
             band_activity_pinned_call: None,
             band_filter: crate::band_filter::BandFilter::default(),
             band_filter_prompt: crate::band_filter::BandFilterPrompt::default(),
+            show_network_spots: config.ui.dx_hunter.show_network_spots,
             dx_hunter_scroll: 0,
             dx_hunter_pinned_call: None,
             callers_scroll: 0,
@@ -4067,6 +4075,25 @@ impl App {
             return;
         }
         let callsign = dx_row_call(&callsign).to_string();
+        // PAN-590: a cluster spot for a station pancetta (or its WSJT-X)
+        // already hears keeps that row, as a cqdx spot does
+        // (`merge_spot_groups`). Replacing it would drop the heard band, SNR,
+        // offset and parity, hide the row while network spots are off, and
+        // send Space to the cluster frequency instead of the heard offset.
+        // Only the spot RF and the staleness clock move.
+        if let Some(entry) = self.dx_stations.get_mut(&callsign) {
+            if entry.audio_offset_hz.is_some() {
+                if freq.is_finite() && freq > 0.0 {
+                    entry.spot_rf_hz = Some(freq.round() as u64);
+                }
+                let now = UtcTimestamp::now();
+                if now > entry.last_seen {
+                    entry.last_seen = now;
+                }
+                self.clamp_dx_hunter_selection();
+                return;
+            }
+        }
         let dx_station = DxStation {
             call_sign: callsign.clone(),
             grid_square: None,
@@ -4823,6 +4850,16 @@ impl App {
         self.clamp_band_activity_selection();
     }
 
+    /// `n` in DX Hunter (PAN-590): show or hide network-only rows for the
+    /// session and return the new setting. Re-clamps the cursor so a pin on
+    /// a row that just hid cannot keep steering Space (`focused_callsign`
+    /// reads `dx_hunter_pinned_call` first).
+    pub fn toggle_network_spots(&mut self) -> bool {
+        self.show_network_spots = !self.show_network_spots;
+        self.clamp_dx_hunter_selection();
+        self.show_network_spots
+    }
+
     /// `Esc` on Band Activity: clear the preset and the text.
     pub fn clear_band_filter(&mut self) {
         self.band_filter = crate::band_filter::BandFilter::default();
@@ -4891,6 +4928,12 @@ impl App {
     ///   4. `snr` descending
     ///   5. `frequency` ascending
     ///   6. `call_sign` ascending (final tiebreak → deterministic)
+    ///
+    /// Rows kept: seen within `DX_HUNTER_STALE_SECS`, not our own call, and
+    /// (PAN-590) heard by pancetta or its WSJT-X unless network spots are on.
+    /// "Heard" is `audio_offset_hz.is_some()`: every decode sets it, while a
+    /// cqdx.io `NET` row and a DX cluster row (whose source is `Local`) never
+    /// do, so one predicate covers both network feeds.
     pub fn displayed_dx_stations(&self) -> Vec<&DxStation> {
         // Drop spots not heard within the staleness window — a station last
         // heard minutes ago is no longer "current" DX to chase.
@@ -4903,6 +4946,8 @@ impl App {
             .dx_stations
             .values()
             .filter(|s| s.last_seen > cutoff)
+            // PAN-590: network-only rows show only with network spots on.
+            .filter(|s| self.show_network_spots || s.audio_offset_hz.is_some())
             .filter(|s| {
                 let ours = our_call.trim();
                 ours.is_empty() || !s.call_sign.eq_ignore_ascii_case(ours)
@@ -7216,6 +7261,7 @@ mod tests {
     #[tokio::test]
     async fn pinned_selection_survives_a_network_drop_resort() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         app.merge_spot_groups(&[reason_spot("JA1ABC", true)]);
         let mut other = fixture_view("W1ABC", -7);
@@ -9907,6 +9953,7 @@ mod tests {
     #[tokio::test]
     async fn get_selected_station_row_without_rf_or_offset_defaults_to_1500() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         let mut net = dx_fixture("NETONLY", 100, 10, 14.074, false);
         net.source = SpotSource::Network;
@@ -9927,6 +9974,7 @@ mod tests {
     #[tokio::test]
     async fn space_on_network_spot_resolves_dial_and_offset() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         let mut net = dx_fixture("NETONLY", 100, 10, 14.075, false);
         net.source = SpotSource::Network;
@@ -9951,6 +9999,7 @@ mod tests {
     #[tokio::test]
     async fn space_on_cluster_spot_with_rig_on_40m_targets_20m() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.update_frequency(7_074_000);
         app.active_panel = ActivePanel::DxHunter;
         app.add_dx_spot(
@@ -9981,6 +10030,7 @@ mod tests {
     #[tokio::test]
     async fn space_on_dial_only_spot_has_no_offset() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         app.add_dx_spot(
             "ZL1ABC".into(),
@@ -10010,6 +10060,7 @@ mod tests {
     #[tokio::test]
     async fn space_on_cw_cluster_spot_is_refused() {
         let mut app = fixture_app().await;
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         app.add_dx_spot(
             "ZL1ABC".into(),
@@ -12788,3 +12839,7 @@ mod band_filter_tests;
 #[cfg(test)]
 #[path = "app/tests/network_spot_merge_tests.rs"]
 mod network_spot_merge_tests;
+
+#[cfg(test)]
+#[path = "app/tests/network_spots_toggle_tests.rs"]
+mod network_spots_toggle_tests;

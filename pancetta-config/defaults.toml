@@ -458,6 +458,9 @@ selected = "#1e40af"
 
 [ui.custom_widgets]
 
+[ui.dx_hunter]
+show_network_spots = false
+
 [ui.panels.docking]
 enabled = true
 zones = []

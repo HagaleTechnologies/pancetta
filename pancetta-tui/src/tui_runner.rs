@@ -2514,6 +2514,16 @@ impl TuiRunner {
             Action::BandFilterBackspace => app.band_filter_pop(),
             Action::KeepBandFilterText => app.close_band_filter_prompt(true),
             Action::CancelBandFilterPrompt => app.close_band_filter_prompt(false),
+            // PAN-590: show or hide DX Hunter's network-only rows. Display
+            // only: sends no TuiCommand, so spot reporting is untouched.
+            Action::ToggleNetworkSpots => {
+                let text = if app.toggle_network_spots() {
+                    "Network spots: on"
+                } else {
+                    "Network spots: off"
+                };
+                app.set_local_status(text.to_string(), pancetta_core::DiagnosticLevel::Info);
+            }
 
             // === Activity views (Phase 2 TUI redesign) ===
             // v / V - cycle the operator's active view forward/backward
@@ -4195,6 +4205,7 @@ mod key_tests {
     #[tokio::test]
     async fn pan319_waterfall_prunes_station_maps() {
         let (mut r, _, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         for rows in [vec![], vec![vec![1.0]; 451]] {
             {
                 let mut a = app.write().await;
@@ -6334,6 +6345,7 @@ mod key_tests {
     #[tokio::test]
     async fn key_shift_l_emits_lookup_callsign() {
         let (mut runner, commands, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         focus_cluster_spot(&app, "DL1ABC", 14_074_000.0).await;
         runner.handle_key_event(key('L')).await.unwrap();
         assert!(
@@ -8761,6 +8773,7 @@ mod key_tests {
     #[tokio::test]
     async fn space_on_network_spot_sends_call_network_spot() {
         let (mut r, cmd_rx, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         focus_cluster_spot(&app, "ZL1ABC", 14_075_210.0).await;
         r.handle_key_event(key(' ')).await.unwrap();
         match cmd_rx.try_recv() {
@@ -8787,6 +8800,7 @@ mod key_tests {
     #[tokio::test]
     async fn space_on_dial_only_spot_status_says_auto_offset() {
         let (mut r, cmd_rx, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         focus_cluster_spot(&app, "ZL1ABC", 14_074_000.0).await;
         r.handle_key_event(key(' ')).await.unwrap();
         match cmd_rx.try_recv() {
@@ -8806,6 +8820,7 @@ mod key_tests {
     #[tokio::test]
     async fn space_on_refused_spot_sends_nothing() {
         let (mut r, cmd_rx, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         focus_cluster_spot(&app, "ZL1ABC", 14_025_000.0).await;
         r.handle_key_event(key(' ')).await.unwrap();
         assert!(
@@ -10104,3 +10119,7 @@ mod plain_space_parity_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/band_filter_key_tests.rs"]
 mod band_filter_key_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/network_spots_key_tests.rs"]
+mod network_spots_key_tests;

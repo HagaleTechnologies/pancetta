@@ -314,11 +314,14 @@ pub enum Action {
     /// Esc in the Band Activity filter prompt: close it and restore the text
     /// and cursor from when it opened (PAN-566).
     CancelBandFilterPrompt,
+    /// `n` with DX Hunter focused: show or hide rows for stations only
+    /// cqdx.io or the DX cluster reported, for the session (PAN-590).
+    ToggleNetworkSpots,
 }
 
 impl Action {
     /// Every variant once, in declaration order (`ALL[i].ordinal() == i`).
-    pub const ALL: [Action; 151] = [
+    pub const ALL: [Action; 152] = [
         Action::EmergencyStop,
         Action::OpenQuitConfirm,
         Action::ToggleHelp,
@@ -470,6 +473,7 @@ impl Action {
         Action::BandFilterBackspace,
         Action::KeepBandFilterText,
         Action::CancelBandFilterPrompt,
+        Action::ToggleNetworkSpots,
     ];
 
     /// Position in [`Action::ALL`]. Exhaustive with no `_` arm, so a new
@@ -534,6 +538,7 @@ impl Action {
             Action::BandFilterBackspace => 148,
             Action::KeepBandFilterText => 149,
             Action::CancelBandFilterPrompt => 150,
+            Action::ToggleNetworkSpots => 151,
             Action::FindClearOffset => 48,
             Action::NudgeTxOffset => 49,
             Action::ToggleTxFreqMode => 50,
@@ -787,7 +792,8 @@ impl Action {
             | Action::BandFilterChar(_)
             | Action::BandFilterBackspace
             | Action::KeepBandFilterText
-            | Action::CancelBandFilterPrompt => false,
+            | Action::CancelBandFilterPrompt
+            | Action::ToggleNetworkSpots => false,
         }
     }
 }

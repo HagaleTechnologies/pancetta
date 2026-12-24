@@ -455,6 +455,7 @@ async fn network_only_spot_uses_confirmation_verdict() {
     assert_eq!((spot.needed, spot.atno), (false, false));
     assert_eq!(lookup.display_needed_atno("ZL1ABC"), (false, false));
     let mut app = App::new(Config::default(), None).await.unwrap();
+    app.show_network_spots = true;
     app.station_info.operating_frequency = 14.074;
     app.merge_spot_groups(&[spot]);
     app.refresh_dx_need(Some(&lookup));
@@ -489,6 +490,7 @@ async fn network_only_spot_refresh_tracks_logbook_and_keeps_selection() {
     let (_tmp, lookup) = offline_lookup(&four_hundred_qsos()).await;
     lookup.set_needed_means(pancetta_config::NeededMeans::Unconfirmed);
     let mut app = App::new(Config::default(), None).await.unwrap();
+    app.show_network_spots = true;
     app.station_info.operating_frequency = 14.074;
     let mut spot = cqdx_spot("ZL1ABC", "New Zealand", &lookup);
     spot.needed = true;
@@ -685,6 +687,8 @@ async fn atno_mark_agrees_with_the_displayed_score() {
             lookup.update_needed_atno([prefix.into()].into_iter().collect());
         }
         let mut app = App::new(Config::default(), None).await.unwrap();
+        // PAN-590: a network-only row shows only with network spots on.
+        app.show_network_spots = true;
         app.station_info.operating_frequency = 14.074;
         app.merge_spot_groups(&[cqdx_spot(call, entity, &lookup)]);
         app.refresh_dx_need(Some(&lookup));
