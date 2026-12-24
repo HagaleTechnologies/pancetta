@@ -1281,7 +1281,9 @@ when that contract exists; this ticket does not wait for it.
 
 `pancetta-protocol/tests/fixtures/rig-api.v1.schema.json` is a verbatim copy of
 `contracts/rig/rig-api.v1.schema.json` from dispensa commit
-`869efaa7d565dcb15f81b4003643bd3da53012ca` (v1.4). On a contract bump,
+`875fd00d0bdb64b410fb8d41a4c15e6769b5bb6a`, whose `x-status` starts with v1.5
+and also carries the later additive v1.6 text (PAN-535). The previous source
+was `869efaa7d565dcb15f81b4003643bd3da53012ca` (v1.4, PAN-379). On a contract bump,
 re-vendor the upstream bytes, update the source revision, the version assertion
 and `VENDORED_SCHEMA_SHA256` in `rig_api_conformance.rs`, and run `cargo test
 --locked -p pancetta-protocol --test rig_api_conformance`. Fill
@@ -1332,14 +1334,11 @@ bounds. The feed is additive to the TUI and does not change TUI messages.
 No `qsoLifecycle` capability is advertised here; console controls and
 `qsoEnded` belong to PAN-534.
 
-The vendored rig-api.v1 fixture is still v1.4 because dispensa's v1.5 bytes
-were unavailable to this ticket-scoped worker. The protocol tests pin the
-v1.5 wire shape and mark `qsoLogged` as ahead of the fixture. Byte-level
-schema validation requires a follow-up re-vendor from dispensa. This change
-implements an existing contract and makes no dispensa proposal. PAN-535 has
-prepared the suite for that re-vendor (sha256 pin, `date-time` assertions,
-not-yet-implemented lists), and the re-vendor itself still waits on read access
-to dispensa.
+PAN-535 vendored dispensa's rig-api v1.5 schema at `875fd00`. Every
+`qsoLogged` state (`queued`, `uploaded`, `duplicate`, `held`), with `remoteId`
+as a string and as `null`, is validated against the `qsoLogged` member, the
+`serverEvent` union and `serverFrame`, with `date-time` formats asserted. This
+change implements an existing contract and makes no dispensa proposal.
 
 ## Two trust roots (PAN-362)
 

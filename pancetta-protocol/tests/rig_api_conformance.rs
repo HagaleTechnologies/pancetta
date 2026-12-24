@@ -1,13 +1,13 @@
 //! Dispensa source: HagaleTechnologies/dispensa, contracts/rig/rig-api.v1.schema.json
-//! at 869efaa7d565dcb15f81b4003643bd3da53012ca (v1.4), imported 2026-11-18.
-//! Import: GitHub fetch_file(repository_full_name="hagaletechnologies/dispensa",
-//! path="contracts/rig/rig-api.v1.schema.json", ref="869efaa") copied verbatim
-//! to tests/fixtures/rig-api.v1.schema.json; local and upstream bytes compared.
-//! Bytes: 18,079, sha256 ebb6456a7c569c1393b6b56eb0b49415da271ad109a9a308a2fb90d226351a62
-//! (`VENDORED_SCHEMA_SHA256`, pinned 2026-12-24 by PAN-535).
-//! PAN-535 re-vendors dispensa v1.5 once its bytes can be read: replace the file, update
-//! this header, the sha256 pin and the version assertion, drop the Branch D exemption, and
-//! fill the `NOT_YET_*` lists from the drift errors the suite prints.
+//! at 875fd00d0bdb64b410fb8d41a4c15e6769b5bb6a, imported 2026-12-24 by PAN-535.
+//! x-status first line: "v1.5 AMENDED 2026-11-13 (Q-0081, ADR-0019, DSP-14; ...)". The same
+//! file also carries the later additive v1.6 text (audioSignal PROPOSED, stationHealth).
+//! Import: supplied by pancetta commit 7b53d23280715845676f4f9ff7971277c0ca1aa0 on the
+//! PAN-535 branch, a byte-for-byte copy by a person (PAN-598, option B); not compared
+//! against dispensa from the implement container, which cannot read dispensa.
+//! Bytes: 36,084, sha256 0c6b46eb50e78044c18243c46fa47da76a872c06e66fff59e42e0833894f7762
+//! (`VENDORED_SCHEMA_SHA256`).
+//! Previous source: 869efaa7d565dcb15f81b4003643bd3da53012ca (v1.4, PAN-379).
 use boon::{Compiler, Schemas};
 use pancetta_core::time::UtcTimestamp;
 use pancetta_core::{slot::SlotParity, ResponseStep, TxPolicy};
@@ -25,19 +25,33 @@ const RAW: &str = include_str!("fixtures/rig-api.v1.schema.json");
 /// sha256 of `RAW`, lowercase hex. A re-vendor updates it together with the header;
 /// any other edit to the fixture fails `vendored_schema_bytes_match_pinned_sha256`.
 const VENDORED_SCHEMA_SHA256: &str =
-    "ebb6456a7c569c1393b6b56eb0b49415da271ad109a9a308a2fb90d226351a62";
-// Branch D: qsoLogged precedes the currently vendored v1.4 fixture. PAN-535 re-vendors v1.5.
-const AHEAD_OF_FIXTURE_EVENTS: &[&str] = &["qsoLogged"];
+    "0c6b46eb50e78044c18243c46fa47da76a872c06e66fff59e42e0833894f7762";
 /// `serverEvent` members of the fixture that pancetta does not emit yet. Fill it from the
 /// `missing samples [...]` drift error; `not_yet_implemented_entries_are_each_needed`
 /// fails on an entry the suite does not need.
-const NOT_YET_IMPLEMENTED_EVENTS: &[&str] = &[];
+const NOT_YET_IMPLEMENTED_EVENTS: &[&str] = &[
+    "audioSignal",
+    "commandAck",
+    "qsoEnded",
+    "stationHealth",
+    "txHalted",
+    "txMeter",
+];
 /// `clientCommand` members of the fixture that pancetta does not accept yet.
-const NOT_YET_IMPLEMENTED_COMMANDS: &[&str] = &[];
+const NOT_YET_IMPLEMENTED_COMMANDS: &[&str] = &[
+    "abortQso",
+    "audioSignal",
+    "emergencyHalt",
+    "resendLast",
+    "setMode",
+];
 /// (`serverEvent` member tag, property) pairs that pancetta never emits, at any depth
 /// under that member. Fill it from `declared but unemitted [...]` drift errors. An entry
 /// never excuses a property the member lists in `required`.
-const NOT_YET_EMITTED_PROPERTIES: &[(&str, &str)] = &[];
+const NOT_YET_EMITTED_PROPERTIES: &[(&str, &str)] = &[
+    ("activeQsos", "audioOffsetHz"),
+    ("controlState", "capabilities"),
+];
 fn schema() -> Value {
     serde_json::from_str(RAW).unwrap()
 }
@@ -353,7 +367,6 @@ fn check_events(s: &Value, samples: &[(String, Value, Value)]) -> Result<(), Str
         "serverEvent",
         "event",
         samples,
-        AHEAD_OF_FIXTURE_EVENTS,
         NOT_YET_IMPLEMENTED_EVENTS,
         NOT_YET_EMITTED_PROPERTIES,
     )
@@ -364,19 +377,17 @@ fn check_commands(s: &Value, samples: &[(String, Value, Value)]) -> Result<(), S
         "clientCommand",
         "cmd",
         samples,
-        &[],
         NOT_YET_IMPLEMENTED_COMMANDS,
         &[],
     )
 }
-/// `ahead`: sampled tags the fixture does not have yet. `unimplemented`: fixture members
-/// with no samples. `unemitted`: (member tag, property) pairs no sample emits.
+/// `unimplemented`: fixture members with no samples. `unemitted`: (member tag, property)
+/// pairs no sample emits.
 fn check_schema(
     s: &Value,
     family: &str,
     tag_key: &str,
     samples: &[(String, Value, Value)],
-    ahead: &[&str],
     unimplemented: &[&str],
     unemitted: &[(&str, &str)],
 ) -> Result<(), String> {
@@ -400,14 +411,10 @@ fn check_schema(
         by_tag.entry(tag).or_default().push((payload, frame));
     }
     let sample_tags: BTreeSet<_> = by_tag.keys().copied().collect();
-    let schema_tags: BTreeSet<_> = branches
+    let expected_tags: BTreeSet<_> = branches
         .keys()
         .copied()
         .filter(|tag| !unimplemented.contains(tag))
-        .collect();
-    let expected_tags: BTreeSet<_> = schema_tags
-        .union(&ahead.iter().copied().collect())
-        .copied()
         .collect();
     if sample_tags != expected_tags {
         return Err(format!(
@@ -436,9 +443,6 @@ fn check_schema(
         .map_err(|e| e.to_string())?;
     let mut absorbed = BTreeSet::new();
     for (tag, samples) in by_tag {
-        if ahead.contains(&tag) {
-            continue;
-        }
         let (position, branch) = branches[tag];
         let branch_schema = compiler
             .compile(
@@ -633,25 +637,14 @@ fn command_samples() -> Vec<(String, Value, Value)> {
         .collect()
 }
 #[test]
-fn ahead_of_fixture_events_are_absent_from_fixture() {
-    let fixture = schema();
-    let members = branches(&fixture, "serverEvent", "event").unwrap();
-    for tag in AHEAD_OF_FIXTURE_EVENTS {
-        assert!(
-            !members.contains_key(tag),
-            "{tag} is now vendored; remove Branch D exemption"
-        );
-    }
-}
-#[test]
-fn vendored_schema_is_v1_4() {
+fn vendored_schema_is_v1_5() {
     assert_eq!(
         schema()["x-status"]
             .as_str()
             .unwrap()
             .split_whitespace()
             .next(),
-        Some("v1.4")
+        Some("v1.5")
     );
 }
 #[test]
@@ -666,6 +659,80 @@ fn vendored_schema_bytes_match_pinned_sha256() {
         digest, VENDORED_SCHEMA_SHA256,
         "the vendored fixture changed: copy dispensa's bytes verbatim, then update the header and VENDORED_SCHEMA_SHA256"
     );
+}
+#[test]
+fn qso_logged_samples_validate_against_member_union_and_frame() {
+    let s = schema();
+    let samples: Vec<_> = event_samples()
+        .into_iter()
+        .filter(|(tag, _, _)| tag == "qsoLogged")
+        .collect();
+    let states: BTreeSet<_> = samples
+        .iter()
+        .map(|(_, payload, _)| payload["state"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        states,
+        BTreeSet::from(["queued", "uploaded", "duplicate", "held"].map(String::from))
+    );
+    let remote_ids: BTreeSet<_> = samples
+        .iter()
+        .map(|(_, payload, _)| match &payload["remoteId"] {
+            Value::String(_) => "string",
+            Value::Null => "null",
+            other => panic!("remoteId must be a string or null, got {other}"),
+        })
+        .collect();
+    assert_eq!(remote_ids, BTreeSet::from(["null", "string"]));
+    assert!(!NOT_YET_IMPLEMENTED_EVENTS.contains(&"qsoLogged"));
+    let (position, member) = branches(&s, "serverEvent", "event").unwrap()["qsoLogged"];
+    let id = s["$id"].as_str().unwrap();
+    let mut compiler = Compiler::new();
+    compiler.enable_format_assertions();
+    compiler.add_resource(id, s.clone()).unwrap();
+    let mut schemas = Schemas::new();
+    let mut compile = |pointer: &str| {
+        compiler
+            .compile(&format!("{id}#{pointer}"), &mut schemas)
+            .unwrap()
+    };
+    let member_schema = compile(&format!("/$defs/serverEvent/oneOf/{position}"));
+    let union = compile("/$defs/serverEvent");
+    let frame_schema = compile("/$defs/serverFrame");
+    for (_, payload, frame) in &samples {
+        for (name, value, index) in [
+            ("member", payload, member_schema),
+            ("union", payload, union),
+            ("frame", frame, frame_schema),
+        ] {
+            if let Err(e) = schemas.validate(value, index) {
+                panic!("{name} rejected {value}: {e:#}");
+            }
+        }
+    }
+    let required = member["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|&property| property == "qsoId")
+        .expect("the qsoLogged member requires qsoId");
+    for (_, payload, frame) in &samples {
+        let mut payload = payload.clone();
+        assert!(payload.as_object_mut().unwrap().remove(required).is_some());
+        let mut frame = frame.clone();
+        frame["event"] = payload.clone();
+        for (name, value, index) in [
+            ("member", &payload, member_schema),
+            ("union", &payload, union),
+            ("frame", &frame, frame_schema),
+        ] {
+            assert!(
+                schemas.validate(value, index).is_err(),
+                "{name} accepted {value} without {required}"
+            );
+        }
+    }
 }
 #[test]
 fn not_yet_implemented_entries_are_each_needed() {
@@ -683,7 +750,6 @@ fn not_yet_implemented_entries_are_each_needed() {
             "serverEvent",
             "event",
             &events,
-            AHEAD_OF_FIXTURE_EVENTS,
             &without(NOT_YET_IMPLEMENTED_EVENTS, index),
             NOT_YET_EMITTED_PROPERTIES,
         )
@@ -696,7 +762,6 @@ fn not_yet_implemented_entries_are_each_needed() {
             "clientCommand",
             "cmd",
             &commands,
-            &[],
             &without(NOT_YET_IMPLEMENTED_COMMANDS, index),
             &[],
         )
@@ -711,7 +776,6 @@ fn not_yet_implemented_entries_are_each_needed() {
             "serverEvent",
             "event",
             &events,
-            AHEAD_OF_FIXTURE_EVENTS,
             NOT_YET_IMPLEMENTED_EVENTS,
             &unemitted,
         )
@@ -724,7 +788,6 @@ fn not_yet_implemented_entries_are_each_needed() {
             "serverEvent",
             "event",
             &events,
-            AHEAD_OF_FIXTURE_EVENTS,
             unimplemented,
             unemitted,
         )
@@ -739,7 +802,7 @@ fn not_yet_implemented_entries_are_each_needed() {
     );
     let mut typo = NOT_YET_IMPLEMENTED_COMMANDS.to_vec();
     typo.push("noSuchMember");
-    let error = check_schema(&s, "clientCommand", "cmd", &commands, &[], &typo, &[]).unwrap_err();
+    let error = check_schema(&s, "clientCommand", "cmd", &commands, &typo, &[]).unwrap_err();
     assert!(error.contains("\"noSuchMember\""), "{error}");
     let mut typo = NOT_YET_EMITTED_PROPERTIES.to_vec();
     typo.push(("noSuchMember", "capabilities"));
@@ -777,15 +840,16 @@ fn not_yet_implemented_lists_excuse_only_the_listed_drift() {
     branch_mut(&mut s, "serverEvent", index)["properties"]["driftTestProperty"] =
         json!({"type": "array", "items": {"type": "string"}});
     let events = event_samples();
+    // Each run adds the stand-in entries to the pinned lists, which excuse the fixture's
+    // own not-yet-implemented drift.
     let run = |s: &Value, unimplemented: &[&str], unemitted: &[(&str, &str)]| {
         check_schema(
             s,
             "serverEvent",
             "event",
             &events,
-            AHEAD_OF_FIXTURE_EVENTS,
-            unimplemented,
-            unemitted,
+            &[NOT_YET_IMPLEMENTED_EVENTS, unimplemented].concat(),
+            &[NOT_YET_EMITTED_PROPERTIES, unemitted].concat(),
         )
     };
     let error = run(&s, &[], &[]).unwrap_err();

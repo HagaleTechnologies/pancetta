@@ -52,12 +52,13 @@
 //! ## Adaptations from the task brief
 //!
 //! The task brief listed illustrative variants (`ReadStatus`, `SetMode`,
-//! `transmit`). rig-api.v1 has **no** `status`, `setMode`, or generic
-//! `transmit` command — the TX surface is the three specific TX-initiation
-//! commands (`callStation` / `answerCaller` / `startCq`), all folded into
-//! [`ControlAction::TxRequest`] with a [`TxKind`] discriminant. `SetMode` and
-//! `ReadStatus` therefore have no wire source and are intentionally absent;
-//! any future/unknown `cmd` string is handled by the total `Unsupported` arm.
+//! `transmit`). rig-api.v1 has **no** `status` or generic `transmit` command
+//! — the TX surface is the three specific TX-initiation commands
+//! (`callStation` / `answerCaller` / `startCq`), all folded into
+//! [`ControlAction::TxRequest`] with a [`TxKind`] discriminant. `ReadStatus`
+//! therefore has no wire source and is intentionally absent. rig-api v1.5
+//! added `setMode`, which this agent does not implement yet, so it reaches the
+//! total `Unsupported` arm like any other future/unknown `cmd` string.
 
 use serde_json::Value;
 
