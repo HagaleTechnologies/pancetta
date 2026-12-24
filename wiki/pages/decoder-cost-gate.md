@@ -29,9 +29,11 @@
   or CPU models: "the gate must compare builds on one platform".
 
 - Instruction counts need `kernel.perf_event_paranoid = 2` or lower
-  (`sudo sysctl kernel.perf_event_paranoid=2`); at 4 the counter opens
-  with EPERM and the report reads `instructions unavailable: ...` —
-  which is expected in the cloud containers.
+  (`sudo sysctl kernel.perf_event_paranoid=2`); at 4 the counter open
+  fails with EPERM (a seccomp filter, as in the cloud containers) or
+  EACCES (the paranoid check on some kernels), and the report reads
+  `instructions unavailable: ...` with that errno. Any other errno
+  (a missing hardware counter, for example) is named as itself.
 
 - One rayon worker exercises the serial sync traversal
   (`decoder.rs`'s `costas_sync_search...` picks the chunked parallel one

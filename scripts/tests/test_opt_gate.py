@@ -637,6 +637,73 @@ class Report(unittest.TestCase):
         self.assertIn("counters (base, unlimited) BP runs histogram", out.stdout)
         self.assertIn("counters (head): unavailable (build lacks decode-counters)", out.stdout)
 
+    def test_every_budget_section_has_shift_cost_stages_and_counters(self):
+        # The ticket asks for the SNR difference, CPU and instructions, the
+        # stage report and (behind the switch) the counters "for each
+        # budget", not only the unlimited one.
+        counters = {
+            "bp_converged_at": [0] * 256,
+            "bp_not_converged": 3,
+            "bp_continuations": 1,
+            "sweeps_started": 21,
+            "sweep_success": [[0] * 3 for _ in range(7)],
+            "sweep_success_trial": [0] * 21,
+        }
+        budgets = (0, 1000, 250)
+        base = run_file(label="base", budgets=budgets, counters=counters)
+        head = run_file(label="head", budgets=budgets, counters=counters)
+        for r in (base, head):
+            r["config"]["counters"] = "on"
+        # A shared 1000 ms decode whose SNR moved 0.5 dB: reported, not failed.
+        base["passes"][1]["windows"] = [window(delivered=[entry("CQ K1ABC FN42", -10.0, 1500.0)])]
+        head["passes"][1]["windows"] = [window(delivered=[entry("CQ K1ABC FN42", -9.5, 1500.0)])]
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS", out.stdout)
+        for b in (1000, 250):
+            section = out.stdout.split(f"== {b} ms ==\n")[1].split("\n== ")[0]
+            self.assertIn("shared (min/median/max over run pairs)", section)
+            self.assertIn("max |dSNR|", section)
+            self.assertIn("cost per window", section)
+            self.assertIn("CPU (median run)", section)
+            self.assertIn("wall mean / p95", section)
+            self.assertIn("instructions           unavailable:", section)
+            self.assertIn("stages (sum over windows", section)
+            self.assertIn("S1-floor", section)
+            self.assertIn(f"counters (base, {b} ms) BP runs histogram", section)
+            self.assertIn(f"counters (head, {b} ms) BP runs histogram", section)
+        section_1000 = out.stdout.split("== 1000 ms ==\n")[1].split("\n== ")[0]
+        self.assertIn("1/1/1: max |dSNR| 0.50 dB, max |dfreq| 0.00 Hz", section_1000)
+
+    def test_stage_table_is_the_median_run_not_the_sum(self):
+        # Three runs per side; S1-floor costs 100, 300 and 200 ms in them.
+        # The table shows the median run (200 ms), never the sum (600 ms).
+        paths = {"base": [], "head": []}
+        for side in ("base", "head"):
+            for i, ms in enumerate((100, 300, 200)):
+                w = window()
+                w["stages"] = [["S1-floor", ms, 4, 0]]
+                path = os.path.join(self.tmp.name, f"{side}.{i}.json")
+                with open(path, "w") as f:
+                    json.dump(run_file(label=side, windows=[w]), f)
+                paths[side].append(path)
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", *paths["base"],
+             "--head", *paths["head"]],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("per-label median over runs", out.stdout)
+        row = next(line for line in out.stdout.splitlines() if "S1-floor" in line)
+        tokens = row.split()
+        self.assertEqual(tokens[:3], ["S1-floor", "200", "200"], row)
+
     def test_geometry_note_when_longer_than_station_window(self):
         out = self.compare()
         self.assertEqual(out.returncode, 0, out.stdout)
@@ -722,6 +789,38 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(runs), 4)
         ids = {arg for s in runs for arg in [s["args"][s["args"].index("--collector-id") + 1]]}
         self.assertEqual(len(ids), 1)
+
+    def test_run_dry_run_relative_work_dir_builds_where_it_runs(self):
+        # The default --work-dir is relative. Each build runs with its
+        # worktree as cwd, so the target dir it gets must be absolute and
+        # the run step must look for the binary inside that same dir.
+        out = subprocess.run(
+            [sys.executable, SCRIPT, "run", "--base", "HEAD", "--head", "HEAD",
+             "--repeat", "1", "--dry-run", "--work-dir", "rel-work"],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        steps = self.steps(out)
+        targets = {}
+        for s in steps:
+            if s["kind"] == "build":
+                key, _, target = s["env"].partition("=")
+                self.assertEqual(key, "CARGO_TARGET_DIR")
+                self.assertTrue(os.path.isabs(target), target)
+                self.assertTrue(
+                    target.startswith(os.path.realpath(self.root)), target
+                )
+                targets[s["side"]] = target
+        self.assertEqual(sorted(targets), ["base", "head"])
+        runs = [s for s in steps if s["kind"] == "run"]
+        self.assertEqual(len(runs), 2)
+        for r in runs:
+            self.assertEqual(
+                r["args"][0],
+                os.path.join(targets[r["side"]], "release", "examples", "opt_profile"),
+            )
 
     def test_run_same_build_plans_one_build(self):
         out = subprocess.run(

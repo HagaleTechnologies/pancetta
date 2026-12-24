@@ -442,7 +442,8 @@ window path (the ft8_lib reference pass overlapped with the budgeted
 native pass, then the PAN-110 merge) at every budget, and prints the
 base-versus-head report: decode counts, lost/gained decodes, SNR and
 frequency shifts, CPU/wall/instructions per window on one rayon worker
-(`--threads`), and the summed per-stage budget report. It exits 1 when
+(`--threads`), and the per-stage budget report (summed over windows, the
+per-label median over runs), all for each budget. It exits 1 when
 the unlimited-budget reference, native or delivered set loses a decode or
 a shared decode's SNR moves by more than 0.1 dB (or frequency by more
 than 0.1 Hz), unless `--accept "<recording>::<text>"` (repeatable, or one

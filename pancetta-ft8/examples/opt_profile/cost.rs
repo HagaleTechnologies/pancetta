@@ -226,17 +226,13 @@ fn open_instructions_counter() -> Result<CounterHandle, String> {
         )
     };
     if rc < 0 {
-        let errno = -(rc as libc::c_int);
+        // libc::syscall returns -1 and leaves the error in errno; read it
+        // before any other call can overwrite it.
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
         let paranoid = std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid")
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| "unknown".to_string());
-        if errno == libc::EPERM {
-            return Err(format!(
-                "perf_event_open failed with EPERM \
-(kernel.perf_event_paranoid = {paranoid}; 2 or lower allows user-space counting)"
-            ));
-        }
-        return Err(format!("perf_event_open failed with errno {errno}"));
+        return Err(perf_open_failure_reason(errno, &paranoid));
     }
     // SAFETY: `rc` is a fresh, valid fd from the syscall above and is
     // owned by the returned handle from here on.
@@ -244,6 +240,27 @@ fn open_instructions_counter() -> Result<CounterHandle, String> {
         // SAFETY: see above — sole owner of the fresh fd.
         fd: unsafe { std::fs::File::from_raw_fd(rc as libc::c_int) },
     })
+}
+
+/// The "unavailable" reason for a failed `perf_event_open`. Only a
+/// permission refusal (EPERM from a seccomp filter or capability check,
+/// EACCES from the `perf_event_paranoid` check) gets the sysctl advice; any
+/// other errno (ENOENT/EOPNOTSUPP for a missing hardware counter, ENOSYS,
+/// ...) is named as itself.
+#[cfg(target_os = "linux")]
+fn perf_open_failure_reason(errno: libc::c_int, paranoid: &str) -> String {
+    let name = match errno {
+        libc::EPERM => "EPERM",
+        libc::EACCES => "EACCES",
+        _ => {
+            let text = std::io::Error::from_raw_os_error(errno);
+            return format!("perf_event_open failed with errno {errno} ({text})");
+        }
+    };
+    format!(
+        "perf_event_open failed with {name} \
+(kernel.perf_event_paranoid = {paranoid}; 2 or lower allows user-space counting)"
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -270,14 +287,18 @@ fn open_instructions_counter() -> Result<CounterHandle, String> {
 
 #[cfg(target_os = "macos")]
 fn read_counter(_handle: &CounterHandle) -> Option<CounterRead> {
+    // SAFETY: rusage_info_v4 is a plain C struct of integers, for which
+    // all-zero bytes are a valid value.
     let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
-    // SAFETY: proc_pidrusage writes into `info`, a zeroed struct of the
+    // SAFETY: proc_pid_rusage writes into `info`, a zeroed struct of the
     // exact size the flavor expects; the pointer is valid for the call.
+    // libc declares the buffer as `*mut rusage_info_t` (itself a
+    // `*mut c_void`), so the struct pointer is cast to that type.
     let rc = unsafe {
         libc::proc_pid_rusage(
             libc::getpid(),
             libc::RUSAGE_INFO_V4,
-            &mut info as *mut libc::rusage_info_v4 as *mut std::ffi::c_void,
+            &mut info as *mut libc::rusage_info_v4 as *mut libc::rusage_info_t,
         )
     };
     if rc != 0 {

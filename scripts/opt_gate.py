@@ -397,12 +397,32 @@ def stage_rows(passes: list) -> list:
     return [(label, *rows[label]) for label in order]
 
 
+def median_run_stage_rows(passes: list) -> list:
+    """(label, elapsed_ms, done, skipped) summed over windows within each
+    run, then the per-label median over runs (a run without the label
+    counts as 0), rounded to whole numbers."""
+    per_run = [{label: rest for label, *rest in stage_rows([p])} for p in passes]
+    order: list = []
+    for rows in per_run:
+        for label in rows:
+            if label not in order:
+                order.append(label)
+    out = []
+    for label in order:
+        cols = []
+        for i in range(3):
+            values = [rows[label][i] if label in rows else 0 for rows in per_run]
+            cols.append(int(round(median(values))))
+        out.append((label, *cols))
+    return out
+
+
 def stage_table(base_passes: list, head_passes: list) -> list:
-    b = stage_rows(base_passes)
-    h = {label: rest for label, *rest in stage_rows(head_passes)}
+    b = median_run_stage_rows(base_passes)
+    h = {label: rest for label, *rest in median_run_stage_rows(head_passes)}
     b_labels = {label for label, *_ in b}
     lines = [
-        "  stages (sum over windows, median run)   base ms  head ms  base done/skipped  head done/skipped"
+        "  stages (sum over windows, per-label median over runs)   base ms  head ms  base done/skipped  head done/skipped"
     ]
     for label, ms, done, skipped in b:
         shown = label
@@ -537,12 +557,27 @@ def render_report(base_runs: list, head_runs: list, accepted: dict, counters_req
             lines.append(
                 "  gained (in every head run, in no base run): " + ("; ".join(gained) or "none")
             )
+            # Shared decodes of run i on each side, paired in run order.
+            # Budgeted, so the shift is reported, never failed.
+            pairs = list(zip(base_passes, head_passes))
+            shifts = [[set_shifts(bp, hp, w) for w in SETS] for bp, hp in pairs]
+            shared_counts = [sum(s[2] for s in run) for run in shifts]
+            max_snr = max(s[0] for run in shifts for s in run)
+            max_freq = max(s[1] for run in shifts for s in run)
+            lines.append(
+                f"  shared (min/median/max over run pairs) {min(shared_counts)}/"
+                f"{median(shared_counts):.0f}/{max(shared_counts)}: "
+                f"max |dSNR| {max_snr:.2f} dB, max |dfreq| {max_freq:.2f} Hz"
+            )
+            lines.extend(cost_lines(base_runs, head_runs, base_passes, head_passes))
+            lines.extend(stage_table(base_passes, head_passes))
             b_exh = [sum(1 for w in p["windows"] if w.get("budget_exhausted")) for p in base_passes]
             h_exh = [sum(1 for w in p["windows"] if w.get("budget_exhausted")) for p in head_passes]
             lines.append(
                 f"  budget exhausted windows  base {min(b_exh)}-{max(b_exh)}  "
                 f"head {min(h_exh)}-{max(h_exh)}"
             )
+            lines.extend(budget_counters(base_passes, head_passes, budget_ms))
             lines.append("")
 
     # Counters.
@@ -979,7 +1014,10 @@ def budgets_flag(opts: dict) -> str:
 
 def plan_run(repo: Path, opts: dict) -> dict:
     steps = []
-    work_dir = Path(opts["work_dir"])
+    # Absolute from here on: each build runs with its worktree as cwd, so a
+    # relative CARGO_TARGET_DIR would land inside the worktree while the run
+    # step looks for the binary relative to this process's cwd.
+    work_dir = Path(opts["work_dir"]).resolve()
     head_working_tree = opts["head"] is None
     head_rev = opts["head"] or "working-tree"
     builds = ["head"] if opts["same_build"] else ["base", "head"]

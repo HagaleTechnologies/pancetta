@@ -59,3 +59,71 @@ fn instruction_counter_is_available_or_names_reason() {
 fn perf_attr_is_64_bytes() {
     assert_eq!(std::mem::size_of::<PerfEventAttrV0>(), 64);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn perf_open_failure_reason_names_the_real_errno() {
+    // Only a permission refusal gets the perf_event_paranoid advice.
+    let eperm = perf_open_failure_reason(libc::EPERM, "4");
+    assert!(
+        eperm.starts_with("perf_event_open failed with EPERM"),
+        "{eperm}"
+    );
+    assert!(eperm.contains("kernel.perf_event_paranoid = 4"), "{eperm}");
+    let eacces = perf_open_failure_reason(libc::EACCES, "3");
+    assert!(
+        eacces.starts_with("perf_event_open failed with EACCES"),
+        "{eacces}"
+    );
+    assert!(
+        eacces.contains("kernel.perf_event_paranoid = 3"),
+        "{eacces}"
+    );
+    // A missing hardware counter is named as itself, without the advice.
+    for errno in [libc::ENOENT, libc::EOPNOTSUPP, libc::ENOSYS] {
+        let reason = perf_open_failure_reason(errno, "2");
+        assert!(
+            reason.starts_with(&format!("perf_event_open failed with errno {errno} (")),
+            "{reason}"
+        );
+        assert!(!reason.contains("perf_event_paranoid"), "{reason}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn perf_open_failure_errno_comes_from_errno_not_the_return_value() {
+    // A too-small attr size is rejected before any counter is created.
+    // libc::syscall returns -1 for every failure, so -(rc) is always 1
+    // (EPERM); the real errno must be read from last_os_error.
+    let mut attr = PerfEventAttrV0::instructions_inherited();
+    attr.size = 1;
+    // SAFETY: the syscall only reads `attr`, a valid repr(C) struct; on the
+    // unexpected success path the returned fd is closed immediately.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_perf_event_open,
+            &attr as *const PerfEventAttrV0,
+            0 as libc::c_long,
+            -1 as libc::c_long,
+            -1 as libc::c_long,
+            PERF_FLAG_FD_CLOEXEC,
+        )
+    };
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    if rc >= 0 {
+        // SAFETY: `rc` is a fresh fd owned by nothing else.
+        unsafe { libc::close(rc as libc::c_int) };
+    }
+    assert_eq!(rc, -1, "libc::syscall reports failure as -1");
+    assert_ne!(errno, 0, "the failure leaves a real errno");
+    // Whatever the host returns (E2BIG for the size, EPERM under seccomp,
+    // EACCES under perf_event_paranoid, ENOSYS), the reason names it.
+    let reason = perf_open_failure_reason(errno, "x");
+    let named = match errno {
+        libc::EPERM => reason.contains("EPERM"),
+        libc::EACCES => reason.contains("EACCES"),
+        _ => reason.contains(&format!("errno {errno} ")),
+    };
+    assert!(named, "errno {errno} not named in: {reason}");
+}
