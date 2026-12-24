@@ -41,7 +41,7 @@ fn check_config_warns_on_watchlist_never_call_overlap() {
     );
 
     // No overlap: the check passes as before, and the registry still lists
-    // 10 checks.
+    // 11 checks (PAN-570 appended the advisory `wavelog upload` row).
     std::fs::write(
         &path,
         "[station]\ncallsign = 'K5TEST'\ngrid_square = 'EM10'\n\
@@ -50,5 +50,5 @@ fn check_config_warns_on_watchlist_never_call_overlap() {
     .unwrap();
     let outcome = (check_config().run)(&build_ctx(Some(path)));
     assert_eq!(outcome.status, CheckStatus::Pass);
-    assert_eq!(build_checks().len(), 10);
+    assert_eq!(build_checks().len(), 11);
 }
