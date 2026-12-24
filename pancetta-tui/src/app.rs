@@ -4076,19 +4076,19 @@ impl App {
         }
         let callsign = dx_row_call(&callsign).to_string();
         // PAN-590: a cluster spot for a station pancetta (or its WSJT-X)
-        // already hears keeps that row, as a cqdx spot does
+        // currently hears keeps that row, as a cqdx spot does
         // (`merge_spot_groups`). Replacing it would drop the heard band, SNR,
         // offset and parity, hide the row while network spots are off, and
         // send Space to the cluster frequency instead of the heard offset.
-        // Only the spot RF and the staleness clock move.
+        // Only the spot RF moves: `last_seen` stays the last decode, so a
+        // station pancetta stops hearing still ages out, and once its heard
+        // row is stale the next cluster spot replaces it as before.
+        let stale_cutoff =
+            UtcTimestamp::now() - SignedDuration::from_secs(Self::DX_HUNTER_STALE_SECS);
         if let Some(entry) = self.dx_stations.get_mut(&callsign) {
-            if entry.audio_offset_hz.is_some() {
+            if entry.audio_offset_hz.is_some() && entry.last_seen > stale_cutoff {
                 if freq.is_finite() && freq > 0.0 {
                     entry.spot_rf_hz = Some(freq.round() as u64);
-                }
-                let now = UtcTimestamp::now();
-                if now > entry.last_seen {
-                    entry.last_seen = now;
                 }
                 self.clamp_dx_hunter_selection();
                 return;

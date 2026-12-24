@@ -201,3 +201,25 @@ async fn cluster_only_row_follows_the_network_spots_setting() {
     cluster_spot(&mut app, "VK3CLU");
     assert_eq!(displayed_calls(&app), vec!["VK3CLU".to_string()]);
 }
+
+#[tokio::test]
+async fn cluster_spot_replaces_a_heard_row_once_it_is_stale() {
+    let mut app = app_with(None).await;
+    app.add_decoded_message(k1abc_heard()).await.unwrap();
+    let heard_at = app.dx_stations["K1ABC"].last_seen;
+
+    // A fresh heard row keeps its decode time: the cluster never extends it.
+    cluster_spot(&mut app, "K1ABC");
+    assert_eq!(app.dx_stations["K1ABC"].last_seen, heard_at);
+
+    // Once pancetta has not heard it for the staleness window, the next
+    // cluster spot replaces it with a network-only row, hidden by default.
+    app.dx_stations.get_mut("K1ABC").unwrap().last_seen =
+        UtcTimestamp::now() - jiff::SignedDuration::from_secs(App::DX_HUNTER_STALE_SECS + 10);
+    cluster_spot(&mut app, "K1ABC");
+    let row = &app.dx_stations["K1ABC"];
+    assert_eq!(row.audio_offset_hz, None, "the stale heard offset is gone");
+    assert!(displayed_calls(&app).is_empty());
+    assert!(app.toggle_network_spots());
+    assert_eq!(displayed_calls(&app), vec!["K1ABC".to_string()]);
+}
