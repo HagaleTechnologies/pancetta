@@ -5,7 +5,6 @@
 //! (PAN-361).
 use pancetta_core::time::UtcTimestamp;
 use std::collections::{HashMap, VecDeque};
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -133,62 +132,11 @@ impl HeldAlerts {
     }
 }
 
-/// PAN-361: a DNS lookup for the webhook client (the system resolver in
-/// production, a fixed answer in tests).
-type WebhookLookup = Arc<
-    dyn Fn(
-            String,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>,
-        > + Send
-        + Sync,
->;
-
-fn system_lookup() -> WebhookLookup {
-    Arc::new(|name| {
-        Box::pin(async move { Ok(tokio::net::lookup_host((name.as_str(), 0)).await?.collect()) })
-    })
-}
-
-/// PAN-361: keeps only the resolved addresses a webhook may reach, judged by
-/// the same rules as an address written in the URL. Fails when none is left,
-/// so a name that resolves only to the station's own network is never
-/// contacted. The name is not in the error; it can be part of a secret URL.
-fn public_addrs(addrs: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, std::io::Error> {
-    let public: Vec<SocketAddr> = addrs
-        .into_iter()
-        .filter(|addr| pancetta_config::alerts::restricted_ip(addr.ip()).is_none())
-        .collect();
-    if public.is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "webhook host resolved to no public address",
-        ));
-    }
-    Ok(public)
-}
-
-/// PAN-361: the webhook client's resolver. With `public_only` (no
-/// `allow_private_targets`) it keeps only [`public_addrs`]. Filtering at
-/// resolve time, on the addresses the connection then uses, also covers a
-/// name rebound to a private address after validation.
-struct WebhookResolver {
-    lookup: WebhookLookup,
-    public_only: bool,
-}
-impl reqwest::dns::Resolve for WebhookResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let lookup = (self.lookup)(name.as_str().to_owned());
-        let public_only = self.public_only;
-        Box::pin(async move {
-            let mut addrs = lookup.await?;
-            if public_only {
-                addrs = public_addrs(addrs)?;
-            }
-            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
-        })
-    }
-}
+// PAN-361: the resolve-time guard lives in `target_guard` (shared with the
+// Wavelog upload client, PAN-570); the webhook names stay for its tests.
+#[cfg(test)]
+pub(super) use super::target_guard::public_addrs;
+pub(super) use super::target_guard::{system_lookup, TargetLookup as WebhookLookup};
 
 /// PAN-361: whether the webhook client applies the resolve-time guard.
 fn webhook_guard_applies(webhook: &pancetta_config::alerts::WebhookAlertConfig) -> bool {
@@ -203,16 +151,12 @@ fn webhook_client(
     webhook: &pancetta_config::alerts::WebhookAlertConfig,
     lookup: WebhookLookup,
 ) -> reqwest::Result<reqwest::Client> {
-    let public_only = webhook_guard_applies(webhook);
-    let builder = AlertDispatcher::http_builder().dns_resolver(WebhookResolver {
+    super::target_guard::guard_builder(
+        AlertDispatcher::http_builder(),
+        !webhook_guard_applies(webhook),
         lookup,
-        public_only,
-    });
-    if public_only {
-        builder.no_proxy().build()
-    } else {
-        builder.build()
-    }
+    )
+    .build()
 }
 
 pub(super) struct AlertDispatcher {

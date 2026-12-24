@@ -426,6 +426,16 @@ fn bench_ft8_decode(c: &mut Criterion) {
 }
 ```
 
+#### Decoder cost gate (PAN-582)
+
+A decoder change in `pancetta-ft8` should pass
+`python3 scripts/opt_gate.py run` on the fixture recordings (and on an
+off-air directory when one is at hand, via `--corpus`): it fails when the
+unlimited-budget decode sets lose a decode or shift a shared decode's
+SNR/frequency, and reports the CPU, wall and instruction cost per window
+alongside. It is local-only and never runs in CI; see
+`pancetta-ft8/README.md` § Profiling for the flags.
+
 ## Documentation
 
 ### Code Comments

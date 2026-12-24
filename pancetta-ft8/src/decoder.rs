@@ -11668,6 +11668,10 @@ fn par_decode_candidate(
     }
     let sweep_started = Instant::now();
     let mut trials_attempted: u32 = 0;
+    // PAN-582 (decode-counters): every sweep start is counted for the
+    // local opt_profile collector. Behaviour-neutral in default builds.
+    #[cfg(feature = "decode-counters")]
+    crate::decode_counters::record_sweep_start();
 
     let eighth_sym = (sps / 8) as isize;
     let time_deltas: [isize; 7] = [
@@ -11682,14 +11686,14 @@ fn par_decode_candidate(
     let freq_offsets: [f64; 3] = [0.0, -0.5, 0.5];
     let sub_bin_offset = candidate.freq_sub as f64 * (tone_spacing / FREQ_OSR as f64);
 
-    for &dt in &time_deltas {
+    for (_dt_index, &dt) in time_deltas.iter().enumerate() {
         let time_offset = coarse_offset + dt;
         if time_offset < 0 {
             continue;
         }
         let time_offset_samples = time_offset as usize;
 
-        for &df in &freq_offsets {
+        for (_df_index, &df) in freq_offsets.iter().enumerate() {
             let freq_hz =
                 candidate.freq_bin as f64 * tone_spacing + sub_bin_offset + df * tone_spacing;
             if freq_hz < 0.0 {
@@ -11860,6 +11864,11 @@ fn par_decode_candidate(
             if let Some(stats) = ctx.fft_fallback_stats {
                 stats.record_sweep_elapsed(sweep_started);
             }
+            // PAN-582 (decode-counters): the grid position and admitted
+            // trial ordinal of this success, for the local opt_profile
+            // collector. Behaviour-neutral in default builds.
+            #[cfg(feature = "decode-counters")]
+            crate::decode_counters::record_sweep_success(_dt_index, _df_index, trials_attempted);
             return Some(decoded_message);
         }
     }
@@ -17335,10 +17344,18 @@ impl LdpcDecoder {
             // Early termination: check syndrome every iteration (including iteration 0).
             // Most decodable messages converge in 10-30 iterations.
             if self.check_syndrome_fast(&output_llrs) {
+                // PAN-582 (decode-counters): converged at the 1-based
+                // iteration count. Behaviour-neutral in default builds.
+                #[cfg(feature = "decode-counters")]
+                crate::decode_counters::record_bp(_iteration + 1, true, false);
                 return Ok(output_llrs);
             }
         }
 
+        // PAN-582 (decode-counters): exhausted max_iterations without
+        // converging. Behaviour-neutral in default builds.
+        #[cfg(feature = "decode-counters")]
+        crate::decode_counters::record_bp(self.max_iterations, false, false);
         Ok(output_llrs)
     }
 
@@ -17541,6 +17558,10 @@ impl LdpcDecoder {
                 // check only reads `output_llrs`, which the trajectory
                 // store never mutates.
                 if self.check_syndrome_fast(&output_llrs) {
+                    // PAN-582 (decode-counters): layered run converged.
+                    // Behaviour-neutral in default builds.
+                    #[cfg(feature = "decode-counters")]
+                    crate::decode_counters::record_bp(iteration + 1, true, false);
                     let iters_used = clamp_u8(iteration + 1);
                     let min_llr = min_abs_llr(&output_llrs);
                     return Ok((output_llrs, None, (iters_used, min_llr), None));
@@ -17564,6 +17585,13 @@ impl LdpcDecoder {
             for slot in trajectory.iter_mut().take(25).skip(max_iters) {
                 *slot = output_llrs;
             }
+            // PAN-582 (decode-counters): layered run exhausted
+            // max_iterations without converging (a floor run that hands
+            // off to a continuation counts as its own not-converged run;
+            // the continuation counts again). Behaviour-neutral in
+            // default builds.
+            #[cfg(feature = "decode-counters")]
+            crate::decode_counters::record_bp(self.max_iterations, false, false);
             let iters_used = clamp_u8(self.max_iterations);
             let min_llr = min_abs_llr(&output_llrs);
             return Ok((output_llrs, Some(trajectory), (iters_used, min_llr), state));
@@ -17656,6 +17684,10 @@ impl LdpcDecoder {
             // reordering that skips the lazy allocation/write entirely on
             // the convergent path.
             if self.check_syndrome_fast(&output_llrs) {
+                // PAN-582 (decode-counters): flooding run converged.
+                // Behaviour-neutral in default builds.
+                #[cfg(feature = "decode-counters")]
+                crate::decode_counters::record_bp(iteration + 1, true, false);
                 let iters_used = clamp_u8(iteration + 1);
                 let min_llr = min_abs_llr(&output_llrs);
                 return Ok((output_llrs, None, (iters_used, min_llr), None));
@@ -17676,6 +17708,11 @@ impl LdpcDecoder {
             trajectory[i] = output_llrs;
         }
 
+        // PAN-582 (decode-counters): flooding run exhausted
+        // max_iterations without converging. Behaviour-neutral in
+        // default builds.
+        #[cfg(feature = "decode-counters")]
+        crate::decode_counters::record_bp(self.max_iterations, false, false);
         let iters_used = clamp_u8(self.max_iterations);
         let min_llr = min_abs_llr(&output_llrs);
         // Flooding (non-layered) schedule never captures continuation
@@ -17739,6 +17776,11 @@ impl LdpcDecoder {
             if self.check_syndrome_fast(&total) {
                 cont.total = total;
                 cont.c2v = c2v;
+                // PAN-582 (decode-counters): continuation run converged,
+                // at the 1-based global iteration. Behaviour-neutral in
+                // default builds.
+                #[cfg(feature = "decode-counters")]
+                crate::decode_counters::record_bp(global_iter + 1, true, true);
                 let iters_used = clamp_u8(global_iter + 1);
                 let min_llr = min_abs_llr(&total);
                 return (total, None, (iters_used, min_llr));
@@ -17752,6 +17794,11 @@ impl LdpcDecoder {
         cont.total = total;
         cont.c2v = c2v;
         let global_final = floor_done + additional_iters;
+        // PAN-582 (decode-counters): continuation run exhausted its
+        // iterations without converging. Behaviour-neutral in default
+        // builds.
+        #[cfg(feature = "decode-counters")]
+        crate::decode_counters::record_bp(global_final, false, true);
         // Mirrors the flat run's tail-fill loop: any trajectory rows
         // this continuation wrote but that remain "in progress" (i.e.
         // below TRAJECTORY_DEPTH but past the last write) get the final

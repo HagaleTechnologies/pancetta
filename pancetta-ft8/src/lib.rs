@@ -156,6 +156,12 @@ pub use cycle::{decode_cycle, CycleDecoder};
 // Core FT8 decoding modules
 pub mod bp_trajectory_capture;
 pub mod decoder;
+// PAN-582: process-global BP and fallback-sweep counters read by the local
+// `opt_profile` example. Not part of the stable API; never on in a station
+// build.
+#[cfg(feature = "decode-counters")]
+#[doc(hidden)]
+pub mod decode_counters;
 pub mod ldpc;
 // PAN-110: production's ft8_lib + native decode-set merge, shared by the
 // coordinator and the research harness.

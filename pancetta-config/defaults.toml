@@ -250,6 +250,9 @@ enabled_modes = [
     "JS8",
 ]
 
+[network.psk_reporter.heard_by]
+enabled = false
+
 [network.psk_reporter.reporter_info]
 software_name = "Pancetta"
 software_version = "0.9.6"
@@ -288,6 +291,13 @@ enabled = false
 enabled = false
 remote_tx_enabled = false
 tx_allow_list = []
+
+[network.wavelog]
+allow_private_targets = false
+enabled = false
+station_profile_id = 0
+token = ""
+url = ""
 
 [network.wsjtx_udp]
 accept_decodes = false
@@ -457,6 +467,9 @@ secondary = "#6b7280"
 selected = "#1e40af"
 
 [ui.custom_widgets]
+
+[ui.dx_hunter]
+show_network_spots = false
 
 [ui.panels.docking]
 enabled = true

@@ -143,3 +143,47 @@ fn cqdx_debug_shows_non_secret_fields_and_unset_token() {
         assert!(out.contains(expected), "missing {expected}: {out}");
     }
 }
+
+/// PAN-570: the Wavelog API token never reaches `{:?}` or `{:#?}` of the
+/// network config; the non-secret fields still print.
+#[test]
+fn wavelog_token_never_reaches_debug() {
+    const WAVELOG_TOKEN: &str = "wl2_WAVELOG_TOKEN_SENTINEL";
+    let toml_text = format!(
+        r#"
+[station]
+callsign = "W1AW"
+grid_square = "FN31"
+
+[network.wavelog]
+enabled = true
+url = "https://log.example.org"
+token = "{WAVELOG_TOKEN}"
+station_profile_id = 7
+"#
+    );
+    let config: Config = toml::from_str(&toml_text).expect("wavelog config parses");
+    assert_eq!(
+        config.network.wavelog.token, WAVELOG_TOKEN,
+        "the token must still load; only its Debug output is redacted"
+    );
+
+    let compact = format!("{:?}", config.network);
+    let pretty = format!("{:#?}", config.network);
+    let whole = format!("{config:?}");
+    for (label, out) in [
+        ("network {:?}", &compact),
+        ("network {:#?}", &pretty),
+        ("config {:?}", &whole),
+    ] {
+        assert!(
+            !out.contains(WAVELOG_TOKEN),
+            "{label} leaked the token: {out}"
+        );
+        assert!(!out.contains("WAVELOG_TOKEN_SENTINEL"), "{label}: {out}");
+    }
+    let section = format!("{:?}", config.network.wavelog);
+    assert!(section.contains("token: \"<redacted>\""), "{section}");
+    assert!(section.contains("https://log.example.org"), "{section}");
+    assert!(section.contains("station_profile_id: 7"), "{section}");
+}

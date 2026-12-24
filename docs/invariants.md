@@ -241,3 +241,8 @@ Decode history (PAN-567): lines are recorded only from the native decode loop's 
 ### I48. Never-call list (PAN-565)
 
 Never-call (PAN-565): every named-partner open (`respond_to_cq_with_outcome` for autonomous, manual and Hound calls, `respond_to_caller_with_outcome`), the `CallingCq` latch, the coordinator's automatic answer, `StartQso`/`RespondToCaller` admission, queued-call promotion, the keep-calling rearm pass and the TX worker's Step 4d final pre-PTT gate for a single frame (`never_call_gate_denial`, read synchronously after the trim) refuse a station that `pancetta_core::never_call` matches. Only a QSO whose partner has answered (`QsoProgress::partner_has_answered`, a `MessageReceived` transition) finishes. The check reads one coordinator-owned `SharedNeverCallList`; a poisoned lock fails closed and refuses every call. The list only removes transmissions and never relaxes another gate; an empty list leaves every path unchanged.
+
+<a id="i49"></a>
+### I49. PSKReporter heard-by (PAN-569)
+
+The heard-by query runs only with `[network.psk_reporter.heard_by] enabled`, never under `--replay` or for `N0CALL`, and only within 30 min of a key-down (`last_ptt_on_ms`). It sends the station callsign and no other station data. `HeardByClient` refuses any attempt within 300 s of the previous one, failed attempts included. Its reports reach only the TUI relay snapshot (`TuiMessage::HeardBy`), never the message bus, scoring, power or autonomous decisions.

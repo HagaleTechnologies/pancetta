@@ -1,5 +1,5 @@
 //! PAN-57: the process-wide pending-upload worker for per-QSO logbook uploads
-//! (ClubLog, QRZ Logbook, eQSL, cqdx.io, LoTW).
+//! (ClubLog, QRZ Logbook, eQSL, cqdx.io, LoTW, Wavelog).
 //!
 //! The QSO upload subscriber hands each completed QSO's uploads to this
 //! worker as a batch. The worker writes them to `~/.pancetta/upload_outbox.json`
@@ -85,6 +85,8 @@ pub(crate) struct LogbookClients {
     pub qrz: Option<Arc<pancetta_dx::QrzLogbookClient>>,
     pub eqsl: Option<Arc<pancetta_dx::EqslClient>>,
     pub cqdx: Option<Arc<pancetta_cqdx::CqdxClient>>,
+    /// PAN-570: the operator's own Wavelog server (v2 QSO API).
+    pub wavelog: Option<Arc<pancetta_dx::WavelogClient>>,
 }
 
 fn failed(e: &pancetta_dx::DxError) -> Delivery {
@@ -119,6 +121,7 @@ impl OutboxTransport for LogbookClients {
                 UploadDestination::Eqsl => self.eqsl.is_some(),
                 UploadDestination::Cqdx => self.cqdx.is_some(),
                 UploadDestination::Lotw => self.lotw.is_some(),
+                UploadDestination::Wavelog => self.wavelog.is_some(),
             })
             .collect()
     }
@@ -177,6 +180,20 @@ impl OutboxTransport for LogbookClients {
                 },
                 None => missing(),
             },
+            UploadDestination::Wavelog => match &self.wavelog {
+                Some(c) => match c.upload_adif(&payload).await {
+                    Ok(pancetta_dx::QsoUploadOutcome::Logged) => Delivery::Accepted {
+                        duplicate: false,
+                        remote_id: None,
+                    },
+                    Ok(pancetta_dx::QsoUploadOutcome::Duplicate) => Delivery::Accepted {
+                        duplicate: true,
+                        remote_id: None,
+                    },
+                    Err(e) => failed(&e),
+                },
+                None => missing(),
+            },
             UploadDestination::Cqdx => match &self.cqdx {
                 Some(c) => {
                     let record = match serde_json::from_str::<pancetta_cqdx::QsoRecord>(&payload) {
@@ -213,6 +230,52 @@ impl OutboxTransport for LogbookClients {
     }
 }
 
+/// PAN-570: the Wavelog client for an enabled `[network.wavelog]`, or `None`.
+///
+/// Re-checks the PAN-361 private-target rule, so a config that reached the
+/// station without validation still never posts to a private or plaintext
+/// target; the client resolves through `target_guard` so a public name that
+/// resolves to the station's own network is refused at connect time too.
+/// Neither the URL nor the token is ever logged.
+pub(crate) fn build_wavelog_client(
+    cfg: &pancetta_config::network::WavelogConfig,
+    lookup: super::target_guard::TargetLookup,
+) -> Option<Arc<pancetta_dx::WavelogClient>> {
+    if !cfg.enabled {
+        return None;
+    }
+    if !cfg.allow_private_targets {
+        if let Some(reason) = cfg.restricted_target() {
+            warn!(
+                target: "qso.upload",
+                "Wavelog upload disabled: network.wavelog.url {reason}; set network.wavelog.allow_private_targets = true to accept it"
+            );
+            return None;
+        }
+    }
+    let builder = super::target_guard::guard_builder(
+        reqwest::Client::builder(),
+        cfg.allow_private_targets,
+        lookup,
+    );
+    match pancetta_dx::WavelogClient::new(
+        &cfg.url,
+        cfg.token.clone(),
+        cfg.station_profile_id,
+        builder,
+    ) {
+        Ok(client) => {
+            info!(target: "qso.upload", "Wavelog per-QSO upload enabled");
+            Some(Arc::new(client))
+        }
+        Err(e) => {
+            // The client error never carries the token or the URL.
+            warn!(target: "qso.upload", "Wavelog upload disabled — client init failed: {}", e);
+            None
+        }
+    }
+}
+
 /// Build the clients for every enabled queue destination, logging each one
 /// that is on. A cqdx.io client that fails to build is logged once and left
 /// out.
@@ -223,6 +286,7 @@ pub(crate) fn build_logbook_clients(
     cqdx_cfg: &pancetta_config::network::CqdxConfig,
     our_callsign: &str,
     lotw_cfg: &pancetta_config::network::LotwUploadConfig,
+    wavelog_cfg: &pancetta_config::network::WavelogConfig,
 ) -> LogbookClients {
     let clublog = if clublog_cfg.enabled {
         // Fall back to the QSO's own call when no station call is configured.
@@ -317,6 +381,7 @@ pub(crate) fn build_logbook_clients(
         qrz,
         eqsl,
         cqdx,
+        wavelog: build_wavelog_client(wavelog_cfg, super::target_guard::system_lookup()),
     }
 }
 
@@ -329,6 +394,7 @@ pub(crate) fn outbox_destinations(
     cqdx_upload_enabled: bool,
     replay_mode: bool,
     lotw_enabled: bool,
+    wavelog_enabled: bool,
 ) -> Vec<UploadDestination> {
     if replay_mode {
         return Vec::new();
@@ -341,12 +407,13 @@ pub(crate) fn outbox_destinations(
             UploadDestination::Eqsl => eqsl_enabled,
             UploadDestination::Cqdx => cqdx_upload_enabled,
             UploadDestination::Lotw => lotw_enabled,
+            UploadDestination::Wavelog => wavelog_enabled,
         })
         .collect()
 }
 
 /// The uploads for one completed QSO: the rendered ADIF record for ClubLog,
-/// QRZ Logbook and eQSL (credentials are added at send time, never stored),
+/// QRZ Logbook, eQSL, LoTW and Wavelog (credentials are added at send time, never stored),
 /// and the cqdx.io `QsoRecord` JSON when there is one.
 pub(crate) fn outbox_batch(
     qso_id: Uuid,
@@ -1324,6 +1391,10 @@ mod cqdx_receipt_tests;
 mod qso_logged_tests;
 
 #[cfg(test)]
+#[path = "upload_outbox/tests/wavelog_tests.rs"]
+mod wavelog_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use pancetta_dx::upload_outbox::{EntryState, OUTBOX_FILE_NAME};
@@ -1358,6 +1429,7 @@ mod tests {
                 &Default::default(),
                 "K1ABC",
                 &config,
+                &Default::default(),
             );
             let statuses = crate::coordinator::qso_upload_status::UploadStatusRegistry::shared();
             let shutdown = Arc::new(AtomicBool::new(false));
@@ -2874,25 +2946,25 @@ mod tests {
     #[test]
     fn outbox_destinations_follow_the_enable_flags() {
         assert_eq!(
-            outbox_destinations(true, false, true, false, false, false),
+            outbox_destinations(true, false, true, false, false, false, false),
             vec![ClubLog, Eqsl]
         );
         assert_eq!(
-            outbox_destinations(false, true, false, false, false, false),
+            outbox_destinations(false, true, false, false, false, false, false),
             vec![QrzLogbook]
         );
-        assert!(outbox_destinations(false, false, false, false, false, false).is_empty());
+        assert!(outbox_destinations(false, false, false, false, false, false, false).is_empty());
     }
 
     #[test]
     fn replay_never_opens_the_outbox() {
-        assert!(outbox_destinations(true, true, true, true, true, false).is_empty());
+        assert!(outbox_destinations(true, true, true, true, true, false, false).is_empty());
     }
 
     #[test]
     fn outbox_destinations_include_cqdx_when_the_token_is_set() {
         assert_eq!(
-            outbox_destinations(false, false, false, true, false, false),
+            outbox_destinations(false, false, false, true, false, false, false),
             vec![Cqdx]
         );
     }
@@ -3046,6 +3118,7 @@ mod tests {
             qrz: None,
             eqsl: None,
             cqdx: Some(Arc::new(client)),
+            wavelog: None,
         };
         assert_eq!(clients.destinations(), vec![Cqdx]);
         let dir = tempfile::tempdir().unwrap();
@@ -3088,6 +3161,7 @@ mod tests {
             qrz: None,
             eqsl: None,
             cqdx: Some(Arc::new(client)),
+            wavelog: None,
         };
         match clients.deliver(Cqdx, "not json".into()).await {
             Delivery::Failed { class, text } => {

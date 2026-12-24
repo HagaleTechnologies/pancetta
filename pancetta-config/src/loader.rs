@@ -1358,6 +1358,10 @@ mod data_dir_discovery_tests;
 mod removed_settings_tests;
 
 #[cfg(test)]
+#[path = "loader/tests/wavelog_docs_example_tests.rs"]
+mod wavelog_docs_example_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::{NamedTempFile, TempDir};
@@ -1583,6 +1587,9 @@ exclude_cq_zones = []
 
 [network.psk_reporter.filters.geographic.distance]
 great_circle = true
+
+[network.psk_reporter.heard_by]
+enabled = false
 "#;
         let parsed = loader.parse_toml(toml_content).unwrap();
         // software_version is hardcoded "0.9.6" in the doc (informational

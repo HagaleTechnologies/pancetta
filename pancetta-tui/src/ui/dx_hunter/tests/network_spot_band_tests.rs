@@ -33,6 +33,7 @@ async fn app_with_spot_on_another_band() -> App {
     let mut app = App::new(crate::config::Config::default(), None)
         .await
         .unwrap();
+    app.show_network_spots = true;
     app.station_info.operating_frequency = 14.074;
     app.active_panel = ActivePanel::Callers;
     app.merge_spot_groups(&[zl1abc_spot_on_15m()]);

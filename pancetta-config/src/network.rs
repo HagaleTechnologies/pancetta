@@ -41,6 +41,11 @@ pub struct NetworkConfig {
     #[serde(default)]
     pub eqsl: EqslConfig,
 
+    /// Wavelog (self-hosted log, API v2) QSO upload configuration (opt-in;
+    /// default disabled; PAN-570)
+    #[serde(default)]
+    pub wavelog: WavelogConfig,
+
     /// QRZ.com paid XML callsign-lookup configuration (opt-in; default disabled)
     #[serde(default)]
     pub qrz_xml: QrzXmlConfig,
@@ -207,6 +212,104 @@ pub struct EqslConfig {
     /// than one location configured. Left empty for single-location accounts.
     #[serde(default)]
     pub qth_nickname: String,
+}
+
+/// Wavelog per-QSO upload configuration (PAN-570).
+///
+/// When [`enabled`](Self::enabled) is `true`, each completed QSO is POSTed as
+/// a single ADIF record to the operator's own Wavelog server through its API
+/// v2 (`<url>/index.php/api/v2/qso`, Wavelog 3.1.0 or later). The token stays
+/// on the operator's machine (keep the config file `chmod 600`), is never
+/// logged and is never written to the upload queue.
+#[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WavelogConfig {
+    /// Enable per-QSO uploads to Wavelog.
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// Base address of the Wavelog install (`https://log.example.org` or
+    /// `https://example.org/wavelog`); pancetta adds `/index.php/api/v2/qso`.
+    #[serde(default)]
+    pub url: String,
+
+    /// Wavelog API v2 token (`wl2_…`) with the `qso:write` scope.
+    #[serde(default)]
+    pub token: String,
+
+    /// The numeric id of the Wavelog station location contacts are filed
+    /// under; it must belong to the token's user.
+    #[serde(default)]
+    pub station_profile_id: u32,
+
+    /// Accept a loopback, private, link-local or plain `http` address (the
+    /// PAN-361 rule shared with `[alerts.webhook]`). Default `false`.
+    #[serde(default)]
+    pub allow_private_targets: bool,
+}
+
+impl WavelogConfig {
+    /// PAN-361: why `url` is not an https URL on a public host, or `None`
+    /// when it is. Does not read `allow_private_targets`.
+    pub fn restricted_target(&self) -> Option<&'static str> {
+        crate::alerts::restricted_url(&self.url)
+    }
+
+    /// The operator-facing reason an enabled section is refused, or `None`
+    /// when it is disabled or valid. Checks, in order: URL shape, private
+    /// target (unless `allow_private_targets`), token, station profile. The
+    /// text names the setting and never carries the URL or the token.
+    pub fn validation_error(&self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        if !wavelog_url_shape_ok(&self.url) {
+            return Some(
+                "network.wavelog.url must be the http or https address of your Wavelog server, \
+                 without a user name, query, fragment or /index.php path"
+                    .to_string(),
+            );
+        }
+        if !self.allow_private_targets {
+            if let Some(reason) = self.restricted_target() {
+                return Some(format!(
+                    "network.wavelog.url {reason}; use an https URL on a public host, or set network.wavelog.allow_private_targets = true to accept it"
+                ));
+            }
+        }
+        if self.token.trim().is_empty() {
+            return Some(
+                "network.wavelog.token is empty; create a Wavelog API v2 token with the qso:write scope"
+                    .to_string(),
+            );
+        }
+        if self.station_profile_id == 0 {
+            return Some(
+                "network.wavelog.station_profile_id must be the id of a Wavelog station location (1 or more)"
+                    .to_string(),
+            );
+        }
+        None
+    }
+}
+
+/// A Wavelog base address: http(s) with a host, no user name or password, no
+/// query or fragment, and no `/index.php` or `/api/` part (pancetta adds the
+/// API path itself).
+fn wavelog_url_shape_ok(value: &str) -> bool {
+    let Ok(url) = url::Url::parse(value.trim()) else {
+        return false;
+    };
+    let path = url.path().to_ascii_lowercase();
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| !host.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && !path.contains("/index.php")
+        && !path.contains("/api/")
+        && !path.ends_with("/api")
 }
 
 /// QRZ.com paid XML callsign-lookup configuration.
@@ -670,6 +773,25 @@ pub struct PskReporterConfig {
 
     /// Filter settings
     pub filters: PskReporterFilters,
+
+    /// Who hears us: the opt-in PSKReporter query behind the Shift+Y view
+    /// (PAN-569). Independent of `enabled` (uploads).
+    pub heard_by: HeardByConfig,
+}
+
+/// `[network.psk_reporter.heard_by]`: ask pskreporter.info which stations
+/// reported our signal (PAN-569, I49).
+///
+/// Off by default because turning it on sends `[station].callsign` to a third
+/// party. It sends the callsign and nothing else (no email address, no grid),
+/// at most once every 5 minutes and only within 30 minutes of a
+/// transmission. The reports are display only. Uploads (`enabled` on the
+/// parent table) and this query are separate consents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeardByConfig {
+    /// Query PSKReporter for reports of our own signal. Restart required.
+    pub enabled: bool,
 }
 
 /// Reporter identification information
@@ -910,6 +1032,7 @@ impl Default for PskReporterConfig {
             max_pending_reports: 2000,
             reporter_info: ReporterInfo::default(),
             filters: PskReporterFilters::default(),
+            heard_by: HeardByConfig::default(),
         }
     }
 }
@@ -1258,6 +1381,12 @@ impl ConfigSection for NetworkConfig {
             }
         }
 
+        // PAN-570: an enabled Wavelog section needs a usable, non-private
+        // address (PAN-361 rule), a token and a station profile.
+        if let Some(message) = self.wavelog.validation_error() {
+            return Err(ConfigError::Validation(message));
+        }
+
         // WSJT-X UDP validation
         self.wsjtx_udp.validate_section()?;
         self.remote_gateway.validate_section()?;
@@ -1276,6 +1405,7 @@ impl ConfigSection for NetworkConfig {
         self.qrz_logbook = other.qrz_logbook;
         self.lotw = other.lotw;
         self.eqsl = other.eqsl;
+        self.wavelog = other.wavelog;
         self.qrz_xml = other.qrz_xml;
         self.remote_gateway.merge_with(other.remote_gateway);
         self.station_agent = other.station_agent;
@@ -1414,6 +1544,25 @@ impl std::fmt::Debug for EqslConfig {
             .field("username", &self.username)
             .field("password", &REDACTED)
             .field("qth_nickname", &self.qth_nickname)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for WavelogConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            enabled,
+            url,
+            token: _,
+            station_profile_id,
+            allow_private_targets,
+        } = self;
+        f.debug_struct("WavelogConfig")
+            .field("enabled", enabled)
+            .field("url", url)
+            .field("token", &REDACTED)
+            .field("station_profile_id", station_profile_id)
+            .field("allow_private_targets", allow_private_targets)
             .finish()
     }
 }
@@ -2422,8 +2571,16 @@ tx_allow_list = ["client-key-1", "client-key-2"]
 mod wsjtx_decode_ingest_tests;
 
 #[cfg(test)]
+#[path = "network/tests/heard_by_config_tests.rs"]
+mod heard_by_config_tests;
+
+#[cfg(test)]
 #[path = "network/tests/debug_redaction_tests.rs"]
 mod debug_redaction_tests;
+
+#[cfg(test)]
+#[path = "network/tests/wavelog_config_tests.rs"]
+mod wavelog_config_tests;
 
 #[cfg(test)]
 #[path = "network/tests/remote_gateway_exposure_tests.rs"]
