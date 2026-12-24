@@ -27273,7 +27273,10 @@ mod bessel_fallback_tests {
             let ft4 = ProtocolParams::ft4();
             #[cfg(feature = "ft2")]
             let ft2 = ProtocolParams::ft2();
-            let cases = vec![
+            // PAN-584: `mut` only matters when the ft2 case is pushed below;
+            // without it the `ft2` lib-test build did not compile.
+            #[cfg_attr(not(feature = "ft2"), allow(unused_mut))]
+            let mut cases = vec![
                 DecodeContext {
                     bessel_fallback_enabled: false,
                     ..ctx

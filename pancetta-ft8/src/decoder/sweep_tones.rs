@@ -30,7 +30,10 @@
 //! offset sit exactly one tone spacing apart. When that spacing equals the
 //! FFT bin width `fs/sps` (FT8 and FT2, never FT4), bin `k` at the `+0.5`
 //! frequency IS bin `k+1` at the `-0.5` frequency, so the `-0.5` pass
-//! computes one extra row and the `+0.5` trial at the same offset reuses it.
+//! computes one extra bin and the `+0.5` trial at the same offset reuses
+//! its bins. The extra bin is a separate 2-wide table and kernel pass: an
+//! 18-wide two-symbol kernel spills registers and measured several times
+//! slower than the 16-wide kernel plus the 2-wide pass.
 //!
 //! **Why the frequency tracker cannot use this.** The per-candidate
 //! `FrequencyTracker` rotates each symbol by an absolute sample phase and
@@ -50,9 +53,12 @@ use num_complex::Complex;
 
 use crate::{protocol::ProtocolParams, Ft8Error, Ft8Result, NUM_TONES, SAMPLE_RATE};
 
-/// Largest table row count: `NUM_TONES` bins plus the one extra bin the
-/// `-0.5` trial computes for ±0.5 sharing.
+/// Largest bin count per symbol: `NUM_TONES` bins plus the one extra bin
+/// the `-0.5` trial computes for ±0.5 sharing.
 const MAX_ROWS: usize = NUM_TONES + 1;
+
+/// Width of the extra-bin table: one complex bin, `[Re, Im]`.
+const EXTRA_WIDTH: usize = 2;
 
 /// Frequency tolerance for the ±0.5 sharing guard, in Hz.
 const SHARE_FREQ_TOLERANCE_HZ: f64 = 1e-9;
@@ -142,11 +148,15 @@ impl InputKey {
 }
 
 /// One slot's kernel table: `sps` rows of `width` values, laid out as
-/// `[Re K_0 .. Re K_{rows-1}, Im K_0 .. Im K_{rows-1}]`.
+/// `[Re K_0 .. Re K_{rows-1}, Im K_0 .. Im K_{rows-1}]`, plus, for the
+/// sharing `-0.5` slot, an `sps × 2` table for bin `num_tones`.
 #[derive(Debug, Default)]
 struct SlotTable {
     data: Vec<f64>,
     width: usize,
+    /// Bin `num_tones` (`[Re, Im]` per row); used only when `has_extra`.
+    extra: Vec<f64>,
+    has_extra: bool,
     /// `(frequency bits, window)` the table currently holds; `None` once
     /// `begin_sweep` runs or before the first build.
     built_for: Option<(u64, InputKey)>,
@@ -278,9 +288,15 @@ impl SweepToneBank {
         }
 
         let share_this = slot == SweepSlot::MinusHalf && self.share_allowed;
-        let rows = nt + usize::from(share_this);
-        let width = kernel_width(rows);
-        self.ensure_table(slot, base_frequency, width, symbol_window, window_key);
+        let width = kernel_width(nt);
+        self.ensure_table(
+            slot,
+            base_frequency,
+            width,
+            share_this,
+            symbol_window,
+            window_key,
+        );
 
         let target = if share_this {
             &mut self.shared_raw
@@ -290,17 +306,31 @@ impl SweepToneBank {
         if target.len() != nsym {
             target.resize(nsym, [0.0; MAX_ROWS]);
         }
-        let table = &self.tables[slot.index()].data;
+        let table = &self.tables[slot.index()];
         run_kernel(
             self.avx2,
             width,
+            0,
             audio,
             time_offset_samples,
             self.sps,
             nsym,
-            table,
+            &table.data,
             target,
         );
+        if share_this {
+            run_kernel(
+                self.avx2,
+                EXTRA_WIDTH,
+                nt,
+                audio,
+                time_offset_samples,
+                self.sps,
+                nsym,
+                &table.extra,
+                target,
+            );
+        }
         #[cfg(test)]
         {
             self.counters.kernel_passes += 1;
@@ -326,19 +356,22 @@ impl SweepToneBank {
         Ok(&self.out)
     }
 
-    /// Build `slot`'s table for `frequency` unless it already holds it.
+    /// Build `slot`'s table (and, with `extra`, its bin-`num_tones` table)
+    /// for `frequency` unless it already holds it.
     fn ensure_table(
         &mut self,
         slot: SweepSlot,
         frequency: f64,
         width: usize,
+        extra: bool,
         window: &[f64],
         window_key: InputKey,
     ) {
         let sps = self.sps;
+        let nt = self.num_tones;
         let wanted = Some((frequency.to_bits(), window_key));
         let table = &mut self.tables[slot.index()];
-        if table.built_for == wanted && table.width == width {
+        if table.built_for == wanted && table.width == width && table.has_extra == extra {
             return;
         }
         if self.twiddles.len() != sps {
@@ -359,9 +392,25 @@ impl SweepToneBank {
             window,
             &self.twiddles,
             sps,
+            0,
             width,
             &mut table.data,
         );
+        if extra {
+            if table.extra.len() != sps * EXTRA_WIDTH {
+                table.extra.resize(sps * EXTRA_WIDTH, 0.0);
+            }
+            build_table(
+                frequency,
+                window,
+                &self.twiddles,
+                sps,
+                nt,
+                EXTRA_WIDTH,
+                &mut table.extra,
+            );
+        }
+        table.has_extra = extra;
         table.built_for = wanted;
         #[cfg(test)]
         {
@@ -379,7 +428,7 @@ impl SweepToneBank {
     pub(super) fn allocated_table_bytes(&self) -> usize {
         self.tables
             .iter()
-            .map(|t| t.data.capacity() * std::mem::size_of::<f64>())
+            .map(|t| (t.data.capacity() + t.extra.capacity()) * std::mem::size_of::<f64>())
             .sum()
     }
 
@@ -395,17 +444,16 @@ impl SweepToneBank {
     }
 }
 
-/// Table width (`2 × rows`) for a row count, rounded up to one of the
-/// three monomorphized kernel widths. Extra rows are real DFT bins the
-/// caller ignores, so any protocol with at most `MAX_ROWS` rows is served.
+/// Main-table width (`2 × rows`) for a tone count, rounded up to one of
+/// the monomorphized kernel widths (8 or 16). Padding rows are real DFT
+/// bins nobody reads, so any protocol with at most `NUM_TONES` tones is
+/// served.
 fn kernel_width(rows: usize) -> usize {
-    debug_assert!(rows <= MAX_ROWS);
+    debug_assert!(rows <= NUM_TONES);
     if rows <= 4 {
         8
-    } else if rows <= NUM_TONES {
-        16
     } else {
-        2 * MAX_ROWS
+        2 * NUM_TONES
     }
 }
 
@@ -419,34 +467,47 @@ fn detect_avx2() -> bool {
     false
 }
 
-/// Fill `data` (`sps × width`) with `K_k[m] = c[m] · tw[(k·m) mod sps]`,
+/// Fill `data` (`sps × width`) with `K_b[m] = c[m] · tw[(b·m) mod sps]`
+/// for bins `b = first_bin .. first_bin + width/2`, where
 /// `c[m] = w[m] · exp(-j2π f m / fs)`, each `m` with its own `cos`/`sin`.
 fn build_table(
     frequency: f64,
     window: &[f64],
     twiddles: &[Complex<f64>],
     sps: usize,
+    first_bin: usize,
     width: usize,
     data: &mut [f64],
 ) {
     let rows = width / 2;
+    debug_assert!(rows <= MAX_ROWS);
     let theta = -2.0 * std::f64::consts::PI * frequency / SAMPLE_RATE as f64;
+    // idx[k] = ((first_bin + k) · m) mod sps, advanced incrementally.
+    let mut idx = [0usize; MAX_ROWS];
     for (m, row) in data.chunks_exact_mut(width).enumerate().take(sps) {
         let p = theta * m as f64;
         let c = Complex::new(window[m] * p.cos(), window[m] * p.sin());
         for k in 0..rows {
-            let z = c * twiddles[(k * m) % sps];
+            let z = c * twiddles[idx[k]];
             row[k] = z.re;
             row[rows + k] = z.im;
+            idx[k] += (first_bin + k) % sps;
+            if idx[k] >= sps {
+                idx[k] -= sps;
+            }
         }
     }
 }
 
-/// Dispatch to the kernel monomorphized for `width`.
+/// Dispatch to the kernel monomorphized for `width`; it writes bins
+/// `first_bin .. first_bin + width/2` of each output row.
+// rationale: one kernel call's full DSP context; a params struct would add
+// a layer without simplifying the two call sites.
 #[allow(clippy::too_many_arguments)]
 fn run_kernel(
     avx2: bool,
     width: usize,
+    first_bin: usize,
     audio: &[f64],
     offset: usize,
     sps: usize,
@@ -455,15 +516,20 @@ fn run_kernel(
     out: &mut [[f64; MAX_ROWS]],
 ) {
     match width {
-        8 => dispatch::<8>(avx2, audio, offset, sps, nsym, table, out),
-        16 => dispatch::<16>(avx2, audio, offset, sps, nsym, table, out),
-        18 => dispatch::<18>(avx2, audio, offset, sps, nsym, table, out),
-        _ => unreachable!("kernel_width returns 8, 16 or 18"),
+        EXTRA_WIDTH => {
+            dispatch::<EXTRA_WIDTH>(avx2, first_bin, audio, offset, sps, nsym, table, out)
+        }
+        8 => dispatch::<8>(avx2, first_bin, audio, offset, sps, nsym, table, out),
+        16 => dispatch::<16>(avx2, first_bin, audio, offset, sps, nsym, table, out),
+        _ => unreachable!("table widths are 2, 8 or 16"),
     }
 }
 
+// rationale: see `run_kernel`.
+#[allow(clippy::too_many_arguments)]
 fn dispatch<const W: usize>(
     avx2: bool,
+    first_bin: usize,
     audio: &[f64],
     offset: usize,
     sps: usize,
@@ -477,11 +543,11 @@ fn dispatch<const W: usize>(
         // SAFETY: `avx2` is true only when `is_x86_feature_detected!("avx2")`
         // returned true in `SweepToneBank::new` on this host, so the AVX2
         // build of the kernel body runs on a CPU that supports it.
-        unsafe { kernel_avx2::<W>(audio, offset, sps, nsym, rows, out) };
+        unsafe { kernel_avx2::<W>(first_bin, audio, offset, sps, nsym, rows, out) };
         return;
     }
     let _ = avx2;
-    kernel_body::<W>(audio, offset, sps, nsym, rows, out);
+    kernel_body::<W>(first_bin, audio, offset, sps, nsym, rows, out);
 }
 
 /// The AVX2 build of [`kernel_body`]: the same source, so the same per-lane
@@ -489,6 +555,7 @@ fn dispatch<const W: usize>(
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn kernel_avx2<const W: usize>(
+    first_bin: usize,
     audio: &[f64],
     offset: usize,
     sps: usize,
@@ -496,13 +563,15 @@ unsafe fn kernel_avx2<const W: usize>(
     table: &[[f64; W]],
     out: &mut [[f64; MAX_ROWS]],
 ) {
-    kernel_body::<W>(audio, offset, sps, nsym, table, out);
+    kernel_body::<W>(first_bin, audio, offset, sps, nsym, table, out);
 }
 
-/// `out[s][k] = |Σ_m x[off + s·sps + m] · K_k[m]|` for `k < W/2`. Two
-/// symbols share each table-row read. Plain multiply and add only.
+/// `out[s][first_bin + k] = |Σ_m x[off + s·sps + m] · K[m][k]|` for
+/// `k < W/2`. Two symbols share each table-row read. Plain multiply and
+/// add only.
 #[inline(always)]
 fn kernel_body<const W: usize>(
+    first_bin: usize,
     audio: &[f64],
     offset: usize,
     sps: usize,
@@ -526,8 +595,8 @@ fn kernel_body<const W: usize>(
                 ab[j] += b * row[j];
             }
         }
-        finish::<W>(&aa, &mut out[s]);
-        finish::<W>(&ab, &mut out[s + 1]);
+        finish::<W>(&aa, first_bin, &mut out[s]);
+        finish::<W>(&ab, first_bin, &mut out[s + 1]);
         s += 2;
     }
     if s < nsym {
@@ -539,15 +608,15 @@ fn kernel_body<const W: usize>(
                 aa[j] += a * row[j];
             }
         }
-        finish::<W>(&aa, &mut out[s]);
+        finish::<W>(&aa, first_bin, &mut out[s]);
     }
 }
 
 /// Magnitudes of the `W/2` complex accumulators, as `Complex::norm` does.
 #[inline(always)]
-fn finish<const W: usize>(acc: &[f64; W], dst: &mut [f64; MAX_ROWS]) {
+fn finish<const W: usize>(acc: &[f64; W], first_bin: usize, dst: &mut [f64; MAX_ROWS]) {
     let rows = W / 2;
     for k in 0..rows {
-        dst[k] = acc[k].hypot(acc[rows + k]);
+        dst[first_bin + k] = acc[k].hypot(acc[rows + k]);
     }
 }
