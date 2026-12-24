@@ -4599,6 +4599,12 @@ impl Ft8Decoder {
                     recovered,
                     refused,
                 ));
+                // S1-sweep is part of FT4's unconditional floor prefix (every
+                // failed floor candidate gets its follow-up, and the AP retry
+                // is unbudgeted), so the next pass's gate and the subtraction
+                // headroom must price it in, as FT8's whole-attempt floor is.
+                // No-op under an unlimited budget.
+                pass_floor_cost = pass_floor_cost.max(pass_start.elapsed());
             }
 
             // S2-rest: only decoded if there's time left. Re-checked
