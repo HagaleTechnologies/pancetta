@@ -2129,7 +2129,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 54);
+        assert_eq!(KEYBINDINGS.len(), 55);
     }
 
     #[test]

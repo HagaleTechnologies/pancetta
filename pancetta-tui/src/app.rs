@@ -633,6 +633,18 @@ impl DxStation {
         self.entity_name.as_deref().or(self.offline_entity)
     }
 
+    /// PAN-590: pancetta or its WSJT-X decoded this row after `cutoff`.
+    /// `last_seen` alone is no proof, because a cqdx.io spot moves it forward
+    /// (`merge_spot_groups`). Every decode stamps the local rank's `at` with
+    /// its own time, so a row whose last decode is older than `cutoff` is not
+    /// heard however fresh its network spots are. A row with an offset but no
+    /// local rank (no decode path builds one) falls back to `last_seen`.
+    pub fn heard_since(&self, cutoff: UtcTimestamp) -> bool {
+        self.audio_offset_hz.is_some()
+            && self.last_seen > cutoff
+            && self.local_rank.is_none_or(|rank| rank.at > cutoff)
+    }
+
     /// Explain the displayed score. Local history wins equal scores.
     pub fn rank_basis(&self) -> Option<(RankOrigin, &RankedBy)> {
         match (&self.local_rank, &self.network_rank) {
@@ -4096,13 +4108,14 @@ impl App {
         // (`merge_spot_groups`). Replacing it would drop the heard band, SNR,
         // offset and parity, hide the row while network spots are off, and
         // send Space to the cluster frequency instead of the heard offset.
-        // Only the spot RF moves: `last_seen` stays the last decode, so a
-        // station pancetta stops hearing still ages out, and once its heard
-        // row is stale the next cluster spot replaces it as before.
+        // Only the spot RF moves: the cluster never extends `last_seen`, so a
+        // station pancetta stops hearing still ages out, and once its last
+        // decode is stale (`heard_since`, which a cqdx spot cannot extend)
+        // the next cluster spot replaces it as before.
         let stale_cutoff =
             UtcTimestamp::now() - SignedDuration::from_secs(Self::DX_HUNTER_STALE_SECS);
         if let Some(entry) = self.dx_stations.get_mut(&callsign) {
-            if entry.audio_offset_hz.is_some() && entry.last_seen > stale_cutoff {
+            if entry.heard_since(stale_cutoff) {
                 if freq.is_finite() && freq > 0.0 {
                     entry.spot_rf_hz = Some(freq.round() as u64);
                 }
@@ -4968,10 +4981,12 @@ impl App {
     ///   6. `call_sign` ascending (final tiebreak → deterministic)
     ///
     /// Rows kept: seen within `DX_HUNTER_STALE_SECS`, not our own call, and
-    /// (PAN-590) heard by pancetta or its WSJT-X unless network spots are on.
-    /// "Heard" is `audio_offset_hz.is_some()`: every decode sets it, while a
-    /// cqdx.io `NET` row and a DX cluster row (whose source is `Local`) never
-    /// do, so one predicate covers both network feeds.
+    /// (PAN-590) heard by pancetta or its WSJT-X within the same window unless
+    /// network spots are on. "Heard" is [`DxStation::heard_since`]: a decode
+    /// sets the offset and its time, while a cqdx.io `NET` row and a DX
+    /// cluster row (whose source is `Local`) have no offset, so one predicate
+    /// covers both network feeds, and a cqdx spot that keeps a row's
+    /// `last_seen` fresh does not keep a stale decode listed as heard.
     pub fn displayed_dx_stations(&self) -> Vec<&DxStation> {
         // Drop spots not heard within the staleness window — a station last
         // heard minutes ago is no longer "current" DX to chase.
@@ -4985,7 +5000,7 @@ impl App {
             .values()
             .filter(|s| s.last_seen > cutoff)
             // PAN-590: network-only rows show only with network spots on.
-            .filter(|s| self.show_network_spots || s.audio_offset_hz.is_some())
+            .filter(|s| self.show_network_spots || s.heard_since(cutoff))
             .filter(|s| {
                 let ours = our_call.trim();
                 ours.is_empty() || !s.call_sign.eq_ignore_ascii_case(ours)

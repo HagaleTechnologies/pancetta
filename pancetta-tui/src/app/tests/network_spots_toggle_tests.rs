@@ -223,3 +223,55 @@ async fn cluster_spot_replaces_a_heard_row_once_it_is_stale() {
     assert!(app.toggle_network_spots());
     assert_eq!(displayed_calls(&app), vec!["K1ABC".to_string()]);
 }
+
+/// Age K1ABC's last local decode past the staleness window, as if pancetta
+/// stopped hearing it 10 minutes ago.
+fn age_k1abc_decode(app: &mut App) {
+    let old = UtcTimestamp::now() - jiff::SignedDuration::from_secs(600);
+    let row = app.dx_stations.get_mut("K1ABC").unwrap();
+    row.last_seen = old;
+    row.local_rank.as_mut().unwrap().at = old;
+}
+
+#[tokio::test]
+async fn cqdx_spot_never_keeps_a_stale_decode_listed_as_heard() {
+    let mut app = app_with(None).await;
+    app.add_decoded_message(k1abc_heard()).await.unwrap();
+    age_k1abc_decode(&mut app);
+    assert!(displayed_calls(&app).is_empty(), "the stale row ages out");
+
+    // cqdx.io keeps spotting it, which moves `last_seen` forward.
+    app.merge_spot_groups(&[k1abc_spot()]);
+    let row = &app.dx_stations["K1ABC"];
+    assert_eq!(row.audio_offset_hz, Some(1450), "the old offset is held");
+    assert!(
+        displayed_calls(&app).is_empty(),
+        "with network spots off, a network spot does not list a station \
+         pancetta stopped hearing as heard"
+    );
+    app.dx_hunter_scroll = 0;
+    app.clamp_dx_hunter_selection();
+    assert!(
+        !matches!(app.resolve_space_action(), Some(SpaceAction::Call { .. })),
+        "Space does not call the stale offset"
+    );
+
+    // With network spots on it shows, as cqdx.io still reports it.
+    assert!(app.toggle_network_spots());
+    assert_eq!(displayed_calls(&app), vec!["K1ABC".to_string()]);
+}
+
+#[tokio::test]
+async fn cluster_spot_replaces_a_stale_decode_that_cqdx_kept_fresh() {
+    let mut app = app_with(None).await;
+    app.add_decoded_message(k1abc_heard()).await.unwrap();
+    age_k1abc_decode(&mut app);
+    app.merge_spot_groups(&[k1abc_spot()]);
+
+    // The cqdx spot moved `last_seen`, but pancetta last decoded K1ABC 10
+    // minutes ago, so a cluster spot replaces the row as for any stale one.
+    cluster_spot(&mut app, "K1ABC");
+    let row = &app.dx_stations["K1ABC"];
+    assert_eq!(row.audio_offset_hz, None, "the stale heard offset is gone");
+    assert!(displayed_calls(&app).is_empty());
+}

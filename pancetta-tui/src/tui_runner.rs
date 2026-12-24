@@ -10157,10 +10157,9 @@ mod plain_space_parity_tests;
 mod band_filter_key_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "tui_runner/tests/network_spots_key_tests.rs"]
 mod network_spots_key_tests;
-=======
+
+#[cfg(test)]
 #[path = "tui_runner/tests/heard_by_key_tests.rs"]
 mod heard_by_key_tests;
->>>>>>> f62be5c0c79b049665a4dfa06705e28444fde326
