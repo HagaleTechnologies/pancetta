@@ -119,6 +119,10 @@ pub struct UiConfig {
     /// the inert `[ui.spectrum.waterfall]` schema.
     pub waterfall: WaterfallDisplayConfig,
 
+    /// `[ui.dx_hunter]`: what the TUI's DX Hunter panel lists (PAN-590).
+    /// Display only; spot reporting never reads it.
+    pub dx_hunter: DxHunterDisplayConfig,
+
     /// Custom UI components
     #[serde(default)]
     pub custom_widgets: HashMap<String, WidgetConfig>,
@@ -208,6 +212,21 @@ impl Default for WaterfallDisplayConfig {
             gain_db: 0.0,
         }
     }
+}
+
+/// `[ui.dx_hunter]`: what the TUI's DX Hunter panel lists (PAN-590).
+///
+/// Display only. Spot reporting to PSKReporter and cqdx.io never reads it,
+/// and hidden rows keep receiving network data.
+// `Default` is derived: `show_network_spots` defaults to `false` (off).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DxHunterDisplayConfig {
+    /// Show rows for stations only cqdx.io or the DX cluster reported, which
+    /// pancetta (or its same-host WSJT-X) has not heard. Off by default: Space
+    /// on such a row QSYs and calls a station the operator may not hear.
+    /// `n` in DX Hunter flips it for the session.
+    pub show_network_spots: bool,
 }
 
 /// Format a waterfall gain for display: `0 dB`, `+6 dB`, `-3 dB`, `+2.5 dB`.
@@ -1035,6 +1054,7 @@ impl Default for UiConfig {
             status_bar: StatusBarConfig::default(),
             spectrum: SpectrumDisplayConfig::default(),
             waterfall: WaterfallDisplayConfig::default(),
+            dx_hunter: DxHunterDisplayConfig::default(),
             custom_widgets: HashMap::new(),
         }
     }
@@ -1335,6 +1355,7 @@ impl ConfigSection for UiConfig {
         self.status_bar = other.status_bar;
         self.spectrum = other.spectrum;
         self.waterfall = other.waterfall;
+        self.dx_hunter = other.dx_hunter;
 
         // Merge custom widgets
         self.custom_widgets.extend(other.custom_widgets);
@@ -1513,3 +1534,7 @@ mod tests {
 #[cfg(test)]
 #[path = "ui/tests/waterfall_palette_tests.rs"]
 mod waterfall_palette_tests;
+
+#[cfg(test)]
+#[path = "ui/tests/dx_hunter_display_tests.rs"]
+mod dx_hunter_display_tests;

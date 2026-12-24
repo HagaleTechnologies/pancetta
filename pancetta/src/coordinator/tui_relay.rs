@@ -4752,7 +4752,9 @@ impl super::ApplicationCoordinator {
 /// section (PAN-387): `theme` and `[ui.accessibility] high_contrast` pick
 /// the palette; an unknown label falls back to dark (the load path already
 /// warned about it). PAN-389: the waterfall palette and gain are the
-/// effective (session-resolved) values.
+/// effective (session-resolved) values. PAN-590: `[ui.dx_hunter]` seeds
+/// whether DX Hunter lists network-only rows; it is display only, and no
+/// coordinator component reads it.
 pub(crate) fn tui_ui_config(
     ui: &pancetta_config::ui::UiConfig,
     record: &super::session_state::SessionRecord,
@@ -4761,6 +4763,7 @@ pub(crate) fn tui_ui_config(
         theme: ui.theme_name(),
         show_coordinates: true,
         waterfall: super::session_state::effective_waterfall(record, &ui.waterfall),
+        dx_hunter: ui.dx_hunter,
     }
 }
 
@@ -10331,3 +10334,7 @@ mod external_decode_tests;
 #[cfg(test)]
 #[path = "tui_relay/tests/auto_drive_tests.rs"]
 mod auto_drive_tests;
+
+#[cfg(test)]
+#[path = "tui_relay/tests/dx_hunter_config_tests.rs"]
+mod dx_hunter_config_tests;

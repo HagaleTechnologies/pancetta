@@ -1,8 +1,11 @@
 # What will bite you about the cqdx spot feed into DX Hunter?
 
 PAN-562 connected the cqdx.io spot poller to the TUI, so cqdx live spots
-appear in DX Hunter as `NET` rows with their band. Five things are easy to
-get wrong when you touch it.
+appear in DX Hunter as `NET` rows with their band. Since PAN-590 those rows
+(and DX cluster rows for unheard stations) show only with network spots on:
+`[ui.dx_hunter] show_network_spots` or `n` in DX Hunter, filtered in
+`App::displayed_dx_stations`. Five things are easy to get wrong when you
+touch it.
 
 ## The sender lives on the coordinator
 

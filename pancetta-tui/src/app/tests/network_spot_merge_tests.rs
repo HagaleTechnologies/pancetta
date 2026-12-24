@@ -91,6 +91,8 @@ fn row_with(buf: &Buffer, call: &str) -> String {
 #[tokio::test]
 async fn network_spot_keeps_a_local_rows_snr_and_offset() {
     let mut app = app_on_20m().await;
+    // PAN-590: a heard row shows with network spots off (the default).
+    assert!(!app.show_network_spots);
     app.add_decoded_message(zl1abc_heard()).await.unwrap();
 
     app.merge_spot_groups(&[zl1abc_spot(14_075_210)]);
@@ -110,6 +112,8 @@ async fn network_spot_keeps_a_local_rows_snr_and_offset() {
 #[tokio::test]
 async fn space_on_a_spotted_local_row_calls_at_the_heard_offset() {
     let mut app = app_on_20m().await;
+    // PAN-590: a heard row stays callable with network spots off.
+    assert!(!app.show_network_spots);
     app.add_decoded_message(zl1abc_heard()).await.unwrap();
     app.merge_spot_groups(&[zl1abc_spot(21_075_210)]);
     app.active_panel = ActivePanel::DxHunter;
@@ -131,6 +135,7 @@ async fn space_on_a_spotted_local_row_calls_at_the_heard_offset() {
 #[tokio::test]
 async fn space_on_a_cqdx_row_uses_the_spot_call() {
     let mut app = app_on_20m().await;
+    app.show_network_spots = true;
     app.merge_spot_groups(&[zl1abc_spot(21_075_210)]);
     app.active_panel = ActivePanel::DxHunter;
     app.dx_hunter_scroll = 0;
@@ -149,6 +154,7 @@ async fn space_on_a_cqdx_row_uses_the_spot_call() {
 #[tokio::test]
 async fn network_only_row_follows_the_latest_spots_band() {
     let mut app = app_on_20m().await;
+    app.show_network_spots = true;
     app.merge_spot_groups(&[zl1abc_spot(14_075_210)]);
     assert_eq!(
         app.dx_stations["ZL1ABC"].band,

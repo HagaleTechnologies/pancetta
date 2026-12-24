@@ -1555,8 +1555,9 @@ warning:
 Dark keeps the colours of earlier releases. Every panel and overlay, including
 the pickers and modals, follows the selected theme. `[ui.waterfall]` (below)
 sets the waterfall palette and gain. The remaining schema keys are listed in
-`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast` and
-the `[ui.waterfall]` palette and gain, those `[ui]` settings have no effect on
+`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast`, the
+`[ui.waterfall]` palette and gain, and `[ui.dx_hunter] show_network_spots`,
+those `[ui]` settings have no effect on
 the terminal layout or colours. Keybindings are not configurable;
 see [KEYBINDINGS.md](KEYBINDINGS.md), or press `?` in the TUI. The
 `[ui.keyboard]` section was removed in PAN-303. Old configs still load with
@@ -1614,6 +1615,25 @@ changes the data the TX allocator reads. The live rows (one per second) scale
 signal above the per-bin noise median over 12 dB, so on them the dB value is
 exact. The rows drawn once per decode window are stretched between that
 window's minimum and maximum, so on them it is approximate.
+
+### `[ui.dx_hunter]` — network-only rows in DX Hunter
+
+```toml
+[ui.dx_hunter]
+show_network_spots = true   # default false
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `show_network_spots` | bool | `false` | `true` shows DX Hunter rows for stations only cqdx.io or the DX cluster reported. `n` in DX Hunter flips it for the session. Display only; spot reporting is unaffected. Restart required. |
+
+A network-only row is a station someone else heard. Space on it QSYs and calls
+(PAN-287), so with the default `false` DX Hunter lists only stations pancetta
+or its same-host WSJT-X heard (PAN-590). Hidden rows still receive cqdx.io
+rarity and needs, so a later decode shows them complete. `n` with DX Hunter
+focused shows or hides them until the next start; the status line says
+`Network spots: on` or `Network spots: off`. Turning them off never stops
+pancetta reporting its own decodes to PSKReporter or cqdx.io.
 
 ---
 

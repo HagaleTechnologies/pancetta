@@ -145,6 +145,17 @@ its score breakdown. Select and press **Space** — same
 exchange as above, but pancetta places your TX and picks the slot parity to
 match theirs. `c` starts a repeating CQ of your own; `s` stops it.
 
+DX Hunter lists only stations pancetta (or its WSJT-X) has heard, unless you
+turn network spots on. Network-only rows are stations only someone else heard:
+`NET` rows from cqdx.io, and DX cluster spots. Space on one QSYs and calls a
+station you may not hear, so they are hidden by default. Set
+`[ui.dx_hunter] show_network_spots = true` in `pancetta.toml` to show them at
+start, or press `n` with DX Hunter focused to show or hide them for the
+session; the status line says `Network spots: on` or `Network spots: off`.
+Hiding them never changes what pancetta reports: its own decodes still go to
+PSKReporter and cqdx.io. A station you hear that the network also spots keeps
+its row (`RX+N`), with your band, SNR and offset.
+
 ### …hold my TX frequency vs. letting pancetta pick?
 
 - `f` toggles **HOLD** (your offset is pinned) vs **AUTO** (pancetta picks
@@ -409,6 +420,9 @@ GridTracker stays off unless you turn it on.
   message. DX Hunter's Src column shows `EXT` (heard only through WSJT-X) or
   `EX+N` (heard through WSJT-X and spotted on the network). Once pancetta's
   own receiver hears the station, the row shows `RX` or `RX+N`.
+- **`NET` rows need network spots on.** A station only cqdx.io or the DX
+  cluster reported shows only with `[ui.dx_hunter] show_network_spots = true`
+  or after `n` in DX Hunter; `EXT`, `EX+N`, `RX` and `RX+N` rows always show.
 - **Nothing transmits on its own.** A WSJT-X decode never starts a QSO, an
   autonomous call, an alert or a PSKReporter report. Answering it is still
   your own key press.
