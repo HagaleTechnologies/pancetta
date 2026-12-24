@@ -1111,6 +1111,11 @@ impl super::ApplicationCoordinator {
                     }
                 }
 
+                // PAN-564: a stopped relay delivers no audio, so receive
+                // audio is dead. Without this the flag kept its last `true`
+                // when the audio thread or the DSP stage went away, and
+                // neither the strip nor the station health alert noticed.
+                health_audio_alive_relay.store(false, Ordering::Relaxed);
                 info!("Audio relay task stopped (total: {} batches)", relay_count);
                 Ok(())
             });
