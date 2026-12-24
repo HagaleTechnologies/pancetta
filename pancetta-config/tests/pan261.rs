@@ -116,3 +116,86 @@ max_per_minute = 30
     assert!(merged.alerts.webhook.allow_private_targets);
     assert_eq!(merged.alerts.webhook.max_per_minute, 30);
 }
+
+/// PAN-563 (AC10): an `[alerts]` section written before the called-me and
+/// logged-contact triggers existed keeps both off on every target.
+const PAN563_PRE_CHANGE_ALERTS: &str = r#"
+[alerts]
+dedupe_secs = 300
+[alerts.bell]
+enabled = true
+min_tier = "atno"
+[alerts.ntfy]
+enabled = true
+server = "https://ntfy.sh"
+topic = "dx"
+min_tier = "atno"
+[alerts.webhook]
+enabled = true
+url = "https://hooks.example.org/pancetta"
+min_tier = "atno"
+allow_private_targets = false
+max_per_minute = 10
+"#;
+
+#[test]
+fn pan563_pre_change_alerts_section_keeps_new_triggers_off() {
+    let cfg: Config = toml::from_str(PAN563_PRE_CHANGE_ALERTS).unwrap();
+    cfg.validate().unwrap();
+    let a = &cfg.alerts;
+    assert!(a.bell.enabled && a.ntfy.enabled && a.webhook.enabled);
+    assert!(!a.bell.on_called && !a.bell.on_logged);
+    assert!(!a.ntfy.on_called && !a.ntfy.on_logged);
+    assert!(!a.webhook.on_called && !a.webhook.on_logged);
+}
+
+/// PAN-563 (AC16): the six trigger keys default off, parse, validate and
+/// survive `Config::merge_with`.
+#[test]
+fn pan563_new_trigger_keys_default_off_parse_and_merge() {
+    let empty: Config = toml::from_str("").unwrap();
+    let a = &empty.alerts;
+    for flag in [
+        a.bell.on_called,
+        a.bell.on_logged,
+        a.ntfy.on_called,
+        a.ntfy.on_logged,
+        a.webhook.on_called,
+        a.webhook.on_logged,
+    ] {
+        assert!(!flag);
+    }
+    let source: Config = toml::from_str(
+        r#"
+[alerts.bell]
+enabled = true
+on_called = true
+on_logged = true
+[alerts.ntfy]
+enabled = true
+topic = "dx"
+on_called = true
+on_logged = true
+[alerts.webhook]
+enabled = true
+url = "https://hooks.example.org/pancetta"
+on_called = true
+on_logged = true
+"#,
+    )
+    .unwrap();
+    source.validate().unwrap();
+    let mut merged = Config::default();
+    merged.merge_with(source);
+    let a = &merged.alerts;
+    for flag in [
+        a.bell.on_called,
+        a.bell.on_logged,
+        a.ntfy.on_called,
+        a.ntfy.on_logged,
+        a.webhook.on_called,
+        a.webhook.on_logged,
+    ] {
+        assert!(flag);
+    }
+}

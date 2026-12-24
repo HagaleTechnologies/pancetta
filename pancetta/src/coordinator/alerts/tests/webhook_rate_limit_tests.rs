@@ -48,7 +48,7 @@ fn webhook_dispatcher(
     config.webhook.allow_private_targets = true;
     config.webhook.max_per_minute = max_per_minute;
     config.webhook.url = format!("{}/hook", server.uri());
-    AlertDispatcher::new(config, lookup, Default::default(), false).unwrap()
+    AlertDispatcher::new(config, lookup, Default::default(), false, "").unwrap()
 }
 
 /// Feeds each call once as a pinned decode, every call pinned.
@@ -249,4 +249,77 @@ async fn a_lone_held_alert_posts_as_a_plain_decode_alert() {
     assert_eq!(posted[1]["version"], 1);
     assert_eq!(posted[1]["callsign"], "K2BBB");
     assert!(posted[1].get("count").is_none());
+}
+
+/// PAN-563: called-me and logged-contact alerts count toward the cap, are
+/// held like decode alerts, lead the summary and keep their `type` there.
+#[tokio::test]
+async fn called_and_logged_alerts_share_the_cap_and_lead_the_summary() {
+    let server = server_answering(204).await;
+    let mut config = AlertsConfig::default();
+    config.webhook.enabled = true;
+    config.webhook.allow_private_targets = true;
+    config.webhook.max_per_minute = 1;
+    config.webhook.url = format!("{}/hook", server.uri());
+    config.webhook.on_called = true;
+    config.webhook.on_logged = true;
+    let mut d = AlertDispatcher::new(
+        config,
+        CachedStationLookup::new(),
+        Default::default(),
+        false,
+        "K5TEST",
+    )
+    .unwrap();
+    let calls = calls(26);
+    let tasks = feed(&mut d, &calls[..1]);
+    assert_eq!(tasks.len(), 1);
+    complete(tasks).await;
+
+    let mut called = pancetta_ft8::DecodedMessage::new(
+        pancetta_ft8::Ft8Message::from_text("K5TEST DL1ABC JO31"),
+        -8.0,
+        1.0,
+        1500.0,
+        0.0,
+    );
+    called.text = "K5TEST DL1ABC JO31".into();
+    called.captured_dial_hz = Some(14_074_000);
+    assert!(d.on_decode(&called, 14_074_000, &[]).1.is_empty());
+    let logged = crate::message_bus::ContactLogged {
+        qso_uuid: "qso-1".into(),
+        callsign: "OH2XYZ".into(),
+        band: Some("20m".into()),
+        mode: "FT8".into(),
+        rst_sent: Some(-5),
+        rst_received: Some(-9),
+        logged_at: UtcTimestamp::now(),
+    };
+    assert!(d.on_logged(&logged).1.is_empty());
+    assert!(feed(&mut d, &calls[1..]).is_empty());
+
+    d.flush_due(Instant::now() + Duration::from_secs(61))
+        .expect("summary due")
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 2);
+    let summary = &posted[1];
+    assert_eq!(summary["type"], "decode_alert_summary");
+    assert_eq!(summary["count"], 27);
+    let listed = summary["alerts"].as_array().unwrap();
+    assert_eq!(listed[0]["type"], "called_me_alert");
+    assert_eq!(listed[0]["callsign"], "DL1ABC");
+    assert_eq!(listed[1]["type"], "qso_logged_alert");
+    assert_eq!(listed[1]["callsign"], "OH2XYZ");
+    for entry in &listed[..2] {
+        let fields = entry.as_object().unwrap();
+        assert!(!fields.contains_key("source") && !fields.contains_key("version"));
+    }
+    for entry in &listed[2..] {
+        let fields = entry.as_object().unwrap();
+        for key in ["type", "source", "version"] {
+            assert!(!fields.contains_key(key), "{key} in {entry}");
+        }
+    }
 }

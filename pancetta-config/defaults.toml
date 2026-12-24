@@ -11,10 +11,14 @@ dedupe_secs = 300
 [alerts.bell]
 enabled = false
 min_tier = "atno"
+on_called = false
+on_logged = false
 
 [alerts.ntfy]
 enabled = false
 min_tier = "atno"
+on_called = false
+on_logged = false
 server = "https://ntfy.sh"
 topic = ""
 
@@ -23,6 +27,8 @@ allow_private_targets = false
 enabled = false
 max_per_minute = 10
 min_tier = "atno"
+on_called = false
+on_logged = false
 url = ""
 
 [audio]

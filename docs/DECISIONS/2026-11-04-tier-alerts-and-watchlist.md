@@ -10,15 +10,17 @@ and `suspect`, in rarity order. This avoids a competing tier-number system.
 
 Decode alerts use that same scorer and cached station lookup. Each channel has
 its own threshold. Tier triggers require a CQ; operator pins trigger on any
-decode. A decode from a different captured band cannot alert after a band
-switch. Unknown cqdx need lists do not provide evidence for fallback-created
-DXCC tier alerts. Locally established needs and pins remain usable.
+decode. PAN-563 adds two opt-in triggers per target: `on_called` for a decode
+addressed to our callsign and `on_logged` for a logged contact. A decode from
+a different captured band cannot alert after a band switch. Unknown cqdx need
+lists do not provide evidence for fallback-created DXCC tier alerts. Locally
+established needs and pins remain usable.
 
 All channels default off. Bell runs only in the TUI; headless operators can use
 ntfy, webhook and INFO logs. HTTP delivery makes one attempt with a five-second
-timeout and no redirects. Repeated decodes deduplicate per callsign, band and
-channel for 300 seconds by default. Three consecutive delivery failures pause
-a target for five minutes. Notifications are transient, so they do not use the
+timeout and no redirects. Repeated decodes deduplicate per alert kind,
+callsign, band and channel for 300 seconds by default. Three consecutive
+delivery failures pause a target for five minutes. Notifications are transient, so they do not use the
 durable QSO-upload outbox. The ntfy JSON request goes to the server root and
 names its topic in the body. The generic webhook receives a versioned
 `decode_alert` payload with call, entity, band, audio offset, SNR, tier and
@@ -48,6 +50,42 @@ window has room and the target is not paused: one `decode_alert_summary`, or
 a plain `decode_alert` when only one was held. A pause delays the summary and
 never drops it; the summary is a single attempt that counts toward the
 failure pause.
+
+PAN-563 adds called-me and logged-contact alerts to the same dispatcher. Six
+keys, `on_called` and `on_logged` on each of `[alerts.bell]`, `[alerts.ntfy]`
+and `[alerts.webhook]`, default to `false`, so a config written before the
+change stays silent with no migration; a trigger fires only when its target is
+also enabled. A decode calls us when its typed `to_callsign` matches
+`[station].callsign` through `decode_directed_at_us`, the predicate behind the
+TUI "calling us" highlight, so the phone and the screen agree. Portable and
+hashed forms match; a sender that is our own call does not. A plain 73
+addressed to us is excluded by its typed `Final73` message type, not by text,
+because a 73 needs no reply and the contact it ends raises its own logged
+alert. Grid replies, reports, R reports, RRR and RR73 all alert. The dedupe key
+gains the alert kind, because without it a CQ or pin alert for a station would
+hide that station's later call to us for `dedupe_secs`. A target sends one alert
+per decode: when a decode is both a call to us and a pin or tier alert, a
+target with `on_called` sends only the called-me alert, and sends nothing when
+that entry is deduped. Logged-contact alerts come from the `QsoCompleted` arm
+that feeds the Recent QSOs view, so they fire only for a logged contact, and
+fire once per contact: the dispatcher keys them by the QSO id, remembers the
+last 256 ids, and ignores `dedupe_secs`, so two contacts with one station
+inside five minutes raise two alerts. The QSO id never leaves the process.
+The webhook payloads are `called_me_alert` (call, entity, band, audio offset,
+SNR, decoded text) and `qso_logged_alert` (call, entity, band or `"unknown"`,
+mode, both reports or `null`), both `version` 1 with `source` "pancetta". Both
+kinds share the webhook cap and are held ahead of ATNO alerts, so routine pins
+never push them out of a summary. Inside a `decode_alert_summary` they keep
+their `type` so a receiver can tell them apart; `decode_alert` entries are
+stripped as before, so existing summaries are byte-identical, and the summary
+keeps its `decode_alert_summary` type. No new caps are added. Residual risk:
+ntfy and the bell have no per-minute cap, so a pileup of distinct callers sends
+one ntfy notification each. Per-caller dedupe bounds a running exchange to one
+alert and the three-failure pause bounds a failing target. A station on
+`[never_call]` that calls us still raises a called-me alert, because PAN-565
+only removes transmissions. `--replay` still keeps ntfy and webhook off for
+every alert kind, and external WSJT-X decodes never reach the bus (I25), so
+they never raise a called-me alert.
 
 `Shift+W` opens a callsign input prefilled from the focused DX Hunter row.
 Enter toggles that pin; Esc cancels. Pins render as `◆`, while automatic
