@@ -155,20 +155,20 @@ def parse_log(path: Path):
 
 
 def compare(a, b):
-    only_a = only_b = 0
-    diffs = []
-    for wa, wb in itertools.zip_longest(a, b, fillvalue=[]):
+    """Pair windows by index and decodes by text. Returns the decodes only
+    in `a` and only in `b` as (window, text, snr), and the SNR differences
+    (b minus a) over shared decodes."""
+    only_a, only_b, diffs = [], [], []
+    for index, (wa, wb) in enumerate(itertools.zip_longest(a, b, fillvalue=[])):
         snr_a, snr_b = {}, {}
         for text, snr in wa:
             snr_a.setdefault(text, snr)
         for text, snr in wb:
             snr_b.setdefault(text, snr)
-        only_a += len(snr_a.keys() - snr_b.keys())
-        only_b += len(snr_b.keys() - snr_a.keys())
+        only_a += [(index, t, snr_a[t]) for t in sorted(snr_a.keys() - snr_b.keys())]
+        only_b += [(index, t, snr_b[t]) for t in sorted(snr_b.keys() - snr_a.keys())]
         diffs += [snr_b[t] - snr_a[t] for t in snr_a.keys() & snr_b.keys()]
-    mean = statistics.fmean(diffs) if diffs else 0.0
-    median_abs = statistics.median(abs(d) for d in diffs) if diffs else 0.0
-    return only_a, only_b, len(diffs), mean, median_abs
+    return only_a, only_b, diffs
 
 
 def cmd_pairs(args) -> None:
@@ -189,9 +189,21 @@ def cmd_pairs(args) -> None:
     print()
     print("| Pair | Only in first / only in second | Shared | Mean SNR shift (second minus first) | Median absolute SNR change |")
     print("| -- | -- | -- | -- | -- |")
+    pairs = []
     for (la, wa, *_), (lb, wb, *_) in itertools.combinations(runs, 2):
-        only_a, only_b, shared, mean, median_abs = compare(wa, wb)
-        print(f"| {la} vs {lb} | {only_a} / {only_b} | {shared} | {mean:+.2f} dB | {median_abs:g} dB |")
+        only_a, only_b, diffs = compare(wa, wb)
+        mean = statistics.fmean(diffs) if diffs else 0.0
+        median_abs = statistics.median(abs(d) for d in diffs) if diffs else 0.0
+        print(f"| {la} vs {lb} | {len(only_a)} / {len(only_b)} | {len(diffs)} "
+              f"| {mean:+.2f} dB | {median_abs:g} dB |")
+        pairs.append((la, lb, only_a, only_b))
+    print()
+    print("Decodes found by only one run of each pair (window, text, SNR):")
+    print()
+    for la, lb, only_a, only_b in pairs:
+        listed = [f"only {la}: w{w} `{t}` ({snr:+d})" for w, t, snr in only_a]
+        listed += [f"only {lb}: w{w} `{t}` ({snr:+d})" for w, t, snr in only_b]
+        print(f"- {la} vs {lb}: " + ("; ".join(listed) if listed else "none"))
 
 
 def main() -> None:
