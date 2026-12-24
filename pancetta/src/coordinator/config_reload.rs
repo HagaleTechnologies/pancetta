@@ -253,6 +253,43 @@ impl ReloadApplyPlan {
     }
 }
 
+/// PAN-565: add every reloaded never-call entry to the shared list (live
+/// tightening) and return the running entries: the file's entries in file
+/// order, then any entry the file removed, which stays in force until
+/// restart. Keeping file order means an addition anywhere in the list, or a
+/// reorder, leaves the running config equal to the file, so only a removal
+/// is reported as restart-required. A poisoned lock is left as is: the
+/// matcher already fails closed on it.
+pub(crate) fn merge_never_call_reload(
+    list: &pancetta_core::never_call::SharedNeverCallList,
+    new_calls: &[String],
+) -> Vec<String> {
+    match list.write() {
+        Ok(mut guard) => {
+            for entry in new_calls {
+                let _ = guard.insert(entry);
+            }
+            let running = guard.entries();
+            let mut merged: Vec<String> = new_calls
+                .iter()
+                .filter(|entry| running.contains(entry))
+                .cloned()
+                .collect();
+            for entry in running {
+                if !merged.contains(&entry) {
+                    merged.push(entry);
+                }
+            }
+            merged
+        }
+        Err(_) => new_calls.to_vec(),
+    }
+}
+
+#[cfg(test)]
+#[path = "config_reload/tests/never_call_reload_tests.rs"]
+mod never_call_reload_tests;
+
 /// Exact live policy allowlist. Hardware bindings and stateful helpers stay latched.
 fn is_operational_key(key: &str) -> bool {
     matches!(
@@ -808,6 +845,14 @@ impl super::ApplicationCoordinator {
             return;
         }
 
+        // PAN-565: never-call additions apply live (tighten now); a removal
+        // stays in force until restart and is reported as restart-required
+        // below, because the running config keeps the union.
+        {
+            let union = merge_never_call_reload(&self.never_call, &new.never_call.calls);
+            self.config.write().await.never_call.calls = union;
+        }
+
         // A key already holding the saved value in the running config was
         // applied by the action that saved it (e.g. the TUI device picker
         // persists after applying live); it needs no restart.
@@ -851,13 +896,30 @@ impl super::ApplicationCoordinator {
             return;
         }
         warn!("{MSG_CHANGED_DURING_STARTUP}");
+        // PAN-565: a never-call addition saved before the watcher existed
+        // applies live here too, as in `apply_config_reload`; a removal stays
+        // in force until restart and is still reported as restart-required.
+        {
+            let union = merge_never_call_reload(&self.never_call, &saved.never_call.calls);
+            self.config.write().await.never_call.calls = union;
+        }
+        let restart_keys: Vec<String> = {
+            let mut running = self.config.read().await.clone();
+            running.metadata = None;
+            let not_yet_running = changed_keys(&running, &saved);
+            plan.restart_required_keys
+                .iter()
+                .filter(|k| not_yet_running.contains(k))
+                .cloned()
+                .collect()
+        };
         self.patch_live_reload(&plan, baseline).await;
         let mut lines = vec![(
             DiagnosticLevel::Warn,
             MSG_CHANGED_DURING_STARTUP.to_string(),
         )];
         lines.extend(self.apply_security_config(&plan.apply_security).await);
-        lines.extend(restart_required_line(&plan.restart_required_keys));
+        lines.extend(restart_required_line(&restart_keys));
         self.emit_config_reload_lines(lines).await;
     }
 
@@ -1661,7 +1723,7 @@ mod tests {
     /// returns the audit path's guard — bind it
     /// (`let (coordinator, _audit_tmp) = …`) so the file is deleted at test
     /// end instead of accumulating in TMPDIR.
-    async fn test_coordinator(
+    pub(super) async fn test_coordinator(
         mut config: Config,
     ) -> (
         ApplicationCoordinator,
@@ -1691,7 +1753,7 @@ mod tests {
         (coordinator, audit_tmp)
     }
 
-    async fn tui_rx(
+    pub(super) async fn tui_rx(
         coordinator: &ApplicationCoordinator,
     ) -> crossbeam_channel::Receiver<crate::message_bus::ComponentMessage> {
         coordinator
@@ -1702,7 +1764,7 @@ mod tests {
             .1
     }
 
-    fn diagnostics(
+    pub(super) fn diagnostics(
         rx: &crossbeam_channel::Receiver<crate::message_bus::ComponentMessage>,
     ) -> Vec<(DiagnosticLevel, String)> {
         let mut out = Vec::new();

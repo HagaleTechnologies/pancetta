@@ -3,7 +3,9 @@
 Pancetta can tell other ham radio programs about its decodes and logged
 contacts over two outbound UDP channels: the WSJT-X UDP protocol, and N1MM
 Logger+ `<contactinfo>` datagrams, one per logged QSO. Both channels are off
-by default.
+by default. Pancetta also writes every decode and transmitted frame to a
+WSJT-X style `ALL.TXT` history file that log tools can read; that file is on
+by default (see [Decode history file](#decode-history-file-alltxt)).
 
 ## Turning the channels on
 
@@ -130,6 +132,44 @@ Where each value comes from:
 - The 60 m token `5.3`, the 70 cm token `432` and the mode strings `FT8`,
   `FT4` and `FT2` are unverified: the N1MM+ page lists none of them.
 - `app` is `N1MM`, because programs written for N1MM may filter on it.
+
+## Decode history file (ALL.TXT)
+
+Pancetta appends every decode it shows you, and every frame it transmits,
+to a monthly file in WSJT-X's `ALL.TXT` layout: `YYYY-MM-ALL.TXT` in
+`~/.pancetta/history/` (or the `history/` folder of the `--data-dir`
+directory). A tool that reads WSJT-X's monthly `ALL.TXT` files can be
+pointed at that folder. Settings live in the `[decode_history]` section of
+[CONFIG.md](CONFIG.md#decode_history--wsjt-x-style-alltxt-decode-history).
+
+```
+270105_123007    14.080 Rx FT4    -12 -0.3 2210 K5TEST DL1ABC R-12
+270105_123015    14.074 Rx FT8     -7  0.2 1450 CQ DL1ABC JO31
+270105_123030    14.074 Tx FT8      0  0.0 1450 DL1ABC K5TEST EM10
+270105_123045     0.000 Rx FT8    -24 -0.0  300 CQ K1ABC FN42
+```
+
+The columns follow WSJT-X 2.7.0 (`MainWindow::write_all`):
+
+| Columns | Content |
+|---|---|
+| 1-13 | UTC `yyMMdd_HHmmss`. Rx: the start of the slot the audio was cut from (an FT4 slot at 12:30:07.5 prints `123007`). Tx: when the frame's audio started playing. |
+| 14-23 | Dial in MHz, 3 decimals, right-aligned in 10. `0.000` means pancetta did not know the dial. A Tx line carries the effective TX dial (the split dial while split is on). |
+| 25-26 | `Rx` or `Tx`. |
+| 28-33 | Mode, `FT8`, `FT4` or `FT2`, padded to 6. |
+| 34-37 | SNR in dB, rounded. `0` on Tx lines. |
+| 38-42 | DT in seconds, 1 decimal. `0.0` on Tx lines. |
+| 43-47 | Audio offset in Hz, rounded. On Tx lines, the TX audio offset. |
+| 49- | The message. |
+
+- Line endings are the platform's own, as WSJT-X writes them: CRLF on
+  Windows, LF on macOS and Linux.
+- WSJT-X 2.7.0 has no FT2 mode, so a tool may not know the `FT2` label.
+- A Tx line is written when the frame's audio starts, so an aborted frame
+  still has one. A tune carrier gets no line.
+- Decodes that WSJT-X sends to pancetta over UDP are not written.
+- `--replay` writes nothing and deletes nothing.
+- No AP-decode marker is written; pancetta's AP levels do not match WSJT-X's.
 
 ## Limits
 

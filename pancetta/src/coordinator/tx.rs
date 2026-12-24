@@ -79,6 +79,10 @@ mod fox_multiplex_tests;
 #[path = "tx/tests/on_ptt_wait_tests.rs"]
 mod on_ptt_wait_tests;
 
+#[cfg(test)]
+#[path = "tx/tests/never_call_gate_tests.rs"]
+mod never_call_gate_tests;
+
 /// Outcome of `interruptible_sleep_or_supersede`.
 ///
 /// Deliberately does NOT derive `PartialEq`/`Eq`: `Superseded` carries the
@@ -319,6 +323,10 @@ mod worker_unkey_tests;
 #[cfg(test)]
 #[path = "tx/tests/tx_log_worker_tests.rs"]
 mod tx_log_worker_tests;
+
+#[cfg(test)]
+#[path = "tx/tests/decode_history_worker_tests.rs"]
+mod decode_history_worker_tests;
 
 #[cfg(test)]
 #[path = "tx/tests/dx_parity_clock_step_tests.rs"]

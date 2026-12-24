@@ -448,6 +448,10 @@ fn ingest_source_names_no_bus_or_tx_path() {
         "abort_current_tx",
         "tx_policy",
         "send_to(",
+        // PAN-567 (I47): external decodes are never written to the decode history.
+        "decode_history",
+        "DecodeHistory",
+        "HistoryLine",
     ];
     for (n, line) in source.lines().enumerate() {
         if line.trim_start().starts_with("//") {

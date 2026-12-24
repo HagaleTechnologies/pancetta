@@ -70,6 +70,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
             "cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562).",
         ),
         (
+            "decode_history",
+            "Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567).",
+        ),
+        (
             "desense",
             "Window-based evidence for TX-induced receive desense.",
         ),

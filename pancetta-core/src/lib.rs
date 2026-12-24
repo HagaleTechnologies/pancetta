@@ -38,6 +38,7 @@ pub mod error_redaction;
 pub mod freq_bin;
 pub mod ft8_tokens;
 pub mod gridsquare;
+pub mod never_call;
 pub mod response_step;
 pub mod slot;
 pub mod slot_clock;

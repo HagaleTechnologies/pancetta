@@ -203,6 +203,10 @@ pub enum QsoFailureReason {
     /// (dropped or denied at key time, or no TX outcome before the pending
     /// completion expired). Nothing was logged.
     CloseNotAired,
+
+    /// PAN-565: the partner was put on the never-call list before they
+    /// answered, so the unanswered call was retired.
+    NeverCall,
 }
 
 /// Why the QSO engine refused a decoded frame on sender-verification grounds.
@@ -961,6 +965,25 @@ pub enum QsoValidation {
         original_qso_id: QsoId,
         original_timestamp: UtcTimestamp,
     },
+}
+
+impl QsoProgress {
+    /// PAN-565: has the partner answered this QSO? True once any decoded
+    /// partner message moved it (`TransitionReason::MessageReceived`).
+    /// `first_answer_at` is not used: it is set only for answers to our CQ.
+    pub fn partner_has_answered(&self) -> bool {
+        self.state_history
+            .iter()
+            .any(|t| matches!(t.reason, TransitionReason::MessageReceived(_)))
+    }
+
+    /// PAN-565: the partner's callsign, if this QSO has one.
+    pub fn partner_callsign(&self) -> Option<&str> {
+        self.metadata
+            .their_callsign
+            .as_deref()
+            .filter(|c| !c.trim().is_empty())
+    }
 }
 
 impl QsoMetadata {
