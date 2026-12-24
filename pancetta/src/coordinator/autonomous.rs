@@ -1747,13 +1747,14 @@ fn skip_reason_key(reason: &pancetta_qso::SkipReason) -> &'static str {
         pancetta_qso::SkipReason::FrequencyClash => "frequency_clash",
         pancetta_qso::SkipReason::BelowPounceTier => "below_pounce_tier",
         pancetta_qso::SkipReason::CqExcludesUs { .. } => "cq_excludes_us",
+        pancetta_qso::SkipReason::NeverCall { .. } => "never_call",
     }
 }
 
 pub(crate) fn skip_record_diagnostic(record: &pancetta_qso::CqSkipRecord) -> GateDiagnostic {
     use pancetta_core::DiagnosticLevel as L;
     let call = record.callsign.as_deref().unwrap_or("unknown");
-    match record.reason {
+    match &record.reason {
         pancetta_qso::SkipReason::BelowPounceTier => GateDiagnostic {
             target: "qso.autonomous",
             level: L::Info,
@@ -1797,6 +1798,16 @@ pub(crate) fn skip_record_diagnostic(record: &pancetta_qso::CqSkipRecord) -> Gat
             target: "qso.autonomous",
             level: L::Info,
             text: format!("Skipped CQ from {call} — CQ {modifier} excludes us"),
+        },
+        // PAN-565: name the entry only when it is not the call itself.
+        pancetta_qso::SkipReason::NeverCall { entry } => GateDiagnostic {
+            target: "qso.autonomous",
+            level: L::Info,
+            text: if entry.eq_ignore_ascii_case(call) {
+                format!("Skipped CQ from {call} — on never-call list")
+            } else {
+                format!("Skipped CQ from {call} — on never-call list ({entry})")
+            },
         },
     }
 }
@@ -1975,6 +1986,9 @@ impl super::ApplicationCoordinator {
                 guard.pin_watchlist(callsign);
             }
             guard.set_tx_freq_mode_source(self.tx_freq_mode.clone());
+            // PAN-565: share the never-call list so the pounce skips listed
+            // stations with a reason.
+            guard.set_never_call_source(self.never_call.clone());
             // PAN-39: share the generation counter bumped alongside every
             // `tx_freq_mode` store, so `decide_at` can detect a Hold/Auto
             // transition it didn't directly observe.
@@ -7742,3 +7756,7 @@ mod pan261_watchlist_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "autonomous/tests/never_call_skip_tests.rs"]
+mod never_call_skip_tests;

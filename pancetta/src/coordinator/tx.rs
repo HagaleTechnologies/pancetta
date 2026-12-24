@@ -79,6 +79,10 @@ mod fox_multiplex_tests;
 #[path = "tx/tests/on_ptt_wait_tests.rs"]
 mod on_ptt_wait_tests;
 
+#[cfg(test)]
+#[path = "tx/tests/never_call_gate_tests.rs"]
+mod never_call_gate_tests;
+
 /// Outcome of `interruptible_sleep_or_supersede`.
 ///
 /// Deliberately does NOT derive `PartialEq`/`Eq`: `Superseded` carries the

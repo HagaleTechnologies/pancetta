@@ -101,3 +101,10 @@ score ordering. Pins bypass watchlist expiry and alert when heard, but never
 boost a score or initiate TX. Edits and completion removal converge through
 `WatchlistEdit` to the autonomous task. See
 [tier alerts and operator watchlist](../../docs/DECISIONS/2026-11-04-tier-alerts-and-watchlist.md).
+
+## Never-call list gotchas (PAN-565)
+
+- The automatic answer to a station calling us lives in the coordinator (`maybe_answer_caller`), outside the autonomous crate, so an autonomous-only check misses it.
+- A `CallingCq` QSO latches any answerer unless gated; the never-call hit rides the same sender flag as the PAN-14 guard.
+- `first_answer_at` is set only for answers to our CQ. Use `QsoProgress::partner_has_answered()` to ask whether a contact is in progress.
+- `promote_pending_manual_calls` re-queues calls that fail to start, so a deterministic refusal there must drop the call explicitly.

@@ -124,6 +124,7 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `band_hop/` | Autonomous band-hop config mapping and the gated hop executor (PAN-385). |
 | `clock_monitor.rs` | Live-session clock-skew monitor (PAN-114). |
 | `config_reload.rs` | Applying saved config edits: live security fields, restart list. |
+| `config_reload/` | Applying saved config edits: live security fields, restart list. |
 | `contest.rs` | Durable contest scoring refresh. |
 | `cqdx.rs` | cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562). |
 | `decode_history.rs` | Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567). |

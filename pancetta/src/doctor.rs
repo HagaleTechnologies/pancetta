@@ -280,6 +280,24 @@ pub(crate) fn check_config() -> DoctorCheck {
                     fix: Some("run `pancetta setup` and set your callsign".to_string()),
                 };
             }
+            // PAN-565: a station on both lists alerts but is never called.
+            let overlap = cfg.never_call.watchlist_overlap(&cfg.watchlist);
+            if let Some(first) = overlap.first() {
+                let more = match overlap.len() - 1 {
+                    0 => String::new(),
+                    n => format!(" and {n} more"),
+                };
+                return CheckOutcome {
+                    status: CheckStatus::Warn,
+                    detail: format!(
+                        "valid, but {first}{more} is on both the watchlist and the never-call \
+                         list (never-call wins)"
+                    ),
+                    fix: Some(
+                        "remove it from [watchlist] pinned or [never_call] calls".to_string(),
+                    ),
+                };
+            }
             CheckOutcome {
                 status: CheckStatus::Pass,
                 detail: format!(
@@ -291,6 +309,10 @@ pub(crate) fn check_config() -> DoctorCheck {
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "doctor/tests/never_call_overlap_tests.rs"]
+mod never_call_overlap_tests;
 
 /// Classify one SNTP result. PASS below FT8's ~0.3 s decode margin, WARN
 /// from the margin up to 1 s (PAN-114), FAIL from 1 s, WARN when the server

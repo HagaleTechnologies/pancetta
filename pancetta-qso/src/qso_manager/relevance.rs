@@ -153,6 +153,16 @@ impl QsoManager {
                     })
                 });
 
+            // PAN-565: a station on the never-call list never becomes the
+            // partner of an unpartnered `CallingCq` QSO. The flag above is
+            // read only by the two `CallingCq` arms of `is_message_relevant`,
+            // so folding the never-call hit into it gates exactly those arms.
+            let sender_on_never_call = message_type
+                .sender_callsign()
+                .is_some_and(|sender| self.never_call_hit(sender).is_some());
+            let sender_excluded_from_cq_latch =
+                sender_has_other_active_or_recent_partner || sender_on_never_call;
+
             for (&qso_id, progress) in qsos.iter() {
                 if !progress.state.is_active() {
                     continue;
@@ -163,7 +173,7 @@ impl QsoManager {
                     &progress.metadata,
                     message_type,
                     frequency,
-                    sender_has_other_active_or_recent_partner,
+                    sender_excluded_from_cq_latch,
                 );
                 if verdict.relevant {
                     matching_qsos.push(qso_id);
