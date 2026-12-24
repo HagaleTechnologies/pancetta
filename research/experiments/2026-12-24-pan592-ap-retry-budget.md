@@ -203,12 +203,22 @@ Pi qualification: not run (needs a Raspberry Pi 5 or 4 and /Volumes/data/pancett
 On each Pi (Raspberry Pi 5 and Raspberry Pi 4), on a quiet host, using a
 build without the PAN-583 idle spin:
 
-1. Build both binaries from the same tree state:
-   - parent: `git checkout 91d9951 && cargo build --profile release-fast -p pancetta && cp target/release-fast/pancetta /tmp/pan592/pancetta-parent`
-   - candidate: `git checkout PAN-592 && cargo build --profile release-fast -p pancetta && cp target/release-fast/pancetta /tmp/pan592/pancetta-candidate`
+1. Build both binaries, after `mkdir -p /tmp/pan592` and `git fetch origin`.
+   The branch has merged main since the runs above, so the parent is the
+   main commit it last merged, not 91d9951; the two binaries then differ only
+   by PAN-592:
+   - parent: `git checkout "$(git merge-base origin/main origin/PAN-592)" && cargo build --profile release-fast -p pancetta && cp target/release-fast/pancetta /tmp/pan592/pancetta-parent`
+   - candidate: `git checkout origin/PAN-592 && cargo build --profile release-fast -p pancetta && cp target/release-fast/pancetta /tmp/pan592/pancetta-candidate`
 2. Make the replay directory from the 41 contiguous files:
    `mkdir -p /tmp/pan592/replay41 && ln -s /Volumes/data/pancetta-corpus/ft8/20m_20261220_15/*.wav /tmp/pan592/replay41/`
-3. Write `/tmp/pan592/standard.toml`:
+3. Make a directory for the config and one for the logs, and write
+   `/tmp/pan592/cfg/standard.toml`. Keep the logs out of the config's
+   directory: the config watcher logs a reload-debounce line for every log
+   write there.
+
+   ```sh
+   mkdir -p /tmp/pan592/cfg /tmp/pan592/logs
+   ```
 
    ```toml
    [station]
@@ -219,16 +229,18 @@ build without the PAN-583 idle spin:
    ```
 
 4. Run each binary twice, interleaved (parent, candidate, parent, candidate),
-   without `RAYON_NUM_THREADS`, recording `uptime` before each run:
+   without `RAYON_NUM_THREADS`, recording `uptime` before each run. The
+   headless station writes its log to stdout, so capture stdout and stderr
+   together (`> ... 2>&1`):
 
    ```sh
    RUST_LOG=pancetta=debug,decode.budget=debug /tmp/pan592/pancetta-<arm> \
-     --config /tmp/pan592/standard.toml --data-dir "$(mktemp -d)" \
-     --headless --replay /tmp/pan592/replay41 2> /tmp/pan592/<arm>-<n>.log
+     --config /tmp/pan592/cfg/standard.toml --data-dir "$(mktemp -d)" \
+     --headless --replay /tmp/pan592/replay41 > /tmp/pan592/logs/<arm>-<n>.log 2>&1
    ```
 
 5. Summarise and compare each parent/candidate pair:
-   `python3 scripts/pan592_replay_summary.py /tmp/pan592/parent-<n>.log /tmp/pan592/candidate-<n>.log`
+   `python3 scripts/pan592_replay_summary.py /tmp/pan592/logs/parent-<n>.log /tmp/pan592/logs/candidate-<n>.log`
 
 Numbers to compare: mean and max native ms, windows past the deadline,
 windows over 300 ms, mean overrun, delivered total, native-added total, the
