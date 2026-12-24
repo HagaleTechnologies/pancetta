@@ -158,8 +158,10 @@ async fn recovery_message_is_sent_once() {
 #[tokio::test]
 async fn flapping_rig_link_sends_no_repeat_inside_dedupe_secs() {
     let server = server_answering(200).await;
-    let mut config = AlertsConfig::default();
-    config.dedupe_secs = 300;
+    let mut config = AlertsConfig {
+        dedupe_secs: 300,
+        ..Default::default()
+    };
     ntfy_config(&mut config, &server);
     let mut d = dispatcher(config);
     let watch = Mutex::new(HealthWatch::new());
