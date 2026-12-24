@@ -714,6 +714,12 @@ fn hz_from_mhz(mhz: f64) -> Option<u64> {
     Some(hz as u64)
 }
 
+/// A dial frequency in MHz as whole Hz, `None` for an unknown dial
+/// (PAN-569: the heard-by band filter, through [`hz_from_mhz`]).
+pub(crate) fn dial_hz_from_mhz(mhz: f64) -> Option<u64> {
+    hz_from_mhz(mhz)
+}
+
 /// Band of a local decode's dial frequency, which the decoded view carries
 /// in MHz, through the shared Hz band table (PAN-345). A nonfinite or
 /// out-of-band value has no band.
@@ -1671,6 +1677,13 @@ pub struct App {
     /// Scroll cursor into `recent_qsos` while the overlay is open. Same
     /// semantics as `diagnostics_scroll`.
     pub recent_qsos_scroll: usize,
+    /// PAN-569: the last heard-by snapshot the coordinator relayed. `None`
+    /// while heard-by is off (no snapshot is ever sent then). Display only.
+    pub heard_by: Option<crate::heard_by::HeardBySnapshot>,
+    /// PAN-569: heard-by overlay visibility.
+    pub show_heard_by: bool,
+    /// PAN-569: scroll cursor into the heard-by rows while the overlay is open.
+    pub heard_by_scroll: usize,
     /// PAN-344: latest per-QSO upload statuses, merged by UUID and revision
     /// from the relay's full bounded snapshots (2 s health tick). Bounded to
     /// 100 entries; rows look their UUID up here.
@@ -2131,6 +2144,9 @@ impl App {
             why_scroll: 0,
             diagnostics_scroll: 0,
             recent_qsos_scroll: 0,
+            heard_by: None,
+            show_heard_by: false,
+            heard_by_scroll: 0,
             qso_uploads: Vec::new(),
             completion_toast: None,
             session_completed: 0,
@@ -4371,6 +4387,28 @@ impl App {
         if was_at_end || self.show_recent_qsos && self.recent_qsos.len() == 1 {
             self.recent_qsos_scroll = self.recent_qsos.len().saturating_sub(1);
         }
+    }
+
+    /// PAN-569: store a relayed heard-by snapshot. Every row's callsign is
+    /// checked again with `heard_by::sanitize_receiver_callsign` (defence in
+    /// depth over the client's own check): a failing row is dropped, never
+    /// stripped, and a passing one is stored in its normalised form. The
+    /// overlay's scroll cursor is clamped to the rows that remain.
+    pub fn apply_heard_by(&mut self, mut snapshot: crate::heard_by::HeardBySnapshot) {
+        if let Some(reply) = snapshot.last_good.as_mut() {
+            reply.rows.retain_mut(|row| {
+                match crate::heard_by::sanitize_receiver_callsign(&row.callsign) {
+                    Some(call) => {
+                        row.callsign = call;
+                        true
+                    }
+                    None => false,
+                }
+            });
+        }
+        let rows = snapshot.last_good.as_ref().map_or(0, |r| r.rows.len());
+        self.heard_by_scroll = self.heard_by_scroll.min(rows.saturating_sub(1));
+        self.heard_by = Some(snapshot);
     }
 
     /// PAN-344: merge one relayed upload-status snapshot batch. Full
