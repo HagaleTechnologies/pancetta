@@ -13,7 +13,7 @@ use pancetta_ft8::window_execution::run_overlapped_passes;
 use pancetta_ft8::{ApContext, DecodedMessage, Ft8Config, Ft8Decoder, Protocol};
 
 use super::args::Mode;
-use super::cost::{cpu_ms, InstructionsState};
+use super::cost::{cpu_ms, interval_instructions, InstructionsState};
 
 /// One decode, at full precision, as the gate compares it.
 #[derive(Debug, Clone)]
@@ -48,7 +48,11 @@ pub struct WindowRecord {
     pub native_ms: f64,
     pub wall_ms: f64,
     pub cpu_ms: f64,
+    /// Instructions over the window, `None` when unavailable or multiplexed.
     pub instructions: Option<u64>,
+    /// The counter was multiplexed (PMU overcommitted) for part of the
+    /// window, so `instructions` is `None` rather than an incomplete count.
+    pub instructions_multiplexed: bool,
     pub budget_exhausted: bool,
     pub passes_run: u32,
     pub stages: Vec<(&'static str, u32, u32, u32)>,
@@ -195,9 +199,12 @@ pub fn measure_window(
 
     let wall = t0.elapsed();
     let cpu = cpu_ms().unwrap_or(f64::NAN);
-    let instr = match (instr0, instructions.read()) {
-        (Some(a), Some(b)) => Some(b.saturating_sub(a)),
-        _ => None,
+    let (instr, instr_multiplexed) = match (instr0, instructions.read()) {
+        (Some(a), Some(b)) => match interval_instructions(a, b) {
+            Some(count) => (Some(count), false),
+            None => (None, true),
+        },
+        _ => (None, false),
     };
 
     WindowRecord {
@@ -214,6 +221,7 @@ pub fn measure_window(
             _ => f64::NAN,
         },
         instructions: instr,
+        instructions_multiplexed: instr_multiplexed,
         budget_exhausted: pass.report.budget_exhausted,
         passes_run: pass.report.passes_run,
         stages: pass.report.stages.clone(),

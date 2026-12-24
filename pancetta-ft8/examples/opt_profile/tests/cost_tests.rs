@@ -127,3 +127,50 @@ fn perf_open_failure_errno_comes_from_errno_not_the_return_value() {
     };
     assert!(named, "errno {errno} not named in: {reason}");
 }
+
+#[test]
+fn counted_instructions_rejects_a_multiplexed_interval() {
+    // The counter ran for the whole interval: the raw delta is complete.
+    assert_eq!(counted_instructions(1_000, 500, 500), Some(1_000));
+    // The PMU was overcommitted and the counter was scheduled out for
+    // part of the interval: the raw delta is incomplete, so unavailable
+    // rather than compared as if it were a full measurement.
+    assert_eq!(counted_instructions(1_000, 500, 400), None);
+    // No time passed (or macOS, which reports no timing): not multiplexed.
+    assert_eq!(counted_instructions(7, 0, 0), Some(7));
+}
+
+#[test]
+fn interval_instructions_catches_multiplexing_that_starts_mid_run() {
+    // Clean when the counter opened, multiplexed partway through the run:
+    // the per-interval deltas show it even though `before` was clean.
+    let before = CounterRead {
+        value: 100,
+        time_enabled: 1_000,
+        time_running: 1_000,
+    };
+    let after = CounterRead {
+        value: 300,
+        time_enabled: 2_000,
+        time_running: 1_500,
+    };
+    assert_eq!(interval_instructions(before, after), None);
+}
+
+#[test]
+fn interval_instructions_counts_a_clean_interval_after_earlier_multiplexing() {
+    // Multiplexed before this window started (cumulative running < enabled)
+    // but scheduled for the whole of this interval: this window's delta is
+    // a complete measurement.
+    let before = CounterRead {
+        value: 100,
+        time_enabled: 1_000,
+        time_running: 500,
+    };
+    let after = CounterRead {
+        value: 300,
+        time_enabled: 2_000,
+        time_running: 1_500,
+    };
+    assert_eq!(interval_instructions(before, after), Some(200));
+}

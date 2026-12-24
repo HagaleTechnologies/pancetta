@@ -92,7 +92,7 @@ impl InstructionsState {
         let (count, multiplexed) = match (before, after) {
             (Some(b), Some(a)) => (
                 a.value.saturating_sub(b.value),
-                a.multiplexed || b.multiplexed,
+                interval_instructions(b, a).is_none(),
             ),
             _ => {
                 return InstructionsState::Unavailable {
@@ -112,11 +112,12 @@ impl InstructionsState {
         }
     }
 
-    /// The cumulative instruction count, or `None` when unavailable or
-    /// unreadable.
-    pub fn read(&self) -> Option<u64> {
+    /// The cumulative counter read (count plus enabled/running times), or
+    /// `None` when unavailable or unreadable. Turn two reads into a count
+    /// with [`interval_instructions`], never by subtracting raw values.
+    pub fn read(&self) -> Option<CounterRead> {
         match self {
-            InstructionsState::Available { handle, .. } => read_counter(handle).map(|r| r.value),
+            InstructionsState::Available { handle, .. } => read_counter(handle),
             InstructionsState::Unavailable { .. } => None,
         }
     }
@@ -151,11 +152,41 @@ impl InstructionsState {
     }
 }
 
-/// One raw counter read: the cumulative count plus the multiplexing flag.
-#[derive(Debug, Clone, Copy)]
-struct CounterRead {
-    value: u64,
-    multiplexed: bool,
+/// One raw counter read: the cumulative count plus the cumulative
+/// `PERF_FORMAT_TOTAL_TIME_ENABLED` / `_RUNNING` times (ns). Sources without
+/// timing (macOS `proc_pid_rusage`) report both times as 0, which reads as
+/// never multiplexed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CounterRead {
+    pub value: u64,
+    pub time_enabled: u64,
+    pub time_running: u64,
+}
+
+/// The instructions counted over one interval, given the interval's deltas
+/// of count, enabled time and running time. `None` when the counter was
+/// multiplexed (scheduled off the PMU) for any part of the interval
+/// (`running < enabled`): the raw count is then incomplete, and scaling it
+/// would compare estimates against measurements, so a comparison gate must
+/// treat it as unavailable.
+pub fn counted_instructions(value: u64, time_enabled: u64, time_running: u64) -> Option<u64> {
+    if time_running < time_enabled {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// The instructions counted between two cumulative reads, judged on the
+/// interval's own enabled/running deltas so multiplexing that starts
+/// partway through a run is caught, and multiplexing that ended before the
+/// interval does not poison it. `None` when multiplexed.
+pub fn interval_instructions(before: CounterRead, after: CounterRead) -> Option<u64> {
+    counted_instructions(
+        after.value.saturating_sub(before.value),
+        after.time_enabled.saturating_sub(before.time_enabled),
+        after.time_running.saturating_sub(before.time_running),
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -273,10 +304,13 @@ fn read_counter(handle: &CounterHandle) -> Option<CounterRead> {
         let start = i * 8;
         *word = u64::from_ne_bytes(buf[start..start + 8].try_into().ok()?);
     }
+    // read_format = TOTAL_TIME_ENABLED | TOTAL_TIME_RUNNING without
+    // PERF_FORMAT_GROUP/ID: { u64 value; u64 time_enabled; u64 time_running; }
     let [value, time_enabled, time_running] = words;
     Some(CounterRead {
         value,
-        multiplexed: time_running < time_enabled,
+        time_enabled,
+        time_running,
     })
 }
 
@@ -306,7 +340,8 @@ fn read_counter(_handle: &CounterHandle) -> Option<CounterRead> {
     }
     Some(CounterRead {
         value: info.ri_instructions,
-        multiplexed: false,
+        time_enabled: 0,
+        time_running: 0,
     })
 }
 

@@ -376,6 +376,14 @@ def _instructions(passes: list) -> list:
     ]
 
 
+def _multiplexed_reason(label: str, passes: list) -> str:
+    """'<label> N of M windows' when any window's counter was multiplexed
+    (PMU overcommitted, time_running < time_enabled), else ''."""
+    windows = [w for p in passes for w in p["windows"]]
+    muxed = sum(1 for w in windows if w.get("instructions_multiplexed"))
+    return f"{label} {muxed} of {len(windows)} windows" if muxed else ""
+
+
 def instructions_reason(run: dict) -> str:
     instr = (run.get("host") or {}).get("instructions") or {}
     if instr.get("available"):
@@ -405,7 +413,19 @@ def cost_lines(base_runs: list, head_runs: list, base_passes: list, head_passes:
             f"{sum(h_wall) / len(h_wall):4.0f} / {percentile(h_wall, 0.95):4.0f} ms"
         )
     b_instr, h_instr = _instructions(base_passes), _instructions(head_passes)
-    if b_instr and h_instr:
+    muxed = [
+        r for r in (_multiplexed_reason("base", base_passes),
+                    _multiplexed_reason("head", head_passes)) if r
+    ]
+    if muxed:
+        # A multiplexed window has no complete count; comparing the rest
+        # would compare different window sets (or scheduling luck) as if
+        # they were whole measurements.
+        lines.append(
+            "    instructions           unavailable: multiplexed counter "
+            f"(time_running < time_enabled) in {', '.join(muxed)}"
+        )
+    elif b_instr and h_instr:
         b_med, h_med = median(b_instr), median(h_instr)
         change = ((h_med - b_med) / b_med * 100.0) if b_med else float("nan")
         lines.append(

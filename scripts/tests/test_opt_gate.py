@@ -574,6 +574,41 @@ class Report(unittest.TestCase):
         )
         self.assertIn("kernel.perf_event_paranoid = 4", out.stdout)
 
+    def test_instructions_multiplexed_window_rendered_unavailable(self):
+        # PAN-582 review: a window whose counter was multiplexed (PMU
+        # overcommitted, time_running < time_enabled) carries no count and
+        # the multiplexed flag. The report must not compare the remaining
+        # windows' counts as a complete measurement.
+        host = run_file()["host"]
+        host["instructions"] = {"available": True, "reason": None, "multiplexed": False}
+        clean = dict(window(), instructions=1_000_000, instructions_multiplexed=False)
+        muxed = dict(window(path="jtdx/190227_155830.wav"), instructions=None,
+                     instructions_multiplexed=True)
+        base = run_file(label="base", host=host, windows=[clean, dict(clean)])
+        head = run_file(label="head", host=host, windows=[dict(clean), muxed])
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("instructions           unavailable: multiplexed", out.stdout)
+        self.assertIn("head 1 of 2 windows", out.stdout)
+
+    def test_instructions_compared_when_no_window_multiplexed(self):
+        host = run_file()["host"]
+        host["instructions"] = {"available": True, "reason": None, "multiplexed": False}
+        b = dict(window(), instructions=1_000_000, instructions_multiplexed=False)
+        h = dict(window(), instructions=900_000, instructions_multiplexed=False)
+        with open(self.base_path, "w") as f:
+            json.dump(run_file(label="base", host=host, windows=[b]), f)
+        with open(self.head_path, "w") as f:
+            json.dump(run_file(label="head", host=host, windows=[h]), f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("-10.0%", out.stdout)
+        self.assertNotIn("instructions           unavailable", out.stdout)
+
     def test_stage_table_includes_every_label(self):
         out = self.compare()
         self.assertEqual(out.returncode, 0, out.stdout)

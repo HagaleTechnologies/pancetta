@@ -64,6 +64,7 @@ fn window_json(record: &WindowRecord) -> Value {
         "wall_ms": record.wall_ms,
         "cpu_ms": record.cpu_ms,
         "instructions": record.instructions,
+        "instructions_multiplexed": record.instructions_multiplexed,
         "budget_exhausted": record.budget_exhausted,
         "passes_run": record.passes_run,
         "stages": record
