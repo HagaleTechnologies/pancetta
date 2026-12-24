@@ -314,11 +314,22 @@ pub enum Action {
     /// Esc in the Band Activity filter prompt: close it and restore the text
     /// and cursor from when it opened (PAN-566).
     CancelBandFilterPrompt,
+    /// Shift+Y: open the PSKReporter heard-by view (PAN-569).
+    OpenHeardBy,
+    /// HeardBy Esc, HeardBy Char('Y'): close the heard-by view.
+    CloseHeardBy,
+    /// HeardBy Up: scroll the heard-by rows up.
+    HeardByUp,
+    /// HeardBy Down: scroll the heard-by rows down.
+    HeardByDown,
+    /// `n` with DX Hunter focused: show or hide rows for stations only
+    /// cqdx.io or the DX cluster reported, for the session (PAN-590).
+    ToggleNetworkSpots,
 }
 
 impl Action {
     /// Every variant once, in declaration order (`ALL[i].ordinal() == i`).
-    pub const ALL: [Action; 151] = [
+    pub const ALL: [Action; 156] = [
         Action::EmergencyStop,
         Action::OpenQuitConfirm,
         Action::ToggleHelp,
@@ -470,6 +481,11 @@ impl Action {
         Action::BandFilterBackspace,
         Action::KeepBandFilterText,
         Action::CancelBandFilterPrompt,
+        Action::OpenHeardBy,
+        Action::CloseHeardBy,
+        Action::HeardByUp,
+        Action::HeardByDown,
+        Action::ToggleNetworkSpots,
     ];
 
     /// Position in [`Action::ALL`]. Exhaustive with no `_` arm, so a new
@@ -628,6 +644,11 @@ impl Action {
             Action::TxDriveDown => 139,
             Action::TxDriveUp => 140,
             Action::ToggleTxDriveMode => 141,
+            Action::OpenHeardBy => 151,
+            Action::CloseHeardBy => 152,
+            Action::HeardByUp => 153,
+            Action::HeardByDown => 154,
+            Action::ToggleNetworkSpots => 155,
         }
     }
 
@@ -787,7 +808,12 @@ impl Action {
             | Action::BandFilterChar(_)
             | Action::BandFilterBackspace
             | Action::KeepBandFilterText
-            | Action::CancelBandFilterPrompt => false,
+            | Action::CancelBandFilterPrompt
+            | Action::OpenHeardBy
+            | Action::CloseHeardBy
+            | Action::HeardByUp
+            | Action::HeardByDown
+            | Action::ToggleNetworkSpots => false,
         }
     }
 }

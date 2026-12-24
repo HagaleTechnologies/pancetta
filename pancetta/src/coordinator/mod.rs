@@ -36,6 +36,7 @@ mod gain_sweep_runtime;
 mod hamlib;
 pub use hamlib::apply_receive_gain_preset;
 mod health;
+mod heard_by;
 pub(crate) mod mode_dial;
 mod n1mm_udp;
 mod pipeline;
@@ -1820,6 +1821,11 @@ pub struct ApplicationCoordinator {
     /// registered at completion and updated by the upload worker's result
     /// paths. Snapshotted by the TUI relay on its health tick.
     pub(crate) qso_upload_statuses: qso_upload_status::SharedUploadStatusRegistry,
+    /// PAN-569: the display-only PSKReporter heard-by snapshot, written by
+    /// the heard-by task and read by the TUI relay (I49).
+    pub(crate) heard_by: heard_by::SharedHeardBy,
+    /// PAN-569: wakes the heard-by task when the operator opens the view.
+    pub(crate) heard_by_refresh: Arc<tokio::sync::Notify>,
     qso_logged: qso_logged::QsoLoggedRelay,
     /// PAN-274: every ADIF subscriber this process started, and the signal that
     /// asks them to finish. Shared with each Qso start, so a supervisor restart
@@ -2177,6 +2183,10 @@ pub(crate) fn component_restart_policy(id: ComponentId) -> RestartPolicy {
         // Display-only WSJT-X decodes (PAN-434); a restart would need a
         // socket rebind, so the listener degrades and is reported instead.
         ComponentId::WsjtxDecodeListener => RestartPolicy::DegradeOnly,
+        // Display-only PSKReporter heard-by query (PAN-569). A restart would
+        // build a fresh client that has forgotten its five-minute floor, so
+        // it degrades and is reported instead.
+        ComponentId::PskReporterHeardBy => RestartPolicy::DegradeOnly,
     }
 }
 
@@ -2223,7 +2233,8 @@ pub(crate) fn qso_drop_for(
         | ComponentId::RemoteGateway
         | ComponentId::Autonomous
         | ComponentId::WsjtxUdp
-        | ComponentId::WsjtxDecodeListener => None,
+        | ComponentId::WsjtxDecodeListener
+        | ComponentId::PskReporterHeardBy => None,
     }
 }
 
@@ -2245,6 +2256,9 @@ fn degradation_message(id: ComponentId) -> &'static str {
         ComponentId::StationAgent => "Remote-TX security agent lost -- remote TX disarmed",
         ComponentId::WsjtxDecodeListener => {
             "WSJT-X decode listener stopped -- no WSJT-X decodes until restart"
+        }
+        ComponentId::PskReporterHeardBy => {
+            "PSKReporter heard-by stopped -- heard-by view not updating until restart"
         }
         _ => "Component failed",
     }
@@ -2738,6 +2752,8 @@ impl ApplicationCoordinator {
             upload_outbox: None,
             upload_outbox_task: None,
             qso_upload_statuses: qso_upload_status::UploadStatusRegistry::shared(),
+            heard_by: heard_by::new_shared(),
+            heard_by_refresh: Arc::new(tokio::sync::Notify::new()),
             qso_logged: qso_logged::QsoLoggedRelay::new(message_bus.clone(), display_feed_enabled),
             adif_subscribers: qso::AdifSubscribers::new(),
             upload_health: Arc::new(std::sync::Mutex::new(Default::default())),
@@ -3039,6 +3055,9 @@ impl ApplicationCoordinator {
         // Under `--replay` this starts the component in its uploads-disabled
         // (noop drain) form -- see `start_pskreporter_component`.
         self.start_pskreporter_component().await?;
+        // PAN-569: opt-in, display-only heard-by query (off, replay and
+        // N0CALL start nothing).
+        self.start_heard_by_component().await?;
         self.start_display_feed().await?;
         self.start_remote_gateway_component().await?;
         self.start_station_agent_component().await?;
@@ -5626,6 +5645,10 @@ mod tests {
             component_restart_policy(ComponentId::WsjtxDecodeListener),
             DegradeOnly
         );
+        assert_eq!(
+            component_restart_policy(ComponentId::PskReporterHeardBy),
+            DegradeOnly
+        );
     }
 
     #[test]
@@ -5651,6 +5674,7 @@ mod tests {
             ComponentId::Autonomous,
             ComponentId::WsjtxUdp,
             ComponentId::WsjtxDecodeListener,
+            ComponentId::PskReporterHeardBy,
         ] {
             assert!(qso_drop_for(id).is_none(), "{id}");
         }
@@ -5668,6 +5692,7 @@ mod tests {
             ComponentId::StationAgent,
             ComponentId::Audio,
             ComponentId::WsjtxDecodeListener,
+            ComponentId::PskReporterHeardBy,
         ] {
             assert_ne!(degradation_message(id), "Component failed", "{id}");
         }

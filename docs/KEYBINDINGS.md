@@ -57,6 +57,7 @@ Press `?` inside the TUI for the same list as an overlay.
 | `v / V` | Cycle activity view: Operate/Hunt/Run/Monitor |
 | `z` | Zoom focused panel (again/Esc to restore) |
 | `n / Shift+N` | Band Activity filter: n cycles needed / not worked / CQ only / all; Shift+N filters by call, grid or entity text; Esc clears |
+| `n (DX Hunter)` | DX Hunter: show or hide network-only rows (cqdx.io and DX cluster spots) |
 | `a` | Toggle autonomous mode |
 | `Shift+P` | Pause / resume autonomous |
 | `Shift+M` | Cycle operating mode (FT8 → FT4; waits for coordinator confirm) |
@@ -83,6 +84,7 @@ Press `?` inside the TUI for the same list as an overlay.
 | `Shift+S` | Toggle station-health panel (is the station healthy?) |
 | `!` | Acknowledge yellow readiness warnings (red blockers stay until resolved) |
 | `Shift+R` | Toggle Recent-QSOs panel (retained terminal-QSO outcome history) |
+| `Shift+Y` | Who hears you: PSKReporter reports of your signal (opt-in) |
 | `w` | Why this station? Reason and score breakdown for the focused station |
 | `x` | Clear decoded messages (press twice within 3s) |
 

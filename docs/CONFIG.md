@@ -1176,6 +1176,9 @@ software_version = "0.9.6"   # informational only
 
 [network.psk_reporter.filters]
 enabled_modes = ["PSK31", "PSK63", "FT8", "FT4", "JS8"]
+
+[network.psk_reporter.heard_by]
+enabled = false
 ```
 
 `max_pending_reports` (PAN-285) is how many reception reports Pancetta
@@ -1185,6 +1188,34 @@ log says how many were dropped. When the server is reachable again, the
 backlog goes out in datagrams of at most 1400 bytes. The queue is in
 memory only, so a restart empties it. It must be at least 1 when
 `enabled = true`.
+
+### `[network.psk_reporter.heard_by]` — who hears you (PAN-569)
+
+When nobody answers, PSKReporter can tell you whether your signal is getting
+out. With this key on, pancetta asks pskreporter.info which stations reported
+your signal in the last 30 minutes. `Shift+Y` lists them with SNR, distance
+and age, farthest first, and the TX strip shows a summary
+(`heard by 12, best 9,400 km`) when it has room. It is off by default because
+it sends your callsign to a third party.
+
+```toml
+[network.psk_reporter.heard_by]
+enabled = true
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `enabled` | bool | `false` | Ask pskreporter.info which stations reported your signal, for the Shift+Y view and the TX-strip summary. Sends `[station].callsign` and nothing else, at most once every 5 minutes, only within 30 minutes of a transmission. Independent of `[network.psk_reporter] enabled`. Restart required. |
+
+The one request pancetta sends (station K5TEST) is
+`GET https://retrieve.pskreporter.info/query?senderCallsign=K5TEST&flowStartSeconds=-1800&rronly=1&noactive=1`
+with the User-Agent `pancetta/<version>`. It carries no email address, no grid
+and no other station data. Uploads (`[network.psk_reporter] enabled = true`)
+do not turn this on, and this does not turn uploads on. `--replay` never
+queries, and a station still on `N0CALL` never queries. The client itself
+refuses a second query within 5 minutes of the last attempt, failed attempts
+included. The reports are display only: they never change scoring, power,
+band, offset or any autonomous choice.
 
 ### `[network.dx_cluster.filtering]` — which cluster spots reach DX Hunter
 
@@ -1524,8 +1555,9 @@ warning:
 Dark keeps the colours of earlier releases. Every panel and overlay, including
 the pickers and modals, follows the selected theme. `[ui.waterfall]` (below)
 sets the waterfall palette and gain. The remaining schema keys are listed in
-`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast` and
-the `[ui.waterfall]` palette and gain, those `[ui]` settings have no effect on
+`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast`, the
+`[ui.waterfall]` palette and gain, and `[ui.dx_hunter] show_network_spots`,
+those `[ui]` settings have no effect on
 the terminal layout or colours. Keybindings are not configurable;
 see [KEYBINDINGS.md](KEYBINDINGS.md), or press `?` in the TUI. The
 `[ui.keyboard]` section was removed in PAN-303. Old configs still load with
@@ -1583,6 +1615,25 @@ changes the data the TX allocator reads. The live rows (one per second) scale
 signal above the per-bin noise median over 12 dB, so on them the dB value is
 exact. The rows drawn once per decode window are stretched between that
 window's minimum and maximum, so on them it is approximate.
+
+### `[ui.dx_hunter]` — network-only rows in DX Hunter
+
+```toml
+[ui.dx_hunter]
+show_network_spots = true   # default false
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `show_network_spots` | bool | `false` | `true` shows DX Hunter rows for stations only cqdx.io or the DX cluster reported. `n` in DX Hunter flips it for the session. Display only; spot reporting is unaffected. Restart required. |
+
+A network-only row is a station someone else heard. Space on it QSYs and calls
+(PAN-287), so with the default `false` DX Hunter lists only stations pancetta
+or its same-host WSJT-X heard (PAN-590). Hidden rows still receive cqdx.io
+rarity and needs, so a later decode shows them complete. `n` with DX Hunter
+focused shows or hides them until the next start; the status line says
+`Network spots: on` or `Network spots: off`. Turning them off never stops
+pancetta reporting its own decodes to PSKReporter or cqdx.io.
 
 ---
 

@@ -13,6 +13,8 @@ publish.workspace = true
 
 [features]
 qrz-test-support = []
+# PAN-569: test-only clock and loopback URL for the heard-by client.
+pskreporter-test-support = []
 
 [dependencies]
 # Internal dependencies
