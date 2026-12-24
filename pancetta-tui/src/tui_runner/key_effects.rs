@@ -299,6 +299,14 @@ pub(super) const SCENARIOS: &[Scenario] = &[
         setup: |a| a.show_why = true,
     },
     Scenario {
+        name: "rich/heard-by",
+        rich: true,
+        setup: |a| {
+            a.show_heard_by = true;
+            a.heard_by = Some(heard_by_fixture());
+        },
+    },
+    Scenario {
         name: "rich/help",
         rich: true,
         setup: |a| a.help_visible = true,
@@ -430,6 +438,33 @@ fn placement_fixture() -> crate::app::PlacementView {
         bin_hz: 25.0,
         range: (200.0, 2600.0),
         received_at: UtcTimestamp::now(),
+    }
+}
+
+/// PAN-569: a three-row heard-by snapshot for the `rich/heard-by` scenario.
+fn heard_by_fixture() -> crate::heard_by::HeardBySnapshot {
+    use crate::heard_by::{HeardByReply, HeardByRow, HeardBySnapshot};
+    use pancetta_core::time::UtcTimestamp;
+    let at = |s: i64| UtcTimestamp::from_second(s).expect("in range");
+    let row = |call: &str, snr: i32, km: u32, hz: u64, heard: i64| HeardByRow {
+        callsign: call.to_string(),
+        snr_db: Some(snr),
+        distance_km: Some(km),
+        frequency_hz: hz,
+        heard_at: at(heard),
+    };
+    HeardBySnapshot {
+        last_good: Some(HeardByReply {
+            checked_at: at(1_797_968_940),
+            rows: vec![
+                row("JA1BBB", -18, 10_354, 14_075_130, 1_797_968_820),
+                row("G4AAA", -10, 7_644, 14_075_123, 1_797_968_880),
+                row("K1DDD-1", -5, 2_427, 14_075_140, 1_797_968_925),
+            ],
+            total: 3,
+        }),
+        unavailable_since: None,
+        transmitted_recently: true,
     }
 }
 
@@ -585,6 +620,8 @@ fn snapshot(app: &App) -> Vec<(&'static str, String)> {
         ),
         ("show_why", format!("{:?}", app.show_why)),
         ("why_scroll", format!("{:?}", app.why_scroll)),
+        ("show_heard_by", format!("{:?}", app.show_heard_by)),
+        ("heard_by_scroll", format!("{:?}", app.heard_by_scroll)),
         ("zoomed", format!("{:?}", app.zoomed)),
         ("active_panel", format!("{:?}", app.active_panel)),
         ("active_view", format!("{:?}", app.active_view)),

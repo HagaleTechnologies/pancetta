@@ -50,6 +50,7 @@ pub enum Scope {
     Health,
     RecentQsos,
     Why,
+    HeardBy,
     Main,
 }
 
@@ -72,10 +73,11 @@ pub struct ScopeFlags {
     pub health: bool,
     pub recent_qsos: bool,
     pub why: bool,
+    pub heard_by: bool,
 }
 
 impl Scope {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Global,
         Self::OutOfBandAck,
         Self::QuitConfirm,
@@ -93,6 +95,7 @@ impl Scope {
         Self::Health,
         Self::RecentQsos,
         Self::Why,
+        Self::HeardBy,
         Self::Main,
     ];
     pub fn of(f: &ScopeFlags) -> Self {
@@ -143,6 +146,9 @@ impl Scope {
         }
         if f.why {
             return Self::Why;
+        }
+        if f.heard_by {
+            return Self::HeardBy;
         }
         Self::Main
     }
@@ -350,6 +356,7 @@ impl KeyContext {
                 health: app.show_health,
                 recent_qsos: app.show_recent_qsos,
                 why: app.show_why,
+                heard_by: app.show_heard_by,
             }),
             panel: app.active_panel,
             zoomed: app.zoomed,
@@ -739,6 +746,20 @@ pub const MODAL_BINDINGS: &[Chord] = &[
         Mods::Any,
         When::Always,
         Action::WhyDown,
+    ),
+    ch(
+        Scope::HeardBy,
+        KeyCode::Up,
+        Mods::Any,
+        When::Always,
+        Action::HeardByUp,
+    ),
+    ch(
+        Scope::HeardBy,
+        KeyCode::Down,
+        Mods::Any,
+        When::Always,
+        Action::HeardByDown,
     ),
 ];
 
@@ -1149,6 +1170,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 When::Always,
                 Action::AbortSelectedQso,
             ),
+            ch(
+                Scope::HeardBy,
+                KeyCode::Char('k'),
+                Mods::Bare,
+                When::Always,
+                Action::AbortSelectedQso,
+            ),
             main_when(c('k'), Mods::Bare, When::Always, Action::AbortSelectedQso),
         ],
     ),
@@ -1512,6 +1540,22 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         ],
     ),
     kb(
+        "Shift+Y",
+        "Who hears you: PSKReporter reports of your signal (opt-in)",
+        Category::Diagnostics,
+        false,
+        &[
+            ch(
+                Scope::HeardBy,
+                KeyCode::Char('Y'),
+                Mods::Any,
+                When::Always,
+                Action::CloseHeardBy,
+            ),
+            main(c('Y'), Action::OpenHeardBy),
+        ],
+    ),
+    kb(
         "w",
         "Why this station? Reason and score breakdown for the focused station",
         Category::Diagnostics,
@@ -1686,6 +1730,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 When::Always,
                 Action::CloseWhy,
             ),
+            ch(
+                Scope::HeardBy,
+                KeyCode::Esc,
+                Mods::Any,
+                When::Always,
+                Action::CloseHeardBy,
+            ),
             main_when(
                 KeyCode::Esc,
                 Mods::Any,
@@ -1822,7 +1873,7 @@ mod tests {
 
     #[test]
     fn scope_precedence_matches_the_legacy_if_chain() {
-        for mask in 0u32..(1 << 16) {
+        for mask in 0u32..(1 << 17) {
             let bit = |n: u32| mask & (1u32 << n) != 0u32;
             let f = ScopeFlags {
                 out_of_band_ack: bit(0),
@@ -1841,6 +1892,7 @@ mod tests {
                 recent_qsos: bit(13),
                 why: bit(14),
                 band_filter_prompt: bit(15),
+                heard_by: bit(16),
             };
             let rig = if bit(5) {
                 Scope::RigBookmarkName
@@ -1864,6 +1916,7 @@ mod tests {
                 (bit(12), Scope::Health),
                 (bit(13), Scope::RecentQsos),
                 (bit(14), Scope::Why),
+                (bit(16), Scope::HeardBy),
                 (true, Scope::Main),
             ]
             .into_iter()
@@ -2063,7 +2116,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 53);
+        assert_eq!(KEYBINDINGS.len(), 54);
     }
 
     #[test]

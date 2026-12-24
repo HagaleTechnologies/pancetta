@@ -3,6 +3,7 @@
 use crate::{DxError, DxErrorInner};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
+use std::sync::{Arc, Mutex};
 
 /// A 503 with an empty body.
 pub(crate) const STATUS_503: &str =
@@ -33,6 +34,51 @@ pub(crate) fn serve_raw_bytes(n: usize, raw: Vec<u8>) -> SocketAddr {
         }
     });
     addr
+}
+
+/// Answer each of the next connections with the next raw response in
+/// `responses`, recording every request target (the path and query of
+/// `GET <target> HTTP/1.1`) before answering (PAN-569).
+pub(crate) fn serve_recorded(responses: Vec<String>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let targets = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&targets);
+    std::thread::spawn(move || {
+        for raw in responses {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut head = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = String::from_utf8_lossy(&head);
+            if let Some(target) = head
+                .lines()
+                .next()
+                .and_then(|l| l.split_whitespace().nth(1))
+            {
+                recorded.lock().unwrap().push(target.to_string());
+            }
+            let _ = stream.write_all(raw.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+    (addr, targets)
+}
+
+/// A complete `200 OK` raw response carrying `body` as `text/xml`.
+pub(crate) fn ok_xml(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/xml; charset=UTF-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 /// What a [`serve_chunked`] server managed to send.
