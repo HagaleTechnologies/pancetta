@@ -372,9 +372,17 @@ so far, in a fixed priority order. Stages, in execution order:
 sync candidates ranked by sync score
         |
         v
-  S1-floor   -- top-ranked candidates, decoded UNCONDITIONALLY
-        |       (always runs -- this alone matches the pre-overhaul
-        |        single-pass decoder's recall floor)
+  S1-floor   -- top-ranked candidates; their coarse attempts run
+        |       UNCONDITIONALLY (always runs -- this alone matches the
+        |       pre-overhaul single-pass decoder's recall floor). The
+        |       FFT sweep after a failed coarse attempt is budget-gated
+        |       (FT8: PAN-313; FT4: PAN-591). On FT8 the sweep and AP
+        |       retry run inside S1-floor; on FT4 S1-floor is coarse only
+        v
+  S1-sweep   -- FT4 only (PAN-591): each failed floor candidate's
+        |       follow-up (budgeted FFT sweep, then the AP retry),
+        |       best-first -- clear of every coarse decode before next
+        |       to one, then by sync score -- dispatched in that order
         v
   S2-rest    -- remaining candidates, gated by DecodeBudget.has_time()
         |       (skipped once the budget is exhausted)
