@@ -4419,22 +4419,9 @@ impl Ft8Decoder {
                 let fft_buffer = vec![Complex::new(0.0, 0.0); sps];
                 (ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer)
             };
-<<<<<<< HEAD
-            // The LDPC decoder tier a candidate's sync score selects. One
-            // helper for `decode_candidate_op` and the PAN-592 `ap-retry`
-            // stage, so a deferred AP retry uses the same decoder the
-            // in-attempt retry did.
-            fn ldpc_tier<'l>(
-                sync_score: f64,
-                low: &'l LdpcDecoder,
-                mid: &'l LdpcDecoder,
-                high: &'l LdpcDecoder,
-            ) -> &'l LdpcDecoder {
-                if sync_score > ADAPTIVE_HIGH_SCORE {
-                    low
-                } else if sync_score > ADAPTIVE_MID_SCORE {
-=======
-            // LDPC tier by sync score, shared by every candidate op below.
+            // LDPC tier by sync score, shared by every candidate op below
+            // and by the PAN-592 `ap-retry` stage, so a deferred AP retry
+            // uses the same decoder the in-attempt retry did.
             fn ldpc_tier<'d>(
                 candidate: &CostasCandidate,
                 low: &'d LdpcDecoder,
@@ -4444,17 +4431,13 @@ impl Ft8Decoder {
                 if candidate.sync_score > ADAPTIVE_HIGH_SCORE {
                     low
                 } else if candidate.sync_score > ADAPTIVE_MID_SCORE {
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
                     mid
                 } else {
                     high
                 }
             }
-<<<<<<< HEAD
             // PAN-592: FT8 defers the AP retry to the `ap-retry` stage.
             let defer_ap_retry = ap_retry_deferred(&ctx);
-=======
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
             let decode_candidate_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer): &mut (
                     LdpcDecoder,
@@ -4465,11 +4448,7 @@ impl Ft8Decoder {
                 ),
                  candidate: &CostasCandidate|
                  -> Option<DecodedMessage> {
-<<<<<<< HEAD
-                    let ldpc = ldpc_tier(candidate.sync_score, ldpc_low, ldpc_mid, ldpc_high);
-=======
                     let ldpc = ldpc_tier(candidate, ldpc_low, ldpc_mid, ldpc_high);
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
                     decode_candidate_with_bessel_fallback(
                         &ctx,
                         candidate,
@@ -4573,17 +4552,11 @@ impl Ft8Decoder {
             // below) — an expired budget no longer burns ~80k
             // FFTs of floor sweep before S2-rest ever checks the clock.
             //
-<<<<<<< HEAD
             // PAN-592: on FT8 the floor's unconditional work is the ordinary
             // attempt only (AP0 plus the budget-gated Bessel and FFT
             // refinements). Its AP retries run later, in the budget-gated
             // `ap-retry` stage below.
-            let floor_start = Instant::now();
-            let mut floor_results: Vec<Option<DecodedMessage>> = floor_slice
-                .par_iter()
-                .map_init(&ldpc_init, &decode_candidate_op)
-                .collect();
-=======
+            //
             // PAN-591 (FT4 only, `floor_follow_up_deferred`): S1-floor
             // runs every floor candidate's coarse attempt alone, and a new
             // "S1-sweep" stage then runs the rest of each failed floor
@@ -4606,7 +4579,6 @@ impl Ft8Decoder {
                     .map_init(&ldpc_init, &decode_candidate_op)
                     .collect()
             };
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
             let floor_done = floor_results.iter().filter(|m| m.is_some()).count() as u32;
             self.current_budget_report.stages.push((
                 "S1-floor",
@@ -4768,7 +4740,7 @@ impl Ft8Decoder {
                             return (*index, None);
                         }
                         let candidate = &sync_candidates[*index];
-                        let ldpc = ldpc_tier(candidate.sync_score, &state.0, &state.1, &state.2);
+                        let ldpc = ldpc_tier(candidate, &state.0, &state.1, &state.2);
                         (
                             *index,
                             par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
@@ -32312,14 +32284,13 @@ mod fft_fallback_budget_tests {
 mod subtraction_cost_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "decoder/tests/ap_retry_budget_tests.rs"]
 mod ap_retry_budget_tests;
-=======
+
+#[cfg(test)]
 #[path = "decoder/tests/ft4_follow_up_tests.rs"]
 mod ft4_follow_up_tests;
 
 #[cfg(test)]
 #[path = "decoder/tests/ft4_sweep_budget_tests.rs"]
 mod ft4_sweep_budget_tests;
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08

@@ -20,7 +20,6 @@
 //! FFT refinement can be skipped. Checks happen between work items, so an
 //! in-flight attempt can overrun the deadline.
 //!
-<<<<<<< HEAD
 //! PAN-592 scheduling policy (FT8 only): the a-priori (AP) retries (AP1, one
 //! AP2 per recent call, AP3, the AP4 tokens, AP4) are OPTIONAL work too.
 //! They no longer run inside each candidate's attempt; the `ap-retry` stage
@@ -30,15 +29,15 @@
 //! QSO partner's frequency go first. With an unlimited budget the decodes
 //! are the same as before. At Eco (1 ms) no budget is left after
 //! `S1-floor`, so Eco runs no AP retries. FT4 and FT2 keep the AP retry
-//! inside the candidate attempt with no budget check.
-=======
+//! inside the candidate attempt with no budget check (for FT4 floor
+//! candidates that is the `S1-sweep` follow-up, below).
+//!
 //! PAN-591 (FT4 only): the FT4 floor runs every candidate's coarse attempt
 //! first ("S1-floor"), then the failed floor candidates' follow-ups
 //! best-first ("S1-sweep": candidates clear of every coarse decode before
 //! those next to one, higher sync score first). A follow-up is the budgeted
 //! sweep and then the AP retry; the sweep obeys the budget, the AP retry
 //! does not yet. FT8 keeps its whole-attempt floor and its stage rows.
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
 
 use std::time::{Duration, Instant};
 

@@ -373,25 +373,18 @@ so far, in a fixed priority order. Stages, in execution order:
 sync candidates ranked by sync score
         |
         v
-<<<<<<< HEAD
-  S1-floor   -- top-ranked candidates, decoded UNCONDITIONALLY
-        |       (always runs -- this alone matches the pre-overhaul
-        |        single-pass decoder's recall floor). On FT8 the
-        |       unconditional work is the ordinary attempt only; the
-        |       a-priori retries moved to ap-retry (PAN-592)
-=======
   S1-floor   -- top-ranked candidates; their coarse attempts run
         |       UNCONDITIONALLY (always runs -- this alone matches the
         |       pre-overhaul single-pass decoder's recall floor). The
         |       FFT sweep after a failed coarse attempt is budget-gated
-        |       (FT8: PAN-313; FT4: PAN-591). On FT8 the sweep and AP
-        |       retry run inside S1-floor; on FT4 S1-floor is coarse only
+        |       (FT8: PAN-313; FT4: PAN-591). On FT8 the sweep runs
+        |       inside S1-floor and the a-priori retries moved to
+        |       ap-retry (PAN-592); on FT4 S1-floor is coarse only
         v
   S1-sweep   -- FT4 only (PAN-591): each failed floor candidate's
         |       follow-up (budgeted FFT sweep, then the AP retry),
         |       best-first -- clear of every coarse decode before next
         |       to one, then by sync score -- dispatched in that order
->>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
         v
   S2-rest    -- remaining candidates, gated by DecodeBudget.has_time()
         |       (skipped once the budget is exhausted)
@@ -403,7 +396,8 @@ sync candidates ranked by sync score
         |       ("ap-retry", wall ms, decodes, skipped) and
         |       ("ap-retry-work", worker ms, candidates, BP runs). Eco
         |       (1 ms) has no budget left here, so it runs no AP retries.
-        |       FT4/FT2 keep the AP retry inside the candidate attempt
+        |       FT4/FT2 keep the AP retry, unbudgeted, inside the
+        |       candidate attempt (FT4 floor: in the S1-sweep follow-up)
         v
   S3         -- BP escalation ladder: candidates that fail LDPC at a
         |       floor iteration count get a continued (not restarted)
