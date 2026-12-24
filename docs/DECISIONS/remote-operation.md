@@ -1282,10 +1282,16 @@ when that contract exists; this ticket does not wait for it.
 `pancetta-protocol/tests/fixtures/rig-api.v1.schema.json` is a verbatim copy of
 `contracts/rig/rig-api.v1.schema.json` from dispensa commit
 `869efaa7d565dcb15f81b4003643bd3da53012ca` (v1.4). On a contract bump,
-re-vendor the upstream bytes, update the source revision and version assertion
-in `rig_api_conformance.rs`, and run `cargo test --locked -p pancetta-protocol
---test rig_api_conformance`. The existing Workspace Tests CI lane runs this
-suite, including for a change to the vendored schema alone.
+re-vendor the upstream bytes, update the source revision, the version assertion
+and `VENDORED_SCHEMA_SHA256` in `rig_api_conformance.rs`, and run `cargo test
+--locked -p pancetta-protocol --test rig_api_conformance`. Fill
+`NOT_YET_IMPLEMENTED_EVENTS`, `NOT_YET_IMPLEMENTED_COMMANDS` and
+`NOT_YET_EMITTED_PROPERTIES` from the drift errors the suite then prints, never
+from a contract summary; the suite fails on an entry it does not need. The
+sha256 pin (PAN-535) makes any other edit to the fixture fail, and
+`check_schema` asserts `format` keywords such as `date-time`. The existing
+Workspace Tests CI lane runs this suite, including for a change to the vendored
+schema alone.
 
 ## rig-api v1.5 qsoLogged (PAN-530)
 
@@ -1330,7 +1336,10 @@ The vendored rig-api.v1 fixture is still v1.4 because dispensa's v1.5 bytes
 were unavailable to this ticket-scoped worker. The protocol tests pin the
 v1.5 wire shape and mark `qsoLogged` as ahead of the fixture. Byte-level
 schema validation requires a follow-up re-vendor from dispensa. This change
-implements an existing contract and makes no dispensa proposal.
+implements an existing contract and makes no dispensa proposal. PAN-535 has
+prepared the suite for that re-vendor (sha256 pin, `date-time` assertions,
+not-yet-implemented lists), and the re-vendor itself still waits on read access
+to dispensa.
 
 ## Two trust roots (PAN-362)
 

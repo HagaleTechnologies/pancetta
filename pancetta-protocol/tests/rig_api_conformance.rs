@@ -3,6 +3,11 @@
 //! Import: GitHub fetch_file(repository_full_name="hagaletechnologies/dispensa",
 //! path="contracts/rig/rig-api.v1.schema.json", ref="869efaa") copied verbatim
 //! to tests/fixtures/rig-api.v1.schema.json; local and upstream bytes compared.
+//! Bytes: 18,079, sha256 ebb6456a7c569c1393b6b56eb0b49415da271ad109a9a308a2fb90d226351a62
+//! (`VENDORED_SCHEMA_SHA256`, pinned 2026-12-24 by PAN-535).
+//! PAN-535 re-vendors dispensa v1.5 once its bytes can be read: replace the file, update
+//! this header, the sha256 pin and the version assertion, drop the Branch D exemption, and
+//! fill the `NOT_YET_*` lists from the drift errors the suite prints.
 use boon::{Compiler, Schemas};
 use pancetta_core::time::UtcTimestamp;
 use pancetta_core::{slot::SlotParity, ResponseStep, TxPolicy};
@@ -12,11 +17,27 @@ use pancetta_protocol::{
     StateSnapshot, Welcome, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 const RAW: &str = include_str!("fixtures/rig-api.v1.schema.json");
+/// sha256 of `RAW`, lowercase hex. A re-vendor updates it together with the header;
+/// any other edit to the fixture fails `vendored_schema_bytes_match_pinned_sha256`.
+const VENDORED_SCHEMA_SHA256: &str =
+    "ebb6456a7c569c1393b6b56eb0b49415da271ad109a9a308a2fb90d226351a62";
 // Branch D: qsoLogged precedes the currently vendored v1.4 fixture. PAN-535 re-vendors v1.5.
 const AHEAD_OF_FIXTURE_EVENTS: &[&str] = &["qsoLogged"];
+/// `serverEvent` members of the fixture that pancetta does not emit yet. Fill it from the
+/// `missing samples [...]` drift error; `not_yet_implemented_entries_are_each_needed`
+/// fails on an entry the suite does not need.
+const NOT_YET_IMPLEMENTED_EVENTS: &[&str] = &[];
+/// `clientCommand` members of the fixture that pancetta does not accept yet.
+const NOT_YET_IMPLEMENTED_COMMANDS: &[&str] = &[];
+/// (`serverEvent` member tag, property) pairs that pancetta never emits, at any depth
+/// under that member. Fill it from `declared but unemitted [...]` drift errors. An entry
+/// never excuses a property the member lists in `required`.
+const NOT_YET_EMITTED_PROPERTIES: &[(&str, &str)] = &[];
 fn schema() -> Value {
     serde_json::from_str(RAW).unwrap()
 }
@@ -326,20 +347,64 @@ fn branches<'a>(
     Ok(out)
 }
 
+fn check_events(s: &Value, samples: &[(String, Value, Value)]) -> Result<(), String> {
+    check_schema(
+        s,
+        "serverEvent",
+        "event",
+        samples,
+        AHEAD_OF_FIXTURE_EVENTS,
+        NOT_YET_IMPLEMENTED_EVENTS,
+        NOT_YET_EMITTED_PROPERTIES,
+    )
+}
+fn check_commands(s: &Value, samples: &[(String, Value, Value)]) -> Result<(), String> {
+    check_schema(
+        s,
+        "clientCommand",
+        "cmd",
+        samples,
+        &[],
+        NOT_YET_IMPLEMENTED_COMMANDS,
+        &[],
+    )
+}
+/// `ahead`: sampled tags the fixture does not have yet. `unimplemented`: fixture members
+/// with no samples. `unemitted`: (member tag, property) pairs no sample emits.
 fn check_schema(
     s: &Value,
     family: &str,
     tag_key: &str,
     samples: &[(String, Value, Value)],
     ahead: &[&str],
+    unimplemented: &[&str],
+    unemitted: &[(&str, &str)],
 ) -> Result<(), String> {
     let branches = branches(s, family, tag_key)?;
+    for tag in unimplemented {
+        if !branches.contains_key(tag) {
+            return Err(format!(
+                "{family}: not-yet-implemented {tag:?} is not in the fixture"
+            ));
+        }
+    }
+    for (tag, property) in unemitted {
+        if !branches.contains_key(tag) {
+            return Err(format!(
+                "{family}: not-yet-emitted ({tag:?}, {property:?}) names a member that is not in the fixture"
+            ));
+        }
+    }
     let mut by_tag: BTreeMap<&str, Vec<_>> = BTreeMap::new();
     for (tag, payload, frame) in samples {
         by_tag.entry(tag).or_default().push((payload, frame));
     }
     let sample_tags: BTreeSet<_> = by_tag.keys().copied().collect();
-    let schema_tags: BTreeSet<_> = branches.keys().copied().collect();
+    let schema_tags: BTreeSet<_> = branches
+        .keys()
+        .copied()
+        .filter(|tag| !unimplemented.contains(tag))
+        .collect();
     let expected_tags: BTreeSet<_> = schema_tags
         .union(&ahead.iter().copied().collect())
         .copied()
@@ -353,6 +418,7 @@ fn check_schema(
     }
     let id = s["$id"].as_str().ok_or("missing $id")?;
     let mut compiler = Compiler::new();
+    compiler.enable_format_assertions();
     compiler
         .add_resource(id, s.clone())
         .map_err(|e| e.to_string())?;
@@ -368,6 +434,7 @@ fn check_schema(
     let frame_schema = compiler
         .compile(&format!("{id}#/$defs/{frame_family}"), &mut schemas)
         .map_err(|e| e.to_string())?;
+    let mut absorbed = BTreeSet::new();
     for (tag, samples) in by_tag {
         if ahead.contains(&tag) {
             continue;
@@ -384,7 +451,14 @@ fn check_schema(
             .iter()
             .map(|&(payload, _)| (String::new(), payload))
             .collect();
-        compare_shape(s, branch, &payloads, &mut errors);
+        let skip: Vec<&str> = unemitted
+            .iter()
+            .filter(|&&(member, _)| member == tag)
+            .map(|&(_, property)| property)
+            .collect();
+        let mut used = BTreeSet::new();
+        compare_shape(s, branch, &payloads, &skip, &mut used, &mut errors);
+        absorbed.extend(used.into_iter().map(|property| (tag, property)));
         for (payload, frame) in samples {
             for (name, value, index) in [
                 ("branch", payload, branch_schema),
@@ -398,6 +472,13 @@ fn check_schema(
         }
         if !errors.is_empty() {
             return Err(format!("{tag}: {}", errors.join("; ")));
+        }
+    }
+    for &(tag, property) in unemitted {
+        if !absorbed.contains(&(tag, property.to_owned())) {
+            return Err(format!(
+                "{family}: not-yet-emitted ({tag:?}, {property:?}) is not needed: no sample of that member leaves it unemitted"
+            ));
         }
     }
     Ok(())
@@ -420,11 +501,14 @@ fn resolve<'a>(
     Ok((location, node))
 }
 // Values at the same schema location share a property set, including array items.
-// Keep each instance path for per-object required-field diagnostics.
+// Keep each instance path for per-object required-field diagnostics. A declared property
+// in `unemitted` may stay unemitted at any depth; each one excused goes into `used`.
 fn compare_shape(
     root: &Value,
     node: &Value,
     values: &[(String, &Value)],
+    unemitted: &[&str],
+    used: &mut BTreeSet<String>,
     errors: &mut Vec<String>,
 ) {
     let Some((path, _)) = values.first() else {
@@ -470,7 +554,14 @@ fn compare_shape(
                 }
             }
         }
-        let missing: Vec<_> = declared.difference(&emitted).collect();
+        let mut missing = Vec::new();
+        for property in declared.difference(&emitted) {
+            if unemitted.contains(property) {
+                used.insert((*property).to_owned());
+            } else {
+                missing.push(property);
+            }
+        }
         let extra: Vec<_> = emitted.difference(&declared).collect();
         if !missing.is_empty() || !extra.is_empty() {
             let location = if first_object_path.is_empty() {
@@ -483,7 +574,7 @@ fn compare_shape(
             ));
         }
         for (key, values) in children {
-            compare_shape(root, &props[key], &values, errors);
+            compare_shape(root, &props[key], &values, unemitted, used, errors);
         }
     } else if let Some(items) = node.get("items") {
         let mut elements = Vec::new();
@@ -494,7 +585,7 @@ fn compare_shape(
                 }
             }
         }
-        compare_shape(root, items, &elements, errors);
+        compare_shape(root, items, &elements, unemitted, used, errors);
     }
 }
 fn event_samples() -> Vec<(String, Value, Value)> {
@@ -564,19 +655,194 @@ fn vendored_schema_is_v1_4() {
     );
 }
 #[test]
-fn server_events_conform_and_round_trip() {
-    check_schema(
-        &schema(),
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
+fn vendored_schema_bytes_match_pinned_sha256() {
+    let digest = Sha256::digest(RAW.as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            write!(hex, "{byte:02x}").unwrap();
+            hex
+        });
+    assert_eq!(
+        digest, VENDORED_SCHEMA_SHA256,
+        "the vendored fixture changed: copy dispensa's bytes verbatim, then update the header and VENDORED_SCHEMA_SHA256"
+    );
+}
+#[test]
+fn not_yet_implemented_entries_are_each_needed() {
+    let s = schema();
+    let events = event_samples();
+    let commands = command_samples();
+    let without = |list: &[&'static str], index: usize| {
+        let mut list = list.to_vec();
+        list.remove(index);
+        list
+    };
+    for (index, tag) in NOT_YET_IMPLEMENTED_EVENTS.iter().enumerate() {
+        let error = check_schema(
+            &s,
+            "serverEvent",
+            "event",
+            &events,
+            AHEAD_OF_FIXTURE_EVENTS,
+            &without(NOT_YET_IMPLEMENTED_EVENTS, index),
+            NOT_YET_EMITTED_PROPERTIES,
+        )
+        .unwrap_err();
+        assert!(error.contains(&format!("{tag:?}")), "{error}");
+    }
+    for (index, tag) in NOT_YET_IMPLEMENTED_COMMANDS.iter().enumerate() {
+        let error = check_schema(
+            &s,
+            "clientCommand",
+            "cmd",
+            &commands,
+            &[],
+            &without(NOT_YET_IMPLEMENTED_COMMANDS, index),
+            &[],
+        )
+        .unwrap_err();
+        assert!(error.contains(&format!("{tag:?}")), "{error}");
+    }
+    for (index, (_, property)) in NOT_YET_EMITTED_PROPERTIES.iter().enumerate() {
+        let mut unemitted = NOT_YET_EMITTED_PROPERTIES.to_vec();
+        unemitted.remove(index);
+        let error = check_schema(
+            &s,
+            "serverEvent",
+            "event",
+            &events,
+            AHEAD_OF_FIXTURE_EVENTS,
+            NOT_YET_IMPLEMENTED_EVENTS,
+            &unemitted,
+        )
+        .unwrap_err();
+        assert!(error.contains(&format!("{property:?}")), "{error}");
+    }
+    let check_events_with = |unimplemented: &[&str], unemitted: &[(&str, &str)]| {
+        check_schema(
+            &s,
+            "serverEvent",
+            "event",
+            &events,
+            AHEAD_OF_FIXTURE_EVENTS,
+            unimplemented,
+            unemitted,
+        )
+    };
+    // A name absent from the fixture fails.
+    let mut typo = NOT_YET_IMPLEMENTED_EVENTS.to_vec();
+    typo.push("noSuchMember");
+    let error = check_events_with(&typo, NOT_YET_EMITTED_PROPERTIES).unwrap_err();
+    assert!(
+        error.contains("not-yet-implemented \"noSuchMember\" is not in the fixture"),
+        "{error}"
+    );
+    let mut typo = NOT_YET_IMPLEMENTED_COMMANDS.to_vec();
+    typo.push("noSuchMember");
+    let error = check_schema(&s, "clientCommand", "cmd", &commands, &[], &typo, &[]).unwrap_err();
+    assert!(error.contains("\"noSuchMember\""), "{error}");
+    let mut typo = NOT_YET_EMITTED_PROPERTIES.to_vec();
+    typo.push(("noSuchMember", "capabilities"));
+    let error = check_events_with(NOT_YET_IMPLEMENTED_EVENTS, &typo).unwrap_err();
+    assert!(error.contains("\"noSuchMember\""), "{error}");
+    // Listing a member that has samples fails.
+    let mut sampled = NOT_YET_IMPLEMENTED_EVENTS.to_vec();
+    sampled.push("decoded");
+    let error = check_events_with(&sampled, NOT_YET_EMITTED_PROPERTIES).unwrap_err();
+    assert!(error.contains("surplus samples [\"decoded\"]"), "{error}");
+    // Listing a property that every sample emits fails.
+    let mut emitted = NOT_YET_EMITTED_PROPERTIES.to_vec();
+    emitted.push(("frequency", "frequencyHz"));
+    let error = check_events_with(NOT_YET_IMPLEMENTED_EVENTS, &emitted).unwrap_err();
+    assert!(
+        error.contains("(\"frequency\", \"frequencyHz\") is not needed"),
+        "{error}"
+    );
+}
+#[test]
+fn not_yet_implemented_lists_excuse_only_the_listed_drift() {
+    // Stand-ins for contract additions pancetta does not implement yet: a new event
+    // member and an optional property on a member pancetta emits.
+    let mut s = schema();
+    s["$defs"]["serverEvent"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "type": "object",
+            "properties": {"event": {"const": "driftTestEvent"}},
+            "required": ["event"],
+            "additionalProperties": false
+        }));
+    let (index, _) = branches(&s, "serverEvent", "event").unwrap()["controlState"];
+    branch_mut(&mut s, "serverEvent", index)["properties"]["driftTestProperty"] =
+        json!({"type": "array", "items": {"type": "string"}});
+    let events = event_samples();
+    let run = |s: &Value, unimplemented: &[&str], unemitted: &[(&str, &str)]| {
+        check_schema(
+            s,
+            "serverEvent",
+            "event",
+            &events,
+            AHEAD_OF_FIXTURE_EVENTS,
+            unimplemented,
+            unemitted,
+        )
+    };
+    let error = run(&s, &[], &[]).unwrap_err();
+    assert!(
+        error.contains("missing samples [\"driftTestEvent\"]"),
+        "{error}"
+    );
+    let error = run(&s, &["driftTestEvent"], &[]).unwrap_err();
+    assert!(
+        error.contains("controlState")
+            && error.contains("declared but unemitted [\"driftTestProperty\"]"),
+        "{error}"
+    );
+    run(
+        &s,
+        &["driftTestEvent"],
+        &[("controlState", "driftTestProperty")],
     )
     .unwrap();
+    // An entry never excuses a property the member requires.
+    branch_mut(&mut s, "serverEvent", index)["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("driftTestProperty"));
+    let error = run(
+        &s,
+        &["driftTestEvent"],
+        &[("controlState", "driftTestProperty")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("missing required driftTestProperty"),
+        "{error}"
+    );
+}
+#[test]
+fn date_time_formats_are_asserted() {
+    let mut events = event_samples();
+    let (_, payload, frame) = events
+        .iter_mut()
+        .find(|(tag, _, _)| tag == "decoded")
+        .unwrap();
+    payload["decoded"]["timestamp"] = json!("not-a-date");
+    frame["event"] = payload.clone();
+    let error = check_events(&schema(), &events).unwrap_err();
+    assert!(
+        error.starts_with("decoded:") && error.contains("date-time"),
+        "{error}"
+    );
+}
+#[test]
+fn server_events_conform_and_round_trip() {
+    check_events(&schema(), &event_samples()).unwrap();
 }
 #[test]
 fn client_commands_conform_and_round_trip() {
-    check_schema(&schema(), "clientCommand", "cmd", &command_samples(), &[]).unwrap();
+    check_commands(&schema(), &command_samples()).unwrap();
 }
 #[test]
 fn handshake_frames_conform_and_round_trip() {
@@ -662,14 +928,7 @@ fn rename(s: &mut Value, family: &str, key: &str, tag: &str, old: &str, new: &st
 fn required_field_rename_reports_variant_and_fields() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap();
+    check_events(&s, &event_samples()).unwrap();
     rename(
         &mut s,
         "serverEvent",
@@ -679,14 +938,7 @@ fn required_field_rename_reports_variant_and_fields() {
         "freqHz",
         true,
     );
-    let e = check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap_err();
+    let e = check_events(&s, &event_samples()).unwrap_err();
     for part in ["frequency", "frequencyHz", "freqHz"] {
         assert!(e.contains(part), "{e}");
     }
@@ -695,7 +947,7 @@ fn required_field_rename_reports_variant_and_fields() {
 fn optional_field_rename_reports_variant_and_fields() {
     let mut s = schema();
     reference_union_member(&mut s, "clientCommand", "cmd", "callStation");
-    check_schema(&s, "clientCommand", "cmd", &command_samples(), &[]).unwrap();
+    check_commands(&s, &command_samples()).unwrap();
     let (index, branch) = branches(&s, "clientCommand", "cmd").unwrap()["callStation"];
     assert!(!branch["required"]
         .as_array()
@@ -730,7 +982,7 @@ fn optional_field_rename_reports_variant_and_fields() {
         schemas.validate(&call.1, index).is_ok(),
         "Boon alone must accept an optional rename in an open branch"
     );
-    let e = check_schema(&s, "clientCommand", "cmd", &command_samples(), &[]).unwrap_err();
+    let e = check_commands(&s, &command_samples()).unwrap_err();
     for part in ["callStation", "dxParity", "slotParity"] {
         assert!(e.contains(part), "{e}");
     }
@@ -739,28 +991,14 @@ fn optional_field_rename_reports_variant_and_fields() {
 fn renamed_discriminator_reports_tag_drift() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap();
+    check_events(&s, &event_samples()).unwrap();
     let (index, _) = branches(&s, "serverEvent", "event").unwrap()["frequency"];
     let b = branch_mut(&mut s, "serverEvent", index)
         .pointer_mut("/properties/event/const")
         .unwrap();
     assert_eq!(b, "frequency");
     *b = json!("dialFrequency");
-    let e = check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap_err();
+    let e = check_events(&s, &event_samples()).unwrap_err();
     assert!(
         e.contains("frequency") && e.contains("dialFrequency"),
         "{e}"
@@ -801,14 +1039,7 @@ fn nested_event_samples_cover_both_parities_and_null() {
 fn union_members_can_use_local_references() {
     let mut s = schema();
     reference_union_member(&mut s, "serverEvent", "event", "frequency");
-    check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap();
+    check_events(&s, &event_samples()).unwrap();
 }
 
 #[test]
@@ -823,14 +1054,7 @@ fn discriminator_field_rename_reports_variant_and_fields() {
         "kind",
         true,
     );
-    let error = check_schema(
-        &s,
-        "serverEvent",
-        "event",
-        &event_samples(),
-        AHEAD_OF_FIXTURE_EVENTS,
-    )
-    .unwrap_err();
+    let error = check_events(&s, &event_samples()).unwrap_err();
     for part in ["\"frequency\"", "\"event\"", "\"kind\""] {
         assert!(error.contains(part), "{error}");
     }
@@ -850,7 +1074,7 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("dxParity")
         .is_some());
     frame["command"] = payload.clone();
-    let command_result = check_schema(&s, "clientCommand", "cmd", &commands, &[]);
+    let command_result = check_commands(&s, &commands);
 
     let mut events = event_samples();
     let (_, payload, frame) = events
@@ -863,7 +1087,7 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("slotParity")
         .is_some());
     frame["event"] = payload.clone();
-    let event_result = check_schema(&s, "serverEvent", "event", &events, AHEAD_OF_FIXTURE_EVENTS);
+    let event_result = check_events(&s, &events);
     assert!(
         command_result.is_ok() && event_result.is_ok(),
         "{command_result:?}; {event_result:?}"
@@ -879,8 +1103,7 @@ fn optional_properties_can_be_omitted_from_individual_instances() {
         .remove("callSign")
         .is_some());
     frame["event"] = payload.clone();
-    let error =
-        check_schema(&s, "serverEvent", "event", &events, AHEAD_OF_FIXTURE_EVENTS).unwrap_err();
+    let error = check_events(&s, &events).unwrap_err();
     assert!(
         error.contains("/rows/0: missing required callSign"),
         "{error}"
