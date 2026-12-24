@@ -42,7 +42,7 @@ use rayon::prelude::*;
 use rustfft::FftPlanner;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use tracing::{debug, info};
 
@@ -4420,6 +4420,21 @@ impl Ft8Decoder {
                 let sweep_scratch = SweepScratch::new(ctx.protocol_params, ctx.symbol_fft);
                 (ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch)
             };
+            // LDPC tier by sync score, shared by every candidate op below.
+            fn ldpc_tier<'d>(
+                candidate: &CostasCandidate,
+                low: &'d LdpcDecoder,
+                mid: &'d LdpcDecoder,
+                high: &'d LdpcDecoder,
+            ) -> &'d LdpcDecoder {
+                if candidate.sync_score > ADAPTIVE_HIGH_SCORE {
+                    low
+                } else if candidate.sync_score > ADAPTIVE_MID_SCORE {
+                    mid
+                } else {
+                    high
+                }
+            }
             let decode_candidate_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
                     LdpcDecoder,
@@ -4430,13 +4445,7 @@ impl Ft8Decoder {
                 ),
                  candidate: &CostasCandidate|
                  -> Option<DecodedMessage> {
-                    let ldpc = if candidate.sync_score > ADAPTIVE_HIGH_SCORE {
-                        &*ldpc_low
-                    } else if candidate.sync_score > ADAPTIVE_MID_SCORE {
-                        &*ldpc_mid
-                    } else {
-                        &*ldpc_high
-                    };
+                    let ldpc = ldpc_tier(candidate, ldpc_low, ldpc_mid, ldpc_high);
                     decode_candidate_with_bessel_fallback(
                         &ctx,
                         candidate,
@@ -4447,6 +4456,59 @@ impl Ft8Decoder {
                                 ldpc,
                                 deep_decoder.as_ref(),
                                 sweep_scratch,
+                            )
+                        },
+                        || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
+                    )
+                };
+            // PAN-591 (FT4 floor): the coarse half of `decode_candidate_op`'s
+            // ordinary attempt, for "S1-floor"...
+            let coarse_op =
+                |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
+                    LdpcDecoder,
+                    LdpcDecoder,
+                    LdpcDecoder,
+                    Option<LdpcDecoder>,
+                    SweepScratch,
+                ),
+                 candidate: &CostasCandidate|
+                 -> Option<DecodedMessage> {
+                    let ldpc = ldpc_tier(candidate, ldpc_low, ldpc_mid, ldpc_high);
+                    par_decode_candidate_part(
+                        &ctx,
+                        candidate,
+                        ldpc,
+                        deep_decoder.as_ref(),
+                        sweep_scratch,
+                        AttemptPart::CoarseOnly,
+                    )
+                };
+            // ...and the rest of it for "S1-sweep": the budgeted sweep, then
+            // the AP retry, exactly as `decode_candidate_op` runs them after
+            // a failed coarse attempt (the Bessel retry is FT8-only, see
+            // `floor_follow_up_deferred`).
+            let follow_up_op =
+                |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
+                    LdpcDecoder,
+                    LdpcDecoder,
+                    LdpcDecoder,
+                    Option<LdpcDecoder>,
+                    SweepScratch,
+                ),
+                 candidate: &CostasCandidate|
+                 -> Option<DecodedMessage> {
+                    let ldpc = ldpc_tier(candidate, ldpc_low, ldpc_mid, ldpc_high);
+                    decode_candidate_with_bessel_fallback(
+                        &ctx,
+                        candidate,
+                        |attempt_ctx| {
+                            par_decode_candidate_part(
+                                attempt_ctx,
+                                candidate,
+                                ldpc,
+                                deep_decoder.as_ref(),
+                                sweep_scratch,
+                                AttemptPart::FollowUpOnly,
                             )
                         },
                         || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
@@ -4481,11 +4543,29 @@ impl Ft8Decoder {
             // optional refinement (see the `fft-fallback` row drained
             // below) — an expired budget no longer burns ~80k
             // FFTs of floor sweep before S2-rest ever checks the clock.
+            //
+            // PAN-591 (FT4 only, `floor_follow_up_deferred`): S1-floor
+            // runs every floor candidate's coarse attempt alone, and a new
+            // "S1-sweep" stage then runs the rest of each failed floor
+            // candidate's attempt (the budgeted sweep, then the AP retry)
+            // best-first (`follow_up_order`, dispatched by
+            // `claim_in_order`), so a finite budget is spent on every
+            // coarse attempt before any sweep and on the likeliest sweeps
+            // first. Under an unlimited budget every follow-up runs and
+            // the results equal the whole-attempt path's.
+            let defer_follow_up = floor_follow_up_deferred(ctx.protocol_params.protocol);
             let floor_start = Instant::now();
-            let floor_results: Vec<Option<DecodedMessage>> = floor_slice
-                .par_iter()
-                .map_init(&ldpc_init, &decode_candidate_op)
-                .collect();
+            let mut floor_results: Vec<Option<DecodedMessage>> = if defer_follow_up {
+                floor_slice
+                    .par_iter()
+                    .map_init(&ldpc_init, &coarse_op)
+                    .collect()
+            } else {
+                floor_slice
+                    .par_iter()
+                    .map_init(&ldpc_init, &decode_candidate_op)
+                    .collect()
+            };
             let floor_done = floor_results.iter().filter(|m| m.is_some()).count() as u32;
             self.current_budget_report.stages.push((
                 "S1-floor",
@@ -4494,6 +4574,46 @@ impl Ft8Decoder {
                 0,
             ));
             pass_floor_cost = pass_floor_cost.max(pass_start.elapsed());
+
+            // PAN-591 "S1-sweep" (FT4 only): every failed floor candidate
+            // gets its follow-up, even after the budget is spent — the
+            // sweep then refuses at its entry check (one clock read) and
+            // the AP retry runs as it always has. Row: (wall ms, decodes
+            // the follow-ups recovered, sweeps refused or cut short during
+            // the stage). `drain()` only reads, so the refusal count is a
+            // before/after difference; each refusal already marks the pass
+            // exhausted through the `fft-fallback` drain below.
+            if defer_follow_up {
+                let sweep_start = Instant::now();
+                let skips_before = fft_fallback_stats.drain().2;
+                let coarse_decoded: Vec<bool> = floor_results.iter().map(Option::is_some).collect();
+                let order = follow_up_order(floor_slice, &coarse_decoded);
+                let mut recovered = 0u32;
+                for (_, i, result) in claim_in_order(
+                    &order,
+                    rayon::current_num_threads(),
+                    ldpc_init,
+                    |state, i| follow_up_op(state, &floor_slice[i]),
+                ) {
+                    if result.is_some() {
+                        recovered += 1;
+                        floor_results[i] = result;
+                    }
+                }
+                let refused = fft_fallback_stats.drain().2 - skips_before;
+                self.current_budget_report.stages.push((
+                    "S1-sweep",
+                    sweep_start.elapsed().as_millis() as u32,
+                    recovered,
+                    refused,
+                ));
+                // S1-sweep is part of FT4's unconditional floor prefix (every
+                // failed floor candidate gets its follow-up, and the AP retry
+                // is unbudgeted), so the next pass's gate and the subtraction
+                // headroom must price it in, as FT8's whole-attempt floor is.
+                // No-op under an unlimited budget.
+                pass_floor_cost = pass_floor_cost.max(pass_start.elapsed());
+            }
 
             // S2-rest: only decoded if there's time left. Re-checked
             // mid-stream (not just once up front) via a shared
@@ -10507,8 +10627,125 @@ const FFT_FALLBACK_SWEEP_ESTIMATE: Duration = Duration::from_millis(20);
 /// immediately before each extraction attempt inside an admitted sweep.
 const FFT_FALLBACK_TRIAL_ESTIMATE: Duration = Duration::from_millis(2);
 
+/// PAN-313/PAN-591: protocols whose legacy FFT sweep obeys the decode
+/// budget (the entry and per-trial checks in `par_decode_candidate_part`).
+/// FT8 since PAN-313; FT4 since PAN-591, with the same estimates: before
+/// it, every FT4 floor candidate whose coarse attempt failed ran its whole
+/// 21-trial sweep at every budget, so Eco cost what Standard cost and
+/// Standard ran past its deadline. FT2 stays ungated (no measurement
+/// covers it). An exhaustive match, so a new protocol has to choose.
+fn fft_fallback_budgeted(protocol: crate::Protocol) -> bool {
+    match protocol {
+        crate::Protocol::Ft8 | crate::Protocol::Ft4 => true,
+        #[cfg(feature = "ft2")]
+        crate::Protocol::Ft2 => false,
+    }
+}
+
+/// PAN-591: protocols whose floor runs every candidate's coarse attempt
+/// first ("S1-floor") and the failed candidates' follow-ups best-first
+/// afterwards ("S1-sweep"). FT4 only.
+///
+/// Must stay false wherever the Bessel retry in
+/// `decode_candidate_with_bessel_fallback` can fire (FT8): that retry
+/// re-invokes the attempt closure, and a [`AttemptPart::FollowUpOnly`]
+/// re-invocation would skip the coarse trials the retry needs.
+fn floor_follow_up_deferred(protocol: crate::Protocol) -> bool {
+    match protocol {
+        crate::Protocol::Ft4 => true,
+        crate::Protocol::Ft8 => false,
+        #[cfg(feature = "ft2")]
+        crate::Protocol::Ft2 => false,
+    }
+}
+
+/// PAN-591: a failed floor candidate within this many tones of a
+/// coarse-decoded floor candidate (position `freq_bin + freq_sub /
+/// FREQ_OSR`, inclusive) is "shadowed" by it, when also within
+/// [`FOLLOW_UP_SHADOW_STEPS`].
+const FOLLOW_UP_SHADOW_TONES: f64 = 1.0;
+/// PAN-591: time half of the shadow window, in spectrogram time steps
+/// (inclusive). Two steps are one symbol at `TIME_OSR = 2`.
+const FOLLOW_UP_SHADOW_STEPS: f64 = 2.0;
+
+/// PAN-591: the order in which "S1-sweep" runs failed floor candidates'
+/// follow-ups. Returns the indices into `floor` whose coarse attempt
+/// failed (`coarse_decoded[i] == false`), sorted by:
+/// 1. unshadowed before shadowed (see [`FOLLOW_UP_SHADOW_TONES`]): on
+///    synthetic FT4 traces, shadowed sweeps spent ~19 % of sweep trials
+///    and only re-found their neighbour's coarse decode;
+/// 2. higher `sync_score` first (sweep success rate rises with it);
+/// 3. lower rank index first.
+///
+/// Under an unlimited budget every follow-up runs, so the order changes
+/// only which ones a finite budget reaches.
+fn follow_up_order(floor: &[CostasCandidate], coarse_decoded: &[bool]) -> Vec<usize> {
+    let pos = |c: &CostasCandidate| {
+        (
+            c.freq_bin as f64 + c.freq_sub as f64 / FREQ_OSR as f64,
+            c.time_step as f64,
+        )
+    };
+    let decoded: Vec<(f64, f64)> = floor
+        .iter()
+        .zip(coarse_decoded)
+        .filter(|(_, &d)| d)
+        .map(|(c, _)| pos(c))
+        .collect();
+    let shadowed = |c: &CostasCandidate| {
+        let (f, t) = pos(c);
+        decoded.iter().any(|&(df, dt)| {
+            (f - df).abs() <= FOLLOW_UP_SHADOW_TONES && (t - dt).abs() <= FOLLOW_UP_SHADOW_STEPS
+        })
+    };
+    let mut keyed: Vec<(bool, usize)> = (0..floor.len())
+        .filter(|&i| !coarse_decoded.get(i).copied().unwrap_or(false))
+        .map(|i| (shadowed(&floor[i]), i))
+        .collect();
+    keyed.sort_by(|&(sa, a), &(sb, b)| {
+        sa.cmp(&sb)
+            .then(floor[b].sync_score.total_cmp(&floor[a].sync_score))
+            .then(a.cmp(&b))
+    });
+    keyed.into_iter().map(|(_, i)| i).collect()
+}
+
+/// PAN-591: run `op` on every index in `order`, handing out positions
+/// 0, 1, 2 ... from one shared cursor so the best-priority work starts
+/// first on every worker. A plain `par_iter` over `order` would not keep
+/// priority: rayon splits the slice into contiguous blocks, so with four
+/// threads the lowest-priority quarter would start at once alongside the
+/// best. Returns `(claim position, index, result)`; claim position `k`
+/// always ran `order[k]`, and each position is claimed exactly once.
+/// With one worker the results come back in position order.
+fn claim_in_order<S: Send, R: Send>(
+    order: &[usize],
+    workers: usize,
+    init: impl Fn() -> S + Sync + Send,
+    op: impl Fn(&mut S, usize) -> R + Sync + Send,
+) -> Vec<(usize, usize, R)> {
+    if order.is_empty() {
+        return Vec::new();
+    }
+    let cursor = AtomicUsize::new(0);
+    (0..workers.clamp(1, order.len()))
+        .into_par_iter()
+        .map_init(&init, |state, _| {
+            let mut out = Vec::new();
+            loop {
+                let k = cursor.fetch_add(1, Ordering::Relaxed);
+                let Some(&i) = order.get(k) else { break };
+                out.push((k, i, op(state, i)));
+            }
+            out
+        })
+        .flatten()
+        .collect()
+}
+
 /// PAN-313: per-pass telemetry accumulator for the legacy per-symbol FFT
-/// fallback (the FT8 fine-timing sweep in `par_decode_candidate`).
+/// fallback (the FT8 and FT4 fine-timing sweep in `par_decode_candidate`;
+/// FT4 since PAN-591).
 /// Shared by every candidate context of one decode pass — S1-floor,
 /// S2-rest and Bessel reinvocations of the same legacy path — through a
 /// shared reference in [`DecodeContext`], then drained by the stage
@@ -11129,8 +11366,8 @@ fn decode_candidate_with_bessel_fallback<T>(
 /// applied here — see the design spec §7). It takes only immutable shared
 /// state via `DecodeContext`, a per-thread `LdpcDecoder` and the worker's
 /// mutable [`SweepScratch`] (PAN-584: the fallback sweep's tone bank and
-/// the tracker path's FFT buffers), but is called from both the `par_iter` (multi-threaded) and
-/// direct-call (effectively serial, e.g. the budget-expiry chunk loop)
+/// the tracker path's FFT buffers), but is called from both the `par_iter`
+/// (multi-threaded) and direct-call (effectively serial, e.g. the budget-expiry chunk loop)
 /// contexts — being callable outside a parallel iterator does not require a
 /// separate serial implementation.
 fn par_decode_candidate(
@@ -11147,6 +11384,35 @@ fn par_decode_candidate(
     // are out of scope for this task (see Task 10 report).
     deep: Option<&LdpcDecoder>,
     scratch: &mut SweepScratch,
+) -> Option<DecodedMessage> {
+    par_decode_candidate_part(ctx, candidate, ldpc, deep, scratch, AttemptPart::Whole)
+}
+
+/// PAN-591: which part of a candidate's ordinary AP0 attempt
+/// [`par_decode_candidate_part`] runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AttemptPart {
+    /// Coarse trials, then fine-sync or the FFT sweep (every caller but
+    /// FT4's floor).
+    Whole,
+    /// Coarse spectrogram trials only (FT4 "S1-floor").
+    CoarseOnly,
+    /// Everything after the coarse trials (FT4 "S1-sweep").
+    FollowUpOnly,
+}
+
+/// [`par_decode_candidate`] split at the end of the coarse trials
+/// (PAN-591). `CoarseOnly` followed, on failure, by `FollowUpOnly` is the
+/// same attempt as `Whole`: the coarse loop leaves only through a success
+/// return, and nothing after it reads what the coarse loop writes (the
+/// soft combiner, off by default, is never read by the sweep).
+fn par_decode_candidate_part(
+    ctx: &DecodeContext,
+    candidate: &CostasCandidate,
+    ldpc: &LdpcDecoder,
+    deep: Option<&LdpcDecoder>,
+    scratch: &mut SweepScratch,
+    part: AttemptPart,
 ) -> Option<DecodedMessage> {
     let sps = ctx.protocol_params.samples_per_symbol(SAMPLE_RATE);
     let tone_spacing = ctx.protocol_params.tone_spacing;
@@ -11178,7 +11444,14 @@ fn par_decode_candidate(
         crate::CombinerKey::new(combiner_mode, coarse_freq, candidate.time_step as i32)
     };
 
-    for &trial_freq_sub in &freq_sub_trials {
+    // PAN-591: a follow-up-only attempt skips the coarse trials (they ran
+    // in "S1-floor" and failed).
+    let coarse_trials: &[usize] = if part == AttemptPart::FollowUpOnly {
+        &[]
+    } else {
+        &freq_sub_trials
+    };
+    for &trial_freq_sub in coarse_trials {
         let trial_candidate = CostasCandidate {
             freq_sub: trial_freq_sub,
             ..*candidate
@@ -11403,6 +11676,12 @@ fn par_decode_candidate(
         }
     }
 
+    // PAN-591: a coarse-only attempt ends here; FT4's "S1-sweep" runs the
+    // rest as `AttemptPart::FollowUpOnly`.
+    if part == AttemptPart::CoarseOnly {
+        return None;
+    }
+
     // Task W3.3 [A/B]: per-candidate fine-sync + matched-demod stage
     // REPLACES the legacy 21-trial fine-FFT fallback below. Gated at the
     // sync-score ADMISSION threshold (`MIN_SYNC_SCORE` = 3.0), not the
@@ -11424,9 +11703,10 @@ fn par_decode_candidate(
 
     // PAN-313: budget-gate the legacy per-symbol FFT sweep. Kept strictly
     // AFTER the sync-score rejection above so unlimited-budget reports
-    // show zero budget skips, and scoped to `Protocol::Ft8` — FT4/FT2
-    // share this code (and FT2 also has `bits_per_symbol == 3`), so the
-    // protocol, not the bit-width, must key the gate. Admission compares
+    // show zero budget skips, and scoped by `fft_fallback_budgeted` (FT8,
+    // and FT4 since PAN-591) — FT2 shares this code (and also has
+    // `bits_per_symbol == 3`), so the protocol, not the bit-width, must
+    // key the gate. Admission compares
     // the sweep's estimated cost against the remaining per-window
     // budget; refusal exits only this fallback (an ordinary candidate
     // failure), so the wrapper still considers its normal subsequent
@@ -11434,7 +11714,7 @@ fn par_decode_candidate(
     // unlimited()` — and any far-future deadline with more than the
     // estimate remaining — `has_time_for` is true and this is a no-op,
     // preserving unlimited recall exactly.
-    if ctx.protocol_params.protocol == crate::Protocol::Ft8
+    if fft_fallback_budgeted(ctx.protocol_params.protocol)
         && !ctx.budget.has_time_for(FFT_FALLBACK_SWEEP_ESTIMATE)
     {
         if let Some(stats) = ctx.fft_fallback_stats {
@@ -11486,7 +11766,8 @@ fn par_decode_candidate(
             // position is not a budget event). A refusal ends the sweep —
             // counted once per candidate invocation as a budget skip —
             // and later candidates still receive their coarse attempts.
-            if ctx.protocol_params.protocol == crate::Protocol::Ft8 {
+            // Same protocol scope as the entry gate (PAN-591: FT4 too).
+            if fft_fallback_budgeted(ctx.protocol_params.protocol) {
                 let admitted = match ctx.fft_fallback_trial_admission {
                     Some(controls) => controls(trials_attempted),
                     None => ctx.budget.has_time_for(FFT_FALLBACK_TRIAL_ESTIMATE),
@@ -31287,7 +31568,7 @@ mod fft_fallback_budget_tests {
         noise_harness_for(Ft8Config::default())
     }
 
-    fn noise_harness_for(config: Ft8Config) -> (Ft8Decoder, Vec<f64>, Spectrogram) {
+    pub(super) fn noise_harness_for(config: Ft8Config) -> (Ft8Decoder, Vec<f64>, Spectrogram) {
         noise_harness_len(config, WINDOW_SAMPLES)
     }
 
@@ -31394,7 +31675,7 @@ mod fft_fallback_budget_tests {
         }
     }
 
-    fn run_sweep(
+    pub(super) fn run_sweep(
         decoder: &Ft8Decoder,
         ctx: &DecodeContext,
         candidate: &CostasCandidate,
@@ -31596,45 +31877,16 @@ mod fft_fallback_budget_tests {
         assert!(!exhausted);
     }
 
-    /// AC6: the gate is scoped to FT8 and does not touch the fine-sync
-    /// replacement. FT4 (and FT2 behind its feature — FT2 shares
+    /// AC6 (PAN-591 scope): FT2 keeps its ungated sweep and the fine-sync
+    /// replacement is untouched. FT2 (behind its feature — it shares
     /// `bits_per_symbol == 3` with FT8, so the gate must not key on bit
     /// width) still runs the full sweep under an EXPIRED budget; a
     /// `fine_sync_enabled` context bypasses the legacy sweep entirely
-    /// (the W3.3 replacement path handles the candidate instead).
+    /// (the W3.3 replacement path handles the candidate instead). FT4's
+    /// gate is `ft4_sweep_budget_tests::ft4_sweep_obeys_the_budget`.
     #[test]
-    fn other_protocols_and_fine_sync_are_unchanged() {
-        // FT4: a real FT4 decoder (FT4-sized plan/window/spectrogram)
-        // under an expired budget must still sweep the full grid.
-        {
-            let (decoder, audio, spectrogram) = noise_harness_for(Ft8Config {
-                protocol: crate::Protocol::Ft4,
-                ..Ft8Config::default()
-            });
-            let ap = crate::ap::ApContext::default();
-            let base = build_ctx(&decoder, &spectrogram, &audio, &ap);
-            let candidate = sweep_candidate(&decoder.protocol_params, &spectrogram, 4.0);
-            let full =
-                expected_full_grid_attempts(&decoder.protocol_params, &spectrogram, &candidate);
-            assert!(full > 0);
-            let stats = FftFallbackStats::default();
-            let ctx = sweep_ctx(
-                &base,
-                &stats,
-                DecodeBudget::until(Instant::now() - Duration::from_millis(1)),
-                None,
-            );
-            let _ = run_sweep(&decoder, &ctx, &candidate);
-            let (_, attempts, skips, exhausted) = stats.drain();
-            assert_eq!(
-                attempts, full as u32,
-                "FT4 must sweep the full grid even under an expired budget"
-            );
-            assert_eq!(skips, 0);
-            assert!(!exhausted);
-        }
-
-        // FT2 (feature-gated): same contract as FT4.
+    fn ft2_and_fine_sync_are_unchanged() {
+        // FT2 (feature-gated): ungated, full grid under an expired budget.
         #[cfg(feature = "ft2")]
         {
             let (decoder, audio, spectrogram) = noise_harness_for(Ft8Config {
@@ -31740,6 +31992,14 @@ mod fft_fallback_budget_tests {
 #[cfg(test)]
 #[path = "decoder/tests/subtraction_cost_tests.rs"]
 mod subtraction_cost_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/ft4_follow_up_tests.rs"]
+mod ft4_follow_up_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/ft4_sweep_budget_tests.rs"]
+mod ft4_sweep_budget_tests;
 
 #[cfg(test)]
 #[path = "decoder/tests/sweep_tones_tests.rs"]

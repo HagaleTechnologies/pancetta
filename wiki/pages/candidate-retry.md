@@ -29,16 +29,36 @@ Four constraints shape any per-candidate retry:
   offset returns `InsufficientData`. Production's 162,000-sample windows
   admit offsets up to ~0.86 s, while full recordings admit more offsets. Fixture tests that truncate to one window exercise a different
   sweep than the coordinator or research harness.
+- **On FT4 the floor runs coarse first, then sweeps best-first (PAN-591).**
+  Until PAN-591 the sweep's budget checks applied to FT8 only, so on FT4 every
+  failed floor candidate ran its whole sweep at every budget, and Eco cost what
+  Standard cost. The FT4 sweep now uses FT8's checks and estimates. The FT4
+  floor is split: `S1-floor` runs every floor candidate's coarse attempt, then
+  `S1-sweep` runs each failed candidate's follow-up (the sweep, then the AP
+  retry) from one shared cursor, candidates clear of every coarse decode
+  (1 tone, 2 time steps) first, then by sync score. Under an unlimited budget
+  the results are identical. The FT4 AP retry is still unbudgeted. Do not
+  apply the split to FT8: its Bessel retry re-invokes the attempt closure, and
+  a follow-up-only closure would skip the coarse trials.
+- **A stage admitted by bare `has_time()` can overrun a short tail.**
+  `S4-cross-cycle` checks only `has_time()`, and costs 27-39 ms per FT4 slot
+  on one x86 thread. If the sweeps are refused at entry (20 ms estimate) and
+  nothing fills the remaining tail, S4 is admitted with a few ms left and ends
+  late. On FT4 `S2-rest`, which checks `has_time()` per candidate, runs up to
+  the deadline and so keeps S4 out; a layout that moves work out of `S2-rest`
+  reopens the trap (PAN-591 measured 15-40 ms overruns that way).
 - **A retry on failure is not cheap.** Most candidates in a slot are noise
   and fail, so "retry every failure" retries most of them; the smoke A/B
   doubled unlimited eval time. A cheaper eligibility rule is a new
   experiment.
 
-Match the protocol explicitly (`Protocol::Ft8`): FT2 also has three-bit
+Match the protocol explicitly (`Protocol::Ft8`, or an exhaustive `match` such
+as `fft_fallback_budgeted`): FT2 also has three-bit
 symbols, so `bits_per_symbol == 3` would wrongly include it. The FT2 case in
 `bessel_fallback_tests` compiles only with `--features ft2`, which default and
 CI builds do not enable.
 
 Sources: `research/experiments/2026-10-26-pan155-bessel-fallback.md`,
 `research/experiments/2026-11-13-pan313-fft-fallback-budget.md`,
+`research/experiments/2026-12-24-pan591-ft4-budget.md`,
 `research/hypothesis_bank.md` hb-253. Code and docs win any conflict.
