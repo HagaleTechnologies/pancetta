@@ -3230,6 +3230,7 @@ dependencies = [
  "cpal",
  "criterion",
  "hound",
+ "libc",
  "num-complex",
  "pancetta-core",
  "parking_lot",

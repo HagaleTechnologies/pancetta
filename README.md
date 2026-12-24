@@ -466,6 +466,9 @@ Honest gaps, so you can judge whether it fits your station:
   and which models are accepted.
 - **`pancetta-research`** is a local-only decoder harness, excluded from CI
   and unsupported.
+- **The decoder cost gate** (`python3 scripts/opt_gate.py run`, PAN-582)
+  is local-only too, excluded from CI and unsupported; only its example
+  and guard test compile in CI.
 
 ## Building, testing, lint
 
