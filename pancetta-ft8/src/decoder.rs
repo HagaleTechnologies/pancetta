@@ -4211,6 +4211,10 @@ impl Ft8Decoder {
             // Bessel retries), drained into one `fft-fallback` stage row
             // after the parallel candidate work joins below.
             let fft_fallback_stats = FftFallbackStats::default();
+            // PAN-592: fresh per-pass AP-retry accumulator, drained into the
+            // `ap-retry` and `ap-retry-work` rows after the FT8 `ap-retry`
+            // stage joins.
+            let ap_retry_stats = ApRetryStats::default();
             let ctx = DecodeContext {
                 protocol_params: &self.protocol_params,
                 message_parser: &self.message_parser,
@@ -4293,6 +4297,8 @@ impl Ft8Decoder {
                 // per-trial admission seam for this pass.
                 fft_fallback_stats: Some(&fft_fallback_stats),
                 fft_fallback_trial_admission: None,
+                ap_retry_stats: Some(&ap_retry_stats),
+                ap_retry_admission: None,
                 // Task W2.5 [A/B]: acceptance-metric-based post-CRC gate.
                 // Default OFF keeps every gate site byte-identical to
                 // pre-W2.5 behavior.
@@ -4413,6 +4419,26 @@ impl Ft8Decoder {
                 let fft_buffer = vec![Complex::new(0.0, 0.0); sps];
                 (ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer)
             };
+            // The LDPC decoder tier a candidate's sync score selects. One
+            // helper for `decode_candidate_op` and the PAN-592 `ap-retry`
+            // stage, so a deferred AP retry uses the same decoder the
+            // in-attempt retry did.
+            fn ldpc_tier<'l>(
+                sync_score: f64,
+                low: &'l LdpcDecoder,
+                mid: &'l LdpcDecoder,
+                high: &'l LdpcDecoder,
+            ) -> &'l LdpcDecoder {
+                if sync_score > ADAPTIVE_HIGH_SCORE {
+                    low
+                } else if sync_score > ADAPTIVE_MID_SCORE {
+                    mid
+                } else {
+                    high
+                }
+            }
+            // PAN-592: FT8 defers the AP retry to the `ap-retry` stage.
+            let defer_ap_retry = ap_retry_deferred(&ctx);
             let decode_candidate_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer): &mut (
                     LdpcDecoder,
@@ -4423,13 +4449,7 @@ impl Ft8Decoder {
                 ),
                  candidate: &CostasCandidate|
                  -> Option<DecodedMessage> {
-                    let ldpc = if candidate.sync_score > ADAPTIVE_HIGH_SCORE {
-                        &*ldpc_low
-                    } else if candidate.sync_score > ADAPTIVE_MID_SCORE {
-                        &*ldpc_mid
-                    } else {
-                        &*ldpc_high
-                    };
+                    let ldpc = ldpc_tier(candidate.sync_score, ldpc_low, ldpc_mid, ldpc_high);
                     decode_candidate_with_bessel_fallback(
                         &ctx,
                         candidate,
@@ -4442,7 +4462,13 @@ impl Ft8Decoder {
                                 fft_buffer,
                             )
                         },
-                        || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
+                        || {
+                            if defer_ap_retry {
+                                None
+                            } else {
+                                par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass)
+                            }
+                        },
                     )
                 };
 
@@ -4474,8 +4500,13 @@ impl Ft8Decoder {
             // optional refinement (see the `fft-fallback` row drained
             // below) — an expired budget no longer burns ~80k
             // FFTs of floor sweep before S2-rest ever checks the clock.
+            //
+            // PAN-592: on FT8 the floor's unconditional work is the ordinary
+            // attempt only (AP0 plus the budget-gated Bessel and FFT
+            // refinements). Its AP retries run later, in the budget-gated
+            // `ap-retry` stage below.
             let floor_start = Instant::now();
-            let floor_results: Vec<Option<DecodedMessage>> = floor_slice
+            let mut floor_results: Vec<Option<DecodedMessage>> = floor_slice
                 .par_iter()
                 .map_init(&ldpc_init, &decode_candidate_op)
                 .collect();
@@ -4493,55 +4524,155 @@ impl Ft8Decoder {
             // `AtomicBool` so a budget that expires partway through
             // `rest` stops promptly instead of running the remainder to
             // completion.
-            let rest_results: Vec<Option<DecodedMessage>> = if rest_slice.is_empty() {
-                Vec::new()
-            } else if !current_budget.has_time() {
-                self.current_budget_report.budget_exhausted = true;
-                self.current_budget_report
-                    .stages
-                    .push(("S2-rest", 0, 0, rest_slice.len() as u32));
-                std::iter::repeat_with(|| None)
-                    .take(rest_slice.len())
-                    .collect()
-            } else {
-                let rest_start = Instant::now();
-                let expired = AtomicBool::new(false);
-                let skipped = AtomicU32::new(0);
-                let results: Vec<Option<DecodedMessage>> = rest_slice
-                    .par_chunks(8)
-                    .map_init(&ldpc_init, |state, chunk| {
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for candidate in chunk {
-                            if expired.load(Ordering::Relaxed) {
-                                skipped.fetch_add(1, Ordering::Relaxed);
-                                out.push(None);
-                                continue;
+            //
+            // PAN-592: each rest result carries whether S2-rest attempted the
+            // candidate; only attempted candidates are eligible for the
+            // `ap-retry` stage (a skipped candidate never got its ordinary
+            // attempt, so it never got an AP retry before either).
+            let (mut rest_results, rest_attempted): (Vec<Option<DecodedMessage>>, Vec<bool>) =
+                if rest_slice.is_empty() {
+                    (Vec::new(), Vec::new())
+                } else if !current_budget.has_time() {
+                    self.current_budget_report.budget_exhausted = true;
+                    self.current_budget_report.stages.push((
+                        "S2-rest",
+                        0,
+                        0,
+                        rest_slice.len() as u32,
+                    ));
+                    (
+                        std::iter::repeat_with(|| None)
+                            .take(rest_slice.len())
+                            .collect(),
+                        vec![false; rest_slice.len()],
+                    )
+                } else {
+                    let rest_start = Instant::now();
+                    let expired = AtomicBool::new(false);
+                    let skipped = AtomicU32::new(0);
+                    let (results, attempted): (Vec<Option<DecodedMessage>>, Vec<bool>) = rest_slice
+                        .par_chunks(8)
+                        .map_init(&ldpc_init, |state, chunk| {
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for candidate in chunk {
+                                if expired.load(Ordering::Relaxed) {
+                                    skipped.fetch_add(1, Ordering::Relaxed);
+                                    out.push((None, false));
+                                    continue;
+                                }
+                                if !current_budget.has_time() {
+                                    expired.store(true, Ordering::Relaxed);
+                                    skipped.fetch_add(1, Ordering::Relaxed);
+                                    out.push((None, false));
+                                    continue;
+                                }
+                                out.push((decode_candidate_op(state, candidate), true));
                             }
-                            if !current_budget.has_time() {
-                                expired.store(true, Ordering::Relaxed);
-                                skipped.fetch_add(1, Ordering::Relaxed);
-                                out.push(None);
-                                continue;
-                            }
-                            out.push(decode_candidate_op(state, candidate));
-                        }
-                        out
+                            out
+                        })
+                        .flatten()
+                        .unzip();
+                    let skipped_count = skipped.load(Ordering::Relaxed);
+                    if skipped_count > 0 {
+                        self.current_budget_report.budget_exhausted = true;
+                    }
+                    let done_count = results.iter().filter(|m| m.is_some()).count() as u32;
+                    self.current_budget_report.stages.push((
+                        "S2-rest",
+                        rest_start.elapsed().as_millis() as u32,
+                        done_count,
+                        skipped_count,
+                    ));
+                    (results, attempted)
+                };
+
+            // PAN-592: the FT8 `ap-retry` stage. The a-priori retries that
+            // FT4 and FT2 still run inside each candidate's attempt run here
+            // instead, after the ordinary attempts, and only while the
+            // budget lasts: checked before each candidate here, and before
+            // each frequency trial and each BP run inside
+            // `par_try_ap_decode`. Candidates near the QSO partner go first.
+            // Each result goes back into its candidate's slot, so with an
+            // unlimited budget `per_candidate` is the same as when the
+            // retry ran inside the attempt.
+            if defer_ap_retry {
+                let stage_start = Instant::now();
+                let tone_spacing = self.protocol_params.tone_spacing;
+                let eligible: Vec<(usize, f64)> = sync_candidates
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, candidate)| {
+                        let failed = if i < floor_len {
+                            floor_results[i].is_none()
+                        } else {
+                            rest_attempted[i - floor_len] && rest_results[i - floor_len].is_none()
+                        };
+                        failed && ap_retry_eligible(&ctx, candidate)
                     })
-                    .flatten()
+                    .map(|(i, candidate)| {
+                        let freq_hz = candidate.freq_bin as f64 * tone_spacing
+                            + candidate.freq_sub as f64 * (tone_spacing / FREQ_OSR as f64);
+                        (i, freq_hz)
+                    })
                     .collect();
-                let skipped_count = skipped.load(Ordering::Relaxed);
-                if skipped_count > 0 {
+                if !eligible.is_empty() {
+                    let (partner_group, other_group) = ap_retry_order(&eligible, partner_freq_hz);
+                    let retry_one = |state: &mut (
+                        LdpcDecoder,
+                        LdpcDecoder,
+                        LdpcDecoder,
+                        Option<LdpcDecoder>,
+                        Vec<Complex<f64>>,
+                    ),
+                                     index: &usize|
+                     -> (usize, Option<DecodedMessage>) {
+                        if !ctx.budget.has_time() {
+                            ap_retry_stats.record_skip();
+                            return (*index, None);
+                        }
+                        let candidate = &sync_candidates[*index];
+                        let ldpc = ldpc_tier(candidate.sync_score, &state.0, &state.1, &state.2);
+                        (
+                            *index,
+                            par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
+                        )
+                    };
+                    for group in [&partner_group, &other_group] {
+                        if group.is_empty() {
+                            continue;
+                        }
+                        let retried: Vec<(usize, Option<DecodedMessage>)> =
+                            group.par_iter().map_init(&ldpc_init, &retry_one).collect();
+                        for (index, result) in retried {
+                            if let Some(message) = result {
+                                if index < floor_len {
+                                    floor_results[index] = Some(message);
+                                } else {
+                                    rest_results[index - floor_len] = Some(message);
+                                }
+                            }
+                        }
+                    }
+                }
+                let (worker_ms, candidates, bp_runs, decodes, skipped) = ap_retry_stats.drain();
+                if skipped > 0 {
                     self.current_budget_report.budget_exhausted = true;
                 }
-                let done_count = results.iter().filter(|m| m.is_some()).count() as u32;
+                let wall_ms = if eligible.is_empty() {
+                    0
+                } else {
+                    stage_start.elapsed().as_millis() as u32
+                };
+                self.current_budget_report
+                    .stages
+                    .push(("ap-retry", wall_ms, decodes, skipped));
                 self.current_budget_report.stages.push((
-                    "S2-rest",
-                    rest_start.elapsed().as_millis() as u32,
-                    done_count,
-                    skipped_count,
+                    "ap-retry-work",
+                    worker_ms,
+                    candidates,
+                    bp_runs,
                 ));
-                results
-            };
+            }
 
             // PAN-313: drain this pass's legacy-FFT-fallback accumulator
             // into one `fft-fallback` stage row. Elapsed is summed worker
@@ -10548,6 +10679,99 @@ impl FftFallbackStats {
     }
 }
 
+/// PAN-592: per-pass telemetry accumulator for the a-priori (AP) retries
+/// (`par_try_ap_decode`). Shared by every candidate context of one decode
+/// pass through [`DecodeContext::ap_retry_stats`], then drained by the FT8
+/// stage driver into the `ap-retry` and `ap-retry-work` rows after the
+/// `ap-retry` stage joins. FT4 and FT2 run their AP retries inside the
+/// candidate attempt and never drain it. Relaxed ordering throughout: these
+/// are counters, never synchronization.
+#[derive(Debug, Default)]
+struct ApRetryStats {
+    /// Summed worker nanoseconds inside `par_try_ap_decode` (a CPU-time
+    /// quantity, not additive to the wall-time rows).
+    elapsed_ns: AtomicU64,
+    /// Candidates whose AP retry started.
+    candidates: AtomicU32,
+    /// Belief-propagation runs: `LdpcDecoder::decode_soft` calls made by
+    /// an AP helper. A helper that returns before BP is not counted.
+    bp_runs: AtomicU32,
+    /// Candidates an AP retry decoded.
+    decodes: AtomicU32,
+    /// Eligible candidates refused at stage entry or cut short by the
+    /// per-trial or per-hypothesis budget check, once each.
+    skipped: AtomicU32,
+}
+
+impl ApRetryStats {
+    fn record_bp_run(&self) {
+        self.bp_runs.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn record_skip(&self) {
+        self.skipped.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Read the per-pass totals: (worker ms, candidates, BP runs, decodes,
+    /// skipped).
+    fn drain(&self) -> (u32, u32, u32, u32, u32) {
+        (
+            (self.elapsed_ns.load(Ordering::Relaxed) / 1_000_000) as u32,
+            self.candidates.load(Ordering::Relaxed),
+            self.bp_runs.load(Ordering::Relaxed),
+            self.decodes.load(Ordering::Relaxed),
+            self.skipped.load(Ordering::Relaxed),
+        )
+    }
+}
+
+/// PAN-592: true when this pass defers the AP retries into the budgeted
+/// `ap-retry` stage. FT8 only; FT4 and FT2 keep the AP retry inside the
+/// candidate attempt with no budget check (I22).
+fn ap_retry_deferred(ctx: &DecodeContext) -> bool {
+    matches!(ctx.protocol_params.protocol, crate::Protocol::Ft8)
+}
+
+/// PAN-592: the one AP-retry eligibility rule, shared by the in-attempt
+/// path (`decode_candidate_with_bessel_fallback`) and the FT8 `ap-retry`
+/// stage so the two cannot drift.
+fn ap_retry_eligible(ctx: &DecodeContext, candidate: &CostasCandidate) -> bool {
+    ctx.ap_active && candidate.sync_score >= 3.0
+}
+
+/// PAN-592: radius of the QSO partner's neighbourhood the `ap-retry` stage
+/// retries first: the coordinator's scoped fast path, 5 bins of 6.25 Hz.
+const AP_RETRY_PARTNER_RADIUS_HZ: f64 = 31.25;
+
+/// PAN-592: order the `ap-retry` stage's eligible candidates. `eligible` is
+/// `(index, frequency Hz)` in sync-rank order. Returns the partner group
+/// (within [`AP_RETRY_PARTNER_RADIUS_HZ`] of `partner_freq_hz`) and the
+/// rest, each keeping rank order. With no partner frequency every
+/// candidate is in the second group.
+fn ap_retry_order(
+    eligible: &[(usize, f64)],
+    partner_freq_hz: Option<f64>,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut partner = Vec::new();
+    let mut others = Vec::new();
+    for &(index, freq_hz) in eligible {
+        match partner_freq_hz {
+            Some(p) if (freq_hz - p).abs() <= AP_RETRY_PARTNER_RADIUS_HZ => partner.push(index),
+            _ => others.push(index),
+        }
+    }
+    (partner, others)
+}
+
+/// PAN-592: why an AP retry stopped without a decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApRetryStop {
+    /// Every hypothesis ran and none decoded.
+    Exhausted,
+    /// The budget refused the next frequency trial or hypothesis.
+    Refused,
+}
+
 /// Immutable decode context shared across rayon threads.
 ///
 /// Captures all the state from `Ft8Decoder` that candidate decoding reads
@@ -10693,6 +10917,16 @@ struct DecodeContext<'a> {
     /// without timing-sensitive sleeps. The production sweep driver is
     /// the code under test — this only replaces the clock it consults.
     fft_fallback_trial_admission: Option<&'a (dyn Fn(u32) -> bool + Send + Sync)>,
+    /// PAN-592: per-pass accumulator for the AP retries (the `ap-retry`
+    /// and `ap-retry-work` stage rows). Production decode passes always
+    /// supply `Some`; `None` only in unit-test contexts that don't assert
+    /// on the counters.
+    ap_retry_stats: Option<&'a ApRetryStats>,
+    /// PAN-592 test seam: deterministic override for the FT8 AP retry's
+    /// per-trial and per-hypothesis budget admission (argument = AP
+    /// hypotheses already admitted for the current candidate). Production
+    /// leaves this `None`, so admission consults `budget.has_time()`.
+    ap_retry_admission: Option<&'a (dyn Fn(u32) -> bool + Send + Sync)>,
     /// Task W2.5 [A/B]: master switch for the acceptance-metric-based
     /// post-CRC gate (see `Ft8Config::acceptance_gating_enabled`).
     /// `false` (default) keeps every gate site's blunt confidence floor
@@ -11072,7 +11306,9 @@ fn escalation_instrument(parity_errors: usize, ok: bool) {
 }
 
 /// Try the existing AP0 path first, then one candidate-local Bessel AP0 retry.
-/// The AP closure retains its original ordering and eligibility gates.
+/// The AP closure retains its original ordering and eligibility gates. On
+/// FT8 the production AP closure is a no-op: PAN-592 moved the AP retry
+/// into the budget-gated `ap-retry` stage after `S2-rest`.
 fn decode_candidate_with_bessel_fallback<T>(
     ctx: &DecodeContext,
     candidate: &CostasCandidate,
@@ -11100,7 +11336,10 @@ fn decode_candidate_with_bessel_fallback<T>(
         }
     }
     // The pre-existing AP path only admits candidates with sufficient sync.
-    if ctx.ap_active && candidate.sync_score >= 3.0 {
+    // PAN-592: on FT8 the caller's `ap` closure returns `None`; the AP
+    // retry runs later in the budgeted `ap-retry` stage instead, so it is
+    // not part of the unconditional `S1-floor` work.
+    if ap_retry_eligible(ctx, candidate) {
         ap()
     } else {
         None
@@ -12276,6 +12515,14 @@ fn order_and_cap_content_hypotheses(
 }
 
 /// Try AP-enhanced decoding for a single candidate (parallel-safe).
+///
+/// PAN-592: on FT8 ([`ap_retry_deferred`]) every frequency trial and every
+/// hypothesis that calls an AP helper is admitted only while the budget has
+/// time (or the [`DecodeContext::ap_retry_admission`] seam says so); a
+/// refusal ends this candidate's retry and counts it once as skipped. FT4
+/// and FT2 admit everything, as before. Candidates, decodes, skips and
+/// worker time go to [`DecodeContext::ap_retry_stats`]; BP runs are counted
+/// at the AP helpers' `decode_soft` calls.
 fn par_try_ap_decode(
     ctx: &DecodeContext,
     candidate: &CostasCandidate,
@@ -12283,6 +12530,63 @@ fn par_try_ap_decode(
     decoded_calls: &HashSet<String>,
     _pass: usize,
 ) -> Option<DecodedMessage> {
+    let started = Instant::now();
+    if let Some(stats) = ctx.ap_retry_stats {
+        stats.candidates.fetch_add(1, Ordering::Relaxed);
+    }
+    let gated = ap_retry_deferred(ctx);
+    let admitted = std::cell::Cell::new(0u32);
+    let has_time = || match ctx.ap_retry_admission {
+        Some(admission) => admission(admitted.get()),
+        None => ctx.budget.has_time(),
+    };
+    let admit_trial = || !gated || has_time();
+    let admit_hypothesis = || {
+        if !gated {
+            return true;
+        }
+        let ok = has_time();
+        if ok {
+            admitted.set(admitted.get() + 1);
+        }
+        ok
+    };
+    let outcome = par_try_ap_decode_hypotheses(
+        ctx,
+        candidate,
+        ldpc,
+        decoded_calls,
+        &admit_trial,
+        &admit_hypothesis,
+    );
+    if let Some(stats) = ctx.ap_retry_stats {
+        match outcome {
+            Ok(_) => {
+                stats.decodes.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(ApRetryStop::Refused) => stats.record_skip(),
+            Err(ApRetryStop::Exhausted) => {}
+        }
+        stats
+            .elapsed_ns
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+    outcome.ok()
+}
+
+/// The AP hypothesis ladder of [`par_try_ap_decode`]: two frequency trials,
+/// each running CQ, AP1, AP2 per recent call, recent-only, AP3, the AP4
+/// full-mask tokens, AP4 and Ap5 in that order; the first success returns.
+/// `admit_trial` is asked before each trial and `admit_hypothesis` before
+/// each hypothesis that calls an AP helper.
+fn par_try_ap_decode_hypotheses(
+    ctx: &DecodeContext,
+    candidate: &CostasCandidate,
+    ldpc: &LdpcDecoder,
+    decoded_calls: &HashSet<String>,
+    admit_trial: &dyn Fn() -> bool,
+    admit_hypothesis: &dyn Fn() -> bool,
+) -> Result<DecodedMessage, ApRetryStop> {
     let tone_spacing = ctx.protocol_params.tone_spacing;
     let sps = ctx.protocol_params.samples_per_symbol(SAMPLE_RATE);
     let spec_step = sps / TIME_OSR;
@@ -12295,6 +12599,9 @@ fn par_try_ap_decode(
     ];
 
     for &trial_freq_sub in &freq_sub_trials {
+        if !admit_trial() {
+            return Err(ApRetryStop::Refused);
+        }
         let trial_candidate = CostasCandidate {
             freq_sub: trial_freq_sub,
             ..*candidate
@@ -12343,6 +12650,9 @@ fn par_try_ap_decode(
         // flag; when off this block never runs, byte-identical to
         // pre-W2.6). ---
         if ctx.cq_ap_enabled {
+            if !admit_hypothesis() {
+                return Err(ApRetryStop::Refused);
+            }
             if let Some(msg) = par_try_ldpc_with_cq(
                 ctx,
                 ldpc,
@@ -12353,12 +12663,15 @@ fn par_try_ap_decode(
                 time_offset_s,
                 candidate.time_refinement,
             ) {
-                return Some(msg);
+                return Ok(msg);
             }
         }
 
         // --- AP1: inject own callsign at bits 0-27 (called station / to_callsign) ---
         if ctx.ap_context.my_call.is_some() {
+            if !admit_hypothesis() {
+                return Err(ApRetryStop::Refused);
+            }
             if let Some(msg) = par_try_ldpc_with_ap(
                 ctx,
                 ldpc,
@@ -12372,7 +12685,7 @@ fn par_try_ap_decode(
                 time_offset_s,
                 candidate.time_refinement,
             ) {
-                return Some(msg);
+                return Ok(msg);
             }
         }
 
@@ -12381,6 +12694,9 @@ fn par_try_ap_decode(
             for recent in &ctx.ap_context.recent_calls {
                 if decoded_calls.contains(&recent.callsign) {
                     continue;
+                }
+                if !admit_hypothesis() {
+                    return Err(ApRetryStop::Refused);
                 }
                 if let Some(msg) = par_try_ldpc_with_ap(
                     ctx,
@@ -12395,7 +12711,7 @@ fn par_try_ap_decode(
                     time_offset_s,
                     candidate.time_refinement,
                 ) {
-                    return Some(msg);
+                    return Ok(msg);
                 }
             }
         }
@@ -12413,6 +12729,9 @@ fn par_try_ap_decode(
                     continue;
                 }
                 // Try as caller (bits 29-56, from_callsign)
+                if !admit_hypothesis() {
+                    return Err(ApRetryStop::Refused);
+                }
                 if let Some(msg) = par_try_ldpc_with_recent_only(
                     ctx,
                     ldpc,
@@ -12425,9 +12744,12 @@ fn par_try_ap_decode(
                     time_offset_s,
                     candidate.time_refinement,
                 ) {
-                    return Some(msg);
+                    return Ok(msg);
                 }
                 // Try as called (bits 0-27, to_callsign)
+                if !admit_hypothesis() {
+                    return Err(ApRetryStop::Refused);
+                }
                 if let Some(msg) = par_try_ldpc_with_recent_only(
                     ctx,
                     ldpc,
@@ -12440,13 +12762,16 @@ fn par_try_ap_decode(
                     time_offset_s,
                     candidate.time_refinement,
                 ) {
-                    return Some(msg);
+                    return Ok(msg);
                 }
             }
         }
 
         // --- AP3: both callsigns known (active QSO) ---
         if ctx.ap_context.active_qso.is_some() && ctx.ap_context.my_call.is_some() {
+            if !admit_hypothesis() {
+                return Err(ApRetryStop::Refused);
+            }
             if let Some(msg) = par_try_ldpc_with_ap(
                 ctx,
                 ldpc,
@@ -12460,7 +12785,7 @@ fn par_try_ap_decode(
                 time_offset_s,
                 candidate.time_refinement,
             ) {
-                return Some(msg);
+                return Ok(msg);
             }
 
             // --- AP4: AP3 + message type constraint ---
@@ -12477,6 +12802,9 @@ fn par_try_ap_decode(
                     // never runs — byte-identical to pre-W2.6.
                     if ctx.ap4_full_message_mask_enabled {
                         for token in crate::ap::ConfirmationToken::ALL {
+                            if !admit_hypothesis() {
+                                return Err(ApRetryStop::Refused);
+                            }
                             if let Some(msg) = par_try_ldpc_with_ap4_full(
                                 ctx,
                                 ldpc,
@@ -12489,9 +12817,12 @@ fn par_try_ap_decode(
                                 time_offset_s,
                                 candidate.time_refinement,
                             ) {
-                                return Some(msg);
+                                return Ok(msg);
                             }
                         }
+                    }
+                    if !admit_hypothesis() {
+                        return Err(ApRetryStop::Refused);
                     }
                     if let Some(msg) = par_try_ldpc_with_ap(
                         ctx,
@@ -12506,7 +12837,7 @@ fn par_try_ap_decode(
                         time_offset_s,
                         candidate.time_refinement,
                     ) {
-                        return Some(msg);
+                        return Ok(msg);
                     }
                 }
             }
@@ -12551,6 +12882,9 @@ fn par_try_ap_decode(
 
                 for hyp in hyps {
                     crate::ap::record_ap5_attempt();
+                    if !admit_hypothesis() {
+                        return Err(ApRetryStop::Refused);
+                    }
                     if let Some(msg) = par_try_ldpc_with_ap(
                         ctx,
                         ldpc,
@@ -12573,7 +12907,7 @@ fn par_try_ap_decode(
                         // hypothesis rather than accepting a marginal
                         // content-AP decode.
                         if msg.confidence >= ctx.min_content_ap_confidence {
-                            return Some(msg);
+                            return Ok(msg);
                         }
                     }
                 }
@@ -12581,7 +12915,7 @@ fn par_try_ap_decode(
         }
     }
 
-    None
+    Err(ApRetryStop::Exhausted)
 }
 
 /// Try LDPC decode with AP injection at a specific level (parallel-safe).
@@ -12649,6 +12983,9 @@ fn par_try_ldpc_with_ap(
         normalize_llrs(&mut llrs, ctx.llr_target_variance);
     }
 
+    if let Some(stats) = ctx.ap_retry_stats {
+        stats.record_bp_run();
+    }
     let corrected_bits = match ldpc.decode_soft(&llrs) {
         Ok(bits) => bits,
         Err(_) => return None,
@@ -12790,6 +13127,9 @@ fn par_try_ldpc_with_cq(
         normalize_llrs(&mut llrs, ctx.llr_target_variance);
     }
 
+    if let Some(stats) = ctx.ap_retry_stats {
+        stats.record_bp_run();
+    }
     let corrected_bits = match ldpc.decode_soft(&llrs) {
         Ok(bits) => bits,
         Err(_) => return None,
@@ -12888,6 +13228,9 @@ fn par_try_ldpc_with_ap4_full(
         normalize_llrs(&mut llrs, ctx.llr_target_variance);
     }
 
+    if let Some(stats) = ctx.ap_retry_stats {
+        stats.record_bp_run();
+    }
     let corrected_bits = match ldpc.decode_soft(&llrs) {
         Ok(bits) => bits,
         Err(_) => return None,
@@ -13008,6 +13351,9 @@ fn par_try_ldpc_with_recent_only(
         normalize_llrs(&mut llrs, ctx.llr_target_variance);
     }
 
+    if let Some(stats) = ctx.ap_retry_stats {
+        stats.record_bp_run();
+    }
     let corrected_bits = match ldpc.decode_soft(&llrs) {
         Ok(bits) => bits,
         Err(_) => return None,
@@ -27197,10 +27543,14 @@ mod bessel_fallback_tests {
                 },
             ];
             #[cfg(feature = "ft2")]
-            cases.push(DecodeContext {
-                protocol_params: &ft2,
-                ..ctx
-            });
+            let cases = {
+                let mut cases = cases;
+                cases.push(DecodeContext {
+                    protocol_params: &ft2,
+                    ..ctx
+                });
+                cases
+            };
             for case in cases {
                 let mut metrics = Vec::new();
                 let result = decode_candidate_with_bessel_fallback(
@@ -27580,6 +27930,8 @@ mod w2_5_acceptance_gating_tests {
             budget: DecodeBudget::unlimited(),
             fft_fallback_stats: None,
             fft_fallback_trial_admission: None,
+            ap_retry_stats: None,
+            ap_retry_admission: None,
             acceptance_gating_enabled: decoder.config.acceptance_gating_enabled,
             cq_ap_enabled: decoder.config.cq_ap_enabled,
             ap4_full_message_mask_enabled: decoder.config.ap4_full_message_mask_enabled,
@@ -27866,6 +28218,8 @@ mod w26_ap_coverage_tests {
             budget: DecodeBudget::unlimited(),
             fft_fallback_stats: None,
             fft_fallback_trial_admission: None,
+            ap_retry_stats: None,
+            ap_retry_admission: None,
             acceptance_gating_enabled: decoder.config.acceptance_gating_enabled,
             cq_ap_enabled,
             ap4_full_message_mask_enabled,
@@ -28286,6 +28640,8 @@ mod ap5_hot_path_rescue_tests {
             budget: DecodeBudget::unlimited(),
             fft_fallback_stats: None,
             fft_fallback_trial_admission: None,
+            ap_retry_stats: None,
+            ap_retry_admission: None,
             acceptance_gating_enabled: decoder.config.acceptance_gating_enabled,
             cq_ap_enabled: decoder.config.cq_ap_enabled,
             ap4_full_message_mask_enabled: decoder.config.ap4_full_message_mask_enabled,
@@ -31283,6 +31639,8 @@ mod fft_fallback_budget_tests {
             budget,
             fft_fallback_stats: Some(stats),
             fft_fallback_trial_admission: admission,
+            ap_retry_stats: None,
+            ap_retry_admission: None,
             ..*base
         }
     }
@@ -31577,6 +31935,8 @@ mod fft_fallback_budget_tests {
                 budget: DecodeBudget::unlimited(),
                 fft_fallback_stats: Some(&stats),
                 fft_fallback_trial_admission: None,
+                ap_retry_stats: None,
+                ap_retry_admission: None,
                 ..base
             };
             let _ = run_sweep(&decoder, &ctx, &candidate);
@@ -31634,3 +31994,7 @@ mod fft_fallback_budget_tests {
 #[cfg(test)]
 #[path = "decoder/tests/subtraction_cost_tests.rs"]
 mod subtraction_cost_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/ap_retry_budget_tests.rs"]
+mod ap_retry_budget_tests;

@@ -359,10 +359,21 @@ sync candidates ranked by sync score
         v
   S1-floor   -- top-ranked candidates, decoded UNCONDITIONALLY
         |       (always runs -- this alone matches the pre-overhaul
-        |        single-pass decoder's recall floor)
+        |        single-pass decoder's recall floor). On FT8 the
+        |       unconditional work is the ordinary attempt only; the
+        |       a-priori retries moved to ap-retry (PAN-592)
         v
   S2-rest    -- remaining candidates, gated by DecodeBudget.has_time()
         |       (skipped once the budget is exhausted)
+        v
+  ap-retry   -- FT8 only (PAN-592): a-priori (AP1/AP2/AP3/AP4) retries
+        |       for candidates whose ordinary attempt failed, gated per
+        |       candidate, per frequency trial and per BP run. Candidates
+        |       within 31.25 Hz of the QSO partner go first. Rows
+        |       ("ap-retry", wall ms, decodes, skipped) and
+        |       ("ap-retry-work", worker ms, candidates, BP runs). Eco
+        |       (1 ms) has no budget left here, so it runs no AP retries.
+        |       FT4/FT2 keep the AP retry inside the candidate attempt
         v
   S3         -- BP escalation ladder: candidates that fail LDPC at a
         |       floor iteration count get a continued (not restarted)

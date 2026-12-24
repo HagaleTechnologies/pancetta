@@ -18,6 +18,17 @@
 //! spectrogram attempts even after the budget expires; only the optional
 //! FFT refinement can be skipped. Checks happen between work items, so an
 //! in-flight attempt can overrun the deadline.
+//!
+//! PAN-592 scheduling policy (FT8 only): the a-priori (AP) retries (AP1, one
+//! AP2 per recent call, AP3, the AP4 tokens, AP4) are OPTIONAL work too.
+//! They no longer run inside each candidate's attempt; the `ap-retry` stage
+//! runs them after `S2-rest` for every candidate whose ordinary attempt
+//! failed, checking the budget before each candidate, each frequency trial
+//! and each belief-propagation (BP) run. Candidates within 31.25 Hz of the
+//! QSO partner's frequency go first. With an unlimited budget the decodes
+//! are the same as before. At Eco (1 ms) no budget is left after
+//! `S1-floor`, so Eco runs no AP retries. FT4 and FT2 keep the AP retry
+//! inside the candidate attempt with no budget check.
 
 use std::time::{Duration, Instant};
 
@@ -75,6 +86,18 @@ impl DecodeBudget {
 #[derive(Debug, Clone, Default)]
 pub struct DecodeBudgetReport {
     /// (stage label, elapsed ms, items done, items skipped)
+    ///
+    /// Slots by label:
+    /// * `S1-floor`, `S2-rest`: (wall ms, decodes, candidates skipped).
+    /// * `fft-fallback` (PAN-313): (summed worker ms inside admitted sweeps,
+    ///   extraction attempts, sweeps refused or cut short).
+    /// * `ap-retry` (PAN-592, FT8 only, one per pass after `S2-rest`):
+    ///   (wall ms, candidates an AP retry decoded, eligible candidates
+    ///   refused at entry or cut short, once each).
+    /// * `ap-retry-work` (PAN-592, FT8 only, directly after `ap-retry`):
+    ///   (summed worker ms inside the AP retries, a CPU-time quantity not
+    ///   additive to the wall rows; candidates retried; BP runs). The
+    ///   fourth slot counts BP runs, not skips.
     pub stages: Vec<(&'static str, u32, u32, u32)>,
     /// Set when the budget ran out before all optional work completed.
     pub budget_exhausted: bool,
