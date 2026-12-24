@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<receptionReports>
+<lastSequenceNumber value="1000"/>
+<maxFlowStartSeconds value="1797968880"/>
+<receptionReport receiverCallsign="G4AAA" receiverLocator="IO91wm" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075123" flowStartSeconds="1797968880" mode="FT8" isSender="1" receiverDXCC="England" receiverDXCCCode="G" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-10" receiverRegion="Invented County &amp; Town"/>
+<receptionReport receiverCallsign="JA1BBB" receiverLocator="PM95vq" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075130" flowStartSeconds="1797968820" mode="FT8" isSender="1" receiverDXCC="Japan" receiverDXCCCode="JA" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-18"/>
+</receptionReports>

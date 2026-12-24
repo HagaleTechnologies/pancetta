@@ -1221,6 +1221,9 @@ software_version = "0.9.6"   # informational only
 
 [network.psk_reporter.filters]
 enabled_modes = ["PSK31", "PSK63", "FT8", "FT4", "JS8"]
+
+[network.psk_reporter.heard_by]
+enabled = false
 ```
 
 `max_pending_reports` (PAN-285) is how many reception reports Pancetta
@@ -1230,6 +1233,34 @@ log says how many were dropped. When the server is reachable again, the
 backlog goes out in datagrams of at most 1400 bytes. The queue is in
 memory only, so a restart empties it. It must be at least 1 when
 `enabled = true`.
+
+### `[network.psk_reporter.heard_by]` — who hears you (PAN-569)
+
+When nobody answers, PSKReporter can tell you whether your signal is getting
+out. With this key on, pancetta asks pskreporter.info which stations reported
+your signal in the last 30 minutes. `Shift+Y` lists them with SNR, distance
+and age, farthest first, and the TX strip shows a summary
+(`heard by 12, best 9,400 km`) when it has room. It is off by default because
+it sends your callsign to a third party.
+
+```toml
+[network.psk_reporter.heard_by]
+enabled = true
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `enabled` | bool | `false` | Ask pskreporter.info which stations reported your signal, for the Shift+Y view and the TX-strip summary. Sends `[station].callsign` and nothing else, at most once every 5 minutes, only within 30 minutes of a transmission. Independent of `[network.psk_reporter] enabled`. Restart required. |
+
+The one request pancetta sends (station K5TEST) is
+`GET https://retrieve.pskreporter.info/query?senderCallsign=K5TEST&flowStartSeconds=-1800&rronly=1&noactive=1`
+with the User-Agent `pancetta/<version>`. It carries no email address, no grid
+and no other station data. Uploads (`[network.psk_reporter] enabled = true`)
+do not turn this on, and this does not turn uploads on. `--replay` never
+queries, and a station still on `N0CALL` never queries. The client itself
+refuses a second query within 5 minutes of the last attempt, failed attempts
+included. The reports are display only: they never change scoring, power,
+band, offset or any autonomous choice.
 
 ### `[network.dx_cluster.filtering]` — which cluster spots reach DX Hunter
 
