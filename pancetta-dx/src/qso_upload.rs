@@ -44,6 +44,12 @@
 //!   A missing/failing/hanging `tqsl` never panics — it maps to a failed
 //!   [`QsoUploadOutcome`] (a bounded timeout kills a hung invocation).
 //!
+//! - [`WavelogClient`] posts one ADIF record as JSON to the operator's own
+//!   Wavelog server (`<base>/index.php/api/v2/qso`, Bearer token, Wavelog
+//!   3.1.0 or later, PAN-570). It never follows a redirect. A `skipped`
+//!   duplicate with no error message is a **non-fatal** outcome. See
+//!   <https://docs.wavelog.org/developer/api-v2/qso/>.
+//!
 //! **Failure classes (PAN-57).** The ClubLog, QRZ Logbook and eQSL clients
 //! return a [`DxError`] containing [`DxErrorInner::Upload`] for a refusal, carrying an
 //! [`UploadFailureClass`]: `Transient` (5xx, 408/425/429, and — via
@@ -54,7 +60,7 @@
 //! to decide between retrying, holding the record and warning the operator.
 //! Error text retains the service status and class while redacting client credentials.
 
-use crate::{body, DxError, DxErrorInner, Result};
+use crate::{body, DxError, DxErrorInner, NetworkError, Result};
 use reqwest::Client;
 use std::time::Duration;
 use tracing::{debug, warn};
@@ -820,6 +826,468 @@ impl LotwClient {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Wavelog (API v2, PAN-570)
+// ---------------------------------------------------------------------------
+
+/// The Wavelog API v2 QSO endpoint, below the install's base URL.
+const WAVELOG_QSO_PATH: &str = "/index.php/api/v2/qso";
+/// The Wavelog API v2 token-introspection endpoint.
+const WAVELOG_TOKEN_PATH: &str = "/index.php/api/v2/token";
+
+/// Client for the operator's own Wavelog server (API v2, Wavelog 3.1.0 or
+/// later, PAN-570).
+///
+/// One `POST <base>/index.php/api/v2/qso` per contact with
+/// `Authorization: Bearer <token>` and body
+/// `{"import_type":"adif","station_profile_id":N,"adif":"<record>"}`.
+///
+/// Redirects are never followed: [`WavelogClient::new`] turns them off on the
+/// caller's builder, so the token never reaches another host and a redirect
+/// to a login page is never mistaken for an accepted upload. The token never
+/// appears in an error text. No `Debug`: the token must not be printable.
+pub struct WavelogClient {
+    token: String,
+    station_profile_id: u32,
+    qso_endpoint: String,
+    token_endpoint: String,
+    endpoint_label: String,
+    client: Client,
+}
+
+/// What `GET /index.php/api/v2/token` says about the configured token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WavelogTokenInfo {
+    /// Granted scopes, e.g. `qso:write`.
+    pub scopes: Vec<String>,
+    /// Expiry as Wavelog prints it; `None` for a token that never expires.
+    pub expires_at: Option<String>,
+}
+
+/// The answer to a dry-run import (`"dryrun": true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WavelogDryRun {
+    /// 200 with `data.dryrun`: the record parsed and nothing was imported.
+    Parsed(u64),
+    /// The server imported the record anyway (201, or `imported >= 1`).
+    Imported,
+}
+
+/// Why a Wavelog settings probe (`token_info`, `dry_run`) failed. Never holds
+/// the token or the URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WavelogProbeError {
+    /// A non-2xx answer (3xx included): the status and the error envelope's
+    /// `error.code`, when there was one.
+    Status {
+        /// HTTP status code.
+        status: u16,
+        /// `error.code`, e.g. `invalid_token`.
+        code: Option<String>,
+    },
+    /// No answer: `timed out`, `connection failed`, or another short reason.
+    Unreachable(String),
+    /// A 2xx that is not the documented API v2 envelope.
+    Unrecognised(String),
+}
+
+impl std::fmt::Display for WavelogProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Status { status, code } => match code {
+                Some(code) => write!(f, "HTTP {status} {code}"),
+                None => write!(f, "HTTP {status}"),
+            },
+            Self::Unreachable(reason) => write!(f, "unreachable ({reason})"),
+            Self::Unrecognised(reason) => write!(f, "unrecognised answer ({reason})"),
+        }
+    }
+}
+
+impl std::error::Error for WavelogProbeError {}
+
+#[derive(serde::Deserialize)]
+struct WavelogEnvelope<T> {
+    data: T,
+}
+
+#[derive(serde::Deserialize)]
+struct WavelogImport {
+    #[serde(default)]
+    parsed: u64,
+    imported: u64,
+    #[serde(default)]
+    skipped: u64,
+    #[serde(default)]
+    messages: Vec<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct WavelogDryRunData {
+    #[serde(default)]
+    dryrun: bool,
+    #[serde(default)]
+    parsed: u64,
+    #[serde(default)]
+    imported: u64,
+    #[serde(default)]
+    skipped: u64,
+}
+
+/// Whether a send failed because the PAN-361 resolve-time guard refused
+/// every address the server name resolved to.
+fn resolver_refused(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(s) = source {
+        if s.to_string().contains("no public address") {
+            return true;
+        }
+        source = s.source();
+    }
+    false
+}
+
+#[derive(serde::Deserialize)]
+struct WavelogTokenData {
+    scopes: Vec<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct WavelogErrorEnvelope {
+    error: WavelogErrorBody,
+}
+
+#[derive(serde::Deserialize)]
+struct WavelogErrorBody {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+fn wavelog_message_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Object(map) => map
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| value.to_string()),
+        other => other.to_string(),
+    }
+}
+
+impl WavelogClient {
+    /// Build a client for the Wavelog install at `base_url` (`http` or
+    /// `https`, optional sub-path). `builder` may carry a resolver (the
+    /// PAN-361 private-target guard); the timeout and the no-redirect policy
+    /// are set here and override anything the caller set.
+    pub fn new(
+        base_url: &str,
+        token: String,
+        station_profile_id: u32,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self> {
+        let refused = || {
+            DxError::from(DxErrorInner::Configuration(
+                "Wavelog URL must be an http or https address with a host".to_string(),
+            ))
+        };
+        let parsed = url::Url::parse(base_url.trim()).map_err(|_| refused())?;
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(refused)?;
+        // A user name or password in the URL would become a second
+        // `Authorization` header next to the bearer token.
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(refused());
+        }
+        let port = parsed.port_or_known_default().ok_or_else(refused)?;
+        let endpoint_label = format!("{host}:{port}");
+        let base = parsed.as_str().trim_end_matches('/').to_string();
+        let client = builder
+            .timeout(Duration::from_secs(UPLOAD_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(DxError::from)?;
+        Ok(Self {
+            token,
+            station_profile_id,
+            qso_endpoint: format!("{base}{WAVELOG_QSO_PATH}"),
+            token_endpoint: format!("{base}{WAVELOG_TOKEN_PATH}"),
+            endpoint_label,
+            client,
+        })
+    }
+
+    /// `host:port` of the configured server, for operator-facing text.
+    pub fn endpoint_label(&self) -> String {
+        self.endpoint_label.clone()
+    }
+
+    fn secrets(&self) -> Vec<String> {
+        if self.token.is_empty() {
+            Vec::new()
+        } else {
+            form_spellings(&self.token)
+        }
+    }
+
+    fn scrub(&self, text: &str) -> String {
+        let spellings = self.secrets();
+        let refs: Vec<&str> = spellings.iter().map(String::as_str).collect();
+        sanitized(text, &refs)
+    }
+
+    fn import_body(&self, adif_record: &str, dryrun: bool) -> String {
+        let mut body = serde_json::json!({
+            "import_type": "adif",
+            "station_profile_id": self.station_profile_id,
+            "adif": adif_record,
+        });
+        if dryrun {
+            body["dryrun"] = serde_json::Value::Bool(true);
+        }
+        body.to_string()
+    }
+
+    async fn post_import(
+        &self,
+        adif_record: &str,
+        dryrun: bool,
+    ) -> std::result::Result<reqwest::Response, reqwest::Error> {
+        self.client
+            .post(&self.qso_endpoint)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .body(self.import_body(adif_record, dryrun))
+            .send()
+            .await
+    }
+
+    /// `code: message` from an API v2 error envelope, else the scrubbed body.
+    fn error_detail(&self, body: &str) -> String {
+        match serde_json::from_str::<WavelogErrorEnvelope>(body) {
+            Ok(envelope) => {
+                let code = envelope.error.code.unwrap_or_default();
+                let message = envelope.error.message.unwrap_or_default();
+                let text = match (code.is_empty(), message.is_empty()) {
+                    (false, false) => format!("{code}: {message}"),
+                    (false, true) => code,
+                    (true, false) => message,
+                    (true, true) => body.to_string(),
+                };
+                self.scrub(&text)
+            }
+            Err(_) => self.scrub(body),
+        }
+    }
+
+    /// Upload one ADIF record. `Logged` when Wavelog imported it, `Duplicate`
+    /// when it skipped it with no error message. A refusal carries its
+    /// [`UploadFailureClass`]; a redirect, 401/403 and 404/405 are
+    /// `LoginRejected` (fixing them needs a config change), a non-envelope
+    /// 2xx is `Transient`. **The token is in no error.**
+    pub async fn upload_adif(&self, adif_record: &str) -> Result<QsoUploadOutcome> {
+        let response = match self.post_import(adif_record, false).await {
+            Ok(response) => response,
+            // The PAN-361 resolve-time guard refused every address: retrying
+            // cannot help until the operator changes the config.
+            Err(e) if resolver_refused(&e) => {
+                return Err(DxError::from(DxErrorInner::Upload {
+                    class: UploadFailureClass::LoginRejected,
+                    message: "Wavelog upload refused: the server name resolved to no public address; set network.wavelog.allow_private_targets = true to accept it".to_string(),
+                }));
+            }
+            Err(e) => return Err(NetworkError::from(e).into()),
+        };
+        let status = response.status();
+        let upload =
+            |class, message: String| Err(DxError::from(DxErrorInner::Upload { class, message }));
+        if status.is_redirection() {
+            return upload(
+                UploadFailureClass::LoginRejected,
+                format!(
+                    "Wavelog upload redirected the request (HTTP {status}); set network.wavelog.url to the address the server redirects to"
+                ),
+            );
+        }
+        if !status.is_success() {
+            let body = body::error_text(response).await.unwrap_or_default();
+            let detail = self.error_detail(&body);
+            return match status.as_u16() {
+                401 => upload(
+                    UploadFailureClass::LoginRejected,
+                    format!("Wavelog authentication failed: HTTP {status} — {detail}"),
+                ),
+                403 => upload(
+                    UploadFailureClass::LoginRejected,
+                    format!("Wavelog refused the token: HTTP {status} — {detail}"),
+                ),
+                404 | 405 => upload(
+                    UploadFailureClass::LoginRejected,
+                    format!(
+                        "Wavelog API v2 not found: HTTP {status} — {detail}; check network.wavelog.url (Wavelog 3.1.0 or later is needed)"
+                    ),
+                ),
+                code => upload(
+                    upload_failure_class_for_status(code),
+                    format!("Wavelog upload failed: HTTP {status} — {detail}"),
+                ),
+            };
+        }
+        let body = body::text_within(response, UPLOAD_MAX_BODY_BYTES).await?;
+        self.parse_import(&body)
+    }
+
+    fn parse_import(&self, body: &str) -> Result<QsoUploadOutcome> {
+        let Ok(envelope) = serde_json::from_str::<WavelogEnvelope<WavelogImport>>(body) else {
+            return Err(DxError::from(DxErrorInner::Upload {
+                class: UploadFailureClass::Transient,
+                message: format!(
+                    "Wavelog upload failed: the answer is not a Wavelog API v2 result — {}",
+                    self.scrub(body)
+                ),
+            }));
+        };
+        let data = envelope.data;
+        if data.imported >= 1 {
+            debug!("Wavelog upload accepted");
+            return Ok(QsoUploadOutcome::Logged);
+        }
+        if data.skipped >= 1 && data.messages.is_empty() {
+            debug!("Wavelog upload skipped as a duplicate");
+            return Ok(QsoUploadOutcome::Duplicate);
+        }
+        let first = data
+            .messages
+            .first()
+            .map(wavelog_message_text)
+            .unwrap_or_else(|| "no message".to_string());
+        warn!("Wavelog imported nothing from the uploaded record");
+        Err(DxError::from(DxErrorInner::Upload {
+            class: UploadFailureClass::RecordRejected,
+            message: format!(
+                "Wavelog imported nothing (parsed {}, skipped {}): {}",
+                data.parsed,
+                data.skipped,
+                self.scrub(&first)
+            ),
+        }))
+    }
+
+    fn unreachable(&self, error: reqwest::Error) -> WavelogProbeError {
+        if error.is_timeout() {
+            return WavelogProbeError::Unreachable("timed out".to_string());
+        }
+        if resolver_refused(&error) {
+            return WavelogProbeError::Unreachable(
+                "host resolved to no public address".to_string(),
+            );
+        }
+        if error.is_connect() {
+            return WavelogProbeError::Unreachable("connection failed".to_string());
+        }
+        WavelogProbeError::Unreachable(self.scrub(&NetworkError::from(error).to_string()))
+    }
+
+    /// A safe `error.code`: a short identifier that is not the token.
+    fn probe_code(&self, body: &str) -> Option<String> {
+        let code = serde_json::from_str::<WavelogErrorEnvelope>(body)
+            .ok()?
+            .error
+            .code?;
+        let plain = !code.is_empty()
+            && code.len() <= 64
+            && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let leaks = !self.token.is_empty()
+            && (code.contains(&self.token) || (code.len() > 8 && self.token.contains(&code)));
+        (plain && !leaks).then_some(code)
+    }
+
+    async fn probe_answer(
+        &self,
+        response: reqwest::Response,
+    ) -> std::result::Result<(u16, String), WavelogProbeError> {
+        let status = response.status();
+        if !status.is_success() {
+            let code = if status.is_redirection() {
+                None
+            } else {
+                body::error_text(response)
+                    .await
+                    .ok()
+                    .and_then(|b| self.probe_code(&b))
+            };
+            return Err(WavelogProbeError::Status {
+                status: status.as_u16(),
+                code,
+            });
+        }
+        let body = body::text_within(response, UPLOAD_MAX_BODY_BYTES)
+            .await
+            .map_err(|e| WavelogProbeError::Unrecognised(self.scrub(&e.to_string())))?;
+        Ok((status.as_u16(), body))
+    }
+
+    /// `GET /index.php/api/v2/token`: the token's scopes and expiry. Creates
+    /// nothing.
+    pub async fn token_info(&self) -> std::result::Result<WavelogTokenInfo, WavelogProbeError> {
+        let response = self
+            .client
+            .get(&self.token_endpoint)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        let (_, body) = self.probe_answer(response).await?;
+        let envelope = serde_json::from_str::<WavelogEnvelope<WavelogTokenData>>(&body)
+            .map_err(|_| WavelogProbeError::Unrecognised(self.scrub(&body)))?;
+        Ok(WavelogTokenInfo {
+            scopes: envelope.data.scopes,
+            expires_at: envelope.data.expires_at,
+        })
+    }
+
+    /// `POST /index.php/api/v2/qso` with `"dryrun": true`: proves the token,
+    /// its scope, the station profile and ADIF parsing without importing.
+    pub async fn dry_run(
+        &self,
+        adif_record: &str,
+    ) -> std::result::Result<WavelogDryRun, WavelogProbeError> {
+        let response = self
+            .post_import(adif_record, true)
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        let (status, body) = self.probe_answer(response).await?;
+        if status == 201 {
+            return Ok(WavelogDryRun::Imported);
+        }
+        let data = serde_json::from_str::<WavelogEnvelope<WavelogDryRunData>>(&body)
+            .map_err(|_| WavelogProbeError::Unrecognised(self.scrub(&body)))?
+            .data;
+        // A server that ignores `dryrun` imports the test record, or skips it
+        // as a duplicate of one an earlier check imported.
+        if data.imported >= 1 || (!data.dryrun && data.skipped >= 1) {
+            Ok(WavelogDryRun::Imported)
+        } else if data.dryrun {
+            Ok(WavelogDryRun::Parsed(data.parsed))
+        } else {
+            Err(WavelogProbeError::Unrecognised(self.scrub(&body)))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1350,3 +1818,7 @@ mod tls_security_tests;
 #[cfg(test)]
 #[path = "qso_upload/tests/error_redaction_tests.rs"]
 mod error_redaction_tests;
+
+#[cfg(test)]
+#[path = "qso_upload/tests/wavelog_client_tests.rs"]
+mod wavelog_client_tests;

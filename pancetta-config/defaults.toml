@@ -292,6 +292,13 @@ enabled = false
 remote_tx_enabled = false
 tx_allow_list = []
 
+[network.wavelog]
+allow_private_targets = false
+enabled = false
+station_profile_id = 0
+token = ""
+url = ""
+
 [network.wsjtx_udp]
 accept_decodes = false
 accept_udp_requests = false

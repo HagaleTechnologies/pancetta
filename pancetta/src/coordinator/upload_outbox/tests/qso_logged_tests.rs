@@ -233,3 +233,32 @@ async fn login_held_destination_is_retried_only_after_restart() {
     );
     assert_eq!(rig2.transport.calls_to(QrzLogbook), 1);
 }
+
+/// PAN-570: the worker delivers to Wavelog, but only the ClubLog delivery
+/// becomes a `QsoUploadState` for the remote gateway; another repository
+/// reads a fixed list of destination names.
+#[tokio::test]
+async fn pan570_wavelog_delivery_sends_no_qso_logged_frame() {
+    use pancetta_dx::upload_outbox::UploadDestination::Wavelog;
+    let (rig, rx) = setup(
+        FakeTransport::new(&[ClubLog, Wavelog])
+            .always(ClubLog, ok())
+            .always(Wavelog, ok()),
+    )
+    .await;
+    let wavelog = upload(Wavelog, "DL1ABC");
+    let clublog = upload(ClubLog, "DL1ABC");
+    let id = clublog.qso_id.to_string();
+    assert!(rig.handle.enqueue(vec![wavelog, clublog]).await);
+    wait_until(|| rig.transport.calls_to(Wavelog) == 1 && rig.transport.calls_to(ClubLog) == 1)
+        .await;
+    assert_eq!(
+        next_state(&rx).await,
+        (id, ClubLog, QsoLoggedState::Uploaded, None)
+    );
+    tokio::time::sleep(TIMING.tick * 4).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "no Wavelog state reaches the gateway"
+    );
+}

@@ -37,6 +37,7 @@ same posture as WSJT-X's `.ini`):
 - the ClubLog password and API key;
 - the QRZ password and the QRZ Logbook API key;
 - the eQSL password;
+- the Wavelog API token;
 - the cqdx.io token;
 - `[network.remote_gateway].auth_token`;
 - the HTTP proxy password and the TLS key password.

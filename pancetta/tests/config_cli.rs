@@ -185,6 +185,54 @@ fn validate_fails_on_explicit_syntax_error() {
     assert!(!all.contains("First-Run Setup"), "{all}");
 }
 
+/// PAN-570 scenario 5: a plain-http Wavelog address on the home network is
+/// refused at load until `allow_private_targets` is set, and the message
+/// names that setting without echoing the URL or the token.
+#[test]
+fn validate_refuses_private_wavelog_url_without_opt_in() {
+    const WAVELOG: &str = r#"[station]
+callsign = "W1AW"
+grid_square = "FN31"
+
+[network.wavelog]
+enabled = true
+url = "http://192.168.1.20"
+token = "wl2_0123456789abcdef"
+station_profile_id = 1
+"#;
+    let s = Scratch::new();
+    let path = s.write_file("station-wavelog.toml", WAVELOG);
+    let out = s.validate(Some(&path));
+    let so = stdout(&out);
+    let se = stderr(&out);
+    let all = format!("{so}{se}");
+    assert!(!out.status.success(), "{all}");
+    assert!(so.contains("Configuration validation: FAIL"), "{all}");
+    assert!(
+        all.contains("network.wavelog.allow_private_targets"),
+        "{all}"
+    );
+    assert!(all.contains("names a private-network host"), "{all}");
+    assert!(!all.contains("wl2_0123456789abcdef"), "{all}");
+    for line in all.lines().filter(|line| line.contains("network.wavelog")) {
+        assert!(!line.contains("192.168.1.20"), "{line}");
+    }
+
+    let opted_in = WAVELOG.replace(
+        "station_profile_id = 1\n",
+        "station_profile_id = 1\nallow_private_targets = true\n",
+    );
+    let path = s.write_file("station-wavelog-opt-in.toml", &opted_in);
+    let out = s.validate(Some(&path));
+    assert!(
+        out.status.success(),
+        "stdout: {}\nstderr: {}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("Configuration validation: PASS"));
+}
+
 #[test]
 fn validate_fails_on_auto_discovered_type_error() {
     let s = Scratch::new();
@@ -517,7 +565,7 @@ fn doctor_lists_field_checks() {
     let scratch = Scratch::new();
     let out = scratch.command().arg("doctor").output().unwrap();
     let text = stdout(&out);
-    assert!(text.contains("10 checks"), "{text}");
+    assert!(text.contains("11 checks"), "{text}");
     let labels = [
         "config",
         "system clock",
@@ -529,6 +577,7 @@ fn doctor_lists_field_checks() {
         "network services",
         "log disk space",
         "microphone permission",
+        "wavelog upload",
     ];
     let rows: Vec<_> = text.lines().filter(|line| line.starts_with('[')).collect();
     assert_eq!(rows.len(), labels.len(), "{text}");
@@ -565,7 +614,18 @@ fn assert_doctor_json(out: &std::process::Output, verdict: &str, code: i32) {
     assert_eq!(report["exit_code"], code);
     assert!(report["config_path"].is_string());
     let checks = report["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 10);
+    assert_eq!(checks.len(), 11);
+    // PAN-570: the Wavelog row is appended last; with no config it sends
+    // nothing and passes.
+    assert_eq!(
+        checks[10],
+        serde_json::json!({
+            "name": "wavelog upload",
+            "status": "PASS",
+            "detail": "not enabled (skipped)",
+            "fix": null
+        })
+    );
     for check in checks {
         assert!(check["name"].is_string());
         assert!(["PASS", "WARN", "FAIL"].contains(&check["status"].as_str().unwrap()));
