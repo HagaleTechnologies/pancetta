@@ -27,7 +27,7 @@ Layer 1 — depends on core/ft8:
   pancetta-protocol — remote-operation wire protocol (depends on core)
   pancetta-qso     — QSO management, priority scoring, autonomous operator
   pancetta-hamlib  — Hamlib CAT/PTT via a rigctld TCP client (native FFI removed)
-  pancetta-dx      — DX cluster + PSKReporter + per-QSO logbook upload
+  pancetta-dx      — DX cluster + PSKReporter (upload and heard-by query) + per-QSO logbook upload
                       (ClubLog/QRZ/LoTW via TQSL/eQSL); the LoTW web-scrape
                       module is unused scaffolding
   pancetta-cqdx    — cqdx.io HTTP client, cache, types
@@ -143,6 +143,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `hamlib/` | rigctld TCP client: poll loop, watchdog, SWR metering, gain transactions. |
 | `health.rs` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
 | `health/` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
+| `heard_by.rs` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
+| `heard_by/` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
 | `mod.rs` | ApplicationCoordinator: component lifecycle and startup sequencing. |
 | `mode_dial.rs` | Standard FT8/FT4 dial matching, mode-switch retune and startup dial check (PAN-532). |
 | `n1mm_udp.rs` | N1MM Logger+ contactinfo UDP broadcast of logged QSOs (PAN-382). |
@@ -238,6 +240,19 @@ PSKReporter and the remote gateway never see them); its only bus traffic is `rem
 diagnostics (bind, bind-failure, refusal and drop-summary lines), and with it off
 `pancetta-tui` behavior stays byte-identical whether or not `[network.wsjtx_udp]` is
 enabled.
+
+The PSKReporter heard-by task (`pancetta/src/coordinator/heard_by.rs`, PAN-569, I49) is
+display only. With `[network.psk_reporter.heard_by] enabled = true`, a live callsign and
+no `--replay`, it fires on a 310 s timer and when the TUI sends
+`TuiCommand::RefreshHeardBy` (the `Shift+Y` view opening, relayed through a
+`tokio::sync::Notify`). Each fire checks `last_ptt_on_ms` and asks
+`pancetta_dx::pskreporter::heard_by::HeardByClient` only within 30 minutes of a key-down;
+the client holds PSKReporter's 300 s floor itself, failed attempts included. The task
+computes distances from the station grid and writes a `HeardBySnapshot` into a shared
+`Arc<Mutex<..>>` with a revision. The TUI relay sends `TuiMessage::HeardBy` on its 2 s
+health tick only when that revision moved. The reports never touch the message bus,
+scoring, power or any autonomous choice. The supervisor tracks the task as
+`ComponentId::PskReporterHeardBy` (degrade-only, so a restart never forgets the floor).
 
 ---
 

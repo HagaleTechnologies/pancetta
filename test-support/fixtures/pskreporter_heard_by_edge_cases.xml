@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PAN-569 edge cases for the heard-by parser. Invented calls only. Six
+     receivers are valid (five on 20m, DL4EEE on 40m); every other record
+     must be dropped. -->
+<receptionReports>
+<lastSequenceNumber value="1012"/>
+<maxFlowStartSeconds value="1797968925"/>
+<receptionReport receiverCallsign="JA1BBB" receiverLocator="PM95vq" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075130" flowStartSeconds="1797968820" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-18"/>
+<receptionReport receiverCallsign="G4AAA" receiverLocator="IO91wm" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075123" flowStartSeconds="1797968880" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-10" receiverRegion="&lt;script&gt;alert(1)&lt;/script&gt;"/>
+<!-- An older duplicate of G4AAA: the newer report above is kept. -->
+<receptionReport receiverCallsign="G4AAA" receiverLocator="IO91wm" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075123" flowStartSeconds="1797968400" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-20"/>
+<receptionReport receiverCallsign="K1DDD-1" receiverLocator="FN42ab" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075140" flowStartSeconds="1797968925" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-5"/>
+<!-- No sNR: the SNR is unknown. -->
+<receptionReport receiverCallsign="VE3CCC" receiverLocator="FN03hp" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075100" flowStartSeconds="1797968580" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A"/>
+<!-- ZZ99 is not a valid grid: the distance is unknown. -->
+<receptionReport receiverCallsign="W5FFF" receiverLocator="ZZ99" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075110" flowStartSeconds="1797968850" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-21"/>
+<receptionReport receiverCallsign="DL4EEE" receiverLocator="JO31" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="7075000" flowStartSeconds="1797968700" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-12"/>
+<!-- A character reference that decodes to ESC: dropped. -->
+<receptionReport receiverCallsign="EVIL&#27;[31mX" receiverLocator="FN31" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075150" flowStartSeconds="1797968890" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-7"/>
+<!-- The next receiverCallsign holds a raw ESC byte (0x1B), written by a
+     script so the byte is real; keep it when editing: dropped. -->
+<receptionReport receiverCallsign="RAWX" receiverLocator="FN31" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075160" flowStartSeconds="1797968891" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-8"/>
+<!-- No frequency: dropped. -->
+<receptionReport receiverCallsign="N0FREQ" receiverLocator="FN31" senderCallsign="K5TEST" senderLocator="EM12kx" flowStartSeconds="1797968892" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-9"/>
+<!-- Another sender: dropped. -->
+<receptionReport receiverCallsign="OK1GGG" receiverLocator="JN79" senderCallsign="K5OTHER" senderLocator="EM12kx" frequency="14075170" flowStartSeconds="1797968893" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-11"/>
+<!-- 21 characters: dropped. -->
+<receptionReport receiverCallsign="ABCDEFGHIJKLMNOPQRSTU" receiverLocator="FN31" senderCallsign="K5TEST" senderLocator="EM12kx" frequency="14075180" flowStartSeconds="1797968894" mode="FT8" isSender="1" receiverDXCC="Invented" receiverDXCCCode="X" senderLotwUpload="2026-12-01" senderEqslAuthGuar="A" sNR="-13"/>
+</receptionReports>

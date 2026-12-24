@@ -953,6 +953,10 @@ struct TuiRelayLoop {
     readiness_publisher: super::readiness::ReadinessPublisher,
     readiness_sources: super::readiness::ReadinessSources,
     qso_upload_statuses: super::qso_upload_status::SharedUploadStatusRegistry,
+    /// PAN-569: the heard-by snapshot the PSKReporter query task publishes,
+    /// and the revision this relay last sent (display only, I49).
+    heard_by: super::heard_by::SharedHeardBy,
+    heard_by_sent: Option<u64>,
     health_audio_alive: Arc<std::sync::atomic::AtomicBool>,
     health_dsp_windows: Arc<std::sync::atomic::AtomicU64>,
     health_last_rms: Arc<std::sync::atomic::AtomicU32>,
@@ -1637,6 +1641,13 @@ impl RelayDriverHost for TuiRelayLoop {
         let _ = tui_msg_tx_relay.send(pancetta_tui::tui_runner::TuiMessage::QsoUploadStatuses(
             uploads,
         ));
+        // PAN-569: send the heard-by snapshot only when its revision moved.
+        // The TUI channel is unbounded, so a sent snapshot is never lost.
+        if let Some(snapshot) =
+            super::heard_by::heard_by_update(&self.heard_by, &mut self.heard_by_sent)
+        {
+            let _ = tui_msg_tx_relay.send(pancetta_tui::tui_runner::TuiMessage::HeardBy(snapshot));
+        }
         let health = pancetta_tui::app::PipelineHealth {
             audio_alive: health_audio_alive_relay.load(Ordering::Relaxed),
             dsp_windows: health_dsp_windows_relay.load(Ordering::Relaxed),
@@ -1969,6 +1980,8 @@ impl super::ApplicationCoordinator {
         // the same 2s tick and relayed as full bounded snapshots so a lost
         // best-effort transition heals on the next tick.
         let qso_upload_statuses_relay = self.qso_upload_statuses.clone();
+        // PAN-569: heard-by snapshot, relayed on the same tick when changed.
+        let heard_by_relay = self.heard_by.clone();
         // PAN-89: readiness-strip inputs, snapshotted on the same 2s tick.
         let readiness_sources = super::readiness::ReadinessSources::from_coordinator(self);
         // Clone our callsign before the tui-relay thread consumes the original
@@ -2045,6 +2058,8 @@ impl super::ApplicationCoordinator {
                     readiness_publisher: super::readiness::ReadinessPublisher::default(),
                     readiness_sources,
                     qso_upload_statuses: qso_upload_statuses_relay,
+                    heard_by: heard_by_relay,
+                    heard_by_sent: None,
                     health_audio_alive: health_audio_alive_relay,
                     health_dsp_windows: health_dsp_windows_relay,
                     health_last_rms: health_last_rms_relay,
@@ -2341,6 +2356,8 @@ impl super::ApplicationCoordinator {
         let cmd_config_warnings = self.config_warnings.clone();
         // PAN-60: single-flight flag for `spawn_rig_config_refresh` (startup + every `i` open).
         let cmd_rig_refresh_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // PAN-569: wakes the heard-by task when the operator opens the view.
+        let cmd_heard_by_refresh = self.heard_by_refresh.clone();
         // PAN-60 review: `SelectRig` commands handled so far, stamped on every
         // `RigConfigUpdate` so the TUI can tell a reply that predates its
         // latest submit.
@@ -4543,6 +4560,12 @@ impl super::ApplicationCoordinator {
                                     update,
                                 );
                             }
+                        }
+                        // PAN-569: the operator opened the heard-by view. Wake
+                        // the query task; its client refuses inside the
+                        // five-minute floor. `notify_one` never blocks.
+                        pancetta_tui::tui_runner::TuiCommand::RefreshHeardBy => {
+                            cmd_heard_by_refresh.notify_one();
                         }
                         _ => {
                             debug!("Unhandled TUI command: {:?}", cmd);

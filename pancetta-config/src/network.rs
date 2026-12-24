@@ -670,6 +670,25 @@ pub struct PskReporterConfig {
 
     /// Filter settings
     pub filters: PskReporterFilters,
+
+    /// Who hears us: the opt-in PSKReporter query behind the Shift+Y view
+    /// (PAN-569). Independent of `enabled` (uploads).
+    pub heard_by: HeardByConfig,
+}
+
+/// `[network.psk_reporter.heard_by]`: ask pskreporter.info which stations
+/// reported our signal (PAN-569, I49).
+///
+/// Off by default because turning it on sends `[station].callsign` to a third
+/// party. It sends the callsign and nothing else (no email address, no grid),
+/// at most once every 5 minutes and only within 30 minutes of a
+/// transmission. The reports are display only. Uploads (`enabled` on the
+/// parent table) and this query are separate consents.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeardByConfig {
+    /// Query PSKReporter for reports of our own signal. Restart required.
+    pub enabled: bool,
 }
 
 /// Reporter identification information
@@ -910,6 +929,7 @@ impl Default for PskReporterConfig {
             max_pending_reports: 2000,
             reporter_info: ReporterInfo::default(),
             filters: PskReporterFilters::default(),
+            heard_by: HeardByConfig::default(),
         }
     }
 }
@@ -2420,6 +2440,10 @@ tx_allow_list = ["client-key-1", "client-key-2"]
 #[cfg(test)]
 #[path = "network/tests/wsjtx_decode_ingest_tests.rs"]
 mod wsjtx_decode_ingest_tests;
+
+#[cfg(test)]
+#[path = "network/tests/heard_by_config_tests.rs"]
+mod heard_by_config_tests;
 
 #[cfg(test)]
 #[path = "network/tests/debug_redaction_tests.rs"]

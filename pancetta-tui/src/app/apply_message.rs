@@ -354,6 +354,9 @@ impl App {
             TuiMessage::QsoUploadStatuses(statuses) => {
                 app.apply_qso_upload_statuses(statuses, UtcTimestamp::now());
             }
+            TuiMessage::HeardBy(snapshot) => {
+                app.apply_heard_by(snapshot);
+            }
             TuiMessage::TxPlacementUpdate { view } => {
                 app.apply_placement(view);
             }
