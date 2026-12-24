@@ -204,7 +204,10 @@ PAN-358: `pancetta_core::SlotClock` is the one time source for slot timing in th
 
 **Communication model**: crossbeam channels carry point-to-point data (audio samples,
 decoded messages, waterfall frames). A `MessageBus` handles broadcast control events
-(frequency changes, QSO state transitions, DX spots, health signals).
+(frequency changes, QSO state transitions, DX spots, health signals). A component that
+must react to a bus message promptly waits on `DurableInbox::recv`, which every enqueue
+and every durable park wakes (PAN-583); the other bus consumers poll with `try_recv`
+and a short sleep. None may poll and yield in a loop: that keeps a core busy.
 
 The core channel topology established in `pipeline.rs`:
 

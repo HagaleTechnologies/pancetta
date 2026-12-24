@@ -1,5 +1,6 @@
 # pancetta wiki index
 
+- [What will bite you about waiting on a bus inbox?](pages/bus-inbox-wait.md) — PAN-583: a raw `Sender` raises no wake; handle in the `select!` arm body, never inside a future `select!` can drop; a stored `notify_one` permit causes one harmless spurious wake; the rig route's key-down now notifies (I10); paused tokio time still does not move the `SlotClock`.
 - [What will bite you about the decode history?](pages/decode-history.md) — PAN-567: hook the producer side because `ft8_to_tui_tx` also carries WSJT-X decodes; `record` never waits; a writer thread reaches a test log capture only through dispatcher propagation; `/dev/full` fails the rollback with EINVAL; the CONFIG.md Notes-cell identifier rule.
 - [What will bite you about the cqdx spot feed into DX Hunter?](pages/cqdx-spot-feed.md) — PAN-562: the TUI sender lives on the coordinator and needs `start_pipeline` first; `rarity` is 0.5 for an unseen call; `try_recv` not `recv_timeout` in a current-thread test; one row per call; `mode: None` admits CW/SSB rows that Space refuses.
 - [What will bite you about the manual busy hold?](pages/manual-busy-hold.md) — PAN-572: third-party decodes never reach a QSO, so the hook sits before `find_qsos_for_message`; the shared busy rule counts RR73 as busy, so the hold adds `is_closing_payload`; the CONFIG.md Notes-cell identifier rule.

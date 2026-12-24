@@ -26,7 +26,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::{oneshot, Notify, RwLock};
 use tracing::{debug, error, trace, warn};
 
 /// Component identifiers for message routing
@@ -1387,6 +1387,15 @@ struct ChannelTx {
     sender: Sender<ComponentMessage>,
     message_count: Arc<AtomicU64>,
     error_count: Arc<AtomicU64>,
+    /// Raised on every enqueue (`count_enqueued`) and every durable park, so
+    /// a consumer waiting in [`DurableInbox::recv`] wakes instead of polling
+    /// (PAN-583). It travels with the rig route's clone, so the enqueue path
+    /// needs no lookup. With no task waiting, `notify_one` is one
+    /// compare-exchange: no lock, no await. That keeps the lock-free
+    /// key-down path (I10) lock-free while nothing awaits Hamlib's wake; a
+    /// future Hamlib consumer that waits on `recv` must re-check I10, because
+    /// `notify_one` takes the waiter lock when a task is waiting.
+    wake: Arc<Notify>,
 }
 
 /// Channel pair for component communication
@@ -1653,13 +1662,41 @@ fn lock_lane(lane: &DurableLane) -> std::sync::MutexGuard<'_, DurableLaneState> 
 
 /// A component's receive side for durable delivery (PAN-185): its channel
 /// and its bus-owned durable lane in send order. Same `try_recv` contract as
-/// the channel.
+/// the channel, plus [`Self::recv`], which waits instead of polling (PAN-583).
 pub struct DurableInbox {
     rx: Receiver<ComponentMessage>,
     lane: DurableLane,
+    /// The channel's wake signal ([`ChannelTx::wake`]).
+    wake: Arc<Notify>,
 }
 
 impl DurableInbox {
+    /// Wait for the next message, in the same order as [`Self::try_recv`]
+    /// (PAN-583). Every bus enqueue to this channel and every durable park
+    /// on its lane wakes the wait, so an empty inbox costs no CPU.
+    ///
+    /// Cancel-safe: only the synchronous `try_recv` takes a message, and
+    /// nothing awaits between taking it and returning it, so dropping this
+    /// future (for example when another `select!` arm wins) loses nothing.
+    /// No wake-up is lost either: a sender enqueues before it notifies, and
+    /// `notify_one` stores a permit when nobody is waiting. A stored permit
+    /// can cause one spurious wake, after which `recv` waits again.
+    ///
+    /// A message sent through a raw `Sender` from `create_channel` or
+    /// `get_or_create_channel` raises no wake; `recv` sees it on its next
+    /// call. Production code sends through the bus. On a disconnected
+    /// channel with an empty lane `recv` stays pending, since only a park
+    /// can wake it; that cannot happen while the bus lives, because the bus
+    /// holds both ends of every channel.
+    pub async fn recv(&self) -> ComponentMessage {
+        loop {
+            if let Ok(message) = self.try_recv() {
+                return message;
+            }
+            self.wake.notified().await;
+        }
+    }
+
     /// The next message in send order. A parked message keeps its place
     /// behind the channel backlog that preceded it (PAN-185 review: traffic
     /// refilling a freed slot must not overtake a parked rollback, or it
@@ -1817,6 +1854,7 @@ impl MessageBus {
                 sender: sender.clone(),
                 message_count: Arc::new(AtomicU64::new(0)),
                 error_count: Arc::new(AtomicU64::new(0)),
+                wake: Arc::new(Notify::new()),
             },
             receiver: receiver.clone(),
             component_id,
@@ -1857,6 +1895,13 @@ impl MessageBus {
     /// restarted component gets the same channel and the same lane.
     pub async fn durable_inbox(&self, component_id: ComponentId) -> Result<DurableInbox> {
         let (_tx, rx) = self.get_or_create_channel(component_id).await?;
+        let wake = self
+            .channels
+            .read()
+            .await
+            .get(&component_id)
+            .map(|channel| channel.tx.wake.clone())
+            .ok_or_else(|| anyhow::anyhow!("no channel for {component_id}"))?;
         let lane = self
             .durable_lanes
             .lock()
@@ -1864,7 +1909,7 @@ impl MessageBus {
             .entry(component_id)
             .or_default()
             .clone();
-        Ok(DurableInbox { rx, lane })
+        Ok(DurableInbox { rx, lane, wake })
     }
 
     fn durable_lane(&self, component_id: ComponentId) -> Option<DurableLane> {
@@ -2010,6 +2055,12 @@ impl MessageBus {
         );
         parked.park(message, channel_backlog);
         self.parked_messages.fetch_add(1, Ordering::Relaxed);
+        // Wake a consumer waiting in `DurableInbox::recv` (PAN-583). The
+        // table read guard and the lane guard are both still held; neither
+        // is awaited, so the lock order is unchanged.
+        if let Some(channel) = channels.get(&dst) {
+            channel.tx.wake.notify_one();
+        }
         DurableDelivery::Parked
     }
 
@@ -2185,6 +2236,11 @@ impl MessageBus {
     ) {
         channel.message_count.fetch_add(1, Ordering::Relaxed);
         self.total_messages.fetch_add(1, Ordering::Relaxed);
+        // Wake a consumer waiting in `DurableInbox::recv` (PAN-583). Every
+        // enqueue reaches here, the rig route's key-down included (I10): with
+        // no task waiting, as on Hamlib's channel, which is read with
+        // `try_recv`, this is one compare-exchange with no lock and no await.
+        channel.wake.notify_one();
 
         if self.config.enable_tracing {
             trace!(
@@ -2276,6 +2332,10 @@ impl MessageBus {
     }
 }
 
+#[cfg(test)]
+#[path = "message_bus/tests/inbox_wake_tests.rs"]
+mod inbox_wake_tests;
+
 /// Holds the channel table's write lock, as an in-flight `create_channel`
 /// does (PAN-202 tests outside this module).
 #[cfg(test)]
@@ -2293,11 +2353,21 @@ impl MessageBus {
     /// full channel would (PAN-185 loop-level tests). Parks due immediately:
     /// the loop-level tests park on a quiet channel.
     pub(crate) fn park_for_test(&self, message: ComponentMessage) {
+        let dst = message.destination;
         let lane = self
-            .durable_lane(message.destination)
+            .durable_lane(dst)
             .expect("park_for_test: destination has no durable inbox");
         lock_lane(&lane).park(message, 0);
         self.parked_messages.fetch_add(1, Ordering::Relaxed);
+        // Wake a waiting `recv`, as a real park does (PAN-583).
+        if let Some(channel) = self
+            .channels
+            .try_read()
+            .expect("park_for_test: channel table is write-locked")
+            .get(&dst)
+        {
+            channel.tx.wake.notify_one();
+        }
     }
 
     pub(crate) fn durable_lane_len(&self, id: ComponentId) -> usize {
@@ -3153,7 +3223,11 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let lane = DurableLane::default();
         lock_lane(&lane).park(durable_msg(ComponentId::Qso, 1.0), 0);
-        let inbox = DurableInbox { rx, lane };
+        let inbox = DurableInbox {
+            rx,
+            lane,
+            wake: Arc::new(Notify::new()),
+        };
         drop(tx);
         assert_eq!(tag(inbox.try_recv().unwrap()), 1.0);
         assert!(matches!(
@@ -3170,6 +3244,7 @@ mod tests {
         let inbox = DurableInbox {
             rx,
             lane: lane.clone(),
+            wake: Arc::new(Notify::new()),
         };
         let poisoner = lane.clone();
         let _ = std::thread::spawn(move || {
