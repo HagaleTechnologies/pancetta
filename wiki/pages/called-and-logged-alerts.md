@@ -45,3 +45,10 @@ PAN-563 adds two opt-in triggers to the alert dispatcher
    pass. The per-target independence tests (one key on, all three targets
    enabled against mocks, exactly one target fires) are what prove each key
    turns on its own target only.
+8. **A compound-call 73 has no `standard_type`.** The native i3=4 parser
+   (`parse_nonstd_call` in `pancetta-ft8/src/message.rs`) never sets
+   `standard_type`; it keeps RRR, RR73 or 73 in `contest_exchange`. A check
+   for `Final73` alone lets `<K5TEST> PJ4/DL1ABC 73` alert as a call once the
+   caller's dedupe entry has expired. `Ft8Message::from_text` does set
+   `Final73` for that text, so a test built with it hides the bug; build the
+   frame with `standard_type: None` and `contest_exchange: Some("73")`.

@@ -170,6 +170,18 @@ impl HeldAlerts {
 pub(super) use super::target_guard::public_addrs;
 pub(super) use super::target_guard::{system_lookup, TargetLookup as WebhookLookup};
 
+/// PAN-563: whether `message` is a plain 73. A standard (i3=1/2) frame
+/// says so in `standard_type`. The native i3=4 parser (compound or
+/// nonstandard callsign) never sets `standard_type` and keeps the 73 in
+/// `contest_exchange` instead, as `ft8_message_to_qso_type` notes.
+fn is_plain_73(message: &pancetta_ft8::Ft8Message) -> bool {
+    use pancetta_ft8::message::StandardMessageType;
+    match message.standard_type {
+        Some(kind) => kind == StandardMessageType::Final73,
+        None => message.contest_exchange.as_deref() == Some("73"),
+    }
+}
+
 /// PAN-361: whether the webhook client applies the resolve-time guard.
 fn webhook_guard_applies(webhook: &pancetta_config::alerts::WebhookAlertConfig) -> bool {
     !webhook.allow_private_targets
@@ -482,10 +494,9 @@ impl AlertDispatcher {
     /// trimmed, upper-cased sender `on_decode` already checked.
     fn called_me(&self, decoded: &pancetta_ft8::DecodedMessage, sender: &str) -> bool {
         use pancetta_core::callsign::{callsigns_match, decode_directed_at_us};
-        use pancetta_ft8::message::StandardMessageType;
         !self.our_callsign.is_empty()
             && decode_directed_at_us(decoded.message.to_callsign.as_deref(), &self.our_callsign)
-            && decoded.message.standard_type != Some(StandardMessageType::Final73)
+            && !is_plain_73(&decoded.message)
             && !callsigns_match(sender, &self.our_callsign)
     }
 

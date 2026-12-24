@@ -59,8 +59,10 @@ also enabled. A decode calls us when its typed `to_callsign` matches
 `[station].callsign` through `decode_directed_at_us`, the predicate behind the
 TUI "calling us" highlight, so the phone and the screen agree. Portable and
 hashed forms match; a sender that is our own call does not. A plain 73
-addressed to us is excluded by its typed `Final73` message type, not by text,
-because a 73 needs no reply and the contact it ends raises its own logged
+addressed to us is excluded by its typed fields, not by text: the `Final73`
+message type on a standard frame, or a `73` in `contest_exchange` on a
+compound-call (i3=4) frame, which the native parser leaves without a standard
+type. A 73 needs no reply and the contact it ends raises its own logged
 alert. Grid replies, reports, R reports, RRR and RR73 all alert. The dedupe key
 gains the alert kind, because without it a CQ or pin alert for a station would
 hide that station's later call to us for `dedupe_secs`. A target sends one alert

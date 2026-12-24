@@ -248,6 +248,55 @@ fn called_me_follows_the_shared_directed_predicate() {
     ));
 }
 
+/// An i3=4 frame from compound-call PJ4/DL1ABC to our resolved hash, shaped
+/// the way the native `parse_nonstd_call` leaves it: `standard_type` unset
+/// and the closing token, if any, in `contest_exchange`.
+fn nonstd_to_us(exchange: Option<&str>) -> DecodedMessage {
+    let text = match exchange {
+        Some(token) => format!("<K5TEST> PJ4/DL1ABC {token}"),
+        None => "<K5TEST> PJ4/DL1ABC".to_string(),
+    };
+    let mut msg = DecodedMessage::new(
+        Ft8Message {
+            message_type: pancetta_ft8::message::MessageType::NonStdCall,
+            standard_type: None,
+            to_callsign: Some("<K5TEST>".into()),
+            from_callsign: Some("PJ4/DL1ABC".into()),
+            contest_exchange: exchange.map(Into::into),
+            ..Default::default()
+        },
+        -8.0,
+        1.0,
+        1500.0,
+        0.0,
+    );
+    msg.text = text;
+    msg.captured_dial_hz = Some(DIAL);
+    msg
+}
+
+#[test]
+fn compound_call_73_is_not_a_call_after_dedupe_expires() {
+    let mut d = build(bell_on_called(), true, OUR);
+    assert!(
+        d.on_decode(&nonstd_to_us(None), DIAL, &[]).0,
+        "a compound call's first call to us rings"
+    );
+    backdate(&mut d, Duration::from_secs(301));
+    assert!(
+        !d.on_decode(&nonstd_to_us(Some("73")), DIAL, &[]).0,
+        "a compound call's closing 73 must not ring"
+    );
+    for token in ["RRR", "RR73"] {
+        assert!(
+            build(bell_on_called(), true, OUR)
+                .on_decode(&nonstd_to_us(Some(token)), DIAL, &[])
+                .0,
+            "a compound call's {token} still rings"
+        );
+    }
+}
+
 /// The `[alerts]` section of a config written before PAN-563 (AC10).
 const PRE_CHANGE_ALERTS: &str = r#"
 [alerts]
