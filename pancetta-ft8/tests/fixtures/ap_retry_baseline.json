@@ -1,0 +1,690 @@
+{
+  "arch": "x86_64",
+  "source_revision": "91d9951e4136e17197fc3842e62cc822d96b7425",
+  "windows": [
+    {
+      "ap_context": "my_call=K1ABC recent=[] qso=-",
+      "decodes": [
+        {
+          "ap": 0,
+          "freq": "1090.625",
+          "snr": "-12.040829",
+          "text": "CQ A41ZZ LL93"
+        },
+        {
+          "ap": 0,
+          "freq": "2168.75",
+          "snr": "-8.913405",
+          "text": "CQ ES6DO KO27"
+        },
+        {
+          "ap": 0,
+          "freq": "2240.625",
+          "snr": "-9.106639",
+          "text": "CQ R9AAB MO04"
+        },
+        {
+          "ap": 0,
+          "freq": "2440.625",
+          "snr": "-12.466685",
+          "text": "CQ RA9CAD LO96"
+        },
+        {
+          "ap": 0,
+          "freq": "521.875",
+          "snr": "-5.253073",
+          "text": "CQ RD3FC KO95"
+        },
+        {
+          "ap": 0,
+          "freq": "1925.0",
+          "snr": "-12.098699",
+          "text": "CQ RT4S LO36"
+        },
+        {
+          "ap": 0,
+          "freq": "2378.125",
+          "snr": "-5.744969",
+          "text": "CQ UA3QNE LO01"
+        },
+        {
+          "ap": 0,
+          "freq": "2018.75",
+          "snr": "-11.548816",
+          "text": "CQ YD0SCZ OI33"
+        },
+        {
+          "ap": 0,
+          "freq": "2309.375",
+          "snr": "-11.204",
+          "text": "EA1IPH UN7LAY -16"
+        },
+        {
+          "ap": 0,
+          "freq": "959.375",
+          "snr": "-7.201596",
+          "text": "EA3HRU R6LCM RR73"
+        },
+        {
+          "ap": 0,
+          "freq": "1890.625",
+          "snr": "-10.270704",
+          "text": "EA7DGC IK8DYE 73"
+        },
+        {
+          "ap": 0,
+          "freq": "1293.75",
+          "snr": "-6.880511",
+          "text": "G3VAO UA3GDJ KO92"
+        },
+        {
+          "ap": 0,
+          "freq": "2915.625",
+          "snr": "-14.649037",
+          "text": "GD3YUM BG4QNE PM01"
+        },
+        {
+          "ap": 0,
+          "freq": "2265.625",
+          "snr": "-12.214324",
+          "text": "GD3YUM YB0BTA OI33"
+        },
+        {
+          "ap": 0,
+          "freq": "2106.25",
+          "snr": "-14.214339",
+          "text": "KA7RLM R7NW R-23"
+        },
+        {
+          "ap": 0,
+          "freq": "1006.25",
+          "snr": "-15.632855",
+          "text": "LB8ZH R2FAQ KO04"
+        },
+        {
+          "ap": 0,
+          "freq": "425.0",
+          "snr": "-12.556678",
+          "text": "R1BEQ UN7FU 73"
+        },
+        {
+          "ap": 0,
+          "freq": "200.0",
+          "snr": "-3.7768836",
+          "text": "R9AA IK5EEA 73"
+        },
+        {
+          "ap": 0,
+          "freq": "1150.0",
+          "snr": "-6.199391",
+          "text": "UA3AIU UR5GCK -03"
+        },
+        {
+          "ap": 0,
+          "freq": "2568.75",
+          "snr": "-7.178929",
+          "text": "UA6LIK SP3AVS R+00"
+        },
+        {
+          "ap": 0,
+          "freq": "1659.375",
+          "snr": "-6.815773",
+          "text": "UN7LZ RV3DQC -01"
+        },
+        {
+          "ap": 0,
+          "freq": "821.875",
+          "snr": "-11.75554",
+          "text": "YB3BBF SV2HXX R-20"
+        },
+        {
+          "ap": 0,
+          "freq": "1434.375",
+          "snr": "-9.741815",
+          "text": "YD1GNL R3KAB LN09"
+        },
+        {
+          "ap": 0,
+          "freq": "1493.75",
+          "snr": "-11.765891",
+          "text": "YD1GNL UA8CW MO07"
+        },
+        {
+          "ap": 0,
+          "freq": "1800.0",
+          "snr": "-9.002364",
+          "text": "YD1GNL UN7ZAI MO51"
+        }
+      ],
+      "label": "standard-0",
+      "source": "jtdx/190227_155815.wav",
+      "source_sha256": "4c56900151e345dde9f8290731e52c0c6b5682947208dec697a00b8b413456d7"
+    },
+    {
+      "ap_context": "my_call=K1ABC recent=[IK5EEA,RD3FC,UA3QNE,UR5GCK,RV3DQC,UA3GDJ,SP3AVS,R6LCM,ES6DO,UN7ZAI,R9AAB,R3KAB,IK8DYE,UN7LAY,YD0SCZ,SV2HXX,UA8CW,A41ZZ,RT4S,YB0BTA] qso=-",
+      "decodes": [
+        {
+          "ap": 0,
+          "freq": "1678.125",
+          "snr": "-11.817441",
+          "text": "CQ AD8QW EM98"
+        },
+        {
+          "ap": 0,
+          "freq": "240.625",
+          "snr": "-2.8664434",
+          "text": "CQ AD9DU EN52"
+        },
+        {
+          "ap": 0,
+          "freq": "2518.75",
+          "snr": "-10.927094",
+          "text": "CQ AE6CH CM97"
+        },
+        {
+          "ap": 0,
+          "freq": "1615.625",
+          "snr": "-5.5775876",
+          "text": "CQ AG6X DM12"
+        },
+        {
+          "ap": 0,
+          "freq": "165.625",
+          "snr": "-13.686945",
+          "text": "CQ DX EA8AQV IL28"
+        },
+        {
+          "ap": 0,
+          "freq": "2796.875",
+          "snr": "-4.4338512",
+          "text": "CQ KD2YCK FN20"
+        },
+        {
+          "ap": 0,
+          "freq": "546.875",
+          "snr": "-6.84823",
+          "text": "CQ KG4OJT FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "2396.875",
+          "snr": "-5.810452",
+          "text": "CQ VA3WL FN03"
+        },
+        {
+          "ap": 0,
+          "freq": "909.375",
+          "snr": "-4.9377813",
+          "text": "CQ WA3YUV FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "296.875",
+          "snr": "-7.92636",
+          "text": "CQ WP4JKT EL95"
+        },
+        {
+          "ap": 0,
+          "freq": "1118.75",
+          "snr": "-9.132646",
+          "text": "K4TTL WA2HIP -16"
+        },
+        {
+          "ap": 0,
+          "freq": "2615.625",
+          "snr": "-12.7348",
+          "text": "KD3ACB KB9DED R-03"
+        },
+        {
+          "ap": 0,
+          "freq": "1746.875",
+          "snr": "-6.7547345",
+          "text": "KE8USW K1HC -16"
+        },
+        {
+          "ap": 0,
+          "freq": "2134.375",
+          "snr": "-6.623028",
+          "text": "KG5FLJ K3GC FM29"
+        },
+        {
+          "ap": 0,
+          "freq": "2071.875",
+          "snr": "-13.134743",
+          "text": "KG5FLJ NY6C CM88"
+        },
+        {
+          "ap": 0,
+          "freq": "625.0",
+          "snr": "-8.621759",
+          "text": "N0KK WA8AHZ 73"
+        },
+        {
+          "ap": 0,
+          "freq": "2596.875",
+          "snr": "-14.8885",
+          "text": "N6IGV AC7WY R+07"
+        },
+        {
+          "ap": 0,
+          "freq": "1418.75",
+          "snr": "-12.085491",
+          "text": "N6IGV V31DL EK57"
+        },
+        {
+          "ap": 0,
+          "freq": "1928.125",
+          "snr": "-8.243677",
+          "text": "N6IGV W0OVX DN98"
+        },
+        {
+          "ap": 0,
+          "freq": "1053.125",
+          "snr": "-12.686385",
+          "text": "N7KJL NV1U -04"
+        },
+        {
+          "ap": 0,
+          "freq": "740.625",
+          "snr": "-9.080391",
+          "text": "RX0AT KK4TE -02"
+        },
+        {
+          "ap": 0,
+          "freq": "2021.875",
+          "snr": "-15.146615",
+          "text": "SV9TLU K4CUL FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "843.75",
+          "snr": "-6.6362615",
+          "text": "TL8GD W9AV R-18"
+        },
+        {
+          "ap": 0,
+          "freq": "2290.625",
+          "snr": "-8.34926",
+          "text": "VE7LGP KO4LRW +16"
+        },
+        {
+          "ap": 0,
+          "freq": "790.625",
+          "snr": "-6.377341",
+          "text": "VE7LGP WB8P EM99"
+        },
+        {
+          "ap": 0,
+          "freq": "1250.0",
+          "snr": "-10.237366",
+          "text": "VO1AE KA3KQO FM29"
+        },
+        {
+          "ap": 0,
+          "freq": "1496.875",
+          "snr": "-10.537657",
+          "text": "W1HFB W6TOX DM24"
+        }
+      ],
+      "label": "standard-1",
+      "source": "basicft8/live_now.wav",
+      "source_sha256": "f372884bb881aecc346ef8e3a1ffd43e3bcab9c600ce1d473ac5c502eac9d9cc"
+    },
+    {
+      "ap_context": "my_call=K1ABC recent=[AD9DU,KD2YCK,WA3YUV,AG6X,VA3WL,WB8P,K3GC,W9AV,K1HC,KG4OJT,WP4JKT,W0OVX,KO4LRW,WA8AHZ,KK4TE,WA2HIP,KA3KQO,W6TOX,AE6CH,AD8QW] qso=-",
+      "decodes": [
+        {
+          "ap": 0,
+          "freq": "1090.625",
+          "snr": "-12.040829",
+          "text": "CQ A41ZZ LL93"
+        },
+        {
+          "ap": 0,
+          "freq": "2168.75",
+          "snr": "-8.913405",
+          "text": "CQ ES6DO KO27"
+        },
+        {
+          "ap": 0,
+          "freq": "2240.625",
+          "snr": "-9.106639",
+          "text": "CQ R9AAB MO04"
+        },
+        {
+          "ap": 0,
+          "freq": "2440.625",
+          "snr": "-12.466685",
+          "text": "CQ RA9CAD LO96"
+        },
+        {
+          "ap": 0,
+          "freq": "521.875",
+          "snr": "-5.253073",
+          "text": "CQ RD3FC KO95"
+        },
+        {
+          "ap": 0,
+          "freq": "1925.0",
+          "snr": "-12.098699",
+          "text": "CQ RT4S LO36"
+        },
+        {
+          "ap": 0,
+          "freq": "2378.125",
+          "snr": "-5.744969",
+          "text": "CQ UA3QNE LO01"
+        },
+        {
+          "ap": 0,
+          "freq": "2018.75",
+          "snr": "-11.548816",
+          "text": "CQ YD0SCZ OI33"
+        },
+        {
+          "ap": 0,
+          "freq": "2309.375",
+          "snr": "-11.204",
+          "text": "EA1IPH UN7LAY -16"
+        },
+        {
+          "ap": 0,
+          "freq": "959.375",
+          "snr": "-7.201596",
+          "text": "EA3HRU R6LCM RR73"
+        },
+        {
+          "ap": 0,
+          "freq": "1890.625",
+          "snr": "-10.270704",
+          "text": "EA7DGC IK8DYE 73"
+        },
+        {
+          "ap": 0,
+          "freq": "1293.75",
+          "snr": "-6.880511",
+          "text": "G3VAO UA3GDJ KO92"
+        },
+        {
+          "ap": 0,
+          "freq": "2915.625",
+          "snr": "-14.649037",
+          "text": "GD3YUM BG4QNE PM01"
+        },
+        {
+          "ap": 0,
+          "freq": "2265.625",
+          "snr": "-12.214324",
+          "text": "GD3YUM YB0BTA OI33"
+        },
+        {
+          "ap": 0,
+          "freq": "2106.25",
+          "snr": "-14.214339",
+          "text": "KA7RLM R7NW R-23"
+        },
+        {
+          "ap": 0,
+          "freq": "1006.25",
+          "snr": "-15.632855",
+          "text": "LB8ZH R2FAQ KO04"
+        },
+        {
+          "ap": 0,
+          "freq": "425.0",
+          "snr": "-12.556678",
+          "text": "R1BEQ UN7FU 73"
+        },
+        {
+          "ap": 0,
+          "freq": "200.0",
+          "snr": "-3.7768836",
+          "text": "R9AA IK5EEA 73"
+        },
+        {
+          "ap": 0,
+          "freq": "1150.0",
+          "snr": "-6.199391",
+          "text": "UA3AIU UR5GCK -03"
+        },
+        {
+          "ap": 0,
+          "freq": "2568.75",
+          "snr": "-7.178929",
+          "text": "UA6LIK SP3AVS R+00"
+        },
+        {
+          "ap": 0,
+          "freq": "1659.375",
+          "snr": "-6.815773",
+          "text": "UN7LZ RV3DQC -01"
+        },
+        {
+          "ap": 0,
+          "freq": "821.875",
+          "snr": "-11.75554",
+          "text": "YB3BBF SV2HXX R-20"
+        },
+        {
+          "ap": 0,
+          "freq": "1434.375",
+          "snr": "-9.741815",
+          "text": "YD1GNL R3KAB LN09"
+        },
+        {
+          "ap": 0,
+          "freq": "1493.75",
+          "snr": "-11.765891",
+          "text": "YD1GNL UA8CW MO07"
+        },
+        {
+          "ap": 0,
+          "freq": "1800.0",
+          "snr": "-9.002364",
+          "text": "YD1GNL UN7ZAI MO51"
+        }
+      ],
+      "label": "standard-2",
+      "source": "jtdx/190227_155815.wav",
+      "source_sha256": "4c56900151e345dde9f8290731e52c0c6b5682947208dec697a00b8b413456d7"
+    },
+    {
+      "ap_context": "my_call=K1ABC recent=[IK5EEA,RD3FC,UA3QNE,UR5GCK,RV3DQC,UA3GDJ,SP3AVS,R6LCM,ES6DO,UN7ZAI,R9AAB,R3KAB,IK8DYE,UN7LAY,YD0SCZ,SV2HXX,UA8CW,A41ZZ,RT4S,YB0BTA] qso=-",
+      "decodes": [
+        {
+          "ap": 0,
+          "freq": "1678.125",
+          "snr": "-11.817441",
+          "text": "CQ AD8QW EM98"
+        },
+        {
+          "ap": 0,
+          "freq": "240.625",
+          "snr": "-2.8664434",
+          "text": "CQ AD9DU EN52"
+        },
+        {
+          "ap": 0,
+          "freq": "2518.75",
+          "snr": "-10.927094",
+          "text": "CQ AE6CH CM97"
+        },
+        {
+          "ap": 0,
+          "freq": "1615.625",
+          "snr": "-5.5775876",
+          "text": "CQ AG6X DM12"
+        },
+        {
+          "ap": 0,
+          "freq": "165.625",
+          "snr": "-13.686945",
+          "text": "CQ DX EA8AQV IL28"
+        },
+        {
+          "ap": 0,
+          "freq": "2796.875",
+          "snr": "-4.4338512",
+          "text": "CQ KD2YCK FN20"
+        },
+        {
+          "ap": 0,
+          "freq": "546.875",
+          "snr": "-6.84823",
+          "text": "CQ KG4OJT FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "2396.875",
+          "snr": "-5.810452",
+          "text": "CQ VA3WL FN03"
+        },
+        {
+          "ap": 0,
+          "freq": "909.375",
+          "snr": "-4.9377813",
+          "text": "CQ WA3YUV FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "296.875",
+          "snr": "-7.92636",
+          "text": "CQ WP4JKT EL95"
+        },
+        {
+          "ap": 0,
+          "freq": "1118.75",
+          "snr": "-9.132646",
+          "text": "K4TTL WA2HIP -16"
+        },
+        {
+          "ap": 0,
+          "freq": "2615.625",
+          "snr": "-12.7348",
+          "text": "KD3ACB KB9DED R-03"
+        },
+        {
+          "ap": 0,
+          "freq": "1746.875",
+          "snr": "-6.7547345",
+          "text": "KE8USW K1HC -16"
+        },
+        {
+          "ap": 0,
+          "freq": "2134.375",
+          "snr": "-6.623028",
+          "text": "KG5FLJ K3GC FM29"
+        },
+        {
+          "ap": 0,
+          "freq": "2071.875",
+          "snr": "-13.134743",
+          "text": "KG5FLJ NY6C CM88"
+        },
+        {
+          "ap": 0,
+          "freq": "625.0",
+          "snr": "-8.621759",
+          "text": "N0KK WA8AHZ 73"
+        },
+        {
+          "ap": 0,
+          "freq": "2596.875",
+          "snr": "-14.8885",
+          "text": "N6IGV AC7WY R+07"
+        },
+        {
+          "ap": 0,
+          "freq": "1418.75",
+          "snr": "-12.085491",
+          "text": "N6IGV V31DL EK57"
+        },
+        {
+          "ap": 0,
+          "freq": "1928.125",
+          "snr": "-8.243677",
+          "text": "N6IGV W0OVX DN98"
+        },
+        {
+          "ap": 0,
+          "freq": "1053.125",
+          "snr": "-12.686385",
+          "text": "N7KJL NV1U -04"
+        },
+        {
+          "ap": 0,
+          "freq": "740.625",
+          "snr": "-9.080391",
+          "text": "RX0AT KK4TE -02"
+        },
+        {
+          "ap": 0,
+          "freq": "2021.875",
+          "snr": "-15.146615",
+          "text": "SV9TLU K4CUL FM18"
+        },
+        {
+          "ap": 0,
+          "freq": "843.75",
+          "snr": "-6.6362615",
+          "text": "TL8GD W9AV R-18"
+        },
+        {
+          "ap": 0,
+          "freq": "2290.625",
+          "snr": "-8.34926",
+          "text": "VE7LGP KO4LRW +16"
+        },
+        {
+          "ap": 0,
+          "freq": "790.625",
+          "snr": "-6.377341",
+          "text": "VE7LGP WB8P EM99"
+        },
+        {
+          "ap": 0,
+          "freq": "1250.0",
+          "snr": "-10.237366",
+          "text": "VO1AE KA3KQO FM29"
+        },
+        {
+          "ap": 0,
+          "freq": "1496.875",
+          "snr": "-10.537657",
+          "text": "W1HFB W6TOX DM24"
+        }
+      ],
+      "label": "standard-3",
+      "source": "basicft8/live_now.wav",
+      "source_sha256": "f372884bb881aecc346ef8e3a1ffd43e3bcab9c600ce1d473ac5c502eac9d9cc"
+    },
+    {
+      "ap_context": "my_call=K1ABC recent=[W1AW] qso=-",
+      "decodes": [
+        {
+          "ap": 2,
+          "freq": "1500.0",
+          "snr": "-23.794374",
+          "text": "K1ABC W1AW RR73"
+        }
+      ],
+      "label": "burst-ap2",
+      "source": "K1ABC W1AW RR73, global -28 dB, -24 dB over data tones 7..26",
+      "source_sha256": "synthetic"
+    },
+    {
+      "ap_context": "my_call=K1ABC recent=[] qso=W1AW:WaitingForConfirmation",
+      "decodes": [
+        {
+          "ap": 3,
+          "freq": "1500.0",
+          "snr": "-23.794374",
+          "text": "K1ABC W1AW RR73"
+        }
+      ],
+      "label": "burst-ap3",
+      "source": "K1ABC W1AW RR73, global -28 dB, -24 dB over data tones 7..26",
+      "source_sha256": "synthetic"
+    }
+  ]
+}
