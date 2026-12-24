@@ -48,6 +48,8 @@
     "expired": [
       "S1-floor",
       "S2-rest",
+      "ap-retry",
+      "ap-retry-work",
       "fft-fallback",
       "S4-cross-cycle",
       "S5-multipass",
@@ -56,6 +58,8 @@
     "unlimited": [
       "S1-floor",
       "S2-rest",
+      "ap-retry",
+      "ap-retry-work",
       "fft-fallback",
       "S4-cross-cycle",
       "S5-multipass",
