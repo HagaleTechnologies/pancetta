@@ -48,6 +48,9 @@ use tracing::{debug, info};
 
 use crate::parallel::BudgetTracker;
 
+mod sweep_tones;
+use sweep_tones::{SweepScratch, SweepSlot};
+
 // ============================================================================
 // Constants
 // ============================================================================
@@ -4410,16 +4413,20 @@ impl Ft8Decoder {
                 // built when the ladder is enabled (zero extra
                 // allocation/init cost otherwise).
                 let deep_decoder = ctx.escalation_enabled.then(|| build(ctx.deep_iters));
-                let fft_buffer = vec![Complex::new(0.0, 0.0); sps];
-                (ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer)
+                // PAN-584: per-worker sweep scratch (tone bank + the
+                // tracker path's FFT buffers); tables allocate lazily on
+                // the first sweep, so a split that never sweeps pays
+                // nothing for them.
+                let sweep_scratch = SweepScratch::new(ctx.protocol_params, ctx.symbol_fft);
+                (ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch)
             };
             let decode_candidate_op =
-                |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, fft_buffer): &mut (
+                |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
                     LdpcDecoder,
                     LdpcDecoder,
                     LdpcDecoder,
                     Option<LdpcDecoder>,
-                    Vec<Complex<f64>>,
+                    SweepScratch,
                 ),
                  candidate: &CostasCandidate|
                  -> Option<DecodedMessage> {
@@ -4439,7 +4446,7 @@ impl Ft8Decoder {
                                 candidate,
                                 ldpc,
                                 deep_decoder.as_ref(),
-                                fft_buffer,
+                                sweep_scratch,
                             )
                         },
                         || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
@@ -10490,6 +10497,11 @@ impl Ft8Decoder {
 /// one trial at ~0.65-1.2 ms on a fast host), NOT hard bounds: an admitted
 /// sweep can overrun (checks happen between work items), a refused one
 /// costs nothing. Private to this module — no config field, no public API.
+/// PAN-584: the kernel-table tone bank cut one trial's tone extraction from
+/// ~0.75-0.9 ms (mix + 79 allocating 1920-point FFTs) to ~0.15-0.4 ms on an
+/// x86-64 host, leaving LDPC BP as most of a trial's cost. The estimates
+/// stay as they are on purpose: changing them would change budget
+/// admission on its own, independently of the extraction cost.
 const FFT_FALLBACK_SWEEP_ESTIMATE: Duration = Duration::from_millis(20);
 /// Per-trial companion of [`FFT_FALLBACK_SWEEP_ESTIMATE`], checked
 /// immediately before each extraction attempt inside an admitted sweep.
@@ -10509,8 +10521,10 @@ struct FftFallbackStats {
     /// aborted mid-grid by the per-trial budget check. High-resolution
     /// accumulation; rounded to milliseconds only at drain time.
     elapsed_ns: AtomicU64,
-    /// Calls to `par_extract_symbols_complex` from the sweep, including
-    /// calls that return `InsufficientData`.
+    /// Admitted sweep trials (extraction attempts, including
+    /// `InsufficientData` returns), whichever extractor serves them
+    /// (PAN-584: the kernel-table tone bank, or the FFT on the tracker
+    /// path).
     attempts: AtomicU32,
     /// Sweeps refused at entry or cut short by budget, counted once per
     /// candidate invocation of the sweep. Sync-score rejections and
@@ -11113,8 +11127,9 @@ fn decode_candidate_with_bessel_fallback<T>(
 /// the divergent serial twin `Ft8Decoder::decode_candidate`, which lacked
 /// the confidence floor, suspicion scrutiny, soft combiner, and BICM-ID
 /// applied here — see the design spec §7). It takes only immutable shared
-/// state via `DecodeContext` and a mutable per-thread `LdpcDecoder` and FFT
-/// buffer, but is called from both the `par_iter` (multi-threaded) and
+/// state via `DecodeContext`, a per-thread `LdpcDecoder` and the worker's
+/// mutable [`SweepScratch`] (PAN-584: the fallback sweep's tone bank and
+/// the tracker path's FFT buffers), but is called from both the `par_iter` (multi-threaded) and
 /// direct-call (effectively serial, e.g. the budget-expiry chunk loop)
 /// contexts — being callable outside a parallel iterator does not require a
 /// separate serial implementation.
@@ -11131,7 +11146,7 @@ fn par_decode_candidate(
     // below consults this; the fine-timing FFT fallback and AP paths
     // are out of scope for this task (see Task 10 report).
     deep: Option<&LdpcDecoder>,
-    fft_buffer: &mut [Complex<f64>],
+    scratch: &mut SweepScratch,
 ) -> Option<DecodedMessage> {
     let sps = ctx.protocol_params.samples_per_symbol(SAMPLE_RATE);
     let tone_spacing = ctx.protocol_params.tone_spacing;
@@ -11428,6 +11443,9 @@ fn par_decode_candidate(
         return None;
     }
     let sweep_started = Instant::now();
+    // PAN-584: a new sweep forgets the previous sweep's kernel tables and
+    // shared ±0.5 bins (the allocations are kept).
+    scratch.tones.begin_sweep();
     let mut trials_attempted: u32 = 0;
     // PAN-582 (decode-counters): every sweep start is counted for the
     // local opt_profile collector. Behaviour-neutral in default builds.
@@ -11454,7 +11472,7 @@ fn par_decode_candidate(
         }
         let time_offset_samples = time_offset as usize;
 
-        for (_df_index, &df) in freq_offsets.iter().enumerate() {
+        for (df_index, &df) in freq_offsets.iter().enumerate() {
             let freq_hz =
                 candidate.freq_bin as f64 * tone_spacing + sub_bin_offset + df * tone_spacing;
             if freq_hz < 0.0 {
@@ -11507,18 +11525,40 @@ fn par_decode_candidate(
                 None
             };
 
-            let tone_magnitudes = match par_extract_symbols_complex(
-                ctx.protocol_params,
-                ctx.audio,
-                time_offset_samples,
-                base_frequency,
-                ctx.symbol_fft,
-                ctx.symbol_window,
-                fft_buffer,
-                tracker_opt.as_mut(),
-            ) {
-                Ok((_symbols, mags)) => mags,
-                Err(_) => continue,
+            // PAN-584: the tracker path keeps the FFT extraction (its mix
+            // depends on absolute sample phase and running state); every
+            // other trial reads the kernel-table tone bank, which computes
+            // only the bins read here and shares the -0.5 trial's extra
+            // bin row with the +0.5 trial at the same offset.
+            let legacy_mags;
+            let tone_magnitudes: &[[f64; NUM_TONES]] = match tracker_opt.as_mut() {
+                Some(tracker) => match par_extract_symbols_complex(
+                    ctx.protocol_params,
+                    ctx.audio,
+                    time_offset_samples,
+                    base_frequency,
+                    ctx.symbol_fft,
+                    ctx.symbol_window,
+                    &mut scratch.fft_buffer,
+                    &mut scratch.fft_scratch,
+                    Some(tracker),
+                ) {
+                    Ok((_symbols, mags)) => {
+                        legacy_mags = mags;
+                        &legacy_mags
+                    }
+                    Err(_) => continue,
+                },
+                None => match scratch.tones.tone_magnitudes(
+                    ctx.audio,
+                    time_offset_samples,
+                    base_frequency,
+                    ctx.symbol_window,
+                    SweepSlot::from_df_index(df_index),
+                ) {
+                    Ok(mags) => mags,
+                    Err(_) => continue,
+                },
             };
 
             // hb-253 (Batch 99): fine-FFT path stores linear tone
@@ -11529,16 +11569,16 @@ fn par_decode_candidate(
             {
                 par_compute_soft_llrs_bessel(
                     ctx.protocol_params,
-                    &tone_powers_from_mag(&tone_magnitudes),
+                    &tone_powers_from_mag(tone_magnitudes),
                 )
             } else {
-                par_compute_soft_llrs(ctx.protocol_params, &tone_magnitudes)
+                par_compute_soft_llrs(ctx.protocol_params, tone_magnitudes)
             };
             // Fine-FFT path stores linear magnitudes (Task W1.4).
             maybe_whiten_llrs(
                 ctx.llr_whitening_enabled,
                 &mut llrs,
-                &tone_magnitudes,
+                tone_magnitudes,
                 ToneUnits::LinearMag,
                 ctx.protocol_params,
             );
@@ -11547,7 +11587,7 @@ fn par_decode_candidate(
             maybe_impulse_robust_llrs(
                 ctx.impulse_robust_llr,
                 &mut llrs,
-                &tone_magnitudes,
+                tone_magnitudes,
                 ToneUnits::LinearMag,
                 ctx.protocol_params,
             );
@@ -11572,7 +11612,7 @@ fn par_decode_candidate(
                 continue;
             }
 
-            let snr_db = par_estimate_snr_fft(ctx.protocol_params, &tone_magnitudes);
+            let snr_db = par_estimate_snr_fft(ctx.protocol_params, tone_magnitudes);
             let confidence = (candidate.sync_score / 12.0).min(1.0) as f32;
 
             // W2.1: `llrs` here is the fine-FFT path's own channel LLRs
@@ -11629,7 +11669,7 @@ fn par_decode_candidate(
             // trial ordinal of this success, for the local opt_profile
             // collector. Behaviour-neutral in default builds.
             #[cfg(feature = "decode-counters")]
-            crate::decode_counters::record_sweep_success(_dt_index, _df_index, trials_attempted);
+            crate::decode_counters::record_sweep_success(_dt_index, df_index, trials_attempted);
             return Some(decoded_message);
         }
     }
@@ -15075,6 +15115,13 @@ fn bessel_llrs_from_metrics(metrics: &[[f64; 8]]) -> Vec<f32> {
 
 /// Extract symbols using per-thread FFT buffer (parallel-safe version of extract_symbols_complex).
 ///
+/// PAN-584: the fallback sweep now calls this only on the per-candidate
+/// frequency-tracker path; every other sweep trial reads the kernel-table
+/// tone bank (`sweep_tones::SweepToneBank`). The FFT runs through
+/// `process_with_scratch` with the caller's `fft_scratch` (at least
+/// `symbol_fft.get_inplace_scratch_len()` long), so no call allocates
+/// FFT scratch; the output is bit-identical to the allocating `process`.
+///
 /// When `freq_tracker` is `Some`, the JS8Call-Improved-inspired per-candidate
 /// adaptive frequency tracker rotates each symbol's audio chunk by the
 /// running offset before the FFT, and consumes a residual measurement
@@ -15092,6 +15139,7 @@ fn par_extract_symbols_complex(
     symbol_fft: &std::sync::Arc<dyn rustfft::Fft<f64>>,
     symbol_window: &[f64],
     fft_buffer: &mut [Complex<f64>],
+    fft_scratch: &mut [Complex<f64>],
     freq_tracker: Option<&mut crate::freq_tracker::FrequencyTracker>,
 ) -> Ft8Result<(Vec<u8>, Vec<[f64; NUM_TONES]>)> {
     let sps = pp.samples_per_symbol(SAMPLE_RATE);
@@ -15157,7 +15205,7 @@ fn par_extract_symbols_complex(
             t.apply(&mut fft_buffer[..sps], sym_start);
         }
 
-        symbol_fft.process(&mut fft_buffer[..sps]);
+        symbol_fft.process_with_scratch(&mut fft_buffer[..sps], fft_scratch);
 
         let mut mags = [0.0f64; NUM_TONES];
         let mut best_tone = 0u8;
@@ -27400,10 +27448,10 @@ mod bessel_fallback_tests {
             &audio,
             &ap_context,
         );
-        let sps = decoder.protocol_params.samples_per_symbol(SAMPLE_RATE);
         let mut found = false;
         for candidate in &candidates {
-            let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
+            let mut sweep_scratch =
+                SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
             let mut metrics = Vec::new();
             let result = decode_candidate_with_bessel_fallback(
                 &ctx,
@@ -27415,7 +27463,7 @@ mod bessel_fallback_tests {
                         candidate,
                         &decoder.ldpc_decoder,
                         None,
-                        &mut fft_buffer,
+                        &mut sweep_scratch,
                     )
                 },
                 || panic!("AP disabled"),
@@ -27462,10 +27510,10 @@ mod bessel_fallback_tests {
                 &ap_context,
             );
             assert_eq!(ctx.fine_sync_enabled, fine_sync_enabled);
-            let sps = decoder.protocol_params.samples_per_symbol(SAMPLE_RATE);
             let mut saw_bessel = false;
             for candidate in &candidates {
-                let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
+                let mut sweep_scratch =
+                    SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
                 let mut metrics = Vec::new();
                 let _ = decode_candidate_with_bessel_fallback(
                     &ctx,
@@ -27478,7 +27526,7 @@ mod bessel_fallback_tests {
                             candidate,
                             &decoder.ldpc_decoder,
                             None,
-                            &mut fft_buffer,
+                            &mut sweep_scratch,
                         )
                     },
                     || panic!("AP disabled"),
@@ -27650,14 +27698,13 @@ mod w2_5_acceptance_gating_tests {
         let (audio, spectrogram, candidate) = build_low_sync_real_signal(&decoder);
         let ap_context = crate::ap::ApContext::default();
         let ctx = build_ctx(&decoder, &spectrogram, &audio, &ap_context);
-        let sps = decoder.protocol_params.samples_per_symbol(SAMPLE_RATE);
-        let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
+        let mut sweep_scratch = SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
         par_decode_candidate(
             &ctx,
             &candidate,
             &decoder.ldpc_decoder,
             None,
-            &mut fft_buffer,
+            &mut sweep_scratch,
         )
     }
 
@@ -28465,7 +28512,7 @@ mod ap5_hot_path_rescue_tests {
             })
             .expect("a noisy signal must still produce at least one sync candidate");
 
-        let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
+        let mut sweep_scratch = SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
         let decoded_calls: HashSet<String> = HashSet::new();
 
         // Tier 1: AP0 (`par_decode_candidate`) must fail.
@@ -28475,7 +28522,7 @@ mod ap5_hot_path_rescue_tests {
             &candidate,
             &decoder.ldpc_decoder,
             None,
-            &mut fft_buffer,
+            &mut sweep_scratch,
         );
         assert!(
             ap0_result.is_none(),
@@ -28627,7 +28674,7 @@ mod ap5_hot_path_rescue_tests {
             })
             .expect("a noisy signal must still produce at least one sync candidate");
 
-        let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
+        let mut sweep_scratch = SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
         let decoded_calls: HashSet<String> = HashSet::new();
 
         // Tier 1: AP0 must fail.
@@ -28637,7 +28684,7 @@ mod ap5_hot_path_rescue_tests {
             &candidate,
             &decoder.ldpc_decoder,
             None,
-            &mut fft_buffer,
+            &mut sweep_scratch,
         );
         assert!(
             ap0_result.is_none(),
@@ -31230,7 +31277,7 @@ mod fft_fallback_budget_tests {
     /// RNG, so extraction counts are reproducible). A score-eligible
     /// candidate placed on this noise fails both coarse spectrogram
     /// trials and falls through to the legacy sweep, whose grid trials
-    /// run for real — each calls `par_extract_symbols_complex`; on a
+    /// run for real — each is one sweep trial (extraction attempt); on a
     /// noise floor every LDPC/CRC attempt fails and the sweep runs to
     /// grid exhaustion.
     fn noise_harness() -> (Ft8Decoder, Vec<f64>, Spectrogram) {
@@ -31238,9 +31285,19 @@ mod fft_fallback_budget_tests {
     }
 
     fn noise_harness_for(config: Ft8Config) -> (Ft8Decoder, Vec<f64>, Spectrogram) {
+        noise_harness_len(config, WINDOW_SAMPLES)
+    }
+
+    /// [`noise_harness_for`] with a chosen raw-audio length (PAN-584's
+    /// driver tests use a window long enough for every grid position to
+    /// fit, so every trial reaches the tone extractor).
+    pub(super) fn noise_harness_len(
+        config: Ft8Config,
+        len: usize,
+    ) -> (Ft8Decoder, Vec<f64>, Spectrogram) {
         let decoder = Ft8Decoder::new(config).expect("decoder");
         let mut lcg: u64 = 0x3133_3137_5eed_c0de;
-        let noise: Vec<f32> = (0..WINDOW_SAMPLES)
+        let noise: Vec<f32> = (0..len)
             .map(|_| {
                 lcg = lcg
                     .wrapping_mul(6364136223846793005)
@@ -31258,7 +31315,7 @@ mod fft_fallback_budget_tests {
     /// deltas maps to a non-negative sample offset and all 3 frequency
     /// offsets stay positive — making the expected full-grid extraction
     /// count deterministic.
-    fn sweep_candidate(
+    pub(super) fn sweep_candidate(
         pp: &ProtocolParams,
         spectrogram: &Spectrogram,
         sync_score: f64,
@@ -31276,11 +31333,11 @@ mod fft_fallback_budget_tests {
         }
     }
 
-    /// Expected number of `par_extract_symbols_complex` calls for a full
+    /// Expected number of sweep trials (extraction attempts) for a full
     /// (budget-admitted) sweep of `candidate` under protocol `pp`,
     /// computed from the same grid arithmetic the driver uses — the tests
     /// assert ACTUAL extraction counts, not a policy boolean.
-    fn expected_full_grid_attempts(
+    pub(super) fn expected_full_grid_attempts(
         pp: &ProtocolParams,
         spectrogram: &Spectrogram,
         candidate: &CostasCandidate,
@@ -31320,7 +31377,7 @@ mod fft_fallback_budget_tests {
     /// budget, accumulator, and (optionally) the per-trial admission
     /// seam. Everything else — extraction, LLRs, LDPC, gates, grid — is
     /// the production sweep driver.
-    fn sweep_ctx<'a>(
+    pub(super) fn sweep_ctx<'a>(
         base: &'a DecodeContext<'a>,
         stats: &'a FftFallbackStats,
         budget: DecodeBudget,
@@ -31339,9 +31396,8 @@ mod fft_fallback_budget_tests {
         ctx: &DecodeContext,
         candidate: &CostasCandidate,
     ) -> Option<DecodedMessage> {
-        let sps = decoder.protocol_params.samples_per_symbol(SAMPLE_RATE);
-        let mut fft_buffer = vec![Complex::new(0.0, 0.0); sps];
-        par_decode_candidate(ctx, candidate, &decoder.ldpc_decoder, None, &mut fft_buffer)
+        let mut scratch = SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
+        par_decode_candidate(ctx, candidate, &decoder.ldpc_decoder, None, &mut scratch)
     }
 
     /// AC1: after coarse failure, a candidate below sync score 3.5 never
@@ -31681,3 +31737,7 @@ mod fft_fallback_budget_tests {
 #[cfg(test)]
 #[path = "decoder/tests/subtraction_cost_tests.rs"]
 mod subtraction_cost_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/sweep_tones_tests.rs"]
+mod sweep_tones_tests;
