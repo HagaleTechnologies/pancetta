@@ -184,6 +184,13 @@ enum WatchState {
     Pending {
         since: Instant,
     },
+    /// A lost event for a fault that began at `since` came due and was
+    /// refused. It stays due until admitted, even after the fault clears;
+    /// `healthy_since` is when health returned, while it has held since.
+    Due {
+        since: Instant,
+        healthy_since: Option<Instant>,
+    },
     /// A lost event was sent for a fault that began at `since`.
     Open {
         since: Instant,
@@ -229,7 +236,9 @@ impl HealthWatch {
 
     /// Advances every condition by one observation and returns the events
     /// `admit` accepted. A due event `admit` refuses stays due and is judged
-    /// again on the next call; it is never dropped.
+    /// again on the next call; it is never dropped. A lost event still due
+    /// when the fault clears is sent once admitted, and its recovery follows
+    /// 60 s after that send if health holds throughout.
     pub(crate) fn observe(
         &mut self,
         now: Instant,
@@ -246,8 +255,24 @@ impl HealthWatch {
                 (WatchState::Idle, _) => WatchState::Idle,
                 (WatchState::Pending { since }, HealthObs::Fault) => WatchState::Pending { since },
                 // Health or an input pancetta cannot judge cancels a fault
-                // that has not alerted yet.
+                // that has not come due yet.
                 (WatchState::Pending { .. }, _) => WatchState::Idle,
+                (
+                    WatchState::Due {
+                        since,
+                        healthy_since,
+                    },
+                    HealthObs::Healthy,
+                ) => WatchState::Due {
+                    since,
+                    healthy_since: Some(healthy_since.unwrap_or(now)),
+                },
+                (WatchState::Due { since, .. }, HealthObs::Fault | HealthObs::Unknown) => {
+                    WatchState::Due {
+                        since,
+                        healthy_since: None,
+                    }
+                }
                 (WatchState::Open { since }, HealthObs::Healthy) => WatchState::Recovering {
                     since,
                     healthy_since: now,
@@ -258,31 +283,52 @@ impl HealthWatch {
                 }
                 (state @ WatchState::Recovering { .. }, HealthObs::Healthy) => state,
             };
+            // A zero hold is judged on the tick the fault is first seen.
+            if let WatchState::Pending { since } = watch.state {
+                let held = now.saturating_duration_since(since) >= condition.lost_hold();
+                let deduped = watch
+                    .last_lost_sent
+                    .is_none_or(|sent| now.saturating_duration_since(sent) >= dedupe);
+                if held && deduped {
+                    watch.state = WatchState::Due {
+                        since,
+                        healthy_since: None,
+                    };
+                }
+            }
             match watch.state {
-                // A zero hold is judged on the tick the fault is first seen.
-                WatchState::Pending { since } => {
-                    let held = now.saturating_duration_since(since) >= condition.lost_hold();
-                    let deduped = watch
-                        .last_lost_sent
-                        .is_none_or(|sent| now.saturating_duration_since(sent) >= dedupe);
-                    if held && deduped {
-                        let event = HealthEvent {
-                            condition,
-                            state: HealthState::Lost,
-                            down_secs: now.saturating_duration_since(since).as_secs(),
+                WatchState::Due {
+                    since,
+                    healthy_since,
+                } => {
+                    let event = HealthEvent {
+                        condition,
+                        state: HealthState::Lost,
+                        down_secs: now.saturating_duration_since(since).as_secs(),
+                    };
+                    if admit(&event) {
+                        watch.state = match healthy_since {
+                            Some(healthy_since) => WatchState::Recovering {
+                                since,
+                                healthy_since,
+                            },
+                            None => WatchState::Open { since },
                         };
-                        if admit(&event) {
-                            watch.state = WatchState::Open { since };
-                            watch.last_lost_sent = Some(now);
-                            events.push(event);
-                        }
+                        watch.last_lost_sent = Some(now);
+                        events.push(event);
                     }
                 }
                 WatchState::Recovering {
                     since,
                     healthy_since,
                 } => {
-                    if now.saturating_duration_since(healthy_since) >= HEALTH_RECOVERY_HOLD {
+                    // The hold also counts from the lost event's send, so a
+                    // late lost event is never followed within 60 s by its
+                    // recovery (each is a separate, unordered POST).
+                    let hold_from = watch
+                        .last_lost_sent
+                        .map_or(healthy_since, |sent| sent.max(healthy_since));
+                    if now.saturating_duration_since(hold_from) >= HEALTH_RECOVERY_HOLD {
                         let event = HealthEvent {
                             condition,
                             state: HealthState::Recovered,
@@ -294,7 +340,7 @@ impl HealthWatch {
                         }
                     }
                 }
-                WatchState::Idle | WatchState::Open { .. } => {}
+                WatchState::Idle | WatchState::Pending { .. } | WatchState::Open { .. } => {}
             }
         }
         events

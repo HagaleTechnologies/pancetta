@@ -209,6 +209,62 @@ fn refused_admission_defers_and_never_drops() {
 }
 
 #[test]
+fn refused_due_alert_survives_the_fault_clearing() {
+    // Receive audio dead from 0 to 150 s, every target refusing until 300 s:
+    // the lost alert was due at 60 s, so it is sent once a target is free,
+    // and its recovery (healthy since 150 s) follows 60 s after that send.
+    let mut refused = 0;
+    let got = run(
+        &mut HealthWatch::new(),
+        Instant::now(),
+        900_000,
+        DEDUPE_300,
+        |ms| obs(RxAudioDead, if ms < 150_000 { Fault } else { Healthy }),
+        |ms, _| {
+            let ok = ms >= 300_000;
+            if !ok {
+                refused += 1;
+            }
+            ok
+        },
+    );
+    assert_eq!(
+        got,
+        vec![
+            (300_000, ev(RxAudioDead, Lost, 300)),
+            (360_000, ev(RxAudioDead, Recovered, 150)),
+        ]
+    );
+    assert!(refused > 0);
+    // Unknown after the fault clears keeps the due alert but holds back its
+    // recovery until health is seen again for 60 s.
+    let got = run(
+        &mut HealthWatch::new(),
+        Instant::now(),
+        900_000,
+        DEDUPE_300,
+        |ms| {
+            obs(
+                RxAudioDead,
+                match ms {
+                    0..150_000 => Fault,
+                    150_000..400_000 => Unknown,
+                    _ => Healthy,
+                },
+            )
+        },
+        |ms, _| ms >= 300_000,
+    );
+    assert_eq!(
+        got,
+        vec![
+            (300_000, ev(RxAudioDead, Lost, 300)),
+            (460_000, ev(RxAudioDead, Recovered, 400)),
+        ]
+    );
+}
+
+#[test]
 fn unknown_observations_open_and_close_nothing() {
     // Receive audio Unknown (as under --no-audio) never opens an alert.
     let got = run(

@@ -70,11 +70,12 @@ closes an alert. The webhook gets a `health_alert` payload (`condition`,
 rank 0, and `HeldAlerts::body` now strips `type` only from `decode_alert`
 entries so a `health_alert` keeps its `type` in the summary. An event counts
 as sent when any health-enabled target posts or holds it; while every such
-target is paused, it waits. Every title and sentence comes from a fixed table
-with only a plain-words duration formatted in, so no URL, path, error text or
-callsign reaches a message. Alerting only observes (I50). A PTT-off latch set
-while the process is shutting down may not be sent, because the Autonomous
-task is stopping too.
+target is paused, it waits, even past the fault clearing, and its recovery
+follows 60 s after that send if health holds. Every title and sentence comes
+from a fixed table with only a plain-words duration formatted in, so no URL,
+path, error text or callsign reaches a message. Alerting only observes (I50).
+A PTT-off latch set while the process is shutting down may not be sent,
+because the Autonomous task is stopping too.
 
 `Shift+W` opens a callsign input prefilled from the focused DX Hunter row.
 Enter toggles that pin; Esc cancels. Pins render as `◆`, while automatic
