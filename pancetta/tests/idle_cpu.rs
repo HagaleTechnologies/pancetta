@@ -1,11 +1,11 @@
 //! PAN-583: an idle station must use a small fraction of one core. Before
 //! the fix the autonomous task polled its bus inbox and yielded in a loop, so
 //! the process kept one to two cores busy whether or not anything was
-//! decoded. This guard starts the real binary headless with no audio, lets
-//! it settle, and bounds the CPU time (user plus system, not wall time) it
-//! uses over 10 s. CPU time of an idle process does not grow with runner
-//! load, so the bound holds on a busy CI host while a spinning build stays
-//! far above it.
+//! decoded. This guard starts the real binary headless with no audio, waits
+//! for its one-time startup work to finish, lets it settle, and bounds the
+//! CPU time (user plus system, not wall time) it uses over 10 s. CPU time of
+//! an idle process does not grow with runner load, so the bound holds on a
+//! busy CI host while a spinning build stays far above it.
 //!
 //! The ticket's Raspberry Pi 5 figure and the scenario's own 70 s replay
 //! live in `docs/measurements/PAN-583-idle-cpu.md`.
@@ -21,6 +21,23 @@ use std::time::{Duration, Instant};
 const MAX_CPU_SECONDS: f64 = 2.0;
 const MEASURE: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_secs(3);
+/// Startup, including the hardware-tier probe, must finish within this.
+const STARTUP: Duration = Duration::from_secs(120);
+
+/// Each line ends the startup hardware-tier decision (`coordinator/tier.rs`).
+/// The scratch data directory has no `tier_cache.json`, so on a host whose
+/// 1-minute load is at or below its core count pancetta measures its tier
+/// at startup: 11 decodes of a busy window on a blocking thread. That is
+/// several seconds of CPU, and it ends after `Entering main application
+/// loop`; on a 4-vCPU CI runner it overlapped the measured window, which
+/// then read 4.36 s. A loaded host defers the probe instead. The window
+/// measures the station after this one-time work, whichever way it went.
+const TIER_SETTLED: [&str; 4] = [
+    "tier: cache hit",
+    "tier probe deferred",
+    "tier probe: applied",
+    "tier probe: failed",
+];
 
 struct ChildGuard(Child);
 
@@ -103,19 +120,22 @@ fn an_idle_headless_station_uses_a_small_fraction_of_one_core() {
 
     let mut child = ChildGuard(command.spawn().unwrap());
     let pid = child.0.id();
-    let startup_deadline = Instant::now() + Duration::from_secs(45);
+    let startup_deadline = Instant::now() + STARTUP;
     loop {
         let logs = read_logs();
         assert!(
             child.0.try_wait().unwrap().is_none(),
             "child exited before readiness:\n{logs}"
         );
-        if logs.contains("Entering main application loop") {
+        let main_loop = logs.contains("Entering main application loop");
+        let tier_settled = TIER_SETTLED.iter().any(|line| logs.contains(line));
+        if main_loop && tier_settled {
             break;
         }
         assert!(
             Instant::now() < startup_deadline,
-            "startup timeout:\n{logs}"
+            "startup timeout (main loop entered: {main_loop}, tier decision \
+             settled: {tier_settled}):\n{logs}"
         );
         thread::sleep(Duration::from_millis(20));
     }
