@@ -969,12 +969,13 @@ and 9 are accepted duplicate outcomes, including records outside the date
 range. Acceptance is a delivery result, not QSL confirmation. Fake-tqsl
 integration tests cover this path; live-account qualification is pending.
 
-### Per-QSO log upload — ClubLog, QRZ Logbook, LoTW, and eQSL
+### Per-QSO log upload — ClubLog, QRZ Logbook, LoTW, eQSL, and Wavelog
 
 When a QSO completes, pancetta can upload that single QSO (as one ADIF
-record) straight to your online logbooks. All four integrations are
-**opt-in and default `enabled = false`**. They never block or fail the
-QSO pipeline. ClubLog, QRZ Logbook, LoTW, eQSL and cqdx.io uploads go through a
+record) straight to your online logbooks or your own Wavelog server. All
+five integrations are **opt-in and default `enabled = false`**. They never
+block or fail the QSO pipeline. ClubLog, QRZ Logbook, LoTW, eQSL, Wavelog and
+cqdx.io uploads go through a
 durable pending-upload queue (`~/.pancetta/upload_outbox.json`) with
 retries and readiness-strip warnings — see
 [Upload retries and the pending-upload queue](#upload-retries-and-the-pending-upload-queue)
@@ -1076,6 +1077,11 @@ poll_interval_secs = 30      # how often to poll for new priority spots
   frequency and both grids. A QSO cqdx already has is reported as a
   duplicate and skipped (non-fatal). The same `[network.cqdx]` block also
   drives live spot discovery; enabling it turns on both.
+- **Wavelog:** Wavelog 3.1.0 or later. In Wavelog, open your account's
+  API settings and create an API v2 token (it starts with `wl2_`; a v1 API
+  key does not work) with the `qso:write` scope. The station location id
+  is the number in the station location's edit link (Station Locations
+  page). See [Wavelog](#wavelog-your-own-log-server-pan-570) below.
 - **eQSL.cc:** use your existing eQSL.cc account username and password —
   there's no separate API key. Uploads POST a single-record ADIF file to
   `https://www.eqsl.cc/qslcard/importADIF.cfm`. If your account has more
@@ -1083,9 +1089,48 @@ poll_interval_secs = 30      # how often to poll for new priority spots
   one uploads should file under; leave it empty for a single-location
   account.
 
+#### Wavelog (your own log server, PAN-570)
+
+Each completed QSO is POSTed as one ADIF record to your Wavelog server's
+API v2 (`<url>/index.php/api/v2/qso`, `Authorization: Bearer <token>`).
+**Requires Wavelog 3.1.0 or later.** The older Cloudlog/Wavelog v1 API is
+not supported. For a Wavelog server on your home network:
+
+```toml
+[network.wavelog]
+enabled               = true
+url                   = "http://192.168.1.20"   # your Wavelog address; pancetta adds /index.php/api/v2/qso
+token                 = "wl2_…"                  # API v2 token with the qso:write scope, plaintext on disk
+station_profile_id    = 1                        # the Wavelog station location contacts are filed under
+allow_private_targets = true                     # needed for a home-network or plain-http address
+```
+
+| Key | Meaning |
+|---|---|
+| `enabled` | Master switch, default `false`. When `true`, `url`, `token` and `station_profile_id` are checked at load. |
+| `url` | Base address of the Wavelog install, `http` or `https`, with an optional sub-path (`https://example.org/wavelog`). No user name, password, query, fragment, `/index.php` or `/api/` part. |
+| `token` | Wavelog API v2 token (`wl2_…`) with the `qso:write` scope. Never printed, never logged, never written to the upload queue. Plaintext on disk. |
+| `station_profile_id` | The numeric id of a Wavelog station location owned by the token's user. Must be 1 or more. |
+| `allow_private_targets` | Default `false`. Without it, an address that is loopback, private, link-local, `.local`/`.internal`/single-label, or plain `http` is refused, both at load and after DNS resolution (the same rule as `[alerts.webhook]`, PAN-361). |
+
+- A refused address stops startup and `pancetta config --validate` with a
+  message that names `network.wavelog.allow_private_targets`; it never
+  prints the URL or the token.
+- Redirects are never followed. A server that answers 3xx stops Wavelog
+  uploads until restart with a "redirected" reason; set `url` to the
+  address the server redirects to.
+- A self-signed `https` certificate is not accepted (the same TLS trust as
+  the other upload clients). On the home network use `http` with
+  `allow_private_targets = true`, or a publicly trusted certificate.
+- A contact Wavelog already has (`skipped`, no error message) counts as
+  uploaded. A 401/403 stops Wavelog uploads until restart; a 5xx or a
+  timeout is retried from the queue.
+- `pancetta doctor` checks the settings with a dry run that creates no
+  contact (row `wavelog upload`).
+
 ### Upload retries and the pending-upload queue
 
-Every ClubLog, QRZ Logbook, eQSL and cqdx.io upload for a completed QSO
+Every ClubLog, QRZ Logbook, eQSL, Wavelog and cqdx.io upload for a completed QSO
 is written to `~/.pancetta/upload_outbox.json` **before** its first
 attempt, and leaves it only when the service accepts it (or reports it as
 a duplicate). The queue is sent again at every start, so a service
@@ -1555,8 +1600,9 @@ warning:
 Dark keeps the colours of earlier releases. Every panel and overlay, including
 the pickers and modals, follows the selected theme. `[ui.waterfall]` (below)
 sets the waterfall palette and gain. The remaining schema keys are listed in
-`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast` and
-the `[ui.waterfall]` palette and gain, those `[ui]` settings have no effect on
+`defaults.toml`. Apart from `theme`, `[ui.accessibility] high_contrast`, the
+`[ui.waterfall]` palette and gain, and `[ui.dx_hunter] show_network_spots`,
+those `[ui]` settings have no effect on
 the terminal layout or colours. Keybindings are not configurable;
 see [KEYBINDINGS.md](KEYBINDINGS.md), or press `?` in the TUI. The
 `[ui.keyboard]` section was removed in PAN-303. Old configs still load with
@@ -1614,6 +1660,25 @@ changes the data the TX allocator reads. The live rows (one per second) scale
 signal above the per-bin noise median over 12 dB, so on them the dB value is
 exact. The rows drawn once per decode window are stretched between that
 window's minimum and maximum, so on them it is approximate.
+
+### `[ui.dx_hunter]` — network-only rows in DX Hunter
+
+```toml
+[ui.dx_hunter]
+show_network_spots = true   # default false
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `show_network_spots` | bool | `false` | `true` shows DX Hunter rows for stations only cqdx.io or the DX cluster reported. `n` in DX Hunter flips it for the session. Display only; spot reporting is unaffected. Restart required. |
+
+A network-only row is a station someone else heard. Space on it QSYs and calls
+(PAN-287), so with the default `false` DX Hunter lists only stations pancetta
+or its same-host WSJT-X heard (PAN-590). Hidden rows still receive cqdx.io
+rarity and needs, so a later decode shows them complete. `n` with DX Hunter
+focused shows or hides them until the next start; the status line says
+`Network spots: on` or `Network spots: off`. Turning them off never stops
+pancetta reporting its own decodes to PSKReporter or cqdx.io.
 
 ---
 

@@ -728,6 +728,7 @@ mod tests {
         // PAN-345: a 14074.0 kHz cluster spot's row reads 20m under Band at
         // every canonical panel width, including the 32-cell Operate panel.
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         cluster_app_station(
             &mut app,
             "JA1XYZ",
@@ -750,6 +751,7 @@ mod tests {
     async fn band_column_adapts_without_clipping() {
         use pancetta_core::Band;
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         let rows = [
             ("JA1AAA", 14_074_000.0, Some(Band::Band20m), "20m"),
             ("W1BBB", 1_840_000.0, Some(Band::Band160m), "160m"),
@@ -794,6 +796,7 @@ mod tests {
     async fn band_column_empty_unknown_and_stale_states() {
         // Empty: the existing placeholder, with a blank Band cell.
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         let buf = render_buffer(&app, 32, 8);
         let output = text(&buf);
         assert!(
@@ -834,6 +837,7 @@ mod tests {
 
     async fn needed_app() -> App {
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         let mut station = make_test_station("W5ABC");
         station.grid_square = Some("em34ab".into());
         station.needed = true;
@@ -1264,6 +1268,7 @@ mod tests {
         // loads, and loses `+`/`!` once the list says not needed, without
         // waiting for another decode. No verdict leaves the stored flags.
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         // (needed, atno) stored at decode time, verdict, expected marker.
         for (needed, atno, verdict, marker) in [
             (false, false, Some(true), "+"),
@@ -1297,6 +1302,7 @@ mod tests {
     #[tokio::test]
     async fn entity_identity_correction_renders_existing_markers() {
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         for (needed, atno, expected) in [
             (true, true, "!7K1ABC"),
             (true, false, "+7K1ABC"),
@@ -1408,6 +1414,7 @@ mod tests {
         // Every W…ABC call resolves to "United States". If the renderer ran a
         // lookup, that name would appear instead of the carried sentinel.
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         for i in 0..150 {
             let call = format!("W{i}ABC");
             let mut row = make_test_station(&call);
@@ -1429,6 +1436,7 @@ mod tests {
 
     async fn pan319_ranked_app(len: usize) -> App {
         let mut app = App::new(crate::Config::default(), None).await.unwrap();
+        app.show_network_spots = true;
         app.active_panel = ActivePanel::DxHunter;
         app.active_view = crate::view::ActiveView::Hunt;
         for i in 0..len {

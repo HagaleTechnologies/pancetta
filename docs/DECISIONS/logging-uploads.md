@@ -119,6 +119,45 @@ External step: Tony enables `[network.psk_reporter]` on the station and confirms
 
 Legacy migration copies `qso.db` and any nonempty WAL to `qso.db.pre-migration` and `qso.db.pre-migration-wal` before opening the source. Existing copies are retained. Every row must deserialize; a refusal names the first bad row and its QSO id. Export writes and syncs `qsos.adi.migrating`, reads it back through the startup parser, and publishes with a no-clobber hard link. A refused migration keeps the ADIF writer closed for that session, so a header-only log cannot wipe the legacy index at the next start. The independent database logger still records new QSOs. Keep migration copies until migration is confirmed.
 
+## Wavelog upload (PAN-570, 2026-12, unreleased)
+
+`[network.wavelog]` adds the operator's own Wavelog server as a sixth outbox
+destination: one `POST <url>/index.php/api/v2/qso` per contact with
+`Authorization: Bearer <token>` and `{"import_type":"adif","station_profile_id":N,"adif":"<record>"}`
+(Wavelog 3.1.0 or later). Decisions:
+
+- **Destination and file (D1).** `UploadDestination::Wavelog` (serde
+  `wavelog`) is appended last to `ALL`; `OUTBOX_SCHEMA_VERSION` stays 1, so
+  a previous-version queue opens unchanged. As with LoTW, an older binary
+  quarantines a queue holding a `wavelog` entry: drain it before downgrading.
+- **One resolve-time guard (D4).** The PAN-361 private-target rule applies to
+  the user-written URL at load (`pancetta_config::alerts::restricted_url`,
+  shared with the webhook) and at connect time
+  (`pancetta/src/coordinator/target_guard.rs`, shared with the webhook
+  client; it drops private resolved addresses and ignores proxies).
+  `build_logbook_clients` re-checks an unvalidated config and builds no
+  client on a refusal.
+- **Client (D5).** `pancetta_dx::WavelogClient` sets `redirect(Policy::none())`
+  itself, so no caller can turn redirects back on: reqwest's default policy
+  turned a 301 into a GET that returned the redirect target's 200 page, a
+  silent "success" that stored nothing. Any 3xx, 401/403 and 404/405 are
+  `LoginRejected` (lane stops until restart, text says why); 400, 409 and
+  other 4xx are `RecordRejected`; 408/425/429, 5xx, timeouts and a 2xx that
+  is not the JSON envelope are `Transient`. A 2xx with `imported >= 1` is
+  logged; `imported 0`, `skipped >= 1` and no messages is a duplicate (the
+  docs do not say what one duplicate returns; this is the ticket's rule).
+  **409** is held as a record rejection, not a duplicate: the docs only
+  document `skipped` for ADIF duplicates, and an unproven success would hide
+  a lost contact. The real-server check can revisit this. Every error text
+  is scrubbed of the token's plain, form-encoded and HTML spellings.
+- **`qsoLogged` (D7).** `wire_destination` returns `None` for Wavelog, the
+  relay drops it before the dedupe table, and `server_event_from_bus` drops it
+  again. The remote frame's fixed five-name list (read by another repository)
+  is unchanged, so `pancetta-protocol` and invariant I4 are untouched.
+- **`doctor`.** An eleventh, advisory `wavelog upload` check sends
+  `GET /api/v2/token` and a `"dryrun": true` import to the configured host
+  only, so it creates no contact.
+
 ## Per-QSO upload status registry (PAN-344, 2026-11-11)
 
 Explicit upload results are retained per QSO UUID and target in a

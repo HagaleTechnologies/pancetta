@@ -54,6 +54,10 @@ pub struct UiConfig {
     /// coordinator passes the session-resolved effective values.
     #[serde(default)]
     pub waterfall: pancetta_config::ui::WaterfallDisplayConfig,
+    /// What DX Hunter lists (`[ui.dx_hunter]`, PAN-590): whether rows for
+    /// stations only the network reported show at start-up.
+    #[serde(default)]
+    pub dx_hunter: pancetta_config::ui::DxHunterDisplayConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +111,7 @@ impl Default for Config {
                 theme: crate::theme::ThemeName::Dark,
                 show_coordinates: true,
                 waterfall: pancetta_config::ui::WaterfallDisplayConfig::default(),
+                dx_hunter: pancetta_config::ui::DxHunterDisplayConfig::default(),
             },
             audio: AudioConfig {
                 device: None,

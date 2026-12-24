@@ -4511,6 +4511,7 @@ mod view_render_tests {
     async fn numeric_snr_cells_share_theme_scale_across_panels() {
         for theme in ThemeName::ALL.map(Theme::for_name) {
             let mut app = default_app().await;
+            app.show_network_spots = true;
             app.theme = theme;
             app.active_panel = ActivePanel::QsoStatus;
             for snr in [-15, -11, -10, -1, 0, 5, 10] {
@@ -4605,6 +4606,7 @@ mod view_render_tests {
             }
         }
         let mut app = default_app().await;
+        app.show_network_spots = true;
         app.dx_stations
             .insert("ZL1ABC".into(), fixture_dx_station("ZL1ABC"));
         app.refresh_dx_need(Some(&Needed));

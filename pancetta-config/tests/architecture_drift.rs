@@ -40,7 +40,7 @@ fn coordinator_dir() -> PathBuf {
 /// One concise, accurate role per immediate coordinator module. Keys are
 /// names without the directory suffix. Keep in sync with the module docs.
 fn roles() -> BTreeMap<&'static str, &'static str> {
-    let entries: [(&str, &str); 58] = [
+    let entries: [(&str, &str); 59] = [
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
@@ -198,6 +198,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         ),
         ("swr_guard", "SWR protection trip logic (PAN-251)."),
         ("tests", "Out-of-line unit tests of the coordinator module itself."),
+        (
+            "target_guard",
+            "Resolve-time private-target guard for operator-written URLs (PAN-361, PAN-570).",
+        ),
         ("tier", "Hardware-tier auto-classification at startup."),
         ("tui_relay", "TUI relay and command forwarding."),
         ("tx", "TX worker scheduling, playback and PTT gates."),

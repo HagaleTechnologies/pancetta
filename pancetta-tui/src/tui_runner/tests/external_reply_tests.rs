@@ -512,6 +512,7 @@ async fn seed_net(app: &Arc<RwLock<App>>, rf_hz: u64) {
 #[tokio::test]
 async fn shift_h_refuses_a_cross_band_net_spot() {
     let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.show_network_spots = true;
     seed_net(&app, 7_075_210).await;
     r.handle_key_event(key_shift('H')).await.unwrap();
     assert!(cmd_rx.try_recv().is_err());
@@ -525,6 +526,7 @@ async fn shift_h_refuses_a_cross_band_net_spot() {
 async fn shift_h_engages_a_net_spot_on_the_current_dial() {
     for readback in [None, Some(14.074_010)] {
         let (mut r, cmd_rx, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         seed_net(&app, 14_075_210).await;
         app.write().await.radio_frequency = readback;
         r.handle_key_event(key_shift('H')).await.unwrap();
@@ -542,6 +544,7 @@ async fn shift_h_engages_a_net_spot_on_the_current_dial() {
 #[tokio::test]
 async fn shift_h_refuses_a_net_spot_off_the_rig_dial() {
     let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.show_network_spots = true;
     seed_net(&app, 14_075_210).await;
     app.write().await.radio_frequency = Some(14.074_011);
     r.handle_key_event(key_shift('H')).await.unwrap();
@@ -555,6 +558,7 @@ async fn shift_h_refuses_a_net_spot_off_the_rig_dial() {
 #[tokio::test]
 async fn shift_h_refuses_a_net_spot_during_a_band_change() {
     let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.show_network_spots = true;
     seed_net(&app, 7_075_210).await;
     app.write().await.radio_frequency = Some(7.074);
     r.handle_key_event(key_shift('H')).await.unwrap();
@@ -594,6 +598,7 @@ async fn shift_h_refuses_a_net_spot_without_a_confirmed_offset() {
         ),
     ] {
         let (mut r, cmd_rx, app) = make_runner().await;
+        app.write().await.show_network_spots = true;
         seed_net(&app, rf_hz).await;
         {
             let mut a = app.write().await;
@@ -613,6 +618,7 @@ async fn shift_h_refuses_a_net_spot_without_a_confirmed_offset() {
 #[tokio::test]
 async fn space_on_a_cross_band_net_spot_sends_call_network_spot() {
     let (mut r, cmd_rx, app) = make_runner().await;
+    app.write().await.show_network_spots = true;
     seed_net(&app, 7_075_210).await;
     r.handle_key_event(key(' ')).await.unwrap();
     assert!(

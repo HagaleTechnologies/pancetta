@@ -27,6 +27,7 @@ pub fn upload_target_for_destination(
         Eqsl => UploadTarget::Eqsl,
         Cqdx => UploadTarget::Cqdx,
         Lotw => UploadTarget::Lotw,
+        Wavelog => UploadTarget::Wavelog,
     }
 }
 

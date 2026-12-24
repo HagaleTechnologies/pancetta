@@ -23,9 +23,38 @@ fn wire_state_maps_every_upload_state() {
 fn wire_destination_names() {
     let names: Vec<_> = UploadDestination::ALL
         .into_iter()
-        .map(wire_destination)
+        .filter_map(wire_destination)
         .collect();
     assert_eq!(names, ["clublog", "qrz", "eqsl", "cqdx", "lotw"]);
+    // PAN-570: the frame's fixed name list never gains Wavelog.
+    assert_eq!(wire_destination(UploadDestination::Wavelog), None);
+}
+
+#[tokio::test]
+async fn pan570_wavelog_changes_never_reach_the_gateway() {
+    let (relay, rx, _) = setup().await;
+    for state in [
+        QsoLoggedState::Queued,
+        QsoLoggedState::Uploaded,
+        QsoLoggedState::Held,
+    ] {
+        relay
+            .send(QsoLoggedChange::new(
+                "one".to_string(),
+                UploadDestination::Wavelog,
+                state,
+                None,
+            ))
+            .await;
+    }
+    assert_eq!(rx.len(), 0, "no Wavelog change reaches the gateway");
+    assert!(
+        relay.last_sent.lock().unwrap().is_empty(),
+        "a Wavelog change takes no dedupe slot"
+    );
+    // A named destination still flows through the same relay.
+    relay.send(change("one", QsoLoggedState::Queued)).await;
+    assert_eq!(rx.len(), 1);
 }
 
 async fn setup() -> (

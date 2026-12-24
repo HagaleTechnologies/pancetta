@@ -65,7 +65,8 @@ pub use network_error::NetworkError;
 pub use qrz_xml::{QrzLookup, QrzXmlClient};
 pub use qso_upload::{
     upload_failure_class_for_status, ClubLogClient, EqslClient, LotwClient as LotwUploadClient,
-    QrzInsertOutcome, QrzLogbookClient, QsoUploadOutcome, UploadFailureClass,
+    QrzInsertOutcome, QrzLogbookClient, QsoUploadOutcome, UploadFailureClass, WavelogClient,
+    WavelogDryRun, WavelogProbeError, WavelogTokenInfo,
 };
 
 use pancetta_core::time::UtcTimestamp;

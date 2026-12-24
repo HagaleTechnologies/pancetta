@@ -1358,6 +1358,10 @@ mod data_dir_discovery_tests;
 mod removed_settings_tests;
 
 #[cfg(test)]
+#[path = "loader/tests/wavelog_docs_example_tests.rs"]
+mod wavelog_docs_example_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::{NamedTempFile, TempDir};
