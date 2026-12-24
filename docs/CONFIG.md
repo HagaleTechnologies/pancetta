@@ -846,6 +846,69 @@ marker are always preserved. The cqdx.io JSON upload and `pancetta export` do
 not add attribution. Existing records are not rewritten. Both settings require
 a restart.
 
+---
+
+### `[decode_history]` — WSJT-X style ALL.TXT decode history
+
+```toml
+[decode_history]
+enabled = true
+directory = "history"
+retention_months = 12
+```
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `enabled` | bool | `true` | Append every decode and every transmitted frame to a monthly WSJT-X style ALL.TXT file. `false` writes nothing and deletes nothing. Restart required. |
+| `directory` | string | `"history"` | A relative path is inside the data directory (`~/.pancetta/history`, or under `--data-dir`). An absolute path is used as is. `~/` means your home directory. Blank is rejected. Restart required. |
+| `retention_months` | integer | `12` | At startup, and when a new UTC month begins, delete history files more than this many months older than the current month. `0` keeps every file. Restart required. |
+
+Pancetta appends every decode it shows you, and every frame it transmits,
+to one file per UTC month named `YYYY-MM-ALL.TXT`, for example
+`~/.pancetta/history/2027-01-ALL.TXT`. The layout is WSJT-X's own
+`ALL.TXT` layout, so tools that read WSJT-X's monthly files can read these.
+See [INTEROP.md](INTEROP.md#decode-history-file-alltxt) for the columns.
+
+```
+270105_123015    14.074 Rx FT8     -7  0.2 1450 CQ DL1ABC JO31
+270105_123030    14.074 Tx FT8      0  0.0 1450 DL1ABC K5TEST EM10
+```
+
+- A line goes into the file for the UTC month of its own timestamp. An Rx
+  line carries the UTC start of the slot the audio was cut from. Its dial
+  is the dial the audio was captured on; `0.000` means pancetta did not
+  know the dial.
+- A Tx line is written when the frame's audio starts playing, the same
+  instant as `tx-log.jsonl`, so a frame you abort mid-transmission still
+  has a line. Its dial is the effective TX dial (the split dial while split
+  is on). A tune carrier gets no line.
+- Retention compares whole months. With `retention_months = 12` and the
+  current month January 2027, the January 2026 file (12 months back) is
+  kept and the December 2025 file (13 months back) is deleted. Only files
+  named exactly `YYYY-MM-ALL.TXT` are ever deleted; other files,
+  directories and symlinks in the folder are left alone. Retention runs at
+  startup and again when a running station sees a new UTC month.
+- `[decode_history] enabled = false` writes nothing and deletes nothing in
+  the history directory. `--replay` behaves the same way, so a replayed
+  decode is never recorded as today's traffic. `--wav` playback is not
+  recorded either.
+- Decodes that WSJT-X sends to pancetta over UDP are not written; only
+  pancetta's own decodes are.
+- A dedicated writer thread does the disk work. Decoding and TX never wait
+  for it. If a write fails (for example a full disk), pancetta logs one
+  warning, keeps decoding and transmitting, drops history lines until a
+  write succeeds, and then logs how many lines were lost. If the writer
+  falls more than 1024 lines behind, it logs one warning and drops lines
+  until it catches up.
+- Writes are not fsynced. Lines still queued when pancetta exits may be
+  lost. `tx-log.jsonl` stays the durable record of what was transmitted.
+- Do not point `directory` at WSJT-X's own folder: retention would then
+  delete WSJT-X's monthly files too.
+
+This section is unrelated to `[autonomous.frequency] decode_history_cycles`,
+which sets how many recent decode cycles the TX frequency allocator
+considers.
+
 ## `[network]` — external services
 
 QRZ.com, LoTW, eQSL, Clublog, PSKReporter all live under `[network]`.
@@ -1739,8 +1802,9 @@ All persistent state lives in the data directory: `~/.pancetta/` unless
 `--data-dir` names another. The paths below use `~/.pancetta/`; with
 `--data-dir`, the same files are in that directory instead. An explicit
 `[network.station_agent] key_dir` or `audit_log_path`, `[audio.recording]
-directory` or `[database] adif_backup_directory` still wins over the data
-directory, and `~` inside a config value still means your home directory.
+directory`, `[database] adif_backup_directory` or `[decode_history]
+directory` still wins over the data directory, and `~` inside a config
+value still means your home directory.
 
 Before upgrading, stop all writers and follow [Upgrade and rollback](UPGRADING.md).
 Pancetta keeps up to seven changed startup snapshots of qsos.adi by default.
@@ -1812,7 +1876,7 @@ queue in `~/.pancetta-40m`:
   agent/  agent-audit.log
   upload_outbox.json
   session_state.json  tui_state.json  tx-log.jsonl*  tier_cache.json
-  contest_serial.txt  callsign_seed.txt  recordings/
+  contest_serial.txt  callsign_seed.txt  recordings/  history/
 ```
 
 Each data directory runs one station at a time. A second station started
@@ -1875,6 +1939,12 @@ requested for OS crash or power loss (a disk's own write cache is outside
 that promise). A write failure never stops TX; it logs an `ERROR` line
 carrying the frame text. `--replay` opens no TX log. There are no settings
 for this file.
+
+### Decode history
+
+| File | Role | Safe to delete? |
+|---|---|---|
+| `~/.pancetta/history/YYYY-MM-ALL.TXT` | One WSJT-X style ALL.TXT file per UTC month: every decode pancetta showed and every frame it transmitted, appended as they happen (Tx lines when the audio starts). Files older than `[decode_history]` retention (12 months by default) are deleted at startup and at each new UTC month. See the `[decode_history]` section above. | Yes — pancetta never reads it. |
 
 ### Decode-window recordings
 
@@ -1982,6 +2052,31 @@ are logged without retry; three consecutive failures pause that target for
 five minutes. Tier alerts suppress uncertain cqdx fallback evidence during
 need-list outages, while locally established band needs and pins remain usable.
 These settings require a restart, like existing autonomous score settings.
+
+## Never-call list
+
+`[never_call]` lists stations pancetta never calls or answers (PAN-565). It
+covers the autonomous pounce, the automatic answer to a station calling us,
+a reply to our own CQ, manual calls (Space, Callers Enter, `Shift+H`), remote
+calls from the station agent and WSJT-X UDP, queued manual calls and
+keep-calling re-sends. A contact the station has already answered finishes.
+The list only removes transmissions; it never relaxes another gate.
+
+```toml
+[never_call]
+# Stations pancetta never calls or answers. An exact call also covers its
+# portable forms (DL1ABC covers DL1ABC/P and W1/DL1ABC). A trailing * matches
+# a prefix (X9* covers X91AA). A contact the station has already answered
+# finishes. Default: empty.
+calls = ["DL1ABC", "X9*"]
+```
+
+Entries are trimmed and uppercased. Letters, digits and `/` are allowed, plus
+one `*` at the end. An empty entry, a bare `*`, a `*` anywhere but the end, or
+any other character fails loading with
+`Invalid value for field never_call.calls`. A station that is also pinned in
+`[watchlist]` keeps its alerts but is never called; `pancetta config
+--validate` prints one `WARNING:` line per such call.
 
 ## Contest scoring
 

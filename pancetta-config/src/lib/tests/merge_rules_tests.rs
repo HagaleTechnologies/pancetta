@@ -554,6 +554,17 @@ fn populated_base_merge_follows_each_fields_rule() {
         REPLACE,
     ));
     sections.push((
+        "never_call",
+        assert_rules::<NeverCallConfig>(
+            "NeverCallConfig",
+            &[("calls", json!(["DL1ABC"]))],
+            &[("calls", json!(["X9*"]))],
+            REPLACE,
+            |a, b| a.merge_with(b),
+        ),
+        REPLACE,
+    ));
+    sections.push((
         "hound",
         assert_rules::<hound::HoundConfig>("HoundConfig", &[], &[], REPLACE, |a, b| {
             a.merge_with(b)
@@ -608,6 +619,17 @@ fn populated_base_merge_follows_each_fields_rule() {
     sections.push((
         "logging",
         assert_rules::<LoggingConfig>("LoggingConfig", &[], &[], REPLACE, |a, b| a.merge_with(b)),
+        REPLACE,
+    ));
+    sections.push((
+        "decode_history",
+        assert_rules::<decode_history::DecodeHistoryConfig>(
+            "DecodeHistoryConfig",
+            &[],
+            &[],
+            REPLACE,
+            |a, b| a.merge_with(b),
+        ),
         REPLACE,
     ));
 

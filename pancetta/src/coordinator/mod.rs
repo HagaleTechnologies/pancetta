@@ -25,6 +25,7 @@ mod band_hop;
 mod clock_monitor;
 mod config_reload;
 mod cqdx;
+mod decode_history;
 mod desense;
 mod dsp;
 mod dx_cluster;
@@ -1525,6 +1526,12 @@ pub struct ApplicationCoordinator {
     /// (ADIF `SIG` / `SIG_INFO`).
     worked_references: pancetta_qso::WorkedReferenceBook,
 
+    /// PAN-565: the operator's never-call list. One handle, shared with the
+    /// QSO manager (every named-partner open, the `CallingCq` latch and the
+    /// rearm pass) and the autonomous operator. Coordinator-owned so it
+    /// survives a supervised restart of either component (I35).
+    never_call: pancetta_core::never_call::SharedNeverCallList,
+
     /// Rig split-TX dial in Hz (0 = simplex). Written by the TUI SetSplit relay,
     /// read by the QSO RF stamp (effective TX dial). RX dial stays
     /// `operating_frequency_hz`.
@@ -1684,6 +1691,13 @@ pub struct ApplicationCoordinator {
     /// by the first `start_transmitter_component` and reused on every
     /// supervisor restart, so the file never has two writers. `None` until then.
     pub(crate) tx_frame_log: Option<Arc<tx_log::TxFrameLog>>,
+
+    /// PAN-567: the monthly WSJT-X style `ALL.TXT` decode and TX history.
+    /// Created once by `ensure_decode_history` (the first of
+    /// `start_ft8_pipeline` / `start_transmitter_component`) and shared by the
+    /// decode thread and the TX worker, so the files never have two writers.
+    /// Disabled under `--replay` and `[decode_history] enabled = false`.
+    pub(crate) decode_history: Option<Arc<decode_history::DecodeHistory>>,
 
     /// Test handshake after waveform construction, immediately before the gate wait.
     #[cfg(any(test, feature = "test-harness"))]
@@ -2437,6 +2451,9 @@ impl ApplicationCoordinator {
         );
 
         let autonomous_config_enabled = Arc::new(AtomicBool::new(config.autonomous.enabled));
+        // PAN-565: the one never-call list handle, built from the loaded
+        // config before any component starts.
+        let never_call = pancetta_core::never_call::shared(config.never_call.list());
         let tx_late_max_ms_live = Arc::new(std::sync::atomic::AtomicU64::new(
             config.station.tx_late_max_ms,
         ));
@@ -2620,6 +2637,7 @@ impl ApplicationCoordinator {
             operating_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             // PAN-359: empty until the cqdx bridge's first activation fetch.
             worked_references: pancetta_qso::WorkedReferenceBook::new(),
+            never_call,
             // 0 = simplex; the TUI SetSplit relay writes the split TX dial when
             // the operator enables split mode on the rig.
             split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -2657,6 +2675,7 @@ impl ApplicationCoordinator {
             relocation_epochs: Arc::new(pancetta_qso::qso_manager::TxRelocationEpochs::default()),
             tx_requeue: tx::TxRequeue::default(),
             tx_frame_log: None,
+            decode_history: None,
             #[cfg(any(test, feature = "test-harness"))]
             tx_before_ptt_gate: Arc::new(tokio::sync::Notify::new()),
             #[cfg(test)]
@@ -3135,6 +3154,10 @@ impl ApplicationCoordinator {
     /// - Local TX log (`tx.rs`, `ensure_tx_frame_log`) — `~/.pancetta/tx-log.jsonl`
     ///   is not opened. Replay starts no Hamlib, so no frame is really
     ///   transmitted.
+    /// - Decode history (`decode_history.rs`, `ensure_decode_history`) —
+    ///   `<data-dir>/history/*-ALL.TXT` is not opened and retention does not
+    ///   run, so a replayed decode is never written as today's traffic and no
+    ///   live history file is deleted.
     /// - WAV recording (`dsp.rs`'s `resolve_wav_recording`, which also gates
     ///   `audio.rs`'s raw 48 kHz diagnostic capture) — never enabled, even
     ///   with `[audio.recording] auto_record = true`, so a replayed window

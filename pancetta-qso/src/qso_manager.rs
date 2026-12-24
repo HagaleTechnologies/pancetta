@@ -528,6 +528,17 @@ pub fn effective_tx_dial(rx_dial_hz: u64, split_tx_hz: u64) -> u64 {
     }
 }
 
+/// PAN-565: `"DL1ABC is on the never-call list"`, plus ` (X9*)` when the
+/// covering entry is not the call itself.
+fn never_call_error_text(callsign: &str, entry: &str) -> String {
+    pancetta_core::never_call::status_text(
+        callsign,
+        &pancetta_core::never_call::NeverCallHit {
+            entry: entry.to_string(),
+        },
+    )
+}
+
 /// QSO management errors
 #[derive(Debug, Error)]
 pub enum QsoManagerError {
@@ -545,6 +556,10 @@ pub enum QsoManagerError {
 
     #[error("QSO timeout: {reason}")]
     Timeout { reason: String },
+
+    /// PAN-565: the station is on the operator's never-call list.
+    #[error("{}", never_call_error_text(callsign, entry))]
+    NeverCall { callsign: String, entry: String },
 
     #[error("Configuration error: {message}")]
     Configuration { message: String },
@@ -1889,6 +1904,12 @@ pub struct QsoManager {
     /// pre-PTT gate reads.
     tx_policy: Arc<std::sync::atomic::AtomicU8>,
 
+    /// PAN-565: the operator's never-call list, shared with the coordinator
+    /// (`set_never_call_source`). Private empty default: with no injected
+    /// source the manager behaves exactly as before. Shared across `Clone`
+    /// so the rearm loop sees edits.
+    never_call: pancetta_core::never_call::SharedNeverCallList,
+
     /// "Would a **remote-origin** frame be permitted to key PTT right now?" —
     /// the coordinator's station-agent armed-TX gate, read as a predicate.
     ///
@@ -2310,6 +2331,7 @@ impl QsoManager {
             tx_policy: Arc::new(std::sync::atomic::AtomicU8::new(
                 pancetta_core::TxPolicy::Full.as_u8(),
             )),
+            never_call: pancetta_core::never_call::shared(Default::default()),
             // Default "permitted": with no injected source, assume a remote
             // frame reached the air — the pre-existing behavior (see the
             // field's doc comment).
@@ -2406,6 +2428,151 @@ impl QsoManager {
     /// before.
     pub fn set_tx_policy_source(&mut self, source: Arc<std::sync::atomic::AtomicU8>) {
         self.tx_policy = source;
+    }
+
+    /// PAN-565: share the coordinator's never-call list. If never called, the
+    /// manager keeps a private empty list and refuses nothing.
+    pub fn set_never_call_source(
+        &mut self,
+        source: pancetta_core::never_call::SharedNeverCallList,
+    ) {
+        self.never_call = source;
+    }
+
+    /// PAN-565: the shared never-call list handle.
+    pub fn never_call_source(&self) -> pancetta_core::never_call::SharedNeverCallList {
+        Arc::clone(&self.never_call)
+    }
+
+    /// PAN-565: is `call` on the never-call list? Sync; a poisoned lock
+    /// fails closed (see [`pancetta_core::never_call::shared_check`]).
+    pub fn never_call_hit(&self, call: &str) -> Option<pancetta_core::never_call::NeverCallHit> {
+        pancetta_core::never_call::shared_check(&self.never_call, call)
+    }
+
+    /// PAN-565: the authoritative never-call check for opening or re-sending
+    /// a call to `call`. Returns the hit when the list covers `call` and no
+    /// active QSO with that station has a partner who has answered (a
+    /// contact in progress is allowed to finish).
+    pub async fn never_call_refusal(
+        &self,
+        call: &str,
+    ) -> Option<pancetta_core::never_call::NeverCallHit> {
+        let hit = self.never_call_hit(call)?;
+        let qsos = self.qsos.read().await;
+        let answered = qsos.values().any(|qso| {
+            !qso.state.is_terminal()
+                && !matches!(qso.state, QsoState::CallingCq { .. })
+                && qso
+                    .partner_callsign()
+                    .is_some_and(|partner| pancetta_core::callsign::callsigns_match(partner, call))
+                && qso.partner_has_answered()
+        });
+        if answered {
+            None
+        } else {
+            Some(hit)
+        }
+    }
+
+    /// PAN-565: the [`QsoManagerError::NeverCall`] refusal for `call`, if any.
+    pub async fn never_call_error(&self, call: &str) -> Option<QsoManagerError> {
+        self.never_call_refusal(call)
+            .await
+            .map(|hit| QsoManagerError::NeverCall {
+                callsign: call.trim().to_uppercase(),
+                entry: hit.entry,
+            })
+    }
+
+    /// PAN-565: the history a manual open carries over from the QSOs it
+    /// superseded. A manual reply to a listed partner passes
+    /// [`Self::never_call_refusal`] only because an active QSO with that
+    /// partner has been answered. When that QSO is autonomous, the manual
+    /// open supersedes it, and the replacement must keep the answer or the
+    /// TX gate and [`Self::retire_unanswered_never_call_qsos`] drop the
+    /// contact that is allowed to finish. Returns the answered QSO's
+    /// `state_history` when `target` is listed; otherwise nothing, so an
+    /// unlisted open starts with an empty history as before.
+    fn never_call_answered_history(
+        &self,
+        target: &str,
+        superseded: &[SupersededQso],
+    ) -> Vec<StateTransition> {
+        if self.never_call_hit(target).is_none() {
+            return Vec::new();
+        }
+        // The same test as `QsoProgress::partner_has_answered`.
+        superseded
+            .iter()
+            .find(|s| {
+                s.state_history
+                    .iter()
+                    .any(|t| matches!(t.reason, TransitionReason::MessageReceived(_)))
+            })
+            .map(|s| s.state_history.clone())
+            .unwrap_or_default()
+    }
+
+    /// PAN-565: retire every unanswered QSO whose partner is on the
+    /// never-call list. Selects and removes under one `qsos` write lock (as
+    /// [`Self::retire_qsos_bound_to_other_remote_clients`] does), then emits
+    /// the normal failure events with `QsoFailureReason::NeverCall`. A QSO
+    /// whose partner has answered finishes; `CallingCq` QSOs have no partner
+    /// and are skipped. With an empty list this takes no write lock.
+    pub async fn retire_unanswered_never_call_qsos(&self) -> Vec<QsoId> {
+        let list_is_empty = self
+            .never_call
+            .read()
+            .map(|l| l.is_empty())
+            .unwrap_or(false);
+        if list_is_empty {
+            return Vec::new();
+        }
+        let removed: Vec<(QsoId, QsoProgress)> = {
+            let mut qsos = self.qsos.write().await;
+            let ids: Vec<QsoId> = qsos
+                .iter()
+                .filter(|(_, p)| {
+                    p.state.is_active()
+                        && !matches!(p.state, QsoState::CallingCq { .. })
+                        && !p.partner_has_answered()
+                        && p.partner_callsign()
+                            .is_some_and(|c| self.never_call_hit(c).is_some())
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| qsos.remove(&id).map(|p| (id, p)))
+                .collect()
+        };
+        let mut retired = Vec::with_capacity(removed.len());
+        for (qso_id, mut progress) in removed {
+            let old_state = progress.state.clone();
+            let reason = QsoFailureReason::NeverCall;
+            progress.state = QsoState::Failed {
+                reason: reason.clone(),
+                failed_at: self.now_utc(),
+                last_state: Box::new(old_state.clone()),
+            };
+            self.emit_state_change(qso_id, old_state.clone(), progress.state.clone())
+                .await;
+            self.emit_event(QsoEvent::QsoFailed {
+                qso_id,
+                reason,
+                last_state: old_state,
+                metadata: progress.metadata.clone(),
+                state_history: progress.state_history.clone(),
+                messages: progress.messages.clone(),
+            })
+            .await;
+            if let Some(callsign) = progress.metadata.their_callsign.as_ref() {
+                info!("PAN-565: retired QSO {qso_id} with {callsign}: on the never-call list");
+                self.remove_callsign_mapping(callsign, qso_id).await;
+            }
+            retired.push(qso_id);
+        }
+        retired
     }
 
     /// Share the coordinator's station-agent armed-TX predicate so the stall
@@ -3050,6 +3217,12 @@ impl QsoManager {
                 callsign: target_callsign,
             });
         }
+        // PAN-565: the authoritative never-call check, shared by autonomous,
+        // manual and Hound calls. A contact the partner already answered
+        // finishes (see `never_call_refusal`).
+        if let Some(err) = self.never_call_error(&target_callsign).await {
+            return Err(err);
+        }
         // Check for duplicate — but only for autonomous calls. A manual
         // call is an explicit operator decision to work (or re-work) this
         // station, so the self-duplicate gate must not block it.
@@ -3098,8 +3271,18 @@ impl QsoManager {
         // callsign, use the state of whichever is more recent." We retire the
         // older one (→ Failed{Superseded}, mapping removed) so exactly one QSO
         // per (callsign, band) remains active.
-        self.supersede_active_qsos_for(&target_callsign, frequency)
+        // PAN-565: a manual open that supersedes an answered contact with a
+        // listed partner keeps that contact's history (see
+        // `never_call_answered_history`). An autonomous open never does, so
+        // autonomous mode cannot restart a contact with a listed station.
+        let carried_history = self
+            .supersede_active_qsos_for(&target_callsign, frequency)
             .await;
+        let carried_history = if initiated_by == CallInitiation::Manual {
+            carried_history
+        } else {
+            Vec::new()
+        };
 
         let qso_id = Uuid::new_v4();
         let now = self.now_utc();
@@ -3187,7 +3370,7 @@ impl QsoManager {
         let raw_text = self.render_sent_text(&message);
         let progress = QsoProgress {
             state: state.clone(),
-            state_history: vec![],
+            state_history: carried_history,
             messages: vec![QsoMessage {
                 timestamp: now,
                 direction: MessageDirection::Sent,
@@ -3419,6 +3602,23 @@ impl QsoManager {
             .filter(|(_, progress)| progress.state.is_active())
             .map(|(id, progress)| (*id, progress.clone()))
             .collect()
+    }
+
+    /// PAN-565: is `qso_id` a completion still holding its unaired closing
+    /// frame (PAN-280)? The same record test as
+    /// [`Self::active_qsos_and_pending_completion_partners`]: a record whose
+    /// QSO no longer holds the state it created does not count.
+    pub async fn completion_close_pending(&self, qso_id: QsoId) -> bool {
+        // Lock order matches `hold_completion`: `qsos`, then the pending map.
+        let qsos = self.qsos.read().await;
+        let pending = self
+            .pending_completions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match (qsos.get(&qso_id), pending.get(&qso_id)) {
+            (Some(progress), Some(record)) => progress.state == record.completed_state,
+            _ => false,
+        }
     }
 
     /// PAN-287: every active QSO, plus the partners of every QSO whose
@@ -5136,6 +5336,7 @@ impl Clone for QsoManager {
             ptt_sync_gate: Arc::clone(&self.ptt_sync_gate),
             relocation_epochs: Arc::clone(&self.relocation_epochs),
             tx_policy: Arc::clone(&self.tx_policy),
+            never_call: Arc::clone(&self.never_call),
             remote_tx_permitted: Arc::clone(&self.remote_tx_permitted),
             hamlib_hard_muted: Arc::clone(&self.hamlib_hard_muted),
             // Arc-shared, deliberately: `start()` runs the rearm/stall loop on
@@ -5249,6 +5450,10 @@ mod recheck_repro_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/corrected_report_air_timeline_tests.rs"]
 mod corrected_report_air_timeline_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/never_call_tests.rs"]
+mod never_call_tests;
 
 #[cfg(test)]
 #[path = "qso_manager/tests/busy_hold_classify_tests.rs"]

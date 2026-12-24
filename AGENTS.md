@@ -81,6 +81,8 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - The startup index rebuild keeps an old `qso.db` holding contacts ADIF lacks before renaming over; staleness compares contacts, never mtimes (PAN-282). [I44](docs/invariants.md#i44)
 - TX-worker aborts (PAN-322): Step 6/8 sleeps go through `on_sleep_outcome`, Step 4 waits through `on_ptt_wait`; an abort change re-blesses `tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit. [I45](docs/invariants.md#i45)
 - Plain front end (PAN-571): `--plain` swaps only the TUI runner, acts only through `TuiCommand` and the presence atomic, stamps presence only from typed lines, halts on end of input, and prints only ASCII lines. [I46](docs/invariants.md#i46)
+- Decode history (PAN-567): ALL.TXT lines come only from `relay_native_decode` and the two TX-log append sites via the non-blocking `DecodeHistory::record`; `--replay` and `enabled = false` write and delete nothing. [I47](docs/invariants.md#i47)
+- Never-call (PAN-565): every named-partner open, latch, automatic answer, promotion, rearm and single-frame final pre-PTT gate refuses a `pancetta_core::never_call` match; only a QSO whose partner has answered finishes; a poisoned list fails closed. [I48](docs/invariants.md#i48)
 
 ## Where Things Live
 

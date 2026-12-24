@@ -62,6 +62,7 @@ pub mod audio;
 pub mod autonomous;
 pub mod contest;
 pub mod database;
+pub mod decode_history;
 pub mod decoder;
 pub mod duplicate_check;
 pub mod fox;
@@ -70,6 +71,7 @@ pub mod hound;
 pub mod loader;
 pub mod logging;
 pub mod network;
+pub mod never_call;
 pub mod rig;
 pub mod station;
 pub mod tx_placement;
@@ -81,6 +83,7 @@ pub use audio::*;
 pub use autonomous::*;
 pub use contest::*;
 pub use database::*;
+pub use decode_history::*;
 pub use decoder::*;
 pub use duplicate_check::*;
 pub use fox::*;
@@ -88,6 +91,7 @@ pub use hound::*;
 pub use loader::*;
 pub use logging::*;
 pub use network::*;
+pub use never_call::*;
 pub use rig::*;
 pub use station::*;
 pub use tx_placement::*;
@@ -188,6 +192,9 @@ pub struct Config {
     pub alerts: AlertsConfig,
     #[serde(default)]
     pub watchlist: WatchlistConfig,
+    /// Stations pancetta never calls or answers (PAN-565).
+    #[serde(default)]
+    pub never_call: NeverCallConfig,
 
     /// Hound (DXpedition chaser) audio-region configuration
     #[serde(default)]
@@ -216,6 +223,10 @@ pub struct Config {
     /// Attribution preferences for new logbook records.
     #[serde(default)]
     pub logging: LoggingConfig,
+
+    /// Monthly WSJT-X style ALL.TXT decode and TX history (PAN-567).
+    #[serde(default)]
+    pub decode_history: decode_history::DecodeHistoryConfig,
 
     /// Contest scoring (PAN-50). Optional startup-only opt-in; absent means
     /// contest scoring is disabled and nothing changes.
@@ -264,6 +275,7 @@ impl Default for Config {
             autonomous: AutonomousConfig::default(),
             alerts: AlertsConfig::default(),
             watchlist: WatchlistConfig::default(),
+            never_call: NeverCallConfig::default(),
             hound: hound::HoundConfig::default(),
             fox: fox::FoxConfig::default(),
             tx_placement: tx_placement::TxPlacementConfig::default(),
@@ -271,6 +283,7 @@ impl Default for Config {
             duplicate_checking: duplicate_check::DuplicateCheckingConfig::default(),
             database: database::DatabaseConfig::default(),
             logging: LoggingConfig::default(),
+            decode_history: decode_history::DecodeHistoryConfig::default(),
             contest: None,
             metadata: Some(ConfigMetadata {
                 version: "1.0".to_string(),
@@ -308,6 +321,17 @@ fn append_band_plan_warning(config: &Config, warnings: &mut Vec<String>) {
     if let Some(warning) = config.autonomous.band_plan_warning() {
         warnings.push(warning);
     }
+}
+
+/// Push one PAN-565 warning per `[watchlist] pinned` call that is also on
+/// the never-call list (never-call wins). Called beside
+/// [`append_band_plan_warning`] by every config loader that returns warnings.
+fn append_never_call_overlap_warning(config: &Config, warnings: &mut Vec<String>) {
+    warnings.extend(
+        config
+            .never_call
+            .watchlist_overlap_warnings(&config.watchlist),
+    );
 }
 
 impl Config {
@@ -360,6 +384,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings, loader.loaded_files()))
     }
 
@@ -381,6 +406,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings, loader.loaded_files()))
     }
 
@@ -392,6 +418,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: loader.loaded_files(),
             searched: loader.search_paths().to_vec(),
@@ -410,6 +437,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: loader.loaded_files(),
             searched: loader.search_paths().to_vec(),
@@ -434,6 +462,7 @@ impl Config {
         let mut warnings = loader.load_warnings();
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         let report = LoadReport {
             files: vec![path.to_path_buf()],
             searched: Vec::new(),
@@ -470,6 +499,7 @@ impl Config {
         }
         append_theme_warning(&config, &mut warnings);
         append_band_plan_warning(&config, &mut warnings);
+        append_never_call_overlap_warning(&config, &mut warnings);
         Ok((config, warnings))
     }
 
@@ -500,6 +530,7 @@ impl Config {
         self.autonomous.validate_section()?;
         self.alerts.validate_section()?;
         self.watchlist.validate_section()?;
+        self.never_call.validate_section()?;
         self.hound.validate_section()?;
         self.fox.validate_section()?;
         self.tx_placement.validate_section()?;
@@ -507,6 +538,7 @@ impl Config {
         self.duplicate_checking.validate_section()?;
         self.database.validate_section()?;
         self.logging.validate_section()?;
+        self.decode_history.validate_section()?;
 
         if let Some(contest) = &self.contest {
             contest.validate_section()?;
@@ -528,6 +560,7 @@ impl Config {
         self.autonomous.merge_with(other.autonomous);
         self.alerts.merge_with(other.alerts);
         self.watchlist.merge_with(other.watchlist);
+        self.never_call.merge_with(other.never_call);
         self.hound.merge_with(other.hound);
         self.fox.merge_with(other.fox);
         self.tx_placement.merge_with(other.tx_placement);
@@ -535,6 +568,7 @@ impl Config {
         self.duplicate_checking.merge_with(other.duplicate_checking);
         self.database.merge_with(other.database);
         self.logging.merge_with(other.logging);
+        self.decode_history.merge_with(other.decode_history);
 
         // [contest] replaces as a unit; an overlay without the section leaves
         // the base's contest untouched (absent ≠ disabled — the explicit
@@ -2462,6 +2496,11 @@ mod merge_guard {
             &[("pinned", json!(["VP8PJ"]))],
             |a, b| a.merge_with(b),
         );
+        assert_carries_all::<NeverCallConfig>(
+            "NeverCallConfig",
+            &[("calls", json!(["DL1ABC", "X9*"]))],
+            |a, b| a.merge_with(b),
+        );
 
         assert_carries_all::<fox::FoxConfig>("FoxConfig", &[], |a, b| a.merge_with(b));
 
@@ -2491,6 +2530,11 @@ mod merge_guard {
         assert_carries_all::<database::DatabaseConfig>("DatabaseConfig", &[], |a, b| {
             a.merge_with(b)
         });
+        assert_carries_all::<decode_history::DecodeHistoryConfig>(
+            "DecodeHistoryConfig",
+            &[],
+            |a, b| a.merge_with(b),
+        );
 
         assert_carries_all::<contest::ContestScoringConfig>(
             "ContestScoringConfig",

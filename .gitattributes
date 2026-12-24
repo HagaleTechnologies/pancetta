@@ -1,2 +1,4 @@
 # PAN-441 byte fixtures are compared byte for byte; never convert line endings.
 pancetta-qso/tests/fixtures/pan441/* -text
+# PAN-567 ALL.TXT golden fixtures are an external format compared byte for byte; never convert line endings.
+pancetta/src/coordinator/decode_history/tests/fixtures/* -text
