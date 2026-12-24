@@ -99,8 +99,44 @@ def check_side_runs_agree(side: str, runs: list) -> None:
         raise UsageError(f"the runs on the {side} side disagree on revision: {sorted(revisions)}")
 
 
+# Values that may differ between the two sides (config variants, different
+# builds) but never between the runs of one side: one side is one binary
+# run with one configuration.
+WITHIN_SIDE_CONFIG_KEYS = ("ldpc_iterations",)
+WITHIN_SIDE_HOST_KEYS = ("rustc",)
+
+
 def check_identity(base_runs: list, head_runs: list) -> None:
-    one, two = base_runs[0], head_runs[0]
+    """Every run on both sides against base run 1 (platform, host,
+    collector, config and corpus), and every run against its own side's
+    run 1 on the values that may differ only between sides."""
+    reference = base_runs[0]
+    for side, runs in (("base", base_runs), ("head", head_runs)):
+        first = runs[0]
+        for n, run in enumerate(runs, start=1):
+            try:
+                _check_pair_identity(reference, run)
+            except UsageError as e:
+                if run is first:
+                    raise
+                raise UsageError(f"{side} run {n}: {e}") from e
+            for key in WITHIN_SIDE_CONFIG_KEYS:
+                a, b = first["config"].get(key), run["config"].get(key)
+                if a != b:
+                    raise UsageError(
+                        f"the runs on the {side} side disagree on config {key}: "
+                        f"run 1 {a!r} != run {n} {b!r}"
+                    )
+            for key in WITHIN_SIDE_HOST_KEYS:
+                a, b = first["host"].get(key), run["host"].get(key)
+                if a != b:
+                    raise UsageError(
+                        f"the runs on the {side} side disagree on host {key}: "
+                        f"run 1 {a!r} != run {n} {b!r}"
+                    )
+
+
+def _check_pair_identity(one: dict, two: dict) -> None:
     if one.get("collector_id") != two.get("collector_id"):
         raise UsageError(
             "collector id mismatch: "
@@ -630,12 +666,26 @@ def _short(run: dict) -> str:
 
 
 def _check_unlimited_agreement(runs: list, side: str) -> None:
+    """The unlimited sets of every run on one side must hold the same
+    decodes with the same SNR and frequency (within the gate's
+    tolerances) as run 1: the gate compares run 1 of each side, so a
+    later run that drifts would otherwise go unseen."""
     passes = runs_for_budget(runs, 0)
     for which in SETS:
-        keys = [frozenset(keyed_set(p["windows"], which)) for p in passes]
-        for other in keys[1:]:
-            if other != keys[0]:
+        sets = [keyed_set(p["windows"], which) for p in passes]
+        for n, other in enumerate(sets[1:], start=2):
+            if set(other) != set(sets[0]):
                 raise UsageError(f"unlimited set drifted between runs on the {side} side")
+            for key in sorted(sets[0]):
+                a, b = sets[0][key], other[key]
+                if _over_tolerance(abs(b["snr_db"] - a["snr_db"]), SNR_TOLERANCE_DB) or _over_tolerance(
+                    abs(b["freq_hz"] - a["freq_hz"]), FREQ_TOLERANCE_HZ
+                ):
+                    raise UsageError(
+                        f"unlimited {which} decode {key} drifted between runs on the "
+                        f"{side} side: run 1 {a['snr_db']:.2f} dB {a['freq_hz']:.2f} Hz, "
+                        f"run {n} {b['snr_db']:.2f} dB {b['freq_hz']:.2f} Hz"
+                    )
 
 
 def budget_counters(base_passes: list, head_passes: list, budget_ms: int) -> list:
@@ -996,6 +1046,19 @@ def collector_sources(repo: Path, rev: str, working_tree: bool) -> list:
     return out
 
 
+def write_collector(sources: list, wt: Path, dst: Path) -> None:
+    """Replace the collector directory `dst` in worktree `wt` with exactly
+    `sources` ((path relative to the repository root, contents))."""
+    if not sources:
+        raise UsageError("the head revision has no pancetta-ft8/examples/opt_profile collector")
+    if dst.exists():
+        shutil.rmtree(dst)
+    for rel, contents in sources:
+        path = wt / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+
+
 def collector_id(sources: list) -> str:
     """sha256 over the sorted (path, contents) of the collector."""
     h = hashlib.sha256()
@@ -1056,12 +1119,16 @@ def plan_run(repo: Path, opts: dict) -> dict:
                 )
             if side == "base":
                 # Both sides must run the same collector: copy the head's
-                # into the base worktree.
+                # into the base worktree, from the head revision itself (or
+                # the working tree when --head is absent), the same sources
+                # collector_id hashes.
                 steps.append(
                     {
                         "kind": "collector-copy",
                         "side": side,
                         "from": "head",
+                        "revision": head_rev,
+                        "working_tree": head_working_tree,
                         "to": f"{wt}/pancetta-ft8/examples/opt_profile",
                         "command": "copy the head's opt_profile collector into the base worktree",
                     }
@@ -1199,14 +1266,8 @@ def execute_plan(repo: Path, plan: dict, opts: dict) -> tuple:
         elif kind == "submodule":
             fill_submodule(repo, Path(step["worktree"]))
         elif kind == "collector-copy":
-            src = repo / "pancetta-ft8" / "examples" / "opt_profile"
-            if not src.exists() and opts["head"] is not None:
-                src = Path(worktree_of["head"]) / "pancetta-ft8" / "examples" / "opt_profile"
-            dst = Path(step["to"])
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if dst.exists():
-                shutil.rmtree(dst)
-            shutil.copytree(src, dst)
+            sources = collector_sources(repo, step["revision"], step["working_tree"])
+            write_collector(sources, Path(worktree_of[step["side"]]), Path(step["to"]))
         elif kind == "build":
             env = dict(os.environ)
             env["CARGO_TARGET_DIR"] = str(work_dir / f"target-{step['side']}")
@@ -1240,57 +1301,78 @@ def execute_plan(repo: Path, plan: dict, opts: dict) -> tuple:
     return plan["run_paths"]["base"], plan["run_paths"]["head"], work_dir
 
 
+VENDOR_PATH = "pancetta-ft8/vendor/ft8_lib"
+# Next to the vendor directory, never inside it: the ft8_lib commit the
+# directory's contents were filled from.
+VENDOR_STAMP = ".ft8_lib.opt-gate-commit"
+
+
+def vendor_gitlink(wt: Path) -> str:
+    """The ft8_lib commit the worktree's checked-out revision records."""
+    fields = _git(wt, ["ls-tree", "HEAD", VENDOR_PATH]).split()
+    if len(fields) < 3 or fields[1] != "commit":
+        raise UsageError(f"{wt} records no {VENDOR_PATH} gitlink at HEAD")
+    return fields[2]
+
+
 def fill_submodule(repo: Path, wt: Path) -> None:
-    """Fill pancetta-ft8/vendor/ft8_lib in a worktree: stream the gitlink
-    commit out of the main checkout's submodule repository (fast, works
-    without a remote), else `git submodule update --init`."""
-    dst = wt / "pancetta-ft8" / "vendor" / "ft8_lib"
+    """Fill pancetta-ft8/vendor/ft8_lib in a worktree with the commit its
+    own revision's gitlink records: stream that commit out of the main
+    checkout's submodule repository when it has it (fast, works without a
+    remote), else `git submodule update --init`. Existing contents are
+    reused only when the stamp says they came from that commit."""
+    dst = wt / VENDOR_PATH
+    stamp = dst.parent / VENDOR_STAMP
+    sha = vendor_gitlink(wt)
     if dst.exists() and any(dst.iterdir()):
-        return
-    gitlink = repo / "pancetta-ft8" / "vendor" / "ft8_lib"
-    if gitlink.exists():
-        out = subprocess.run(
-            ["git", "-C", str(gitlink), "rev-parse", "HEAD"],
+        if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == sha:
+            return
+        # Another commit's contents, or contents of an unknown commit.
+        shutil.rmtree(dst)
+    if stamp.exists():
+        stamp.unlink()
+    source = repo / VENDOR_PATH
+    have = None
+    if (source / ".git").exists():
+        have = subprocess.run(
+            ["git", "-C", str(source), "cat-file", "-e", f"{sha}^{{commit}}"],
             capture_output=True,
             text=True,
         )
-        if out.returncode == 0:
-            sha = out.stdout.strip()
-            have = subprocess.run(
-                ["git", "-C", str(gitlink), "cat-file", "-e", f"{sha}^{{commit}}"],
-                capture_output=True,
-                text=True,
-            )
-            if have.returncode == 0:
-                dst.mkdir(parents=True, exist_ok=True)
-                archive = subprocess.Popen(
-                    ["git", "-C", str(gitlink), "archive", sha], stdout=subprocess.PIPE
-                )
-                with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
-                    assert archive.stdout is not None
-                    shutil.copyfileobj(archive.stdout, tmp)
-                    name = tmp.name
-                archive.wait()
-                try:
-                    with tarfile.open(name) as tar:
-                        # filter="data" rejects path traversal and device
-                        # nodes; older Pythons (3.9 before .17) lack it.
-                        tar.extractall(dst, filter="data")
-                except TypeError:
-                    with tarfile.open(name) as tar:
-                        tar.extractall(dst)
-                os.unlink(name)
-                return
-    out = subprocess.run(
-        ["git", "-C", str(wt), "submodule", "update", "--init", "pancetta-ft8/vendor/ft8_lib"],
-        capture_output=True,
-        text=True,
-    )
-    if out.returncode != 0 or not (dst / "ft8").exists():
-        raise UsageError(
-            f"cannot fill pancetta-ft8/vendor/ft8_lib in {wt}: "
-            "run git submodule update --init --recursive"
+    if have is not None and have.returncode == 0:
+        dst.mkdir(parents=True, exist_ok=True)
+        archive = subprocess.Popen(
+            ["git", "-C", str(source), "archive", sha], stdout=subprocess.PIPE
         )
+        with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
+            assert archive.stdout is not None
+            shutil.copyfileobj(archive.stdout, tmp)
+            name = tmp.name
+        archive.stdout.close()
+        if archive.wait() != 0:
+            os.unlink(name)
+            raise UsageError(f"git archive {sha} failed in {source}")
+        try:
+            with tarfile.open(name) as tar:
+                # filter="data" rejects path traversal and device
+                # nodes; older Pythons (3.9 before .17) lack it.
+                tar.extractall(dst, filter="data")
+        except TypeError:
+            with tarfile.open(name) as tar:
+                tar.extractall(dst)
+        os.unlink(name)
+    else:
+        out = subprocess.run(
+            ["git", "-C", str(wt), "submodule", "update", "--init", VENDOR_PATH],
+            capture_output=True,
+            text=True,
+        )
+        if out.returncode != 0 or not (dst / "ft8").exists():
+            raise UsageError(
+                f"cannot fill {VENDOR_PATH} in {wt}: "
+                "run git submodule update --init --recursive"
+            )
+    stamp.write_text(sha + "\n", encoding="utf-8")
 
 
 def main(argv: list) -> int:

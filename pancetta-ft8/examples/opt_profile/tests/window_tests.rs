@@ -203,3 +203,49 @@ fn ft4_synthetic_slot_is_delivered() {
     );
     assert!(record2.delivered.iter().any(|e| e.text == "CQ W1ABC FN42"));
 }
+
+#[test]
+fn measured_window_takes_a_prebuilt_reference_decoder() {
+    // The reference decoder is built before measure_window starts the
+    // timers and anchors the deadline (the station reuses a long-lived
+    // one), and building it there changes no decode.
+    let samples = read_fixture("generated/ft8_cq.wav");
+    let build = || {
+        Ft8Decoder::new(Ft8Config {
+            protocol: Protocol::Ft8,
+            ..Ft8Config::default()
+        })
+        .expect("decoder")
+    };
+    let reference_decoder = build();
+    let mut native = build();
+    let measured = measure_window(
+        Some(reference_decoder),
+        &mut native,
+        Protocol::Ft8,
+        Mode::Prod,
+        "generated/ft8_cq.wav",
+        &samples,
+        0,
+        &unavailable_instructions(),
+    );
+    let mut native2 = build();
+    let whole = decode_one_window(
+        &mut native2,
+        Protocol::Ft8,
+        Mode::Prod,
+        "generated/ft8_cq.wav",
+        &samples,
+        0,
+        &unavailable_instructions(),
+    );
+    assert!(!measured.delivered.is_empty());
+    assert!(!measured.reference.is_empty());
+    assert_eq!(measured.delivered.len(), whole.delivered.len());
+    for (got, want) in measured.delivered.iter().zip(whole.delivered.iter()) {
+        assert_eq!(got.text, want.text);
+        assert_eq!(got.snr_db, want.snr_db);
+        assert_eq!(got.freq_hz, want.freq_hz);
+    }
+    assert!(!measured.cpu_ms.is_nan());
+}

@@ -124,11 +124,46 @@ pub fn production_pass(
 /// Decode one window through the production path: the overlap above,
 /// then `merge_ft8lib_first`, then `drop_unresolved_hash_twins`.
 ///
-/// `native` is the budget pass's long-lived native decoder; a fresh
-/// reference decoder is built before the timers start and moved into the
-/// reference closure. The deadline is anchored at window dispatch (the
-/// `t0` below), which is also when the costs start.
+/// `native` is the budget pass's long-lived native decoder. A fresh
+/// reference decoder is built here, before `measure_window` starts the
+/// timers and anchors the deadline, so its construction is neither window
+/// cost nor budget: the station builds its reference decoder once and
+/// reuses it.
 pub fn decode_one_window(
+    native: &mut Ft8Decoder,
+    protocol: Protocol,
+    mode: Mode,
+    rel_path: &str,
+    samples: &[f32],
+    budget_ms: u64,
+    instructions: &InstructionsState,
+) -> WindowRecord {
+    let reference_decoder = (mode != Mode::Native).then(|| {
+        Ft8Decoder::new(Ft8Config {
+            protocol,
+            ..Ft8Config::default()
+        })
+        .expect("reference decoder")
+    });
+    measure_window(
+        reference_decoder,
+        native,
+        protocol,
+        mode,
+        rel_path,
+        samples,
+        budget_ms,
+        instructions,
+    )
+}
+
+/// The measured part of `decode_one_window`, given an already-built
+/// reference decoder (moved to the overlap's child thread). The deadline
+/// is anchored at entry, window dispatch (the `t0` below), which is also
+/// when the costs start.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_window(
+    reference_decoder: Option<Ft8Decoder>,
     native: &mut Ft8Decoder,
     protocol: Protocol,
     mode: Mode,
@@ -147,15 +182,6 @@ pub fn decode_one_window(
         DecodeBudget::until(t0 + Duration::from_millis(budget_ms))
     };
 
-    // A fresh reference decoder before the timers start; it crosses to
-    // the overlap's child thread.
-    let reference_decoder = (mode != Mode::Native).then(|| {
-        Ft8Decoder::new(Ft8Config {
-            protocol,
-            ..Ft8Config::default()
-        })
-        .expect("reference decoder")
-    });
     let pass = production_pass(reference_decoder, native, protocol, mode, samples, budget);
 
     let reference = pass

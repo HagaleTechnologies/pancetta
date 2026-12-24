@@ -883,5 +883,194 @@ class Runner(unittest.TestCase):
         self.assertIn("no libc dev-dependency", out.stderr)
 
 
+class EveryRun(unittest.TestCase):
+    """compare with several runs per side checks every run, not just the
+    first of each side."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, data):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w") as f:
+            json.dump(data, f)
+        return path
+
+    def compare(self, base, head):
+        return subprocess.run(
+            [sys.executable, SCRIPT, "compare", "--base", *base, "--head", *head],
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+
+    def test_second_head_run_from_another_cpu_is_refused(self):
+        native = [entry("CQ RT4S LO36", -10.0, 1500.0)]
+        b1 = self.write("b1.json", run_file(label="base", windows=[window(native=native)]))
+        h1 = self.write("h1.json", run_file(label="head", windows=[window(native=native)]))
+        other = run_file(label="head", windows=[window(native=native)])
+        other["host"]["cpu_model"] = "Apple M2"
+        for p in other["passes"]:
+            for w in p["windows"]:
+                w["cpu_ms"] = 1.0
+        h2 = self.write("h2.json", other)
+        out = self.compare([b1], [h1, h2])
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("head run 2: platform mismatch on cpu_model", out.stderr)
+
+    def test_ldpc_iterations_fixed_within_one_side(self):
+        b1 = self.write("b1.json", run_file(label="base"))
+        h1 = self.write("h1.json", run_file(label="head", ldpc=5))
+        h2 = self.write("h2.json", run_file(label="head", ldpc=100))
+        out = self.compare([b1], [h1, h2])
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("head side disagree on config ldpc_iterations", out.stderr)
+
+    def test_snr_drift_in_a_later_unlimited_run_is_refused(self):
+        same = [entry("CQ RT4S LO36", -10.0, 1500.0)]
+        drifted = [entry("CQ RT4S LO36", -5.0, 1500.0)]
+        b1 = self.write("b1.json", run_file(label="base", windows=[window(native=same)]))
+        h1 = self.write("h1.json", run_file(label="head", windows=[window(native=same)]))
+        h2 = self.write("h2.json", run_file(label="head", windows=[window(native=drifted)]))
+        out = self.compare([b1], [h1, h2])
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("RESULT: PASS", out.stdout)
+        self.assertIn("unlimited native decode", out.stderr)
+        self.assertIn("drifted between runs on the head side", out.stderr)
+
+    def test_frequency_drift_in_a_later_base_run_is_refused(self):
+        same = [entry("CQ RT4S LO36", -10.0, 1500.0)]
+        drifted = [entry("CQ RT4S LO36", -10.0, 1500.5)]
+        b1 = self.write("b1.json", run_file(label="base", windows=[window(delivered=same)]))
+        b2 = self.write("b2.json", run_file(label="base", windows=[window(delivered=drifted)]))
+        h1 = self.write("h1.json", run_file(label="head", windows=[window(delivered=same)]))
+        out = self.compare([b1, b2], [h1])
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("drifted between runs on the base side", out.stderr)
+
+    def test_drift_within_tolerance_across_runs_passes(self):
+        one = [entry("CQ RT4S LO36", -10.0, 1500.0)]
+        two = [entry("CQ RT4S LO36", -10.05, 1500.05)]
+        b1 = self.write("b1.json", run_file(label="base", windows=[window(native=one)]))
+        h1 = self.write("h1.json", run_file(label="head", windows=[window(native=one)]))
+        h2 = self.write("h2.json", run_file(label="head", windows=[window(native=two)]))
+        out = self.compare([b1], [h1, h2])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS", out.stdout)
+
+
+def _git(root, *args):
+    return subprocess.run(
+        ["git", *args], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+class RunnerSources(unittest.TestCase):
+    """The base worktree runs the selected head revision's collector, and
+    each worktree's vendor directory holds its own gitlinked commit."""
+
+    def setUp(self):
+        self.tmp, self.root = make_repo()
+        self.work = os.path.join(self.tmp.name, "work")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def opts(self, base, head):
+        return {
+            "base": base,
+            "head": head,
+            "same_build": False,
+            "corpus": None,
+            "protocol": "ft8",
+            "window": "recorded",
+            "budgets": None,
+            "repeat": 1,
+            "threads": 1,
+            "counters": False,
+            "base_args": None,
+            "head_args": None,
+            "accept": [],
+            "accept_file": None,
+            "work_dir": self.work,
+            "dry_run": False,
+        }
+
+    def test_collector_copy_uses_the_selected_head_revision(self):
+        # HEAD (the checkout) carries a newer collector than --head HEAD~1.
+        main_rs = os.path.join(self.root, "pancetta-ft8", "examples", "opt_profile", "main.rs")
+        with open(main_rs, "w") as f:
+            f.write("fn main() { /* checkout's collector */ }\n")
+        _git(self.root, "commit", "-q", "-am", "newer collector")
+        root = opt_gate.Path(self.root)
+        opts = self.opts("HEAD~2", "HEAD~1")
+        plan = opt_gate.plan_run(root, opts)
+        plan["steps"] = [s for s in plan["steps"] if s["kind"] in ("worktree", "collector-copy")]
+        opt_gate.execute_plan(root, plan, opts)
+        copied = os.path.join(
+            self.work, "wt-base", "pancetta-ft8", "examples", "opt_profile", "main.rs"
+        )
+        with open(copied) as f:
+            self.assertEqual(f.read(), "fn main() {}\n")
+        wt_base = opt_gate.Path(self.work) / "wt-base"
+        self.assertEqual(
+            opt_gate.collector_id(opt_gate.collector_sources(wt_base, "HEAD", True)),
+            plan["collector_id"],
+        )
+
+    def make_vendor(self):
+        """A vendor repository with commits A and B in the checkout's
+        pancetta-ft8/vendor/ft8_lib (checked out at B), and superproject
+        commits recording A then B. Returns (rev_a, rev_b, sha_a, sha_b)."""
+        vendor = os.path.join(self.root, "pancetta-ft8", "vendor", "ft8_lib")
+        os.makedirs(os.path.join(vendor, "ft8"))
+        _git(vendor, "init", "-q")
+        _git(vendor, "config", "user.email", "t@example.com")
+        _git(vendor, "config", "user.name", "t")
+        shas = []
+        for tag in ("A", "B"):
+            with open(os.path.join(vendor, "ft8", "decode.c"), "w") as f:
+                f.write(f"/* {tag} */\n")
+            _git(vendor, "add", "-A")
+            _git(vendor, "commit", "-q", "-m", tag)
+            shas.append(_git(vendor, "rev-parse", "HEAD"))
+        revs = []
+        for sha in shas:
+            _git(
+                self.root, "update-index", "--add", "--cacheinfo",
+                f"160000,{sha},pancetta-ft8/vendor/ft8_lib",
+            )
+            _git(self.root, "commit", "-q", "-m", f"vendor {sha[:7]}")
+            revs.append(_git(self.root, "rev-parse", "HEAD"))
+        return revs[0], revs[1], shas[0], shas[1]
+
+    def vendor_text(self, wt):
+        with open(os.path.join(wt, "pancetta-ft8", "vendor", "ft8_lib", "ft8", "decode.c")) as f:
+            return f.read()
+
+    def test_vendor_filled_from_each_worktrees_gitlink(self):
+        rev_a, rev_b, sha_a, _ = self.make_vendor()
+        wt = os.path.join(self.work, "wt-base")
+        _git(self.root, "worktree", "add", "--detach", "--force", wt, rev_a)
+        # The checkout's vendor HEAD is B; the worktree records A.
+        opt_gate.fill_submodule(opt_gate.Path(self.root), opt_gate.Path(wt))
+        self.assertEqual(self.vendor_text(wt), "/* A */\n")
+        self.assertEqual(opt_gate.vendor_gitlink(opt_gate.Path(wt)), sha_a)
+
+    def test_reused_worktree_refills_a_stale_vendor_directory(self):
+        rev_a, rev_b, _, _ = self.make_vendor()
+        wt = os.path.join(self.work, "wt-base")
+        _git(self.root, "worktree", "add", "--detach", "--force", wt, rev_a)
+        opt_gate.fill_submodule(opt_gate.Path(self.root), opt_gate.Path(wt))
+        self.assertEqual(self.vendor_text(wt), "/* A */\n")
+        # Reuse the worktree at a revision that records B.
+        _git(wt, "checkout", "--detach", "--force", rev_b)
+        opt_gate.fill_submodule(opt_gate.Path(self.root), opt_gate.Path(wt))
+        self.assertEqual(self.vendor_text(wt), "/* B */\n")
+
+
 if __name__ == "__main__":
     unittest.main()
