@@ -1,0 +1,46 @@
+# What will bite you about the decoder cost gate?
+
+- PAN-582: `python3 scripts/opt_gate.py run` compares two builds (or
+  `--same-build` with `--base-args`/`--head-args` config variants) through
+  the production window path. It is local-only; a guard test
+  (`pancetta-ft8/tests/opt_gate_ci_guard.rs`) fails if any workflow names
+  `opt_gate`, `opt_profile` or `decode-counters`.
+
+- Window geometry is the largest hidden parameter. The fixtures are
+  180,000-sample recordings, so the gate's default (`--window recorded`,
+  matching the ticket's original command) costs about 1.8x the station's
+  162,000-sample FT8 window and moves decodes: one lost, one gained, up
+  to 4.9 dB and 3.2 Hz on shared ones. Pick one geometry and compare like
+  with like; the comparator refuses files whose geometry differs.
+
+- The 250 ms yield wobbles between identical runs (70 vs 69 delivered on
+  the fixtures): only the unlimited sets gate, budgeted sections are
+  reported. At the unlimited budget the delivered set is exactly
+  repeatable, so any difference there is real.
+
+- A stub build (no `pancetta-ft8/vendor/ft8_lib`) delivers 0 reference
+  decodes and the collector exits 2 telling you to run
+  `git submodule update --init --recursive`. The runner fills the
+  submodule in each worktree itself, by streaming the gitlinked commit
+  out of the main checkout.
+
+- Linux and macOS FT8 decode sets differ on weak decodes (different
+  ft8_lib builds), so the comparator refuses to compare across platforms
+  or CPU models: "the gate must compare builds on one platform".
+
+- Instruction counts need `kernel.perf_event_paranoid = 2` or lower
+  (`sudo sysctl kernel.perf_event_paranoid=2`); at 4 the counter open
+  fails with EPERM (a seccomp filter, as in the cloud containers) or
+  EACCES (the paranoid check on some kernels), and the report reads
+  `instructions unavailable: ...` with that errno. Any other errno
+  (a missing hardware counter, for example) is named as itself.
+
+- One rayon worker exercises the serial sync traversal
+  (`decoder.rs`'s `costas_sync_search...` picks the chunked parallel one
+  above one thread). Production uses the serial traversal on its
+  one-worker pool, so that is the path the gate covers.
+
+- Bases older than PAN-582 cannot build the collector (no `libc`
+  dev-dependency in `pancetta-ft8`); the runner exits 2 naming that
+  instead of failing the build. To compare against an older decoder, run
+  the collector by hand on each side and `opt_gate.py compare` the files.

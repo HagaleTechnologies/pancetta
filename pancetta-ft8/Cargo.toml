@@ -99,6 +99,13 @@ tokio-test = "0.4"
 sha2 = "0.11"
 serde_json = "1.0"
 
+# PAN-582: the local `opt_profile` example reads process CPU time
+# (`getrusage`) and the Linux/macOS instruction counters through `libc`.
+# A dev-dependency never enters the crate's normal dependency tree (what
+# `tests/standalone_deps_test.rs` checks).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 [[example]]
 name = "transmission_demo"
 required-features = ["transmit"]
@@ -127,6 +134,10 @@ benchmark = ["dep:serde", "dep:serde_json", "dep:sha2"]
 serde = ["dep:serde"]
 # Enable decoder debug output (temporary)
 debug-decode = []
+# PAN-582: process-global BP and fallback-sweep counters read by the local
+# `opt_profile` example. Not part of the stable API; never on in a station
+# build.
+decode-counters = []
 # Enable experimental FT2 protocol support
 ft2 = []
 # Neural-OSD model: bundles ~80KB of weight blob and the CNN inference

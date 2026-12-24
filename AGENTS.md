@@ -26,6 +26,7 @@ cargo test --features transmit -p pancetta-ft8           # all FT8 tests (`trans
 cargo test -p pancetta --test loopback_qso               # end-to-end QSO: encode → modulate → decode
 cargo test -p pancetta-hamlib --lib -- --test-threads=1  # per-test current_thread runtime; deterministic mock-rig tests
 cargo sweep --installed && cargo sweep --maxsize 10GB    # Build hygiene: target/ reaches 40-50 GB; run periodically
+python3 scripts/opt_gate.py run                          # local decoder cost gate (PAN-582): unlimited set must not lose a decode; never in CI
 ```
 
 New unit tests go in the same crate, `src/<module>/tests/<behaviour>_tests.rs`, declared with `#[cfg(test)] #[path = "..."] mod <behaviour>_tests;` (CONTRIBUTING.md § Unit Tests); renaming a test module renames its tests.
