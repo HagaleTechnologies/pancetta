@@ -9,7 +9,8 @@
 //! the research harness are unaffected and fully deterministic.
 //!
 //! PAN-313 scheduling policy (private to the decoder, no config surface):
-//! the legacy per-symbol FFT fallback — the 21-trial time/frequency sweep
+//! the FT8 and FT4 legacy per-symbol FFT fallback (FT4 since PAN-591) —
+//! the 21-trial time/frequency sweep
 //! after a candidate's coarse spectrogram decode fails — is OPTIONAL work
 //! admitted only while the budget still covers a conservative sweep
 //! estimate, and each admitted trial re-checks a per-trial estimate
@@ -19,6 +20,7 @@
 //! FFT refinement can be skipped. Checks happen between work items, so an
 //! in-flight attempt can overrun the deadline.
 //!
+<<<<<<< HEAD
 //! PAN-592 scheduling policy (FT8 only): the a-priori (AP) retries (AP1, one
 //! AP2 per recent call, AP3, the AP4 tokens, AP4) are OPTIONAL work too.
 //! They no longer run inside each candidate's attempt; the `ap-retry` stage
@@ -29,6 +31,14 @@
 //! are the same as before. At Eco (1 ms) no budget is left after
 //! `S1-floor`, so Eco runs no AP retries. FT4 and FT2 keep the AP retry
 //! inside the candidate attempt with no budget check.
+=======
+//! PAN-591 (FT4 only): the FT4 floor runs every candidate's coarse attempt
+//! first ("S1-floor"), then the failed floor candidates' follow-ups
+//! best-first ("S1-sweep": candidates clear of every coarse decode before
+//! those next to one, higher sync score first). A follow-up is the budgeted
+//! sweep and then the AP retry; the sweep obeys the budget, the AP retry
+//! does not yet. FT8 keeps its whole-attempt floor and its stage rows.
+>>>>>>> 7872d3d2148b4993817461ca2e3a9472b066be08
 
 use std::time::{Duration, Instant};
 
