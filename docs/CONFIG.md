@@ -2106,6 +2106,7 @@ enabled = false
 server = "https://ntfy.sh"
 topic = ""
 min_tier = "atno"
+on_health = false
 
 [alerts.webhook]
 enabled = false
@@ -2116,6 +2117,7 @@ min_tier = "atno"
 allow_private_targets = false
 # Webhook POSTs allowed in any 60 s, summaries included (1 to 600).
 max_per_minute = 10
+on_health = false
 ```
 
 `ttl_secs` governs automatically remembered near-miss stations; operator pins
@@ -2123,7 +2125,7 @@ survive expiry and restart until removed or worked. `Shift+W` toggles a typed
 or focused callsign. Pins are saved in `~/.pancetta/pancetta.toml`.
 
 Alerts trigger on CQs meeting the channel's tier, or on any decode of a pinned
-callsign. `dedupe_secs` suppresses repeats per channel, callsign and band.
+callsign. `dedupe_secs` suppresses repeat decode alerts per channel, callsign and band, and repeat health alerts per condition.
 Both duration fields must be at least 1. Enabled ntfy requires a non-empty
 topic and an HTTP(S) server. An enabled webhook must be an `https://` URL on
 a public host: plain `http://`, loopback, private, link-local, CGNAT,
@@ -2148,6 +2150,33 @@ are logged without retry; three consecutive failures pause that target for
 five minutes. Tier alerts suppress uncertain cqdx fallback evidence during
 need-list outages, while locally established band needs and pins remain usable.
 These settings require a restart, like existing autonomous score settings.
+
+### Station health alerts (`[alerts]`)
+
+With `on_health = true` on an enabled ntfy or webhook target, pancetta alerts
+when the station stops working and again when it recovers (PAN-564). It
+watches five conditions: the rig CAT link is lost, receive audio is dead,
+transmit audio is dead, the clock is skewed, and the rig has not confirmed
+PTT off. A condition must last 60 s before it alerts; an unconfirmed PTT off
+alerts at once. A recovery is sent once, after 60 s of health, and only after
+a lost alert, so a short glitch sends nothing. After a lost alert the same
+condition does not alert again until `dedupe_secs` has passed. Under
+`--no-audio` receive audio is never reported, a mock or disabled rig never
+reports the rig link, and an unreachable or rechecking clock neither opens
+nor closes a clock alert. `--replay` sends none. Health alerts share the
+three-failure pause and the webhook's `max_per_minute` with decode alerts;
+while every health target is paused, a due alert waits rather than being
+dropped. The webhook receives a health_alert JSON payload with condition,
+state (lost or recovered), down_secs, title and message; held over the cap,
+it keeps its type inside the decode_alert_summary. Messages come from a fixed
+table and never include URLs, file paths, error text or the station callsign.
+Alerting only reads the station's health and never changes a transmit mute.
+An unconfirmed PTT off during process shutdown may not be sent.
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `ntfy.on_health` | bool | `false` | Send ntfy notifications when the station stops working and when it recovers. Needs `[alerts.ntfy].enabled`. Repeats wait `dedupe_secs`. Restart required. |
+| `webhook.on_health` | bool | `false` | POST a health_alert payload when the station stops working and when it recovers. Needs `[alerts.webhook].enabled`. Repeats wait `dedupe_secs`. Restart required. |
 
 ## Never-call list
 

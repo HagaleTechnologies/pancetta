@@ -2482,11 +2482,11 @@ mod merge_guard {
                 ("bell", json!({"enabled":true,"min_tier":"standard"})),
                 (
                     "ntfy",
-                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx"}),
+                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_health":true}),
                 ),
                 (
                     "webhook",
-                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30}),
+                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_health":true}),
                 ),
             ],
             |a, b| a.merge_with(b),

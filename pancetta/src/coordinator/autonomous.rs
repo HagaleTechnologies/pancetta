@@ -2062,6 +2062,10 @@ impl super::ApplicationCoordinator {
             priority_weights.clone(),
             !self.headless,
         )?;
+        // PAN-564 (I50): station health alerts read five health inputs and
+        // keep their state on the coordinator; observe only.
+        let health_sources = super::alerts::health::HealthSources::from_coordinator(self);
+        let health_watch = self.health_watch.clone();
         let evaluator: std::sync::Arc<dyn pancetta_qso::DxEvaluator> = std::sync::Arc::new(
             pancetta_qso::PriorityScorer::new(priority_weights, Box::new((*cached_lookup).clone())),
         );
@@ -2342,7 +2346,15 @@ impl super::ApplicationCoordinator {
                             // per-minute cap once the window has room. This
                             // runs on the timer, not on decodes, so a band
                             // that goes quiet still flushes the summary.
-                            let _summary = alerts.flush_due(Instant::now());
+                            let poll_now = Instant::now();
+                            let _summary = alerts.flush_due(poll_now);
+                            // PAN-564 (I50): station health alerts. Observe only: five
+                            // atomic loads; no TX-gate input is written.
+                            let _health = alerts.observe_health(
+                                &health_watch,
+                                || health_sources.read(),
+                                poll_now,
+                            );
                             let reading = slot_clock.read();
                             let tick = autonomous_slot_poll(
                                 &mut slot_timer,
@@ -7655,6 +7667,10 @@ mod fq_f9_placement_feed_when_disabled_tests {
 #[cfg(test)]
 #[path = "autonomous/tests/fp_filter_poison_tests.rs"]
 mod fp_filter_poison_tests;
+
+#[cfg(test)]
+#[path = "autonomous/tests/health_alert_wiring_tests.rs"]
+mod health_alert_wiring_tests;
 
 /// Apply both operator edits and QSO-completion removal at the watchlist owner.
 pub(crate) fn apply_watchlist_edit(

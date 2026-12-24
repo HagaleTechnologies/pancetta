@@ -62,9 +62,7 @@ async fn pan295_inactive_audio_modes_do_not_show_exhaustion() {
     .unwrap();
     let (to_dsp, _dsp_rx) = crossbeam_channel::unbounded();
     let (_tx_audio, tx_audio_rx) = crossbeam_channel::unbounded();
-    c.start_audio_pipeline(to_dsp, tx_audio_rx, Arc::new(AtomicBool::new(false)))
-        .await
-        .unwrap();
+    c.start_audio_pipeline(to_dsp, tx_audio_rx).await.unwrap();
     assert!(c.audio_output_alive.load(Ordering::Acquire));
     assert!(!c.audio_output_reopen_exhausted.load(Ordering::Acquire));
     let snap = ReadinessSources::from_coordinator(&c).snapshot(false, false);

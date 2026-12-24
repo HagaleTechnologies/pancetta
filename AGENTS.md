@@ -83,6 +83,7 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - Decode history (PAN-567): ALL.TXT lines come only from `relay_native_decode` and the two TX-log append sites via the non-blocking `DecodeHistory::record`; `--replay` and `enabled = false` write and delete nothing. [I47](docs/invariants.md#i47)
 - Never-call (PAN-565): every named-partner open, latch, automatic answer, promotion, rearm and single-frame final pre-PTT gate refuses a `pancetta_core::never_call` match; only a QSO whose partner has answered finishes; a poisoned list fails closed. [I48](docs/invariants.md#i48)
 - PSKReporter heard-by (PAN-569): opt-in, callsign-only, within 30 min of a key-down, a 300 s floor held by HeardByClient across failures; reports reach only the TUI relay snapshot, never the bus. [I49](docs/invariants.md#i49)
+- Station health alerts (PAN-564) only load five health inputs and send through `AlertDispatcher::on_health`; they never write a TX-gate input or clear, delay or change a transmit mute. [I50](docs/invariants.md#i50)
 
 ## Where Things Live
 

@@ -250,3 +250,65 @@ async fn a_lone_held_alert_posts_as_a_plain_decode_alert() {
     assert_eq!(posted[1]["callsign"], "K2BBB");
     assert!(posted[1].get("count").is_none());
 }
+
+/// PAN-564: a health alert counts toward `max_per_minute`, is held over the
+/// cap like a decode alert, posts alone as a plain `health_alert`, and keeps
+/// its `type` inside a summary while decode entries are stripped as before.
+#[tokio::test]
+async fn health_alerts_share_the_cap_and_keep_their_type() {
+    let lost = super::health::HealthEvent {
+        condition: super::health::HealthCondition::RigLinkLost,
+        state: super::health::HealthState::Lost,
+        down_secs: 60,
+    };
+
+    // A lone held health alert posts as itself.
+    let server = server_answering(204).await;
+    let mut d = webhook_dispatcher(&server, 1, CachedStationLookup::new());
+    d.config.webhook.on_health = true;
+    complete(feed(&mut d, &calls(1))).await;
+    assert_eq!(bodies(&server).await.len(), 1);
+    let now = Instant::now();
+    let (admitted, tasks) = d.on_health(now, &lost);
+    assert!(admitted, "a held health alert counts as sent");
+    assert!(tasks.is_empty(), "over the cap the health alert is held");
+    d.flush_due(now + Duration::from_secs(61))
+        .expect("the held health alert is due once the window has room")
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 2);
+    assert_eq!(posted[1]["type"], "health_alert");
+    assert_eq!(posted[1]["source"], "pancetta");
+    assert_eq!(posted[1]["version"], 1);
+    assert_eq!(posted[1]["condition"], "rig_link_lost");
+
+    // Held with decode alerts, it is listed first and keeps its `type`.
+    let server = server_answering(204).await;
+    let mut d = webhook_dispatcher(&server, 1, CachedStationLookup::new());
+    d.config.webhook.on_health = true;
+    let all = calls(26);
+    complete(feed(&mut d, &all[..1])).await;
+    assert!(feed(&mut d, &all[1..]).is_empty());
+    let now = Instant::now();
+    let (admitted, tasks) = d.on_health(now, &lost);
+    assert!(admitted && tasks.is_empty());
+    d.flush_due(now + Duration::from_secs(61))
+        .expect("the summary is due once the window has room")
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 2);
+    let summary = &posted[1];
+    assert_eq!(summary["type"], "decode_alert_summary");
+    assert_eq!(summary["count"], 26);
+    let alerts = summary["alerts"].as_array().unwrap();
+    assert_eq!(alerts[0]["type"], "health_alert");
+    assert_eq!(alerts[0]["condition"], "rig_link_lost");
+    for entry in alerts {
+        assert!(entry.get("source").is_none() && entry.get("version").is_none());
+    }
+    for entry in &alerts[1..] {
+        assert!(entry.get("type").is_none(), "{entry}");
+    }
+}

@@ -374,8 +374,10 @@ impl super::ApplicationCoordinator {
         // TX audio channel: Ft8Transmitter -> Audio thread for playback
         let (tx_audio_tx, tx_audio_rx) = crossbeam_channel::bounded::<TxAudioCommand>(4);
 
-        // Pipeline health tracking (atomics shared across threads)
-        let health_audio_alive = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Pipeline health tracking (atomics shared across threads). PAN-564:
+        // the receive-audio flag is the coordinator's own field, so the
+        // Autonomous task's health alerts read the same flag.
+        let health_audio_alive = self.health_audio_alive.clone();
 
         let ft8lib_native = pancetta_ft8::ft8lib_is_available();
         info!(
@@ -422,7 +424,7 @@ impl super::ApplicationCoordinator {
         }
 
         // --- Audio component ---
-        self.start_audio_pipeline(audio_to_dsp_tx, tx_audio_rx, health_audio_alive.clone())
+        self.start_audio_pipeline(audio_to_dsp_tx, tx_audio_rx)
             .await?;
 
         // --- Audio TX relay: message bus AudioOutput -> audio thread ---

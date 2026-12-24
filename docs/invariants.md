@@ -246,3 +246,8 @@ Never-call (PAN-565): every named-partner open (`respond_to_cq_with_outcome` for
 ### I49. PSKReporter heard-by (PAN-569)
 
 The heard-by query runs only with `[network.psk_reporter.heard_by] enabled`, never under `--replay` or for `N0CALL`, and only within 30 min of a key-down (`last_ptt_on_ms`). It sends the station callsign and no other station data. `HeardByClient` refuses any attempt within 300 s of the previous one, failed attempts included. Its reports reach only the TUI relay snapshot (`TuiMessage::HeardBy`), never the message bus, scoring, power or autonomous decisions.
+
+<a id="i50"></a>
+### I50. Station health alerts (PAN-564)
+
+Station health alerts only observe. `HealthSources::read` loads five values (`rig_conn_state`, the coordinator's `health_audio_alive`, `audio_output_alive`, `ClockSkewShared::status` and `ptt_off_unconfirmed`) and nothing else. The alert path never stores to a TX-gate input, never takes a lock shared with the Hamlib loop or the TX worker, and never clears, delays or changes a transmit mute. Every health alert goes through `AlertDispatcher::on_health`, so the three-failure pause and `alerts.webhook.max_per_minute` apply, and its text comes only from the fixed per-condition table in `coordinator/alerts/health.rs`.

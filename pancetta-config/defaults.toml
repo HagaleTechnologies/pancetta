@@ -15,6 +15,7 @@ min_tier = "atno"
 [alerts.ntfy]
 enabled = false
 min_tier = "atno"
+on_health = false
 server = "https://ntfy.sh"
 topic = ""
 
@@ -23,6 +24,7 @@ allow_private_targets = false
 enabled = false
 max_per_minute = 10
 min_tier = "atno"
+on_health = false
 url = ""
 
 [audio]

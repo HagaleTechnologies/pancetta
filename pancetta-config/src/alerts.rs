@@ -41,6 +41,8 @@ pub struct NtfyAlertConfig {
     pub min_tier: DxTier,
     pub server: String,
     pub topic: String,
+    /// PAN-564: also send station health alerts (lost and recovered) here.
+    pub on_health: bool,
 }
 impl Default for NtfyAlertConfig {
     fn default() -> Self {
@@ -49,6 +51,7 @@ impl Default for NtfyAlertConfig {
             min_tier: DxTier::Atno,
             server: "https://ntfy.sh".into(),
             topic: String::new(),
+            on_health: false,
         }
     }
 }
@@ -68,6 +71,8 @@ pub struct WebhookAlertConfig {
     /// PAN-361: webhook POSTs allowed in any rolling 60 s, summaries included
     /// (1 to 600). Alerts over the cap are held and sent as one summary.
     pub max_per_minute: u32,
+    /// PAN-564: also POST station health alerts (lost and recovered) here.
+    pub on_health: bool,
 }
 impl Default for WebhookAlertConfig {
     fn default() -> Self {
@@ -77,6 +82,7 @@ impl Default for WebhookAlertConfig {
             url: String::new(),
             allow_private_targets: false,
             max_per_minute: 10,
+            on_health: false,
         }
     }
 }
