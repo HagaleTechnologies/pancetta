@@ -2,3 +2,5 @@
 pancetta-qso/tests/fixtures/pan441/* -text
 # PAN-567 ALL.TXT golden fixtures are an external format compared byte for byte; never convert line endings.
 pancetta/src/coordinator/decode_history/tests/fixtures/* -text
+# PAN-535 vendored rig-api schema is pinned by sha256; never convert line endings.
+pancetta-protocol/tests/fixtures/rig-api.v1.schema.json -text
