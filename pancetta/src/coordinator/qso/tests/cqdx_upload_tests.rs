@@ -109,7 +109,7 @@ fn pan300_lotw_target_and_replay_matrix() {
         (false, false, true),
     ] {
         for replay in [false, true] {
-            let destinations = outbox_destinations(http, http, http, http, replay, lotw);
+            let destinations = outbox_destinations(http, http, http, http, replay, lotw, false);
             let targets = super::completion_upload_targets(&destinations);
             assert_eq!(
                 targets
@@ -121,7 +121,7 @@ fn pan300_lotw_target_and_replay_matrix() {
             if replay {
                 assert!(destinations.is_empty(), "no worker or outbox opened");
                 assert!(!super::logbook_upload_enabled(
-                    http, http, lotw, http, http, xml, true
+                    http, http, lotw, http, http, xml, true, http
                 ));
             }
         }
@@ -165,6 +165,7 @@ async fn pan300_lotw_only_completion_is_queued_once() {
         qrz: None,
         eqsl: None,
         cqdx: None,
+        wavelog: None,
     };
     let statuses = super::super::qso_upload_status::UploadStatusRegistry::shared();
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -454,7 +455,7 @@ fn record_none_without_callsign() {
 #[test]
 fn replay_disables_upload_even_with_every_target_enabled() {
     assert!(!logbook_upload_enabled(
-        true, true, true, true, true, true, true
+        true, true, true, true, true, true, true, true
     ));
 }
 
@@ -462,22 +463,26 @@ fn replay_disables_upload_even_with_every_target_enabled() {
 #[test]
 fn any_single_target_enables_upload_when_not_replaying() {
     assert!(logbook_upload_enabled(
-        true, false, false, false, false, false, false
+        true, false, false, false, false, false, false, false
     ));
     assert!(logbook_upload_enabled(
-        false, true, false, false, false, false, false
+        false, true, false, false, false, false, false, false
     ));
     assert!(logbook_upload_enabled(
-        false, false, true, false, false, false, false
+        false, false, true, false, false, false, false, false
     ));
     assert!(logbook_upload_enabled(
-        false, false, false, true, false, false, false
+        false, false, false, true, false, false, false, false
     ));
     assert!(logbook_upload_enabled(
-        false, false, false, false, true, false, false
+        false, false, false, false, true, false, false, false
     ));
     assert!(logbook_upload_enabled(
-        false, false, false, false, false, true, false
+        false, false, false, false, false, true, false, false
+    ));
+    // PAN-570: Wavelog alone enables the upload subscriber.
+    assert!(logbook_upload_enabled(
+        false, false, false, false, false, false, false, true
     ));
 }
 
@@ -485,9 +490,9 @@ fn any_single_target_enables_upload_when_not_replaying() {
 #[test]
 fn no_targets_enabled_means_no_upload() {
     assert!(!logbook_upload_enabled(
-        false, false, false, false, false, false, false
+        false, false, false, false, false, false, false, false
     ));
     assert!(!logbook_upload_enabled(
-        false, false, false, false, false, false, true
+        false, false, false, false, false, false, true, false
     ));
 }

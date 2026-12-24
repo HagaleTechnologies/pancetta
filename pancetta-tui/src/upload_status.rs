@@ -12,8 +12,8 @@ use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 
 /// One upload destination. Display order is fixed: QRZ, ClubLog, eQSL,
-/// cqdx.io, LoTW — the fixed target letters identify services even when
-/// their neighbours are disabled.
+/// cqdx.io, LoTW, Wavelog — the fixed target letters identify services even
+/// when their neighbours are disabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum UploadTarget {
     Qrz,
@@ -21,6 +21,8 @@ pub enum UploadTarget {
     Eqsl,
     Cqdx,
     Lotw,
+    /// The operator's own Wavelog server (PAN-570); sorts after LoTW.
+    Wavelog,
 }
 
 impl UploadTarget {
@@ -32,6 +34,7 @@ impl UploadTarget {
             UploadTarget::Eqsl => 'E',
             UploadTarget::Cqdx => 'D',
             UploadTarget::Lotw => 'L',
+            UploadTarget::Wavelog => 'W',
         }
     }
 
@@ -43,6 +46,7 @@ impl UploadTarget {
             UploadTarget::Eqsl => "eQSL",
             UploadTarget::Cqdx => "cqdx.io",
             UploadTarget::Lotw => "LoTW",
+            UploadTarget::Wavelog => "Wavelog",
         }
     }
 }
@@ -548,3 +552,7 @@ mod tests {
         assert_eq!(toast3.since, t0);
     }
 }
+
+#[cfg(test)]
+#[path = "upload_status/tests/wavelog_target_tests.rs"]
+mod wavelog_target_tests;

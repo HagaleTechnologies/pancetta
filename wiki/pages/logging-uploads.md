@@ -94,6 +94,18 @@ certificate passwords and duplicate exits 8/9. Child output is excluded from
 errors because it may echo a password. Live-account qualification remains
 pending.
 
+## Wavelog upload gotchas (PAN-570)
+
+- reqwest's default redirect policy turns a POST answered with 301/302 into a
+  GET that returns the target's 200 page (and drops `Authorization`), so an
+  upload client with a user-supplied URL must disable redirects
+  (`redirect(Policy::none())`) and treat any 3xx as a configuration failure,
+  or every upload becomes a silent success that stored nothing.
+- A new upload destination must return `None` from
+  `coordinator::qso_logged::wire_destination` unless the remote `qsoLogged`
+  name list (another repository reads it) is changed through dispensa first.
+  The compiler forces an arm, and the easy wrong fix is a new name.
+
 ## Startup ADIF snapshots (PAN-304)
 
 After index reconciliation and before opening the ADIF writer or starting its

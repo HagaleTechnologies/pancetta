@@ -63,6 +63,7 @@ mod slot_clock_driver;
 mod spot_call;
 pub mod station_agent;
 mod swr_guard;
+pub mod target_guard;
 mod tier;
 mod tui_relay;
 mod tx;

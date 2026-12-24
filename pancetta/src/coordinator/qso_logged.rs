@@ -14,13 +14,18 @@ use super::remote_gateway;
 
 pub(super) const QSO_LOGGED_DEDUP_CAPACITY: usize = 1_000;
 
-pub(super) fn wire_destination(destination: UploadDestination) -> &'static str {
+/// The `qsoLogged` destination name another repository reads from a fixed
+/// list (clublog, qrz, eqsl, cqdx, lotw). `None` means the destination is
+/// never named in the frame (PAN-570: Wavelog). No wildcard arm, so the next
+/// destination is a compile error until someone decides.
+pub(super) fn wire_destination(destination: UploadDestination) -> Option<&'static str> {
     match destination {
-        UploadDestination::ClubLog => "clublog",
-        UploadDestination::QrzLogbook => "qrz",
-        UploadDestination::Eqsl => "eqsl",
-        UploadDestination::Cqdx => "cqdx",
-        UploadDestination::Lotw => "lotw",
+        UploadDestination::ClubLog => Some("clublog"),
+        UploadDestination::QrzLogbook => Some("qrz"),
+        UploadDestination::Eqsl => Some("eqsl"),
+        UploadDestination::Cqdx => Some("cqdx"),
+        UploadDestination::Lotw => Some("lotw"),
+        UploadDestination::Wavelog => None,
     }
 }
 
@@ -80,6 +85,11 @@ impl QsoLoggedRelay {
             .display_feed_enabled
             .load(std::sync::atomic::Ordering::Relaxed)
         {
+            return;
+        }
+        // PAN-570: a destination outside the frame's fixed name list never
+        // reaches the gateway.
+        if wire_destination(change.destination).is_none() {
             return;
         }
         let key = (change.qso_id.clone(), change.destination);

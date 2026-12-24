@@ -166,11 +166,23 @@ an on-air station for this test:
 
 ## Field diagnostics
 
-`pancetta doctor` runs ten checks and prints a one-line fix for every warning
+`pancetta doctor` runs eleven checks and prints a one-line fix for every warning
 or failure. The new `network services` row probes enabled cqdx HTTP and
 DX-cluster TCP endpoints within one three-second deadline. Network failure is
 advisory. Disabled integrations send no probe. With no enabled services, the
 row warns and explains how to enable one. This is not a general Internet test.
+
+`wavelog upload` (the last row, advisory) passes as `not enabled (skipped)`
+and sends nothing when `[network.wavelog]` is off. When it is on, it sends
+`GET /index.php/api/v2/token` and a `POST /index.php/api/v2/qso` with
+`"dryrun": true` to the configured host only, with no redirects, within one
+5-second deadline. It passes when the token has `qso:write` and the dry run
+parses the test record. It fails on a rejected token, a missing scope, a
+refused station profile, a missing API v2 (Wavelog older than 3.1.0), a
+redirect, or a private address without `allow_private_targets`. It warns on
+a timeout or a 5xx. If the server ignores the dry run and imports the test
+contact, the row fails and says which N0CALL contact to delete. The token is
+never printed. A Wavelog failure never changes the verdict.
 
 `log disk space` checks the volume containing `~/.pancetta/logs`, using its
 nearest existing ancestor if the directory does not yet exist. It does not

@@ -129,9 +129,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
+- PAN-570: an older build cannot read an upload queue (`~/.pancetta/upload_outbox.json`) that holds a `wavelog` entry and quarantines the whole queue. Let the queue drain (no `W~` cells in Recent QSOs) before downgrading. A queue written by an older build opens unchanged.
+
 - PAN-360: pancetta no longer reads `pancetta.toml`, `config.toml`, `pancetta.json` or `config.json` from the current directory, so it behaves the same from every shell location. A `defaults.toml` in the current directory, which replaced the built-in defaults, is ignored too. Without `--config` it searches the directories listed in `docs/CONFIG.md`. If your station relied on a config file in the directory it started from (for example next to `pancetta.exe`, or in a service's working directory), move it to `~/.pancetta/pancetta.toml` (`%USERPROFILE%\.pancetta\pancetta.toml` on Windows) or pass `--config <path>`. If a file already exists there, copy the keys you still need into it rather than replacing it. Run `pancetta config --validate` after upgrading. It lists every file read, and a file it does not list is not used. With no config file the station runs on built-in defaults (callsign `N0CALL`) and will not transmit until a callsign is set. `--config ./pancetta.toml` still works.
 
 ### Added
+
+- PAN-570: `[network.wavelog]` uploads each completed contact to the operator's own Wavelog server (API v2, Wavelog 3.1.0 or later) as one ADIF record through the durable upload queue: `POST /index.php/api/v2/qso` with a bearer token and `station_profile_id`. A duplicate (`skipped`, no error message) counts as uploaded; a 401/403, 404/405 or redirect stops Wavelog uploads until restart; 5xx and timeouts retry. The address follows the `[alerts.webhook]` private-target rule (`allow_private_targets`), redirects are never followed, and the token is redacted from Debug output, errors and the queue. `pancetta doctor` gains an eleventh, advisory `wavelog upload` check that verifies the token, its `qso:write` scope and the station profile with a dry run that creates no contact. The TUI shows Wavelog as `W`. Wavelog never appears in the remote `qsoLogged` frame. Tested against a mock server only; a real-server check is pending.
 
 - PAN-377: `pancetta --version` (and `-V`) now prints the commit, build date and target; `pancetta info` and the startup log show the same values. The date honours `SOURCE_DATE_EPOCH`. `pancetta completions zsh` prints a script generated from the binary's command line. Release builds verify that the binary names the checked-out commit and target.
 

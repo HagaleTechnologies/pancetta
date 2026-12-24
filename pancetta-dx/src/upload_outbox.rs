@@ -45,16 +45,20 @@ pub enum UploadDestination {
     Cqdx,
     /// LoTW signed upload via tqsl.
     Lotw,
+    /// Wavelog API v2 `POST /index.php/api/v2/qso` (PAN-570). Appended last,
+    /// so a queue file written before it existed still opens unchanged.
+    Wavelog,
 }
 
 impl UploadDestination {
     /// Every destination, in display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ClubLog,
         Self::QrzLogbook,
         Self::Eqsl,
         Self::Cqdx,
         Self::Lotw,
+        Self::Wavelog,
     ];
 
     /// Operator-facing service name.
@@ -65,6 +69,7 @@ impl UploadDestination {
             Self::Eqsl => "eQSL",
             Self::Cqdx => "cqdx.io",
             Self::Lotw => "LoTW",
+            Self::Wavelog => "Wavelog",
         }
     }
 
@@ -76,6 +81,7 @@ impl UploadDestination {
             Self::Eqsl => "[network.eqsl]",
             Self::Cqdx => "[network.cqdx]",
             Self::Lotw => "[network.lotw]",
+            Self::Wavelog => "[network.wavelog]",
         }
     }
 }
@@ -1303,3 +1309,7 @@ mod tests {
 #[cfg(test)]
 #[path = "upload_outbox/tests/accepted_receipt_tests.rs"]
 mod accepted_receipt_tests;
+
+#[cfg(test)]
+#[path = "upload_outbox/tests/wavelog_compat_tests.rs"]
+mod wavelog_compat_tests;
