@@ -58,9 +58,12 @@ jobs:
         timeout-minutes: 90
         run: cargo test --workspace --exclude pancetta-research --features transmit --no-run
 
+      # PAN-608: attached_terminal_reaches_the_running_station (tests/tx_drive_pty.rs)
+      # hung on macOS until this step timed out, so no later test binary ran.
+      # It is skipped here, and only here, until PAN-608 fixes it.
       - name: Run the suite
         timeout-minutes: 120
-        run: cargo test --workspace --exclude pancetta-research --features transmit --no-fail-fast 2>&1 | tee suite.log
+        run: cargo test --workspace --exclude pancetta-research --features transmit --no-fail-fast -- --skip attached_terminal_reaches_the_running_station 2>&1 | tee suite.log
 
       # Job logs need a GitHub login; annotations are public, so these
       # notices and errors are the result anyone can read.
@@ -75,16 +78,24 @@ jobs:
                END { printf "::notice title=macOS suite totals::%d test runs, %d passed, %d failed, %d ignored, %d test targets failed\n", runs, p, f, g, t }' suite.log
           last=$(grep -E '^ +(Running|Doc-tests) ' suite.log | tail -n 1 | sed -E 's/^ +//' || true)
           echo "::notice title=Last test binary started::${last}"
+          echo "::notice title=Skipped on macOS::attached_terminal_reaches_the_running_station (pancetta/tests/tx_drive_pty.rs) hangs on macOS; PAN-608"
           sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p' suite.log | sort -u > failed.txt
-          head -n 9 failed.txt | while IFS= read -r name; do
-            msg=$(awk -v n="$name" '$0 == "---- " n " stdout ----" { found = 1; next } found && /panicked at/ { getline m; print m; exit }' suite.log)
-            echo "::error title=macOS test failure::${name}: ${msg//"%"/%25}"
-          done
-          extra=$(( $(wc -l < failed.txt) - 9 ))
-          if [ "$extra" -gt 0 ]; then echo "::error title=macOS test failure::and ${extra} more (see the job log)"; fi
-          head -n 9 failed-targets.txt | while IFS= read -r target; do echo "::error title=macOS failed test target::cargo test ${target}"; done
           { grep -E "process didn't exit successfully: .*\(signal: " suite.log || true; } | sed -E 's/^ +//' > crashed.txt
-          head -n 9 crashed.txt | while IFS= read -r line; do echo "::error title=macOS test binary crashed::${line//"%"/%25}"; done
+          # The runner keeps only a step's first 10 error annotations, so crashed
+          # binaries and failed targets go first, and past 10 errors the tenth
+          # says how many more the job summary lists.
+          {
+            while IFS= read -r line; do echo "macOS test binary crashed::${line//"%"/%25}"; done < crashed.txt
+            while IFS= read -r target; do echo "macOS failed test target::cargo test ${target}"; done < failed-targets.txt
+            while IFS= read -r name; do
+              msg=$(awk -v n="$name" '$0 == "---- " n " stdout ----" { found = 1; next } found && /panicked at/ { getline m; print m; exit }' suite.log)
+              echo "macOS test failure::${name}: ${msg//"%"/%25}"
+            done < failed.txt
+          } > errors.txt
+          total=$(wc -l < errors.txt | tr -d ' ')
+          if [ "$total" -le 10 ]; then keep=10; else keep=9; fi
+          head -n "$keep" errors.txt | while IFS= read -r line; do echo "::error title=${line}"; done
+          if [ "$total" -gt 10 ]; then echo "::error title=macOS suite errors::and $((total - 9)) more (see the job summary)"; fi
           { echo '## macOS suite'; grep '^test result:' suite.log || true; echo; echo '### Failed tests'; cat failed.txt; echo; echo '### Failed test targets'; cat failed-targets.txt; cat crashed.txt; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Capture the TLS rejection text

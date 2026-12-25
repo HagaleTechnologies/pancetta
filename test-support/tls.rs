@@ -79,11 +79,14 @@ async fn trusted_control() {
 /// there `reqwest`'s `rustls` feature verifies through
 /// `rustls-platform-verifier`, whose Apple backend maps only four SecTrust
 /// statuses to webpki errors and passes Apple's text through for the rest.
-/// PAN-501 saw "certificate is not standards compliant" for this 3650-day
-/// fixture. The client still rejects the certificate; only the words differ.
+/// On macOS 26.7.3 (25G342) every HTTPS rejection of this 3650-day fixture
+/// ended `invalid peer certificate: Other(OtherError("“localhost” certificate
+/// is not standards compliant: -67901"))` (PAN-515); PAN-501 saw the same
+/// words. The client still rejects the certificate; only the words differ.
 /// That Apple wording can come from the fixture's lifetime rather than its
 /// issuer, so on macOS this check cannot tell the two apart; the issuer-only
-/// check still runs on Linux CI, and PAN-515 confirms the text on a Mac.
+/// check still runs on Linux CI. The WebSocket clients printed `UnknownIssuer`
+/// on the same Mac.
 pub fn is_untrusted_rejection_text(normalized: &str, macos: bool) -> bool {
     const WEBPKI: [&str; 5] = [
         "unknownissuer",
@@ -92,7 +95,7 @@ pub fn is_untrusted_rejection_text(normalized: &str, macos: bool) -> bool {
         "untrusted root",
         "badsignature",
     ];
-    const APPLE: [&str; 2] = ["not standards compliant", "not trusted"];
+    const APPLE: [&str; 1] = ["not standards compliant"];
     WEBPKI.iter().any(|phrase| normalized.contains(phrase))
         || (macos && APPLE.iter().any(|phrase| normalized.contains(phrase)))
 }

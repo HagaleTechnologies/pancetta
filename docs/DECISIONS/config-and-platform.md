@@ -1982,3 +1982,94 @@ The two peeled `^{}` refs must equal the two full revisions above. Publish `panc
 - **Not a required check.** A Rust analysis takes about 30 minutes. The required checks stay CI, Supply Chain and Codex review.
 - **Permissions.** The top level is `contents: read`, and only `analyze` holds `security-events: write`. Section 4 of `scripts/ci/test-ci-action-pins.sh` asserts the triggers, the languages and this split.
 - **Rust results are in test code.** A local CodeQL 2.27.6 run on 2026-12-12 found 41 `rust/hard-coded-cryptographic-value` and 8 `rust/cleartext-logging` results, none outside tests. They are dismissed as "used in tests" and are not filtered: 13 sit in inline `#[cfg(test)]` modules that no path filter reaches, and dropping the rule would also hide production code.
+
+## The full test suite runs on a Mac on demand (PAN-515, 2026-12-25)
+
+PAN-501 fixed the macOS build break and two macOS-only test failure classes,
+and proved them on Linux. PAN-516 made the macOS leg of `cross-platform-check`
+type-check every test target, so the ticket's note that the lane compiles only
+default members was stale by the time PAN-515 started. No lane linked or ran
+the suite on a Mac. PAN-515 adds `.github/workflows/macos-suite.yml`
+(`macOS Full Suite`), which builds and runs
+`cargo test --workspace --exclude pancetta-research --features transmit` on
+`macos-latest` with `--no-fail-fast`, and publishes the result as public
+annotations.
+
+**The run of record.**
+<https://github.com/HagaleTechnologies/pancetta/actions/runs/51692504812>
+(commit `1bf530e`). The build took 19 minutes. The suite step then hit its
+120-minute timeout, so this was not a full run.
+
+- Environment notice: `macOS 26.7.3 (25G342), arm64, Apple M1 (Virtual),
+  rustc 1.98.0 (88d9e12ae 2026-08-18)`.
+- Totals notice: `28 test runs, 3350 passed, 0 failed, 0 ignored, 0 test
+  targets failed`. Linux runs 141 test runs (8438 tests) with the same
+  command, so about 113 test binaries did not run on the Mac.
+- `0 failed` among the tests that ran.
+- One hang: `pancetta/tests/tx_drive_pty.rs::attached_terminal_reaches_the_running_station`,
+  the last binary started (`Last test binary started` notice). Class:
+  macOS-only. It passes in 0.16 s on Linux, and `.config/nextest.toml`
+  neither isolates nor serialises it. Follow-up: PAN-608.
+- TLS notices, verbatim:
+  - `TLS rejection text (6x)`: `error sending request for url
+    (https://127.0.0.1:PORT/); client error (Connect); invalid peer
+    certificate: Other(OtherError("“localhost” certificate is not standards
+    compliant: -67901"))`
+  - `TLS rejection text (1x)`: `ws transport error: connect
+    wss://127.0.0.1:PORT/: IO error: invalid peer certificate: UnknownIssuer`
+  - `TLS rejection text (1x)`: `External service error: WebSocket connection
+    failed: IO error: invalid peer certificate: UnknownIssuer`
+
+**What changed because of it.**
+
+- **The Apple phrase list is what Apple printed.** `APPLE` in
+  `test-support/tls.rs` keeps `not standards compliant`, which every HTTPS
+  rejection printed, and drops `not trusted`, which came from reading code and
+  which the Mac never printed. `tls_security_tests.rs` feeds the observed text
+  and asserts that `not trusted` is now refused with `macos = true`. Both
+  WebSocket texts carry `UnknownIssuer`, so they need no Apple phrase.
+- **The workflow skips the hung test until PAN-608 lands.** The suite step
+  passes `-- --skip attached_terminal_reaches_the_running_station`, so the
+  remaining binaries run inside the step's timeout, and a `Skipped on macOS`
+  notice names the skip and PAN-608 in every run. Only this workflow skips it;
+  Linux CI and the developer gate still run it. The push that added the skip
+  starts the next run; its result is not recorded here.
+- **The result step stays within 10 errors.** The Actions runner keeps only a
+  step's first 10 error annotations. Crashed binaries and failed targets are
+  printed first, then failed tests, and past 10 the tenth error says how many
+  more the job summary lists. `scripts/ci/test-ci-macos-suite.sh` feeds the
+  step 12 failures and one crash and checks this.
+
+**Decisions.**
+
+1. **The Mac is GitHub's `macos-latest` runner**, Apple-silicon hardware
+   running macOS. It has the same `accept()` flags, libc signatures and
+   Security.framework as a desk Mac. It does not cover Intel Macs, other
+   macOS versions or a local keychain's trust settings.
+2. **A lasting on-demand workflow, not a probe and revert.** It runs only when
+   dispatched or when a push edits it.
+3. **`push` with a path filter, not `pull_request`.** A push that edits the
+   file is the only way to start a run before the pull request exists. main,
+   the merge queue and Dependabot never start it. GitHub's path filter compares
+   a push with the branch's previous head, so a branch rebased onto or merged
+   with a main that changed the file also starts one run.
+4. **`--exclude pancetta-research`**, because the PAN-372 guard forbids the
+   research crate in CI. Results go out as annotations, because job logs need
+   a GitHub login. `rejects_untrusted` prints the rejection text to stderr,
+   because libtest hides it in a passing run unless `--nocapture` is given.
+5. **Phrase-list rule.** Keep `not standards compliant`, add any other
+   non-webpki phrase the Mac prints, and drop `not trusted` unless the Mac
+   prints it. It did not.
+
+Not proven by this run: `dispensa_vectors_test` takes its `HashesOnly` path on
+macOS, so a pass there checks hashes, not decoder parity. Apple's wording
+may come from the 3650-day fixture's lifetime rather than its issuer, so the
+macOS HTTPS rejection tests do not prove the issuer check; PAN-609 tracks a
+fixture lifetime macOS accepts. The pre-fix
+`test_rig_cli` count from PAN-501 (12 reported, 14 emulated) needs the defect
+put back on a Mac and is out of scope.
+
+**Re-running.** Actions, `macOS Full Suite`, Run workflow, on any branch. A
+run takes about 20 minutes to build and up to 120 minutes to test. Read the
+result without a login:
+`curl -s https://api.github.com/repos/HagaleTechnologies/pancetta/check-runs/<job_id>/annotations`.
