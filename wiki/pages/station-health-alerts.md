@@ -43,3 +43,12 @@ again when it recovers (`pancetta/src/coordinator/alerts/health.rs`, config
 9. **The merge guards must name a new field.** `merge_with_carries_every_field`
    and `populated_base_merge_follows_each_fields_rule` pass with a new field
    they never set, so their `AlertsConfig` fixtures now set `on_health`.
+10. **A full summary list can refuse a held health alert.** `HeldAlerts`
+    lists 20 entries and replaces one only with a strictly rarer alert.
+    Called-me and logged-contact alerts are rank 0 too, so 20 of them leave
+    no room. `hold(.., must_list = true)` then neither lists nor counts the
+    health alert. `on_health` reports it unsent, and the watch offers it
+    again on the next tick. That retry covers a webhook-only setup. With
+    ntfy also on, ntfy's send counts the event as sent and the webhook
+    misses it, like a paused target (plan D13). A decode, called-me or
+    logged alert in the same spot is still counted and not listed, as before.

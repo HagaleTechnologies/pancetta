@@ -1,10 +1,7 @@
 # pancetta wiki index
 
-<<<<<<< HEAD
 - [What will bite you about station health alerts?](pages/station-health-alerts.md) — PAN-564: `--headless` never builds `ReadinessSources`; `--no-audio` and a clock step read Unknown, not healthy; `NotConnected` is not a fault; a zero hold is judged on the first tick; `HeldAlerts::body` used to strip every `type`; a second Autonomous start panics today; the dotted-key CONFIG.md table and its Notes-cell rule.
-=======
 - [What will bite you about waiting on a bus inbox?](pages/bus-inbox-wait.md) — PAN-583: a raw `Sender` raises no wake; handle in the `select!` arm body, never inside a future `select!` can drop; a stored `notify_one` permit causes one harmless spurious wake; the rig route's key-down now notifies (I10); paused tokio time still does not move the `SlotClock`.
->>>>>>> c34c4e16191756777c00ad8c2cb133abae2de70c
 - [What will bite you about called-me and logged-contact alerts?](pages/called-and-logged-alerts.md) - PAN-563: the dedupe key needs the alert kind or a CQ alert hides a later call to us; `HeldAlerts::body` keeps `type` only for non-decode_alert entries; `qso_uuid` never leaves the process; the logged band comes from `completed_rf_frequency_hz`, never the audio-offset `frequency`; `complete_one_qso` puts 14.074 MHz in the offset field; the CONFIG.md Notes-cell identifier rule; the key-consumer test cannot see per-target use.
 - [What will bite you about the decode history?](pages/decode-history.md) — PAN-567: hook the producer side because `ft8_to_tui_tx` also carries WSJT-X decodes; `record` never waits; a writer thread reaches a test log capture only through dispatcher propagation; `/dev/full` fails the rollback with EINVAL; the CONFIG.md Notes-cell identifier rule.
 - [What will bite you about the cqdx spot feed into DX Hunter?](pages/cqdx-spot-feed.md) — PAN-562: the TUI sender lives on the coordinator and needs `start_pipeline` first; `rarity` is 0.5 for an unseen call; `try_recv` not `recv_timeout` in a current-thread test; one row per call; `mode: None` admits CW/SSB rows that Space refuses.

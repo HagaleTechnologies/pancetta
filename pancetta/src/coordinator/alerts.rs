@@ -103,7 +103,8 @@ const SUMMARY_LIST_MAX: usize = 20;
 /// PAN-563: called-me and logged-contact payloads are held with rank 0 and
 /// keep their `type` inside a summary; `decode_alert` entries lose it.
 /// PAN-564: a `health_alert` is held at rank 0 too, so routine pins never
-/// evict it.
+/// evict it. When every listed entry is already rank 0, it is refused rather
+/// than dropped, and the health watch offers it again.
 #[derive(Default)]
 struct HeldAlerts {
     count: u64,
@@ -113,24 +114,35 @@ struct HeldAlerts {
 impl HeldAlerts {
     /// Counts every held alert and lists at most `SUMMARY_LIST_MAX`. Once the
     /// list is full, a new alert replaces the least rare, latest entry only if
-    /// it is strictly rarer, so routine pins never push out an ATNO.
-    fn hold(&mut self, tier_rank: u8, payload: Value) {
+    /// it is strictly rarer, so routine pins never push out an ATNO. Returns
+    /// whether the alert is listed. PAN-564: with `must_list`, an alert that
+    /// cannot be listed is not counted either, so the caller can offer it
+    /// again instead of losing it.
+    fn hold(&mut self, tier_rank: u8, payload: Value, must_list: bool) -> bool {
+        let full = self.listed.len() >= SUMMARY_LIST_MAX;
+        let replace = if full {
+            self.listed
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, (rank, seq, _))| (*rank, *seq))
+                .filter(|(_, (rank, _, _))| tier_rank < *rank)
+                .map(|(index, _)| index)
+        } else {
+            None
+        };
+        let listed = !full || replace.is_some();
+        if !listed && must_list {
+            return false;
+        }
         self.count += 1;
         self.seq += 1;
         let entry = (tier_rank, self.seq, payload);
-        if self.listed.len() < SUMMARY_LIST_MAX {
-            self.listed.push(entry);
-            return;
+        match replace {
+            Some(index) => self.listed[index] = entry,
+            None if listed => self.listed.push(entry),
+            None => {}
         }
-        if let Some(worst) = self
-            .listed
-            .iter_mut()
-            .max_by_key(|(rank, seq, _)| (*rank, *seq))
-        {
-            if tier_rank < worst.0 {
-                *worst = entry;
-            }
-        }
+        listed
     }
 
     /// One held alert posts as itself; two or more post as a
@@ -170,6 +182,18 @@ impl HeldAlerts {
             "max_per_minute": max_per_minute, "alerts": alerts,
         })
     }
+}
+
+/// PAN-361: what `AlertDispatcher::webhook_admit` did with a payload.
+#[derive(Debug, PartialEq, Eq)]
+enum WebhookAdmission {
+    /// Counted against the cap; post it now.
+    Post,
+    /// Held for the summary `flush_due` sends.
+    Held,
+    /// PAN-564: over the cap with `must_list` and a full summary list of
+    /// entries at least as rare. Neither held nor counted.
+    Refused,
 }
 
 // PAN-361: the resolve-time guard lives in `target_guard` (shared with the
@@ -309,20 +333,29 @@ impl AlertDispatcher {
     }
 
     /// PAN-361: at most `max_per_minute` webhook POSTs in any rolling 60 s.
-    /// `true`: the POST is counted and goes out now. `false`: over the cap,
+    /// `Post`: the POST is counted and goes out now. `Held`: over the cap,
     /// or while older alerts are already held, the payload is held for one
     /// summary that `flush_due` sends, so no new alert overtakes an older
-    /// summary.
-    fn webhook_admit(&mut self, now: Instant, rank: u8, payload: &Value) -> bool {
+    /// summary. `Refused` (only with `must_list`, PAN-564): the summary list
+    /// is full of entries at least as rare, so the payload is not held.
+    fn webhook_admit(
+        &mut self,
+        now: Instant,
+        rank: u8,
+        payload: &Value,
+        must_list: bool,
+    ) -> WebhookAdmission {
         if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
             if self.webhook_held.count == 0 {
                 info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
             }
-            self.webhook_held.hold(rank, payload.clone());
-            return false;
+            if self.webhook_held.hold(rank, payload.clone(), must_list) || !must_list {
+                return WebhookAdmission::Held;
+            }
+            return WebhookAdmission::Refused;
         }
         self.webhook_sent.push_back(now);
-        true
+        WebhookAdmission::Post
     }
 
     /// PAN-564: whether any enabled ntfy or webhook target has `on_health`.
@@ -333,8 +366,10 @@ impl AlertDispatcher {
 
     /// PAN-564: sends one health event to every enabled target with
     /// `on_health` that is not paused. Returns whether any target posted or
-    /// held it (the event counts as sent) and the detached HTTP tasks. The
-    /// bell never rings for a health alert.
+    /// held it (the event counts as sent) and the detached HTTP tasks. A
+    /// webhook event the full summary list refuses is not held, so with no
+    /// other target it is not sent and the watch offers it again. The bell
+    /// never rings for a health alert.
     pub(super) fn on_health(
         &mut self,
         now: Instant,
@@ -361,17 +396,21 @@ impl AlertDispatcher {
             && self.target_available(2, now)
         {
             let payload = event.webhook_payload(UtcTimestamp::now());
-            if self.webhook_admit(now, 0, &payload) {
-                tasks.push(deliver(
-                    self.webhook_client.clone(),
-                    self.config.webhook.url.clone(),
-                    payload,
-                    self.delivery[1].clone(),
-                    "webhook",
-                ));
-                raised.push("webhook");
-            } else {
-                raised.push("webhook_held");
+            match self.webhook_admit(now, 0, &payload, true) {
+                WebhookAdmission::Post => {
+                    tasks.push(deliver(
+                        self.webhook_client.clone(),
+                        self.config.webhook.url.clone(),
+                        payload,
+                        self.delivery[1].clone(),
+                        "webhook",
+                    ));
+                    raised.push("webhook");
+                }
+                WebhookAdmission::Held => raised.push("webhook_held"),
+                // Every listed entry is rank 0 already: not held, so the
+                // watch keeps the event due and offers it again.
+                WebhookAdmission::Refused => {}
             }
         }
         if !raised.is_empty() {
@@ -739,7 +778,9 @@ impl AlertDispatcher {
             self.dedupe.insert(key, now);
         }
         // PAN-361: the webhook cap; see `webhook_admit`.
-        if channel == 2 && !self.webhook_admit(now, held_rank, webhook_payload) {
+        if channel == 2
+            && self.webhook_admit(now, held_rank, webhook_payload, false) != WebhookAdmission::Post
+        {
             return Some("webhook_held");
         }
         if channel == 0 {

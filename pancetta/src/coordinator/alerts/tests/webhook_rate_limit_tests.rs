@@ -313,6 +313,67 @@ async fn health_alerts_share_the_cap_and_keep_their_type() {
     }
 }
 
+/// PAN-564: once the summary list holds 20 rank-0 alerts, a webhook-only
+/// health alert is refused, not counted and not reported sent, so the watch
+/// offers it again; after the summary goes out it is held and posted.
+#[tokio::test]
+async fn health_alert_refused_by_a_full_rank_zero_list_is_offered_again() {
+    let lost = super::health::HealthEvent {
+        condition: super::health::HealthCondition::PttOffUnconfirmed,
+        state: super::health::HealthState::Lost,
+        down_secs: 0,
+    };
+    let server = server_answering(204).await;
+    let mut d = webhook_dispatcher(&server, 1, CachedStationLookup::new());
+    d.config.webhook.on_health = true;
+    d.config.webhook.on_logged = true;
+    complete(feed(&mut d, &calls(1))).await;
+    for (i, call) in calls(SUMMARY_LIST_MAX).iter().enumerate() {
+        let logged = crate::message_bus::ContactLogged {
+            qso_uuid: format!("qso-{i}"),
+            callsign: call.clone(),
+            band: Some("20m".into()),
+            mode: "FT8".into(),
+            rst_sent: Some(-5),
+            rst_received: Some(-9),
+            logged_at: UtcTimestamp::now(),
+        };
+        assert!(d.on_logged(&logged).1.is_empty(), "over the cap: held");
+    }
+
+    let now = Instant::now();
+    let (admitted, tasks) = d.on_health(now, &lost);
+    assert!(
+        !admitted,
+        "a health alert the full list cannot take is not sent"
+    );
+    assert!(tasks.is_empty());
+    let later = now + Duration::from_secs(61);
+    d.flush_due(later)
+        .expect("the summary is due once the window has room")
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 2);
+    assert_eq!(posted[1]["count"], SUMMARY_LIST_MAX as u64);
+    let listed = posted[1]["alerts"].as_array().unwrap();
+    assert!(listed
+        .iter()
+        .all(|entry| entry["type"] == "qso_logged_alert"));
+
+    // Offered again, it is held for the next window and posts as itself.
+    let (admitted, tasks) = d.on_health(later, &lost);
+    assert!(admitted && tasks.is_empty());
+    d.flush_due(later + Duration::from_secs(61))
+        .expect("the held health alert is due once the window has room")
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 3);
+    assert_eq!(posted[2]["type"], "health_alert");
+    assert_eq!(posted[2]["condition"], "ptt_off_unconfirmed");
+}
+
 /// PAN-563: called-me and logged-contact alerts count toward the cap, are
 /// held like decode alerts, lead the summary and keep their `type` there.
 #[tokio::test]
