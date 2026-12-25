@@ -25,9 +25,9 @@ done inside a future that `select!` can drop is not. Before PAN-583 the
 handlers ran inside the polled future, so a slot poll that won the race while
 a watchlist edit waited for the operator lock dropped the edit. Keep the
 handler in the arm body (`message = auto_inbox.recv() => { … }`,
-`pancetta/src/coordinator/autonomous.rs:3447`), which `select!` never
+`pancetta/src/coordinator/autonomous.rs:3450`), which `select!` never
 cancels, and drain what is already queued with `try_recv`
-(`pancetta/src/coordinator/autonomous.rs:3630`).
+(`pancetta/src/coordinator/autonomous.rs:3639`).
 
 ## A stored permit causes one spurious wake
 
