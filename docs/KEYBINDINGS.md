@@ -47,7 +47,7 @@ Press `?` inside the TUI for the same list as an overlay.
 | `F7 / F8` | TX audio drive down / up by 1 dB (Manual) |
 | `F9` | Toggle Auto / Manual TX drive for this band |
 | `h` | Halt current TX |
-| `p` | Toggle PTT (blocked while TX DISABLED) |
+| `p` | Toggle PTT (keying blocked while TX DISABLED) |
 | `g` | Cycle TX policy: Full → Respond-only → Disabled |
 
 ## Modes & views

@@ -3034,6 +3034,7 @@ impl super::ApplicationCoordinator {
                 let ptt_watchdog_tracker = ptt_on_since.clone();
                 let ptt_unkey_failed_watchdog = ptt_unkey_failed.clone();
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
+                let gain_tx_gate_watchdog = message_bus_for_connect.gain_tx_gate.clone();
                 let shutdown_for_watchdog = shutdown.clone();
                 let ptt_active_watchdog = ptt_active.clone();
                 let ptt_off_unconfirmed_watchdog = ptt_off_unconfirmed.clone();
@@ -3135,6 +3136,15 @@ impl super::ApplicationCoordinator {
                                         // key-down was recorded while `set_ptt` was in flight.
                                         *guard = None;
                                         ptt_unkey_failed_watchdog.store(false, Ordering::Release);
+                                        // PAN-635: the rig acknowledged receive, so the
+                                        // keyed level (bit 1, set by every key-down
+                                        // enqueue) clears here too, as the command
+                                        // loop's acknowledged PTT-off does. Without it a
+                                        // manual key-down the watchdog forced off still
+                                        // reads as keyed, and the next `p` sends PTT-off.
+                                        // A key-down admitted later takes this lock
+                                        // before it re-asserts the bit.
+                                        gain_tx_gate_watchdog.fetch_and(!2, Ordering::AcqRel);
                                     }
                                     Err(e) => {
                                         error!(
@@ -12158,3 +12168,7 @@ mod rigctld_stderr_tests {
 #[cfg(test)]
 #[path = "hamlib/tests/mode_dial_tests.rs"]
 mod mode_dial_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/manual_ptt_level_tests.rs"]
+mod manual_ptt_level_tests;

@@ -1,0 +1,237 @@
+//! PAN-635: the keyed level (`spot_call::rig_is_keyed`) follows the rig
+//! through a manual key-down, the PTT safety watchdog's forced unkey and its
+//! retry of a rejected unkey, so the TX badge and the manual toggle (`p`)
+//! that read it are right. End to end through the real
+//! `start_hamlib_component` command loop and 14 s watchdog, with an injected
+//! mock rig (the fixture of `pan272_ptt_off_watchdog_tests`).
+
+use super::*;
+use crate::coordinator::tui_relay::{manual_ptt_feedback, manual_ptt_toggle, ManualPttPress};
+use crate::coordinator::tx_indicator::TxIndicator;
+use crate::message_bus::SendIfOutcome;
+use pancetta_config::Config;
+use pancetta_hamlib::{MockRig, MockRigConfig, PttState, RigControl, Vfo};
+use std::sync::atomic::AtomicBool;
+
+async fn test_coordinator(config: Config) -> super::super::ApplicationCoordinator {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    super::super::ApplicationCoordinator::new(
+        config,
+        None,
+        true, // no_audio
+        true, // headless
+        None, // no WAV
+        None, // no replay
+        None, // no test-tx
+        1500.0,
+        shutdown,
+        Vec::new(),                                             // no config warnings
+        std::env::temp_dir().join("pancetta-test-config.toml"), // test-only config path
+        true,                                                   // test-only: assume TOML
+        None,                                                   // PAN-270: no session-home override
+    )
+    .await
+    .expect("coordinator creation should succeed")
+}
+
+struct Started {
+    coordinator: super::super::ApplicationCoordinator,
+    rig: Arc<MockRig>,
+}
+
+fn mock_rig() -> Arc<MockRig> {
+    Arc::new(MockRig::new(MockRigConfig {
+        connection_delay_ms: 0,
+        operation_delay_ms: 0,
+        ..Default::default()
+    }))
+}
+
+async fn start() -> Started {
+    let rig = mock_rig();
+    let mut coordinator = test_coordinator(Config::default()).await;
+    coordinator.test_mock_rig = Some(rig.clone());
+    coordinator
+        .start_hamlib_component()
+        .await
+        .expect("mock-rig hamlib start should succeed");
+    for _ in 0..250 {
+        if coordinator
+            .hamlib_command_loop_ready
+            .load(Ordering::Acquire)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(coordinator
+        .hamlib_command_loop_ready
+        .load(Ordering::Acquire));
+    Started { coordinator, rig }
+}
+
+fn ptt(c: &super::super::ApplicationCoordinator, on: bool) -> SendIfOutcome {
+    super::super::tx::send_ptt_command(&c.message_bus, ComponentId::Tui, on, || true)
+}
+
+/// Polls the mock until it reports `want`, for at most `within`. A
+/// disconnected mock's `get_ptt` fails, which counts as "not yet".
+async fn rig_reports(rig: &MockRig, want: PttState, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        if rig.get_ptt(Vfo::Current).await.ok() == Some(want) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn unconfirmed(c: &super::super::ApplicationCoordinator) -> bool {
+    c.ptt_off_unconfirmed.load(Ordering::Acquire)
+}
+
+fn keyed(c: &super::super::ApplicationCoordinator) -> bool {
+    super::super::spot_call::rig_is_keyed(&c.ptt_active, &c.message_bus)
+}
+
+/// The level clears just after the rig reports receive (the loop or the
+/// watchdog clears it once `set_ptt` returns), so poll it briefly.
+async fn level_clears(c: &super::super::ApplicationCoordinator, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        if !keyed(c) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn press(
+    c: &super::super::ApplicationCoordinator,
+    gate: &tokio::sync::Mutex<()>,
+    abort: &AtomicBool,
+) -> ManualPttPress {
+    manual_ptt_toggle(&c.message_bus, gate, &c.ptt_active, abort, || None).await
+}
+
+#[tokio::test]
+async fn watchdog_forced_unkey_clears_the_keyed_level() {
+    let s = start().await;
+    let c = &s.coordinator;
+    assert_eq!(ptt(c, true), SendIfOutcome::Enqueued);
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+    assert!(keyed(c), "an enqueued key-down sets the keyed level");
+
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(25)).await,
+        "the 14 s watchdog must force the rig off"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "the watchdog's confirmed unkey must clear the keyed level"
+    );
+    assert_eq!(c.message_bus.gain_tx_gate.load(Ordering::Acquire) & 2, 0);
+    assert!(!keyed(c));
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn watchdog_retry_of_a_rejected_unkey_clears_the_keyed_level() {
+    let s = start().await;
+    let c = &s.coordinator;
+    assert_eq!(ptt(c, true), SendIfOutcome::Enqueued);
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    s.rig.disconnect().await.unwrap();
+    assert_eq!(ptt(c, false), SendIfOutcome::Enqueued);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        unconfirmed(c),
+        "the rejected unkey latches ptt_off_unconfirmed"
+    );
+    assert!(keyed(c), "a rejected unkey leaves the rig keyed");
+
+    s.rig.connect().await.unwrap();
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_millis(1500)).await,
+        "the watchdog must retry the unkey within one tick of the link returning"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "the watchdog's successful retry must clear the keyed level"
+    );
+    assert!(!keyed(c));
+    // `ptt_off_unconfirmed` is the readiness strip's own stuck-PTT signal,
+    // which PAN-635 leaves alone. `confirm_ptt_off` clears it only for a real
+    // rig (a mock rig's PTT-off confirms nothing), so on this mock it stays
+    // latched while the keyed level has cleared: the two signals are separate.
+    assert!(unconfirmed(c));
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn manual_key_down_lights_the_indicator_without_a_worker_edge() {
+    let s = start().await;
+    let c = &s.coordinator;
+    let gate = tokio::sync::Mutex::new(());
+    let abort = AtomicBool::new(false);
+    let mut indicator = TxIndicator::new(c.ptt_active.clone(), c.message_bus.gain_tx_gate.clone());
+
+    let first = press(c, &gate, &abort).await;
+    assert_eq!(first, ManualPttPress::KeyDown(SendIfOutcome::Enqueued));
+    assert_eq!(manual_ptt_feedback(&first), (Some(true), None));
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+    assert_eq!(
+        indicator.reconcile(Instant::now()),
+        Some(true),
+        "the level lights the badge with no worker edge"
+    );
+
+    let second = press(c, &gate, &abort).await;
+    assert_eq!(second, ManualPttPress::KeyUp(SendIfOutcome::Enqueued));
+    assert_eq!(manual_ptt_feedback(&second), (Some(false), None));
+    assert!(!abort.load(Ordering::Acquire));
+    assert!(rig_reports(&s.rig, PttState::Off, Duration::from_secs(3)).await);
+    assert!(level_clears(c, Duration::from_secs(1)).await);
+    assert_eq!(indicator.reconcile(Instant::now()), Some(false));
+    assert_eq!(indicator.reconcile(Instant::now()), None);
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn toggle_after_the_watchdog_keys_the_rig() {
+    let s = start().await;
+    let c = &s.coordinator;
+    let gate = tokio::sync::Mutex::new(());
+    let abort = AtomicBool::new(false);
+    let mut indicator = TxIndicator::new(c.ptt_active.clone(), c.message_bus.gain_tx_gate.clone());
+
+    assert_eq!(
+        press(c, &gate, &abort).await,
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued)
+    );
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+    assert_eq!(indicator.reconcile(Instant::now()), Some(true));
+
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(25)).await,
+        "the 14 s watchdog must force the rig off"
+    );
+    assert!(level_clears(c, Duration::from_secs(1)).await);
+    assert!(!keyed(c));
+    assert_eq!(indicator.reconcile(Instant::now()), Some(false));
+
+    assert_eq!(
+        press(c, &gate, &abort).await,
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued),
+        "after the watchdog, one press keys the rig"
+    );
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+    c.shutdown_signal.store(true, Ordering::Release);
+}
