@@ -61,6 +61,11 @@ pub struct Args {
     pub revision: Option<String>,
     pub collector_id: Option<String>,
     pub json: Option<String>,
+    /// PAN-533: build both decoders from this station preset
+    /// (`station_presets.json`). `None` keeps the plain default config.
+    pub station_preset: Option<String>,
+    /// PAN-533: add the untimed candidate pass (`candidates.rs`).
+    pub candidates: bool,
 }
 
 impl Default for Args {
@@ -77,6 +82,8 @@ impl Default for Args {
             revision: None,
             collector_id: None,
             json: None,
+            station_preset: None,
+            candidates: false,
         }
     }
 }
@@ -185,7 +192,8 @@ pub fn parse(argv: &[String]) -> Result<Cli, UsageError> {
 fn usage_text() -> String {
     "opt_profile [--corpus DIR] [--protocol ft8|ft4] [--window recorded|production|N] \
 [--budgets unlimited,1000,250] [--mode prod|native|ref] [--threads N] \
-[--ldpc-iterations N] [--label base|head] [--revision SHA] [--collector-id ID] [--json PATH]\
+[--ldpc-iterations N] [--label base|head] [--revision SHA] [--collector-id ID] [--json PATH] \
+[--station-preset eco|standard|deep] [--candidates]\
 \nlegacy: opt_profile <wav-dir> <prod|native|ref> <budget-ms> <repeat> [out.tsv]"
         .to_string()
 }
@@ -293,6 +301,8 @@ fn parse_flags(argv: &[String]) -> Result<Cli, UsageError> {
             "--revision" => args.revision = Some(value!()),
             "--collector-id" => args.collector_id = Some(value!()),
             "--json" => args.json = Some(value!()),
+            "--station-preset" => args.station_preset = Some(value!()),
+            "--candidates" => args.candidates = true,
             other => {
                 return Err(UsageError(format!(
                     "unknown flag {other:?}; {}",
@@ -302,10 +312,36 @@ fn parse_flags(argv: &[String]) -> Result<Cli, UsageError> {
         }
         i += 1;
     }
+    // PAN-533: the station preset and the candidate pass are FT8 only (the
+    // preset table holds the FT8 overrides; the seeds are FT8 seeds).
+    let preset_budget_ms = match &args.station_preset {
+        Some(name) => {
+            if args.protocol != Protocol::Ft8 {
+                return Err(UsageError(
+                    "--station-preset is FT8 only (the table holds the FT8 overrides)".to_string(),
+                ));
+            }
+            let preset = super::presets::find_preset(name).ok_or_else(|| {
+                UsageError(format!(
+                    "--station-preset must be one of {}, got {name:?}",
+                    super::presets::preset_names().join(", ")
+                ))
+            })?;
+            Some(preset.budget_ms)
+        }
+        None => None,
+    };
+    if args.candidates && args.protocol != Protocol::Ft8 {
+        return Err(UsageError("--candidates is FT8 only".to_string()));
+    }
     // The protocol's own default budget list applies unless --budgets
-    // overrode it (order-independent).
+    // overrode it (order-independent). A station preset without --budgets
+    // runs unlimited plus the preset's own budget.
     if !budgets_set {
-        args.budgets_ms = default_budgets_ms(args.protocol);
+        args.budgets_ms = match preset_budget_ms {
+            Some(ms) => vec![0, ms],
+            None => default_budgets_ms(args.protocol),
+        };
     }
     Ok(Cli::Flags(args))
 }

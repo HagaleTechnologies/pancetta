@@ -1,0 +1,6 @@
+000001 -21  0.2  500 ~  CQ KB8CR EM79                       ? a1
+000001 -21  0.3 2600 ~  CQ HB9EVC JN47                        a1
+000001 -21  0.2 1600 ~  CQ KV4AJ EM87
+000001 -21  0.6 2399 ~  CQ W8SWR EN72                       ? a1
+000001 -21  0.3 1000 ~  CQ CO2VE EL83                         a1
+<DecodeFinished>   0   5        0

@@ -424,6 +424,12 @@ impl DecodeWindowConfig {
     }
 }
 
+// PAN-533: the `opt_profile` station preset table must match
+// `apply_effort_overrides`.
+#[cfg(test)]
+#[path = "tests/station_presets_tests.rs"]
+mod station_presets_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -109,3 +109,57 @@ fn flag_defaults() {
         Cli::Legacy(_) => panic!("flag form"),
     }
 }
+
+#[test]
+fn station_preset_sets_default_budgets() {
+    let cli = parse(&sv(&["--station-preset", "deep"])).expect("parse");
+    match cli {
+        Cli::Flags(a) => {
+            assert_eq!(a.station_preset.as_deref(), Some("deep"));
+            assert_eq!(a.budgets_ms, vec![0, 1000]);
+        }
+        Cli::Legacy(_) => panic!("flag form"),
+    }
+    let cli = parse(&sv(&["--station-preset", "standard"])).expect("parse");
+    match cli {
+        Cli::Flags(a) => assert_eq!(a.budgets_ms, vec![0, 250]),
+        Cli::Legacy(_) => panic!("flag form"),
+    }
+    // An explicit --budgets wins, in either flag order.
+    let cli = parse(&sv(&[
+        "--budgets",
+        "unlimited,1000,1000,1000",
+        "--station-preset",
+        "deep",
+        "--candidates",
+    ]))
+    .expect("parse");
+    match cli {
+        Cli::Flags(a) => {
+            assert_eq!(a.budgets_ms, vec![0, 1000, 1000, 1000]);
+            assert!(a.candidates);
+        }
+        Cli::Legacy(_) => panic!("flag form"),
+    }
+    // Without the flags, nothing changes.
+    let cli = parse(&sv(&["--label", "probe"])).expect("parse");
+    match cli {
+        Cli::Flags(a) => {
+            assert!(a.station_preset.is_none());
+            assert!(!a.candidates);
+            assert_eq!(a.budgets_ms, vec![0, 1000, 250]);
+        }
+        Cli::Legacy(_) => panic!("flag form"),
+    }
+}
+
+#[test]
+fn station_preset_rejects_ft4_and_unknown_names() {
+    let err =
+        parse(&sv(&["--protocol", "ft4", "--station-preset", "deep"])).expect_err("ft4 refused");
+    assert!(err.0.contains("FT8 only"), "{}", err.0);
+    let err = parse(&sv(&["--station-preset", "max"])).expect_err("unknown refused");
+    assert!(err.0.contains("eco"), "{}", err.0);
+    let err = parse(&sv(&["--protocol", "ft4", "--candidates"])).expect_err("ft4 refused");
+    assert!(err.0.contains("FT8 only"), "{}", err.0);
+}

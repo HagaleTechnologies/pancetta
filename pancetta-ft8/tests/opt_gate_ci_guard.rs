@@ -3,12 +3,13 @@
 //! research harness (whose guard lives at
 //! `pancetta-research/tests/ci_guard.rs`): CI may compile the example
 //! (the `--examples` and `--all-targets` lanes do), but never run it or
-//! its Python runner.
+//! its Python runner. PAN-533's live-air recall tool
+//! (`scripts/live_recall.py`) is local-only too.
 
 use std::fs;
 use std::path::Path;
 
-const FORBIDDEN: [&str; 3] = ["opt_gate", "opt_profile", "decode-counters"];
+const FORBIDDEN: [&str; 4] = ["opt_gate", "opt_profile", "decode-counters", "live_recall"];
 
 #[test]
 fn no_workflow_runs_the_decoder_cost_gate() {

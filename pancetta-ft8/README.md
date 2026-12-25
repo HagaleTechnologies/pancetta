@@ -469,6 +469,31 @@ it reads `proc_pid_rusage`. Without it the report says
 `instructions unavailable: <reason>` and everything else still works.
 CPU time is `getrusage` process CPU, so the ft8_lib overlap thread counts.
 
+Two opt-in collector flags serve the live-air recall tool
+(`python3 scripts/live_recall.py`, PAN-533). Without them the run file
+and every decode set are unchanged.
+
+- `--station-preset eco|standard|deep` builds both the native and the
+  reference decoder from `Ft8Config::default()` plus that preset's fields
+  from `examples/opt_profile/station_presets.json` (fine sync, the
+  impulse-robust LLR knee, decode passes and time-varying subtraction, as
+  the coordinator's `apply_effort_overrides` sets them for FT8). With no
+  `--budgets`, the budget list becomes unlimited plus the preset's budget:
+  eco 1 ms, standard 250 ms, deep 1000 ms (`Auto` resolves to deep on a
+  Fast host). The run file records `config.station_preset` and
+  `config.decoder_overrides`. FT8 only; an unknown name exits 2. A unit
+  test in the `pancetta` crate
+  (`pancetta/src/coordinator/tests/station_presets_tests.rs`) fails when
+  the table drifts from production.
+- `--candidates` adds a separate, untimed, unlimited pass after the
+  budget passes, with one persistent native decoder built from the same
+  config. It writes a run-level `candidates` array, one entry per
+  recording: the native sync candidates (frequency, DT, sync score,
+  whether each decoded, and in which pass), the raw pre-cap candidate
+  count, the native decode texts, and the ft8_lib candidate seeds
+  converted to Hz and seconds. FT8 only. The budget passes' decode sets,
+  costs and stage rows do not change.
+
 The original per-window profile command still works and writes a TSV:
 
 ```bash

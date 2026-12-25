@@ -5,6 +5,7 @@
 use serde_json::{json, Value};
 
 use super::args::{Mode, WindowSpec};
+use super::presets::StationPreset;
 use super::window::WindowRecord;
 use pancetta_ft8::Protocol;
 
@@ -75,6 +76,18 @@ fn window_json(record: &WindowRecord) -> Value {
     })
 }
 
+/// PAN-533: the run fields `scripts/live_recall.py` reads. Both are
+/// `null` in the JSON when absent, so a run without the flags differs from
+/// a pre-PAN-533 run only by the added null keys (`opt_gate.py` reads
+/// identity key by key and ignores them).
+#[derive(Debug, Clone, Default)]
+pub struct LiveRecallFields<'a> {
+    /// The `--station-preset` both decoders were built from.
+    pub station_preset: Option<&'a StationPreset>,
+    /// The `--candidates` pass's run-level array.
+    pub candidates: Option<Value>,
+}
+
 /// The whole run as one JSON object (schema 1).
 #[allow(clippy::too_many_arguments)]
 pub fn build_run_json(
@@ -89,6 +102,7 @@ pub fn build_run_json(
     ldpc_iterations: usize,
     recordings: Value,
     passes: &[Value],
+    live_recall: LiveRecallFields<'_>,
 ) -> Value {
     json!({
         "schema": 1,
@@ -106,9 +120,13 @@ pub fn build_run_json(
             "ap_context": "default",
             "budget_anchor": "dispatch",
             "counters": super::counters::status(),
+            "station_preset": live_recall.station_preset.map(|p| p.name.clone()),
+            "station_preset_budget_ms": live_recall.station_preset.map(|p| p.budget_ms),
+            "decoder_overrides": live_recall.station_preset.map(|p| Value::Object(p.fields.clone())),
         },
         "recordings": recordings,
         "passes": passes,
+        "candidates": live_recall.candidates,
     })
 }
 

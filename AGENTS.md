@@ -27,6 +27,7 @@ cargo test -p pancetta --test loopback_qso               # end-to-end QSO: encod
 cargo test -p pancetta-hamlib --lib -- --test-threads=1  # per-test current_thread runtime; deterministic mock-rig tests
 cargo sweep --installed && cargo sweep --maxsize 10GB    # Build hygiene: target/ reaches 40-50 GB; run periodically
 python3 scripts/opt_gate.py run                          # local decoder cost gate (PAN-582): unlimited set must not lose a decode; never in CI
+python3 scripts/live_recall.py run --manifest research/corpus/live-air/<set>.manifest.json   # shipped-pipeline recall vs jt9, misses by stage (PAN-533); never in CI
 ```
 
 New unit tests go in the same crate, `src/<module>/tests/<behaviour>_tests.rs`, declared with `#[cfg(test)] #[path = "..."] mod <behaviour>_tests;` (CONTRIBUTING.md § Unit Tests); renaming a test module renames its tests.
