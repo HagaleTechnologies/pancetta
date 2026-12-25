@@ -117,18 +117,9 @@ max_per_minute = 30
     assert_eq!(merged.alerts.webhook.max_per_minute, 30);
 }
 
-<<<<<<< HEAD
-/// PAN-564: an `[alerts]` section written before `on_health` existed keeps
-/// health alerts off on both targets and still validates.
-#[test]
-fn pan564_pre_change_alerts_section_keeps_on_health_off() {
-    let cfg: Config = toml::from_str(
-        r#"
-=======
 /// PAN-563 (AC10): an `[alerts]` section written before the called-me and
 /// logged-contact triggers existed keeps both off on every target.
 const PAN563_PRE_CHANGE_ALERTS: &str = r#"
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 [alerts]
 dedupe_secs = 300
 [alerts.bell]
@@ -145,47 +136,6 @@ url = "https://hooks.example.org/pancetta"
 min_tier = "atno"
 allow_private_targets = false
 max_per_minute = 10
-<<<<<<< HEAD
-"#,
-    )
-    .unwrap();
-    assert!(!cfg.alerts.ntfy.on_health && !cfg.alerts.webhook.on_health);
-    assert!(cfg.validate().is_ok());
-}
-
-/// PAN-564: `on_health` defaults off, loads from a file with no unknown-key
-/// warning, validates and survives `merge_with`.
-#[test]
-fn pan564_on_health_defaults_off_parses_and_merges() {
-    let cfg: Config = toml::from_str("").unwrap();
-    assert!(!cfg.alerts.ntfy.on_health && !cfg.alerts.webhook.on_health);
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("pancetta.toml");
-    std::fs::write(
-        &path,
-        r#"
-[alerts.ntfy]
-enabled = true
-topic = "x"
-on_health = true
-[alerts.webhook]
-enabled = true
-url = "https://hooks.example.org/p"
-on_health = true
-"#,
-    )
-    .unwrap();
-    let (loaded, warnings) = Config::load_from_file_with_warnings(&path).unwrap();
-    assert!(
-        warnings.iter().all(|w| !w.contains("on_health")),
-        "{warnings:?}"
-    );
-    assert!(loaded.alerts.ntfy.on_health && loaded.alerts.webhook.on_health);
-    loaded.validate().unwrap();
-    let mut merged = Config::default();
-    merged.merge_with(loaded);
-    assert!(merged.alerts.ntfy.on_health && merged.alerts.webhook.on_health);
-=======
 "#;
 
 #[test]
@@ -248,5 +198,67 @@ on_logged = true
     ] {
         assert!(flag);
     }
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
+}
+
+/// PAN-564: an `[alerts]` section written before `on_health` existed keeps
+/// health alerts off on both targets and still validates.
+#[test]
+fn pan564_pre_change_alerts_section_keeps_on_health_off() {
+    let cfg: Config = toml::from_str(
+        r#"
+[alerts]
+dedupe_secs = 300
+[alerts.bell]
+enabled = true
+min_tier = "atno"
+[alerts.ntfy]
+enabled = true
+server = "https://ntfy.sh"
+topic = "dx"
+min_tier = "atno"
+[alerts.webhook]
+enabled = true
+url = "https://hooks.example.org/pancetta"
+min_tier = "atno"
+allow_private_targets = false
+max_per_minute = 10
+"#,
+    )
+    .unwrap();
+    assert!(!cfg.alerts.ntfy.on_health && !cfg.alerts.webhook.on_health);
+    assert!(cfg.validate().is_ok());
+}
+
+/// PAN-564: `on_health` defaults off, loads from a file with no unknown-key
+/// warning, validates and survives `merge_with`.
+#[test]
+fn pan564_on_health_defaults_off_parses_and_merges() {
+    let cfg: Config = toml::from_str("").unwrap();
+    assert!(!cfg.alerts.ntfy.on_health && !cfg.alerts.webhook.on_health);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pancetta.toml");
+    std::fs::write(
+        &path,
+        r#"
+[alerts.ntfy]
+enabled = true
+topic = "x"
+on_health = true
+[alerts.webhook]
+enabled = true
+url = "https://hooks.example.org/p"
+on_health = true
+"#,
+    )
+    .unwrap();
+    let (loaded, warnings) = Config::load_from_file_with_warnings(&path).unwrap();
+    assert!(
+        warnings.iter().all(|w| !w.contains("on_health")),
+        "{warnings:?}"
+    );
+    assert!(loaded.alerts.ntfy.on_health && loaded.alerts.webhook.on_health);
+    loaded.validate().unwrap();
+    let mut merged = Config::default();
+    merged.merge_with(loaded);
+    assert!(merged.alerts.ntfy.on_health && merged.alerts.webhook.on_health);
 }

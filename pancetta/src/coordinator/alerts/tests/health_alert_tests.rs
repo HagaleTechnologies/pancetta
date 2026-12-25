@@ -34,6 +34,7 @@ fn dispatcher(config: AlertsConfig) -> AlertDispatcher {
         CachedStationLookup::new(),
         Default::default(),
         false,
+        "",
     )
     .unwrap()
 }
@@ -324,9 +325,14 @@ async fn each_target_on_health_is_independent() {
         webhook_config(&mut config, &hook);
         config.ntfy.on_health = ntfy_on;
         config.webhook.on_health = !ntfy_on;
-        let mut d =
-            AlertDispatcher::new(config, CachedStationLookup::new(), Default::default(), true)
-                .unwrap();
+        let mut d = AlertDispatcher::new(
+            config,
+            CachedStationLookup::new(),
+            Default::default(),
+            true,
+            "",
+        )
+        .unwrap();
         assert!(d.health_enabled());
         let watch = Mutex::new(HealthWatch::new());
         let t0 = Instant::now();

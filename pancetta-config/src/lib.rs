@@ -2485,19 +2485,11 @@ mod merge_guard {
                 ),
                 (
                     "ntfy",
-<<<<<<< HEAD
-                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_health":true}),
+                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_called":true,"on_logged":true,"on_health":true}),
                 ),
                 (
                     "webhook",
-                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_health":true}),
-=======
-                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_called":true,"on_logged":true}),
-                ),
-                (
-                    "webhook",
-                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_called":true,"on_logged":true}),
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
+                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_called":true,"on_logged":true,"on_health":true}),
                 ),
             ],
             |a, b| a.merge_with(b),

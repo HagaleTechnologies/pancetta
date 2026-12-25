@@ -99,15 +99,11 @@ const WEBHOOK_RATE_WINDOW: Duration = Duration::from_secs(60);
 const SUMMARY_LIST_MAX: usize = 20;
 
 /// PAN-361: webhook alerts held over the per-minute cap, waiting for one
-<<<<<<< HEAD
-/// summary POST. Each listed entry is (tier rank, arrival sequence,
-/// payload); a payload is a `decode_alert` or, held at rank 0 so routine
-/// pins never evict it, a PAN-564 `health_alert`.
-=======
 /// summary POST. Each listed entry is (tier rank, arrival sequence, payload).
 /// PAN-563: called-me and logged-contact payloads are held with rank 0 and
 /// keep their `type` inside a summary; `decode_alert` entries lose it.
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
+/// PAN-564: a `health_alert` is held at rank 0 too, so routine pins never
+/// evict it.
 #[derive(Default)]
 struct HeldAlerts {
     count: u64,
@@ -155,11 +151,8 @@ impl HeldAlerts {
             .into_iter()
             .map(|(_, _, mut payload)| {
                 if let Some(fields) = payload.as_object_mut() {
-<<<<<<< HEAD
-=======
                     // PAN-563: only `decode_alert` entries lose their `type`,
                     // so a held call to us or logged contact stays readable.
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
                     if fields.get("type").and_then(Value::as_str) == Some("decode_alert") {
                         fields.remove("type");
                     }
@@ -565,13 +558,6 @@ impl AlertDispatcher {
             if !enabled {
                 continue;
             }
-<<<<<<< HEAD
-            let key = (channel, call.clone(), band.clone());
-            if self.dedupe.contains_key(&key) {
-                continue;
-            }
-            if channel > 0 && !self.target_available(channel, now) {
-=======
             // PAN-563 D5: a call to us on a target with `on_called` is
             // handled as a called-me alert only, even when deduped.
             if let (true, Some((called_payload, called_ntfy))) = (on_called, &called_alert) {
@@ -588,7 +574,6 @@ impl AlertDispatcher {
                 ) {
                     called_raised.push(label);
                 }
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
                 continue;
             }
             if !(pinned || cq && tier >= priority_tier(min_tier)) {
@@ -752,27 +737,10 @@ impl AlertDispatcher {
                 }
             }
             self.dedupe.insert(key, now);
-<<<<<<< HEAD
-            // PAN-361: the webhook cap; see `webhook_admit`.
-            if channel == 2 && !self.webhook_admit(now, 6 - tier as u8, &payload) {
-                raised.push("webhook_held");
-                continue;
-=======
         }
-        // PAN-361: at most `max_per_minute` webhook POSTs in any rolling
-        // 60 s. Over the cap, or while older alerts are already held, the
-        // alert is held for one summary that `flush_due` sends, so no new
-        // alert overtakes an older summary.
-        if channel == 2 {
-            if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
-                if self.webhook_held.count == 0 {
-                    info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
-                }
-                self.webhook_held.hold(held_rank, webhook_payload.clone());
-                return Some("webhook_held");
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
-            }
-            self.webhook_sent.push_back(now);
+        // PAN-361: the webhook cap; see `webhook_admit`.
+        if channel == 2 && !self.webhook_admit(now, held_rank, webhook_payload) {
+            return Some("webhook_held");
         }
         if channel == 0 {
             *bell = true;
@@ -1257,14 +1225,13 @@ mod webhook_rate_limit_tests;
 mod webhook_dns_guard_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "alerts/tests/health_alert_tests.rs"]
 mod health_alert_tests;
-=======
+
+#[cfg(test)]
 #[path = "alerts/tests/called_me_alert_tests.rs"]
 mod called_me_alert_tests;
 
 #[cfg(test)]
 #[path = "alerts/tests/logged_alert_tests.rs"]
 mod logged_alert_tests;
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc

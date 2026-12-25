@@ -7677,11 +7677,10 @@ mod fq_f9_placement_feed_when_disabled_tests {
 #[path = "autonomous/tests/fp_filter_poison_tests.rs"]
 mod fp_filter_poison_tests;
 
-<<<<<<< HEAD
 #[cfg(test)]
 #[path = "autonomous/tests/health_alert_wiring_tests.rs"]
 mod health_alert_wiring_tests;
-=======
+
 /// PAN-563: hands a logged contact to the alert dispatcher and rings the TUI
 /// bell when the bell admitted it, as the `DecodedMessage` arm does. Returns
 /// the detached HTTP deliveries; the caller never awaits them.
@@ -7707,7 +7706,6 @@ async fn alert_contact_logged(
 #[cfg(test)]
 #[path = "autonomous/tests/contact_logged_alert_tests.rs"]
 mod contact_logged_alert_tests;
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 
 /// Apply both operator edits and QSO-completion removal at the watchlist owner.
 pub(crate) fn apply_watchlist_edit(

@@ -17,12 +17,9 @@ on_logged = false
 [alerts.ntfy]
 enabled = false
 min_tier = "atno"
-<<<<<<< HEAD
-on_health = false
-=======
 on_called = false
+on_health = false
 on_logged = false
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 server = "https://ntfy.sh"
 topic = ""
 
@@ -31,12 +28,9 @@ allow_private_targets = false
 enabled = false
 max_per_minute = 10
 min_tier = "atno"
-<<<<<<< HEAD
-on_health = false
-=======
 on_called = false
+on_health = false
 on_logged = false
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 url = ""
 
 [audio]

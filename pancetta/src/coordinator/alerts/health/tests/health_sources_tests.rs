@@ -198,6 +198,7 @@ async fn health_alerts_never_change_a_tx_mute() {
         crate::priority_evaluator::CachedStationLookup::new(),
         Default::default(),
         false,
+        "",
     )
     .unwrap();
     let sources = HealthSources::from_coordinator(&c);

@@ -251,7 +251,6 @@ async fn a_lone_held_alert_posts_as_a_plain_decode_alert() {
     assert!(posted[1].get("count").is_none());
 }
 
-<<<<<<< HEAD
 /// PAN-564: a health alert counts toward `max_per_minute`, is held over the
 /// cap like a decode alert, posts alone as a plain `health_alert`, and keeps
 /// its `type` inside a summary while decode entries are stripped as before.
@@ -296,7 +295,24 @@ async fn health_alerts_share_the_cap_and_keep_their_type() {
     assert!(admitted && tasks.is_empty());
     d.flush_due(now + Duration::from_secs(61))
         .expect("the summary is due once the window has room")
-=======
+        .await
+        .unwrap();
+    let posted = bodies(&server).await;
+    assert_eq!(posted.len(), 2);
+    let summary = &posted[1];
+    assert_eq!(summary["type"], "decode_alert_summary");
+    assert_eq!(summary["count"], 26);
+    let alerts = summary["alerts"].as_array().unwrap();
+    assert_eq!(alerts[0]["type"], "health_alert");
+    assert_eq!(alerts[0]["condition"], "rig_link_lost");
+    for entry in alerts {
+        assert!(entry.get("source").is_none() && entry.get("version").is_none());
+    }
+    for entry in &alerts[1..] {
+        assert!(entry.get("type").is_none(), "{entry}");
+    }
+}
+
 /// PAN-563: called-me and logged-contact alerts count toward the cap, are
 /// held like decode alerts, lead the summary and keep their `type` there.
 #[tokio::test]
@@ -346,24 +362,12 @@ async fn called_and_logged_alerts_share_the_cap_and_lead_the_summary() {
 
     d.flush_due(Instant::now() + Duration::from_secs(61))
         .expect("summary due")
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
         .await
         .unwrap();
     let posted = bodies(&server).await;
     assert_eq!(posted.len(), 2);
     let summary = &posted[1];
     assert_eq!(summary["type"], "decode_alert_summary");
-<<<<<<< HEAD
-    assert_eq!(summary["count"], 26);
-    let alerts = summary["alerts"].as_array().unwrap();
-    assert_eq!(alerts[0]["type"], "health_alert");
-    assert_eq!(alerts[0]["condition"], "rig_link_lost");
-    for entry in alerts {
-        assert!(entry.get("source").is_none() && entry.get("version").is_none());
-    }
-    for entry in &alerts[1..] {
-        assert!(entry.get("type").is_none(), "{entry}");
-=======
     assert_eq!(summary["count"], 27);
     let listed = summary["alerts"].as_array().unwrap();
     assert_eq!(listed[0]["type"], "called_me_alert");
@@ -379,6 +383,5 @@ async fn called_and_logged_alerts_share_the_cap_and_lead_the_summary() {
         for key in ["type", "source", "version"] {
             assert!(!fields.contains_key(key), "{key} in {entry}");
         }
->>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
     }
 }

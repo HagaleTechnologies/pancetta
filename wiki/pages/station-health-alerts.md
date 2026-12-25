@@ -31,12 +31,12 @@ again when it recovers (`pancetta/src/coordinator/alerts/health.rs`, config
    restart of the Autonomous task does not work yet (follow-up ticket). The
    health watch lives on the coordinator (`health_watch`) so open alerts and
    dedupe stamps survive once that is fixed.
-7. **The CONFIG.md table uses dotted keys under `[alerts]`.** The rows are
-   `ntfy.on_health` and `webhook.on_health` under the
-   `### Station health alerts (`[alerts]`)` heading, because
-   `config_md_tables` takes a table's section from the nearest bracketed
-   heading. In Notes cells, backtick only `[alerts]` keys or explicit
-   `[section].key` references; payload names stay unquoted.
+7. **The CONFIG.md rows live in the per-target tables.** Since PAN-563
+   split the alert keys into `[alerts.ntfy]` and `[alerts.webhook]` tables,
+   `on_health` is a row in each, because `config_md_tables` takes a table's
+   section from the nearest bracketed heading. In those Notes cells, a key
+   from `[alerts]` needs the explicit `[alerts].dedupe_secs` form; payload
+   names stay unquoted.
 8. **`serialized_key_consumers` needs a reader outside the config crate.**
    A new key fails that floor until production code reads it;
    `AlertDispatcher::health_enabled` is the reader here.
