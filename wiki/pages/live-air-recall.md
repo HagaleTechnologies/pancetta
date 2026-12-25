@@ -28,7 +28,8 @@
   180,000-sample recordings and the station's FT8 window is 162,000
   samples, so truth imported on one geometry does not score the other.
   `run` decodes each WAV as recorded (`--window recorded`) and prints the
-  samples per window.
+  samples per window. `score` refuses a run file whose `decoded_samples`
+  for a window differs from the `samples` its truth was imported from.
 
 - The ft8_lib leg's DT convention sits a median 0.16 s later than the
   native decoder's (native minus jt9 +0.50 s, ft8_lib minus jt9 +0.66 s on

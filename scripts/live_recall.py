@@ -788,6 +788,16 @@ def score(manifest: dict, run: dict, budget: Optional[int] = None) -> dict:
             raise UsageError(
                 f"run window {r.get('path')} (sha256 {r.get('sha256')}) is not an imported window of {name}"
             )
+        # jt9 truth changes with window geometry, so a run that decoded a
+        # different sample count than the truth was imported from (e.g.
+        # opt_profile --window production on a longer recording) is refused.
+        decoded = r.get("decoded_samples", r.get("samples"))
+        expected = by_sha[r["sha256"]].get("samples")
+        if decoded != expected:
+            raise UsageError(
+                f"run window {r.get('path')} decoded {decoded} samples, but {name}'s jt9 truth for it was "
+                f"imported from {expected} samples; rerun opt_profile with --window recorded"
+            )
         rec_sha[r["path"]] = r["sha256"]
     present = set(rec_sha.values())
     for w in imported:

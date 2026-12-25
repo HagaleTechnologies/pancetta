@@ -911,6 +911,18 @@ class ScoreCommand(unittest.TestCase):
         self.assertIn("deadbeef", err)
         self.assertIn("not an imported window", err)
 
+    def test_score_refuses_run_decoded_on_other_geometry(self):
+        # opt_profile --window production over a 180,000-sample recording:
+        # same file sha256, but only 162,000 samples decoded.
+        m, r = self.mixed()
+        r["recordings"][0]["decoded_samples"] = 162000
+        self.dump(m, r)
+        code, out, err = call(["score", "--manifest", self.mp, "--run", self.rp])
+        self.assertEqual(code, 2)
+        self.assertIn("decoded 162000 samples", err)
+        self.assertIn("180000", err)
+        self.assertIn("--window recorded", err)
+
     def test_candidate_pass_mismatch_warns(self):
         m, r = self.mixed()
         r["candidates"][0]["native_texts"] = ["CQ R1R FN42"]
