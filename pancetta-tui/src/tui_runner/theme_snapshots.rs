@@ -527,6 +527,7 @@ fn populate_fixture(mut app: App) -> App {
         decode_panic_count: 0,
         wdt_panic_count: 0,
         clock_skew_warning_s: None,
+        development_build: false,
     });
     app.waterfall_data = (0..20).map(|row| vec![row as f32 / 19.0; 64]).collect();
 

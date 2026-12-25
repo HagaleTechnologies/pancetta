@@ -378,6 +378,9 @@ pub struct PipelineHealth {
     /// the first probe is pending, the server is unreachable, or the clock
     /// is in spec. Positive = local clock behind UTC (SLOW).
     pub clock_skew_warning_s: Option<f64>,
+    /// PAN-588: the station binary was built with the development profile,
+    /// so the decoder completes fewer trials within its wall-clock budget.
+    pub development_build: bool,
 }
 
 /// Per-QSO entry for the QSO-detail panel. Batch 94: populated live
