@@ -679,6 +679,58 @@ fn info_shows_the_build_identity() {
         assert!(body.contains(&expected), "missing {expected}");
     }
 }
+
+/// PAN-588: a development build says so in its startup log and in `info`;
+/// a release build logs nothing about its profile.
+#[test]
+fn startup_log_and_info_name_the_build_profile() {
+    const WARNING: &str = "Development build: decode yield is reduced. Run the release build: cargo build --release -p pancetta";
+    let scratch = Scratch::new();
+    let out = scratch
+        .command()
+        .args(["--headless", "--wav", DEMO_WAV])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let file = scratch.log_file_lines();
+    assert!(!file.is_empty(), "log file is empty");
+    let development = cfg!(debug_assertions);
+    if development {
+        let warned = |line: &str| line.contains("WARN") && line.contains(WARNING);
+        assert_eq!(stdout.lines().filter(|l| warned(l)).count(), 1, "{stdout}");
+        assert_eq!(file.iter().filter(|l| warned(l)).count(), 1, "{file:#?}");
+        // Logged directly after the data directory line.
+        let lines: Vec<&str> = stdout.lines().collect();
+        let at = lines.iter().position(|l| warned(l)).unwrap();
+        assert!(
+            at > 0 && lines[at - 1].contains("Data directory:"),
+            "{stdout}"
+        );
+    } else {
+        assert!(!stdout.contains("Development build"), "{stdout}");
+        assert!(
+            file.iter().all(|l| !l.contains("Development build")),
+            "{file:#?}"
+        );
+    }
+
+    let out = scratch.command().arg("info").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let body = String::from_utf8(out.stdout).unwrap();
+    let expected = if development {
+        "Build profile: development"
+    } else {
+        "Build profile: release"
+    };
+    let lines: Vec<&str> = body.lines().collect();
+    let target = lines
+        .iter()
+        .position(|l| l.starts_with("Target: "))
+        .unwrap_or_else(|| panic!("no Target line: {body}"));
+    assert_eq!(lines.get(target + 1).copied(), Some(expected), "{body}");
+}
+
 #[test]
 fn completions_zsh_prints_a_script_and_touches_nothing() {
     let scratch = Scratch::new();

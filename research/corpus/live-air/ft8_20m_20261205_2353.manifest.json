@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "kind": "pancetta-live-air-set",
+  "name": "ft8_20m_20261205_2353",
+  "description": "sophon, 20m FT8, 2026-12-05 23:53Z-23:57Z (PAN-533)",
+  "station": "sophon",
+  "band": "20m",
+  "protocol": "ft8",
+  "wav_root": null,
+  "where_to_find": "sophon live buffer (evicted; copy first) or the NAS month shard 2026-12 under pancetta-wav-corpus",
+  "jt9": null,
+  "windows": [
+    {
+      "slot_utc": "2026-12-05T23:53:00Z",
+      "file": "ft8_20261205_235313_20m.wav",
+      "expected_jt9_count": 42,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:53:15Z",
+      "file": "ft8_20261205_235328_20m.wav",
+      "expected_jt9_count": 34,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:53:30Z",
+      "file": "ft8_20261205_235343_20m.wav",
+      "expected_jt9_count": 36,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:53:45Z",
+      "file": "ft8_20261205_235358_20m.wav",
+      "expected_jt9_count": 36,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:54:00Z",
+      "file": "ft8_20261205_235413_20m.wav",
+      "expected_jt9_count": 40,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:54:15Z",
+      "file": "ft8_20261205_235428_20m.wav",
+      "expected_jt9_count": 37,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:54:30Z",
+      "file": "ft8_20261205_235443_20m.wav",
+      "expected_jt9_count": 37,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:54:45Z",
+      "file": "ft8_20261205_235458_20m.wav",
+      "expected_jt9_count": 42,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:55:00Z",
+      "file": "ft8_20261205_235513_20m.wav",
+      "expected_jt9_count": 33,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:55:15Z",
+      "file": "ft8_20261205_235528_20m.wav",
+      "expected_jt9_count": 38,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:55:30Z",
+      "file": "ft8_20261205_235543_20m.wav",
+      "expected_jt9_count": 34,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:55:45Z",
+      "file": "ft8_20261205_235558_20m.wav",
+      "expected_jt9_count": 38,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:56:00Z",
+      "file": "ft8_20261205_235613_20m.wav",
+      "expected_jt9_count": 32,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:56:15Z",
+      "file": "ft8_20261205_235628_20m.wav",
+      "expected_jt9_count": 37,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:56:30Z",
+      "file": "ft8_20261205_235643_20m.wav",
+      "expected_jt9_count": 41,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:56:45Z",
+      "file": "ft8_20261205_235658_20m.wav",
+      "expected_jt9_count": null,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:57:00Z",
+      "file": "ft8_20261205_235713_20m.wav",
+      "expected_jt9_count": 32,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:57:15Z",
+      "file": "ft8_20261205_235728_20m.wav",
+      "expected_jt9_count": null,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:57:30Z",
+      "file": "ft8_20261205_235743_20m.wav",
+      "expected_jt9_count": null,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    },
+    {
+      "slot_utc": "2026-12-05T23:57:45Z",
+      "file": "ft8_20261205_235758_20m.wav",
+      "expected_jt9_count": null,
+      "status": "pending",
+      "sha256": null,
+      "samples": null,
+      "jt9_count": null,
+      "truth": null
+    }
+  ]
+}

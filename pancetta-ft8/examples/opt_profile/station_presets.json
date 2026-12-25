@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "source": "pancetta/src/coordinator/effort.rs apply_effort_overrides, FT8; guarded by pancetta/src/coordinator/tests/station_presets_tests.rs",
+  "presets": {
+    "eco":      {"budget_ms": 1,    "fields": {"fine_sync_enabled": true,  "impulse_robust_llr": 6.0, "max_decode_passes": 1, "time_varying_subtraction_enabled": false}},
+    "standard": {"budget_ms": 250,  "fields": {"fine_sync_enabled": false, "impulse_robust_llr": 6.0, "max_decode_passes": 1, "time_varying_subtraction_enabled": false}},
+    "deep":     {"budget_ms": 1000, "fields": {"fine_sync_enabled": false, "impulse_robust_llr": 6.0, "max_decode_passes": 1, "time_varying_subtraction_enabled": false}}
+  }
+}
