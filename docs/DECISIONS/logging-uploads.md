@@ -291,3 +291,20 @@ Pancetta appends every native decode it shows the operator, and every frame it t
 - **D17. Invariant I47.** Lines are recorded only from the native decode loop's `relay_native_decode` and the two TX-log append sites, through the non-blocking `DecodeHistory::record`. Nothing on the decode or TX path waits on it. `--replay` and `enabled = false` write and delete nothing. Hooking the producer side, not `ft8_to_tui_tx`, keeps external WSJT-X UDP decodes out (that channel carries them too). `producer_guard_tests.rs` and the WSJT-X ingest source guard enforce it.
 
 Out of scope: a TUI search screen, a database of decodes, yearly or size-based files, `--wav` decodes, fsync per write, and reading an existing WSJT-X `ALL.TXT`. Automated coverage only; no third-party ALL.TXT reader checked yet.
+
+## PSKReporter heard-by (PAN-569)
+
+**Status:** implemented, unreleased. Automated coverage against a local mock server only; not yet checked against pskreporter.info.
+
+When nobody answers, the operator cannot tell a dead band from a transmit problem. PSKReporter knows who heard us, so pancetta asks it and shows the answer in the TUI.
+
+- **Replace, don't patch, the client.** The old JSON query client had no caller, parsed JSON, slept instead of refusing, and armed its rate limit only on success. `pancetta_dx::pskreporter::heard_by::HeardByClient` replaces it. The uploader is untouched.
+- **Request.** `GET https://retrieve.pskreporter.info/query?senderCallsign=<CALL>&flowStartSeconds=-1800&rronly=1&noactive=1`, User-Agent `pancetta/<version>`. No `appcontact`, no email, no grid. No `rptlimit` (the server ignores it), no `lastseqno` (each reply replaces the set), no `mode`.
+- **The floor lives in the client.** `MIN_QUERY_INTERVAL` is 300 s on a monotonic clock, checked and stamped under one lock before any I/O, so a 503, a timeout or a parse failure also holds the next query back. No config key changes it. The coordinator timer is 310 s, because a 300 s timer would be refused every other tick.
+- **Opt-in.** `[network.psk_reporter.heard_by] enabled`, default `false`. Uploads and queries are separate consents. Never under `--replay`, never for `N0CALL` or a callsign the rule rejects; that case logs one Diagnostics warning.
+- **When.** Only within 30 minutes of a key-down (`last_ptt_on_ms`). Start-up never queries, because the stamp is 0.
+- **Bounds and hostile text.** The reply is read through `body::text_within` with a 1 MiB cap, kept to one report per receiver and band (newest kept), and capped at the 500 newest reports. A receiver callsign must be 1-20 characters of `A-Z 0-9 / -` after trimming and upper-casing; anything else drops the record rather than stripping it. The TUI applies the same rule again. `receiverRegion` is never read.
+- **Display only.** The task writes a snapshot the TUI relay forwards as `TuiMessage::HeardBy` when its revision moves; nothing reaches the message bus, scoring, power or autonomous choices. The component is `PskReporterHeardBy`, `DegradeOnly`. The rule is invariant I49.
+- **Distances.** Computed once per reply from the station grid. An invalid grid, or the shipped `AA00aa`, gives unknown distances.
+
+External step: the operator enables it on the station, calls CQ for a cycle, waits for the next five-minute check, presses `Shift+Y`, and compares the list with pskreporter.info for the same callsign.

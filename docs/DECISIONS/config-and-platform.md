@@ -672,7 +672,7 @@ beside each client, not config:
   status, with the outcome set by the HTTP status. The cqdx, QRZ Logbook and eQSL error bodies are
   read only up to 4 KiB, so an error message carries at most that much of the body. Budgets: cqdx
   JSON 10 MiB, cqdx `log_qso` 2xx 64 KiB, QRZ XML 64 KiB, QRZ Logbook/eQSL 64 KiB, ClubLog 4 KiB,
-  LoTW pages 1 MiB and report 64 MiB, PSKReporter query 16 MiB, `pancetta pair` 64 KiB with a 30 s
+  LoTW pages 1 MiB and report 64 MiB, PSKReporter heard-by 1 MiB, `pancetta pair` 64 KiB with a 30 s
   timeout. `pancetta-dx` decodes text the way `Response::text` does (Content-Type charset, BOM
   sniffing).
 - **DX cluster.** Telnet lines longer than 4096 bytes (line ending included) are discarded without

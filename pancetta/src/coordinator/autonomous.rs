@@ -2317,14 +2317,13 @@ impl super::ApplicationCoordinator {
                 // for the pure arithmetic and `pancetta_core::slot_timer`'s tests for
                 // the FT8-byte-identical proof.
                 //
-                // 250ms: this loop's OTHER select arm (the decode-drain
-                // sub-future below) already busy-polls every scheduler
-                // pass, so this adds one `UtcTimestamp::now()` call plus an
-                // atomic load every 250ms -- negligible next to that
-                // existing cost -- while staying comfortably under FT2's
-                // 3.2s slot length (well under half, so a mode switch to
-                // FT2 is never more than ~250ms late picking up the new
-                // cadence).
+                // 250ms: this poll is the task's only periodic wake-up; the
+                // other select arm waits on `DurableInbox::recv` and wakes
+                // only when a message arrives (PAN-583). Each poll costs one
+                // `UtcTimestamp::now()` call plus an atomic load, while
+                // staying comfortably under FT2's 3.2s slot length (well
+                // under half, so a mode switch to FT2 is never more than
+                // ~250ms late picking up the new cadence).
                 const SLOT_POLL_PERIOD: Duration = Duration::from_millis(250);
                 let mut slot_poll_interval = tokio::time::interval(SLOT_POLL_PERIOD);
                 slot_poll_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -3439,205 +3438,207 @@ impl super::ApplicationCoordinator {
                             } // end `if slot_due` (PAN-72 Fix A mode-aware gate)
                         }
 
-                        _ = async {
-                            loop {
-                                match auto_inbox.try_recv() {
-                                    Ok(message) => {
-                                        match message.message_type {
-                                            MessageType::WatchlistEdit { callsign, action } => {
-                                                let mut op = operator.lock().await;
-                                                apply_watchlist_edit(&mut op, &callsign, action);
-                                                let pinned = op.pinned_watchlist_callsigns();
-                                                watchlist_config.write().await.watchlist.pinned = pinned.clone();
-                                                if let Some(tx) = &headless_persist { let _ = tx.send(pinned.clone()); }
-                                                let _ = message_bus.send_message(ComponentMessage::new(
-                                                    ComponentId::Autonomous, ComponentId::Tui,
-                                                    MessageType::DxWatchlistUpdate { callsigns: op.watchlist_callsigns(), pinned },
-                                                    Instant::now(),
-                                                )).await;
-                                            }
-                                            MessageType::ContactLogged(logged) => {
-                                                // PAN-563: one logged-contact alert per contact,
-                                                // deliveries detached like decode alerts.
-                                                let _deliveries =
-                                                    alert_contact_logged(&mut alerts, &logged, &message_bus).await;
-                                            }
-                                            MessageType::DecodedMessage(decoded_msg) => {
-                                                let pins = operator.lock().await.pinned_watchlist_callsigns();
-                                                let (bell, _deliveries) = alerts.on_decode(
-                                                    &decoded_msg, operating_frequency_hz.load(Ordering::Relaxed), &pins,
-                                                );
-                                                if bell {
-                                                    let _ = message_bus.send_message(ComponentMessage::new(
-                                                        ComponentId::Autonomous, ComponentId::Tui,
-                                                        MessageType::AlertBell, Instant::now(),
-                                                    )).await;
-                                                }
-                                                // PAN-69: drop at push time — a decode captured on a since-left
-                                                // band must not enter slot_messages at all: every consumer of the
-                                                // list (slot-activity stats, frequency allocator occupancy, decode
-                                                // history, pending_cqs, collision-listen, plan_slot_transmissions)
-                                                // treats a stale decode as equally untrustworthy.
-                                                if crate::coordinator::is_stale_band_decode(
-                                                    decoded_msg.captured_dial_hz,
-                                                    operating_frequency_hz.load(Ordering::Relaxed),
-                                                ) {
-                                                    debug!(
-                                                        "Autonomous: dropping decode captured on a prior band \
-                                                         (band switch happened mid-decode)"
-                                                    );
-                                                } else {
-                                                    slot_messages.push(pancetta_qso::DecodedMessageInfo {
-                                                        callsign: decoded_msg.message.from_callsign.clone(),
-                                                        frequency_hz: decoded_msg.frequency_offset,
-                                                        snr: decoded_msg.snr_db as i32,
-                                                        message_text: decoded_msg.text.clone(),
-                                                        slot_parity: decoded_msg.slot_parity,
-                                                        // hb-103 (Batch 32): plumb through for the
-                                                        // content-score TX gate in autonomous.decide().
-                                                        confidence: Some(decoded_msg.confidence),
-                                                        time_offset_s: Some(decoded_msg.time_offset),
-                                                        // hb-247 (Batch 81): v3 lateness term source.
-                                                        decode_origin: decoded_msg
-                                                            .confidence_features
-                                                            .as_ref()
-                                                            .and_then(|c| c.decode_origin),
-                                                        // PAN-68: keep the decode's own window dial so the slot-tick
-                                                        // cqdx report never reads the live atomic for a heard-on band.
-                                                        captured_dial_hz: decoded_msg.captured_dial_hz,
-                                                    });
-                                                }
-                                            }
-                                            // PAN-38: a dispatched self-CQ
-                                            // failed downstream (radio/CAT
-                                            // error, subsystem race) after
-                                            // every pre-dispatch gate had
-                                            // already permitted it — no QSO
-                                            // was actually opened, so roll
-                                            // back exactly this attempt's
-                                            // speculative streak/offset
-                                            // mutations. A no-op if a later
-                                            // self-CQ attempt has already
-                                            // superseded the snapshot.
-                                            MessageType::QsoMessage(
-                                                crate::message_bus::QsoMessage::AutonomousCqDispatchFailed {
-                                                    attempt_id,
-                                                },
-                                            ) => {
-                                                let mut op = operator.lock().await;
-                                                op.restore_cq_state_for_attempt(attempt_id);
-                                                drop(op);
-                                                // PAN-38 round 2: since
-                                                // AutonomousCqOpened is now
-                                                // sent BEFORE dispatch
-                                                // (round 2), a synchronous
-                                                // start_cq_with_id failure
-                                                // (or a cross-parity
-                                                // deferral before dispatch)
-                                                // can leave a
-                                                // pending_self_cq_qsos entry
-                                                // for a QSO that was never
-                                                // actually created — no
-                                                // TransmitComplete will ever
-                                                // arrive to remove it.
-                                                // Linear scan-and-remove by
-                                                // value is fine: this map
-                                                // holds at most one or two
-                                                // entries in practice (a
-                                                // self-CQ only fires when
-                                                // idle).
-                                                pending_self_cq_qsos
-                                                    .retain(|_, id| *id != attempt_id);
-                                                // PAN-43/45 follow-up (Codex
-                                                // round 3 on PR #342): mirrors
-                                                // the queue-independent
-                                                // fallback drain's own
-                                                // tombstone recording (see its
-                                                // doc comment) -- kept in sync
-                                                // for defensiveness even
-                                                // though pure message-bus
-                                                // ordering already protects
-                                                // this specific path today.
-                                                record_rolled_back_attempt_tombstone(
-                                                    &mut rolled_back_attempt_tombstones,
-                                                    attempt_id,
-                                                );
-                                            }
-                                            // PAN-38 round 1: record the
-                                            // qso_id <-> attempt_id link for a
-                                            // self-CQ whose `start_cq`
-                                            // succeeded, so a later
-                                            // TransmitComplete failure for
-                                            // this exact QSO can be
-                                            // correlated back to it below.
-                                            MessageType::QsoMessage(
-                                                crate::message_bus::QsoMessage::AutonomousCqOpened {
-                                                    qso_id,
-                                                    attempt_id,
-                                                },
-                                            ) => {
-                                                // PAN-43/45 follow-up (Codex
-                                                // round 3 on PR #342): the
-                                                // queue-independent fallback
-                                                // rollback can process THIS
-                                                // exact attempt_id before this
-                                                // Open message -- still
-                                                // sitting queued at that point
-                                                // -- ever gets processed. That
-                                                // rollback already fully
-                                                // undid the attempt; inserting
-                                                // now would create an entry
-                                                // for a QSO that was never
-                                                // actually kept alive, which
-                                                // no TransmitComplete would
-                                                // ever arrive to remove.
-                                                if !consume_rolled_back_attempt_tombstone(
-                                                    &mut rolled_back_attempt_tombstones,
-                                                    attempt_id,
-                                                ) {
-                                                    pending_self_cq_qsos.insert(qso_id, attempt_id);
-                                                }
-                                            }
-                                            // PAN-38 round 1 (Codex): `start_cq`
-                                            // succeeding only means the QSO
-                                            // object was created and its
-                                            // opening MessageToSend handed to
-                                            // the TX worker -- the actual
-                                            // radio/CAT transmission can still
-                                            // fail, reported here. If it
-                                            // belongs to a still-pending
-                                            // self-CQ, roll back the same way
-                                            // a synchronous start_cq failure
-                                            // already does. Every completion
-                                            // (success or failure) for a
-                                            // tracked qso_id clears the entry
-                                            // either way, so this map never
-                                            // grows unbounded.
-                                            MessageType::TransmitComplete {
-                                                success,
-                                                qso_id: Some(qso_id),
-                                                attempt_id,
-                                                ..
-                                            } => {
-                                                settle_self_cq_completion(
-                                                    &operator,
-                                                    &mut pending_self_cq_qsos,
-                                                    &qso_id,
-                                                    success,
-                                                    attempt_id,
-                                                ).await;
-                                            }
-                                            _ => {}
+                        // PAN-583: wait on the inbox instead of polling it.
+                        // `recv` is cancel-safe (only its synchronous
+                        // `try_recv` takes a message), so the slot-poll arm
+                        // winning the race loses nothing. The handlers run
+                        // here in the arm body, which `select!` never
+                        // cancels, so an edit waiting on the operator lock
+                        // is no longer dropped by a slot poll. Whatever is
+                        // already queued is drained before the next slot
+                        // poll, as before.
+                        message = auto_inbox.recv() => {
+                            let mut next = Some(message);
+                            while let Some(message) = next.take() {
+                                match message.message_type {
+                                    MessageType::WatchlistEdit { callsign, action } => {
+                                        let mut op = operator.lock().await;
+                                        apply_watchlist_edit(&mut op, &callsign, action);
+                                        let pinned = op.pinned_watchlist_callsigns();
+                                        watchlist_config.write().await.watchlist.pinned = pinned.clone();
+                                        if let Some(tx) = &headless_persist { let _ = tx.send(pinned.clone()); }
+                                        let _ = message_bus.send_message(ComponentMessage::new(
+                                            ComponentId::Autonomous, ComponentId::Tui,
+                                            MessageType::DxWatchlistUpdate { callsigns: op.watchlist_callsigns(), pinned },
+                                            Instant::now(),
+                                        )).await;
+                                    }
+                                    MessageType::ContactLogged(logged) => {
+                                        // PAN-563: one logged-contact alert per contact,
+                                        // deliveries detached like decode alerts.
+                                        let _deliveries =
+                                            alert_contact_logged(&mut alerts, &logged, &message_bus).await;
+                                    }
+                                    MessageType::DecodedMessage(decoded_msg) => {
+                                        let pins = operator.lock().await.pinned_watchlist_callsigns();
+                                        let (bell, _deliveries) = alerts.on_decode(
+                                            &decoded_msg, operating_frequency_hz.load(Ordering::Relaxed), &pins,
+                                        );
+                                        if bell {
+                                            let _ = message_bus.send_message(ComponentMessage::new(
+                                                ComponentId::Autonomous, ComponentId::Tui,
+                                                MessageType::AlertBell, Instant::now(),
+                                            )).await;
+                                        }
+                                        // PAN-69: drop at push time — a decode captured on a since-left
+                                        // band must not enter slot_messages at all: every consumer of the
+                                        // list (slot-activity stats, frequency allocator occupancy, decode
+                                        // history, pending_cqs, collision-listen, plan_slot_transmissions)
+                                        // treats a stale decode as equally untrustworthy.
+                                        if crate::coordinator::is_stale_band_decode(
+                                            decoded_msg.captured_dial_hz,
+                                            operating_frequency_hz.load(Ordering::Relaxed),
+                                        ) {
+                                            debug!(
+                                                "Autonomous: dropping decode captured on a prior band \
+                                                 (band switch happened mid-decode)"
+                                            );
+                                        } else {
+                                            slot_messages.push(pancetta_qso::DecodedMessageInfo {
+                                                callsign: decoded_msg.message.from_callsign.clone(),
+                                                frequency_hz: decoded_msg.frequency_offset,
+                                                snr: decoded_msg.snr_db as i32,
+                                                message_text: decoded_msg.text.clone(),
+                                                slot_parity: decoded_msg.slot_parity,
+                                                // hb-103 (Batch 32): plumb through for the
+                                                // content-score TX gate in autonomous.decide().
+                                                confidence: Some(decoded_msg.confidence),
+                                                time_offset_s: Some(decoded_msg.time_offset),
+                                                // hb-247 (Batch 81): v3 lateness term source.
+                                                decode_origin: decoded_msg
+                                                    .confidence_features
+                                                    .as_ref()
+                                                    .and_then(|c| c.decode_origin),
+                                                // PAN-68: keep the decode's own window dial so the slot-tick
+                                                // cqdx report never reads the live atomic for a heard-on band.
+                                                captured_dial_hz: decoded_msg.captured_dial_hz,
+                                            });
                                         }
                                     }
-                                    Err(crossbeam_channel::TryRecvError::Empty) => {
-                                        tokio::task::yield_now().await;
-                                        break;
+                                    // PAN-38: a dispatched self-CQ
+                                    // failed downstream (radio/CAT
+                                    // error, subsystem race) after
+                                    // every pre-dispatch gate had
+                                    // already permitted it — no QSO
+                                    // was actually opened, so roll
+                                    // back exactly this attempt's
+                                    // speculative streak/offset
+                                    // mutations. A no-op if a later
+                                    // self-CQ attempt has already
+                                    // superseded the snapshot.
+                                    MessageType::QsoMessage(
+                                        crate::message_bus::QsoMessage::AutonomousCqDispatchFailed {
+                                            attempt_id,
+                                        },
+                                    ) => {
+                                        let mut op = operator.lock().await;
+                                        op.restore_cq_state_for_attempt(attempt_id);
+                                        drop(op);
+                                        // PAN-38 round 2: since
+                                        // AutonomousCqOpened is now
+                                        // sent BEFORE dispatch
+                                        // (round 2), a synchronous
+                                        // start_cq_with_id failure
+                                        // (or a cross-parity
+                                        // deferral before dispatch)
+                                        // can leave a
+                                        // pending_self_cq_qsos entry
+                                        // for a QSO that was never
+                                        // actually created — no
+                                        // TransmitComplete will ever
+                                        // arrive to remove it.
+                                        // Linear scan-and-remove by
+                                        // value is fine: this map
+                                        // holds at most one or two
+                                        // entries in practice (a
+                                        // self-CQ only fires when
+                                        // idle).
+                                        pending_self_cq_qsos
+                                            .retain(|_, id| *id != attempt_id);
+                                        // PAN-43/45 follow-up (Codex
+                                        // round 3 on PR #342): mirrors
+                                        // the queue-independent
+                                        // fallback drain's own
+                                        // tombstone recording (see its
+                                        // doc comment) -- kept in sync
+                                        // for defensiveness even
+                                        // though pure message-bus
+                                        // ordering already protects
+                                        // this specific path today.
+                                        record_rolled_back_attempt_tombstone(
+                                            &mut rolled_back_attempt_tombstones,
+                                            attempt_id,
+                                        );
                                     }
-                                    Err(crossbeam_channel::TryRecvError::Disconnected) => break,
+                                    // PAN-38 round 1: record the
+                                    // qso_id <-> attempt_id link for a
+                                    // self-CQ whose `start_cq`
+                                    // succeeded, so a later
+                                    // TransmitComplete failure for
+                                    // this exact QSO can be
+                                    // correlated back to it below.
+                                    MessageType::QsoMessage(
+                                        crate::message_bus::QsoMessage::AutonomousCqOpened {
+                                            qso_id,
+                                            attempt_id,
+                                        },
+                                    ) => {
+                                        // PAN-43/45 follow-up (Codex
+                                        // round 3 on PR #342): the
+                                        // queue-independent fallback
+                                        // rollback can process THIS
+                                        // exact attempt_id before this
+                                        // Open message -- still
+                                        // sitting queued at that point
+                                        // -- ever gets processed. That
+                                        // rollback already fully
+                                        // undid the attempt; inserting
+                                        // now would create an entry
+                                        // for a QSO that was never
+                                        // actually kept alive, which
+                                        // no TransmitComplete would
+                                        // ever arrive to remove.
+                                        if !consume_rolled_back_attempt_tombstone(
+                                            &mut rolled_back_attempt_tombstones,
+                                            attempt_id,
+                                        ) {
+                                            pending_self_cq_qsos.insert(qso_id, attempt_id);
+                                        }
+                                    }
+                                    // PAN-38 round 1 (Codex): `start_cq`
+                                    // succeeding only means the QSO
+                                    // object was created and its
+                                    // opening MessageToSend handed to
+                                    // the TX worker -- the actual
+                                    // radio/CAT transmission can still
+                                    // fail, reported here. If it
+                                    // belongs to a still-pending
+                                    // self-CQ, roll back the same way
+                                    // a synchronous start_cq failure
+                                    // already does. Every completion
+                                    // (success or failure) for a
+                                    // tracked qso_id clears the entry
+                                    // either way, so this map never
+                                    // grows unbounded.
+                                    MessageType::TransmitComplete {
+                                        success,
+                                        qso_id: Some(qso_id),
+                                        attempt_id,
+                                        ..
+                                    } => {
+                                        settle_self_cq_completion(
+                                            &operator,
+                                            &mut pending_self_cq_qsos,
+                                            &qso_id,
+                                            success,
+                                            attempt_id,
+                                        ).await;
+                                    }
+                                    _ => {}
                                 }
+                                next = auto_inbox.try_recv().ok();
                             }
-                        } => {}
+                        }
                     }
 
                     if shutdown.load(Ordering::Acquire) {
@@ -6643,11 +6644,9 @@ mod rolled_back_attempt_tombstone_tests {
 /// `start_autonomous_component` itself, not in a function that can be
 /// extracted and called directly. They wait for one real FT8 slot boundary
 /// (bounded by ~15s, the same cadence the production loop aligns to) rather
-/// than paused/mocked tokio time, because the loop busy-polls a
-/// `tokio::select!` arm every scheduler pass (a decode-drain sub-future that
-/// resolves almost immediately whenever the channel is empty) which would
-/// starve `tokio::time::advance()`'s requirement that the runtime go idle
-/// before jumping the clock.
+/// than paused/mocked tokio time, because the slot timer reads the
+/// coordinator's wall-clock `SlotClock` (I43), which paused tokio time does
+/// not move.
 #[cfg(test)]
 #[path = "autonomous"]
 mod fq_f9_placement_feed_when_disabled_tests {
@@ -6755,6 +6754,10 @@ mod fq_f9_placement_feed_when_disabled_tests {
     #[cfg(test)]
     #[path = "tests/odd_injection_tests.rs"]
     mod odd_injection_tests;
+
+    #[cfg(test)]
+    #[path = "tests/inbox_wait_tests.rs"]
+    mod inbox_wait_tests;
 
     #[tokio::test]
     async fn pan302_file_disable_stops_new_calls_within_one_slot() {
