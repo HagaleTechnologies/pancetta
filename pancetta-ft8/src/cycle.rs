@@ -86,7 +86,9 @@ fn fit_to_len(samples: &[f32], len: usize) -> Vec<f32> {
 /// table learns from every decode (`decoder.rs`), so a later cycle through
 /// the same instance can resolve a hashed callsign that a fresh instance
 /// renders as `<...>` — the same learned-table behaviour the station's
-/// long-lived decoder has. The post-merge unresolved-hash twin suppression
+/// long-lived decoder has. The carried table holds the
+/// [`LEARNED_CALLSIGN_LIMIT`](crate::message::LEARNED_CALLSIGN_LIMIT) (512)
+/// most recently heard callsigns (PAN-610). The post-merge unresolved-hash twin suppression
 /// (see [`Self::decode_cycle`]) keeps that difference from ever surfacing as
 /// duplicate decodes of one physical signal.
 ///
