@@ -40,7 +40,11 @@
 //!
 //! Built in Batch 50 (2026-06-09) for the legacy 21-trial fine-FFT
 //! fallback (`pancetta_ft8::decoder::par_extract_symbols_complex`), which
-//! is still its production consumer — measured then at -2 TPs on the
+//! is still its production consumer. Since PAN-584 the sweep's default
+//! trials read a kernel-table tone bank instead, so this tracker path is
+//! the only caller of that FFT extraction: the tracker's mix depends on
+//! absolute sample phase and running state, which no precomputed table
+//! can describe. Measured then at -2 TPs on the
 //! hard-200 corpus ("HF static signals; tracker adds drift noise",
 //! `research/experiments/2026-06-09-batch-50.md`). Task W3.6
 //! (decoder-TP-sensitivity plan, Workstream 3, 2026-07-08) wired this

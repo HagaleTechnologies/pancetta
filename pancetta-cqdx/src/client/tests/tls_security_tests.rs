@@ -38,12 +38,27 @@ fn untrusted_rejection_text_accepts_webpki_wording() {
 }
 #[test]
 fn untrusted_rejection_text_accepts_apple_wording_only_on_macos() {
-    for text in [
-        "invalid peer certificate: other(\"certificate is not standards compliant\")",
-        "invalid peer certificate: \"localhost\" certificate is not trusted",
-    ] {
-        assert!(fixture::is_untrusted_rejection_text(text, true), "{text}");
-        assert!(!fixture::is_untrusted_rejection_text(text, false), "{text}");
+    // PAN-515: the text macOS 26.7.3 printed, normalized as `rejects_untrusted` does.
+    let observed = "error sending request for url (https://127.0.0.1:PORT/); client error (Connect); invalid peer certificate: Other(OtherError(\"“localhost” certificate is not standards compliant: -67901\"))"
+        .to_ascii_lowercase();
+    assert!(
+        fixture::is_untrusted_rejection_text(&observed, true),
+        "{observed}"
+    );
+    assert!(
+        !fixture::is_untrusted_rejection_text(&observed, false),
+        "{observed}"
+    );
+}
+#[test]
+fn untrusted_rejection_text_refuses_apple_wording_the_mac_never_printed() {
+    // PAN-515: "not trusted" came from reading code; the Mac never printed it.
+    let text = "invalid peer certificate: \"localhost\" certificate is not trusted";
+    for macos in [false, true] {
+        assert!(
+            !fixture::is_untrusted_rejection_text(text, macos),
+            "{text} (macos = {macos})"
+        );
     }
 }
 #[test]

@@ -144,9 +144,8 @@ fn split_attempt_equals_whole_attempt() {
         base: &DecodeContext,
         candidate: &CostasCandidate,
     ) -> (Key, Key, u32) {
-        let sps = decoder.protocol_params.samples_per_symbol(SAMPLE_RATE);
-        let mut buf = vec![Complex::new(0.0, 0.0); sps];
-        let run = |part: AttemptPart, stats: &FftFallbackStats, buf: &mut [Complex<f64>]| {
+        let mut buf = SweepScratch::new(&decoder.protocol_params, &decoder.symbol_fft);
+        let run = |part: AttemptPart, stats: &FftFallbackStats, buf: &mut SweepScratch| {
             let ctx = sweep_ctx(base, stats, DecodeBudget::unlimited(), None);
             par_decode_candidate_part(&ctx, candidate, &decoder.ldpc_decoder, None, buf, part)
         };

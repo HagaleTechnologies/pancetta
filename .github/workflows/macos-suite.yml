@@ -1,0 +1,110 @@
+name: macOS Full Suite
+
+# PAN-515: links and runs the whole test suite on a GitHub-hosted Mac. The
+# per-PR macOS leg in ci.yml only type-checks test targets (PAN-516). This
+# runs on manual dispatch, and on a push to a working branch that edits this
+# file, so a change to it runs before merge. main, the merge queue and
+# Dependabot never start it. GitHub's path filter compares a push with the
+# branch's previous head, so a branch rebased onto or merged with a main that
+# changed this file also starts one run (PAN-515 decision record).
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore:
+      - main
+      - 'gh-readonly-queue/**'
+      - 'dependabot/**'
+    paths:
+      - '.github/workflows/macos-suite.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  macos-suite:
+    name: macOS Full Suite
+    runs-on: macos-latest
+    timeout-minutes: 240
+    env:
+      # Plain output keeps the parsing below stable. dtolnay's action sets
+      # CARGO_TERM_COLOR only when it is unset.
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.98.0
+
+      - name: Report environment
+        run: |
+          echo "::notice title=macOS environment::macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m), $(sysctl -n machdep.cpu.brand_string), $(rustc -V)"
+          df -h .
+
+      # The developer gate is `cargo test --workspace --features transmit`
+      # (AGENTS.md). CI excludes the local-only research crate (PAN-372).
+      - name: Build the suite
+        id: build
+        timeout-minutes: 90
+        run: cargo test --workspace --exclude pancetta-research --features transmit --no-run
+
+      # PAN-608: attached_terminal_reaches_the_running_station (tests/tx_drive_pty.rs)
+      # hung on macOS until this step timed out, so no later test binary ran.
+      # It is skipped here, and only here, until PAN-608 fixes it.
+      - name: Run the suite
+        timeout-minutes: 120
+        run: cargo test --workspace --exclude pancetta-research --features transmit --no-fail-fast -- --skip attached_terminal_reaches_the_running_station 2>&1 | tee suite.log
+
+      # Job logs need a GitHub login; annotations are public, so these
+      # notices and errors are the result anyone can read.
+      - name: Report suite results
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          df -h .
+          # A test binary that crashes prints no `test result:` line, so cargo's
+          # own per-target failure line is counted as well.
+          { grep -oE 'to rerun pass `[^`]+`' suite.log || true; } | sed -E 's/^to rerun pass `(.*)`$/\1/' | sort -u > failed-targets.txt
+          awk -v t="$(wc -l < failed-targets.txt | tr -d ' ')" '/^test result:/ { runs++; for (i = 1; i < NF; i++) { if ($(i+1) == "passed;") p += $i; if ($(i+1) == "failed;") f += $i; if ($(i+1) == "ignored;") g += $i } }
+               END { printf "::notice title=macOS suite totals::%d test runs, %d passed, %d failed, %d ignored, %d test targets failed\n", runs, p, f, g, t }' suite.log
+          last=$(grep -E '^ +(Running|Doc-tests) ' suite.log | tail -n 1 | sed -E 's/^ +//' || true)
+          echo "::notice title=Last test binary started::${last}"
+          echo "::notice title=Skipped on macOS::attached_terminal_reaches_the_running_station (pancetta/tests/tx_drive_pty.rs) hangs on macOS; PAN-608"
+          sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p' suite.log | sort -u > failed.txt
+          { grep -E "process didn't exit successfully: .*\(signal: " suite.log || true; } | sed -E 's/^ +//' > crashed.txt
+          # The runner keeps only a step's first 10 error annotations, so crashed
+          # binaries and failed targets go first, and past 10 errors the tenth
+          # says how many more the job summary lists.
+          {
+            while IFS= read -r line; do echo "macOS test binary crashed::${line//"%"/%25}"; done < crashed.txt
+            while IFS= read -r target; do echo "macOS failed test target::cargo test ${target}"; done < failed-targets.txt
+            while IFS= read -r name; do
+              msg=$(awk -v n="$name" '$0 == "---- " n " stdout ----" { found = 1; next } found && /panicked at/ { getline m; print m; exit }' suite.log)
+              echo "macOS test failure::${name}: ${msg//"%"/%25}"
+            done < failed.txt
+          } > errors.txt
+          total=$(wc -l < errors.txt | tr -d ' ')
+          if [ "$total" -le 10 ]; then keep=10; else keep=9; fi
+          head -n "$keep" errors.txt | while IFS= read -r line; do echo "::error title=${line}"; done
+          if [ "$total" -gt 10 ]; then echo "::error title=macOS suite errors::and $((total - 9)) more (see the job summary)"; fi
+          { echo '## macOS suite'; grep '^test result:' suite.log || true; echo; echo '### Failed tests'; cat failed.txt; echo; echo '### Failed test targets'; cat failed-targets.txt; cat crashed.txt; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Capture the TLS rejection text
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          status=0
+          cargo test --workspace --exclude pancetta-research --features transmit --lib tls_untrusted -- --nocapture --test-threads=1 > tls.log 2>&1 || status=$?
+          { grep -o 'untrusted TLS rejection text: .*' tls.log || true; } \
+            | sed -E -e 's/^untrusted TLS rejection text: //' -e 's/127\.0\.0\.1:[0-9]+/127.0.0.1:PORT/g' \
+            | sort | uniq -c | while read -r count text; do echo "::notice title=TLS rejection text (${count}x)::${text//"%"/%25}"; done
+          grep '^test result:' tls.log || true
+          exit "$status"

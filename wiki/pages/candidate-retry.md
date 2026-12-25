@@ -17,9 +17,11 @@ Four constraints shape any per-candidate retry:
   still overrun, and under a finite budget it can take time from later
   candidates.
 - **Optional FFT refinement is also budget-gated, including inside the floor
-  (PAN-313).** The legacy per-symbol FFT fallback (the 21-trial time/frequency
-  sweep after a coarse decode fails, ~80k 1920-point FFTs worst case for the
-  50 floor candidates) is admitted only while the budget covers a sweep
+  (PAN-313).** The legacy per-symbol fallback (the 21-trial time/frequency
+  sweep after a coarse decode fails; since PAN-584 each trial is a
+  kernel-table dot product over only the 8 tone bins it reads, with the
+  +0.5 trial reusing the -0.5 trial's bins, so LDPC BP is now most of a
+  trial's cost) is admitted only while the budget covers a sweep
   estimate and re-checked per trial; refusal skips just the sweep and the
   candidate worker moves on. The floor's unconditional promise covers the
   coarse spectrogram attempt. Watch the sample length, too. At exactly

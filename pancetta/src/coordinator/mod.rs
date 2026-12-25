@@ -1770,6 +1770,19 @@ pub struct ApplicationCoordinator {
     /// exiting. Read by `tx_hard_mute_reason`.
     pub(crate) audio_output_alive: Arc<AtomicBool>,
 
+    /// Receive-audio health: `true` while audio batches reach the DSP stage.
+    /// Written by the real-device audio relay (`false` after 2 s without a
+    /// batch) and the `--replay` feeder; stays `false` until audio flows and
+    /// for the whole run under `--no-audio`. Read by the TUI relay, the
+    /// headless status drain and (PAN-564) the station health alerts.
+    pub(crate) health_audio_alive: Arc<AtomicBool>,
+
+    /// PAN-564 (I50): the station health alert state machine (holds, open
+    /// alerts, dedupe stamps). Owned here, not by the Autonomous task, so a
+    /// restarted task keeps its open alerts. Locked only in that task's
+    /// 250 ms arm, never across an `.await`.
+    health_watch: Arc<std::sync::Mutex<alerts::health::HealthWatch>>,
+
     /// PAN-295 display-only: `true` while the output is stalled and the
     /// real audio thread's next automatic output reopen was refused by its
     /// rolling budget (3 per 10 min). Never a TX-gate input; stays `false`
@@ -2745,6 +2758,8 @@ impl ApplicationCoordinator {
             last_decode_timestamp: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             audio_output_default: Arc::new(AtomicBool::new(false)),
             audio_output_alive: Arc::new(AtomicBool::new(true)),
+            health_audio_alive: Arc::new(AtomicBool::new(false)),
+            health_watch: Arc::new(std::sync::Mutex::new(alerts::health::HealthWatch::new())),
             audio_output_reopen_exhausted: Arc::new(AtomicBool::new(false)),
             audio_input_fallback: Arc::new(AtomicBool::new(false)),
             ptt_off_unconfirmed: Arc::new(AtomicBool::new(false)),

@@ -89,6 +89,34 @@ only removes transmissions. `--replay` still keeps ntfy and webhook off for
 every alert kind, and external WSJT-X decodes never reach the bus (I25), so
 they never raise a called-me alert.
 
+PAN-564 adds station health alerts. A per-target switch, `on_health` on
+`[alerts.ntfy]` and `[alerts.webhook]` (default `false`), sends an alert when
+the rig CAT link is lost, receive audio is dead, transmit audio is dead, the
+clock is skewed or PTT off is unconfirmed, and again when it recovers. A target
+sends health alerts only when it is also `enabled`. The check runs in the
+Autonomous task's 250 ms timer, right after `flush_due`, through the one
+dispatcher that task owns, so the three-failure pause and `max_per_minute`
+apply, and it works under `--headless`, where no TUI builds the readiness
+snapshot. A fault must be seen for 60 s before a lost alert (an unconfirmed PTT
+off alerts at once); a recovery needs 60 s of health, is sent once and only
+after a lost alert; a second lost alert for one condition waits `dedupe_secs`.
+The dedupe lives in the health watch, one stamp per condition, not in the
+decode dedupe map. Each input reads as Fault, Healthy or Unknown: the rig is a
+fault only at `PollingFailed` (a mock or disabled rig is `NotConnected`, which
+is Unknown), receive audio is Unknown under `--no-audio`, and an unmonitored,
+pending, unreachable or rechecking clock is Unknown. Unknown neither opens nor
+closes an alert. The webhook gets a `health_alert` payload (`condition`,
+`state`, `down_secs`, `title`, `message`); held over the cap it is listed at
+rank 0, and, as for the PAN-563 kinds, `HeldAlerts::body` strips `type` only
+from `decode_alert` entries, so a `health_alert` keeps its `type` in the summary. An event counts
+as sent when any health-enabled target posts or holds it; while every such
+target is paused, it waits, even past the fault clearing, and its recovery
+follows 60 s after that send if health holds. Every title and sentence comes
+from a fixed table with only a plain-words duration formatted in, so no URL,
+path, error text or callsign reaches a message. Alerting only observes (I50).
+A PTT-off latch set while the process is shutting down may not be sent,
+because the Autonomous task is stopping too.
+
 `Shift+W` opens a callsign input prefilled from the focused DX Hunter row.
 Enter toggles that pin; Esc cancels. Pins render as `◆`, while automatic
 near-miss entries retain `◇`. Pins bypass automatic expiry and persist in

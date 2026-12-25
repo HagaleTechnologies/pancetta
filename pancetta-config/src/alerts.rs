@@ -49,6 +49,8 @@ pub struct NtfyAlertConfig {
     pub on_called: bool,
     /// PAN-563: also notify once when a contact is logged.
     pub on_logged: bool,
+    /// PAN-564: also send station health alerts (lost and recovered) here.
+    pub on_health: bool,
 }
 impl Default for NtfyAlertConfig {
     fn default() -> Self {
@@ -59,6 +61,7 @@ impl Default for NtfyAlertConfig {
             topic: String::new(),
             on_called: false,
             on_logged: false,
+            on_health: false,
         }
     }
 }
@@ -83,6 +86,8 @@ pub struct WebhookAlertConfig {
     pub on_called: bool,
     /// PAN-563: also post one `qso_logged_alert` per logged contact.
     pub on_logged: bool,
+    /// PAN-564: also POST station health alerts (lost and recovered) here.
+    pub on_health: bool,
 }
 impl Default for WebhookAlertConfig {
     fn default() -> Self {
@@ -94,6 +99,7 @@ impl Default for WebhookAlertConfig {
             max_per_minute: 10,
             on_called: false,
             on_logged: false,
+            on_health: false,
         }
     }
 }
