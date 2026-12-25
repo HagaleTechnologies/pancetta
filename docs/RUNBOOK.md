@@ -2,8 +2,10 @@
 
 Operational procedures for running pancetta in its various modes.
 Audience: the station operator (probably you, with a license and a
-working rig). Assumes the build is current on `main` and config lives
-at `~/.pancetta/pancetta.toml`.
+working rig). Assumes the build is current on `main`, installed from the
+release build as
+[Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)
+describes, and config lives at `~/.pancetta/pancetta.toml`.
 
 If you're new here, read [`README.md`](../README.md) first for setup;
 this document is for *running*, not installing.
@@ -33,6 +35,59 @@ autonomous operation again when `[autonomous].enabled = true`. Before restarting
 correct the fault and set that option to false if autonomous operation must remain off.
 In the TUI, fix the antenna, press `g` to re-enable TX, and press `a` to resume
 autonomous operation.
+
+---
+
+## Starting a long-running station from the release build
+
+Run every station you leave on the air from the release build. A
+development build (anything Cargo builds without `--release`, such as a
+plain `cargo build`) decodes the same signals when the budget is
+unlimited. Its decoder uses about 30 % more CPU, though, so within the
+wall-clock decode budget it completes fewer decode attempts and can
+deliver fewer decodes. A
+development build says so. Its startup log has a `WARN` line that starts
+`Development build: decode yield is reduced`, the TUI readiness strip
+shows `DEV BUILD: DECODE YIELD REDUCED`, and `pancetta info` prints
+`Build profile: development`.
+
+Build and install from the repository root:
+
+```bash
+cargo install --path pancetta --locked
+pancetta info
+```
+
+`cargo install` builds with the release profile and copies the binary to
+`~/.cargo/bin/pancetta`, which is the path in the systemd unit's
+`ExecStart`. `pancetta info` must print `Build profile: release`.
+`command -v pancetta` shows which binary your shell starts. Start the
+station in the TUI with `pancetta`, or under a supervisor as the next
+section describes. Windows release zips already contain release builds;
+upgrade them as the zip's `windows/README.md` says.
+
+### Updating a running station to a new release build
+
+1. Build the new revision while the station keeps running. The station
+   runs `~/.cargo/bin/pancetta`, which this step does not touch. The
+   build uses every core, so give it low priority to leave the decoder
+   its CPU:
+   ```bash
+   git pull --ff-only
+   nice -n 19 cargo build --release -p pancetta --locked
+   ```
+2. Between QSOs, with nothing keyed, stop the station. Press `q` in the
+   TUI, or run `systemctl --user stop pancetta.service` (Linux service)
+   or `launchctl unload "$HOME/Library/LaunchAgents/net.hagale.pancetta.plist"`
+   (macOS agent).
+3. Install the binary from step 1. Cargo reuses that build, so this step
+   only copies the file:
+   ```bash
+   cargo install --path pancetta --locked
+   ```
+4. Start the station again (`pancetta`, `systemctl --user start pancetta.service`,
+   or `launchctl load -w` on the plist). Run `pancetta info`. `Commit:`
+   must name the new revision and `Build profile:` must read `release`.
 
 ---
 
@@ -76,7 +131,9 @@ Ship-provided units and service scripts:
     mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.pancetta/logs"
     cp packaging/launchd/net.hagale.pancetta.plist "$HOME/Library/LaunchAgents/"
     # Edit the installed copy before loading it:
-    # set ProgramArguments[0] to the absolute path of your pancetta binary;
+    # set ProgramArguments[0] to the absolute path of your release-built pancetta
+    # binary (`cargo install` puts it at /Users/YOURNAME/.cargo/bin/pancetta;
+    # see "Starting a long-running station from the release build");
     # replace /Users/YOURNAME in BOTH log paths with your absolute home directory.
     # Use the actual path, not ~ or $HOME inside the plist.
     "${EDITOR:-vi}" "$HOME/Library/LaunchAgents/net.hagale.pancetta.plist"
@@ -113,8 +170,11 @@ interactively for setup, manual operation, and monitoring.
 
 ## Linux service readiness and watchdog recovery
 
-Install or upgrade the user service from the repository root. Edit the installed
-`ExecStart` to the current binary before restarting:
+Install or upgrade the user service from the repository root. The installed
+`ExecStart` runs `%h/.cargo/bin/pancetta`, the release binary that
+[Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)
+installs; edit it only if your release binary lives elsewhere. Never point it
+at a development build:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -224,6 +284,10 @@ operator-supervised.
    ```
    If the revisions differ, inspect the local changes and branch history.
    A different revision is not necessarily behind. Run on a known-clean tree.
+   Install that revision from the release build and confirm `pancetta info`
+   prints `Build profile: release`, as
+   [Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)
+   describes.
 
 2. **Test suite is green locally.**
    ```bash
@@ -474,6 +538,13 @@ Once Phase 5 is verified, daily startup is just:
 pancetta
 ```
 
+This starts the release binary that `cargo install` put on your `PATH`
+(see [Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)).
+If the readiness strip shows `DEV BUILD: DECODE YIELD REDUCED`, you
+started a development build; reinstall from the release build. To move a
+running station to a newer revision, follow
+[Updating a running station to a new release build](#updating-a-running-station-to-a-new-release-build).
+
 The autonomous operator will pick up where it left off (worked-station
 history is persisted in the QSO database, rebuilt from ADIF on each
 start).
@@ -588,7 +659,13 @@ the launching app's approval, as before PAN-264.
 
 ### Pancetta is decoding fewer signals than WSJT-X on the same band
 
-This is the open decoder-sensitivity gap. The synthetic test fixtures
+First run `pancetta info` and check that it prints `Build profile: release`.
+A development build completes fewer decode attempts within the decode
+budget; reinstall as
+[Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)
+describes.
+
+Otherwise this is the open decoder-sensitivity gap. The synthetic test fixtures
 show pancetta beats `ft8_lib` (115.8% on cross-validation), but no
 direct on-air comparison against WSJT-X has been measured rigorously.
 If you observe this, capture a 15-minute recording (raw audio, both

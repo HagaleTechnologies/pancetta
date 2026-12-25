@@ -62,7 +62,7 @@ A TX-worker frame or bundle whose audio played while Hamlib's route is registere
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)
 
-Every TX-worker unkey after a key-down (Step 9, multi-TX, tune, clock-step hold guard, supersede) goes through `PttGuard::release`; the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
+Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede) goes through `PttGuard::release` (the last two named sites since PAN-642); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
 
 <a id="i13"></a>
 ### I13. Shutdown unkey drain (PAN-277)

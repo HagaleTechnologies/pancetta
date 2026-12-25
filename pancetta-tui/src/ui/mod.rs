@@ -2568,6 +2568,7 @@ mod view_render_tests {
             decode_panic_count: 0,
             wdt_panic_count: 0,
             clock_skew_warning_s,
+            development_build: false,
         }
     }
 
@@ -3563,6 +3564,7 @@ mod view_render_tests {
             decode_panic_count: 0,
             wdt_panic_count: 0,
             clock_skew_warning_s: None,
+            development_build: false,
         });
         app.session_completed = 2;
         app.session_failed = 1;

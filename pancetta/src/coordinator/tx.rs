@@ -307,6 +307,10 @@ mod disarm_flush_tests;
 #[cfg(test)]
 #[path = "tx/tests/ptt_release_tests.rs"]
 mod ptt_release_tests;
+/// PAN-642: a stopped transmission's unplayed audio is flushed after its unkey.
+#[cfg(test)]
+#[path = "tx/tests/stopped_audio_flush_tests.rs"]
+mod stopped_audio_flush_tests;
 #[cfg(test)]
 #[path = "tx/tests/worker_disarm_tests.rs"]
 mod worker_disarm_tests;

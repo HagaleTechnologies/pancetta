@@ -147,14 +147,40 @@ pub(super) enum PttRelease {
 pub(super) const FLUSH_ACK_MIN_WAIT: Duration = Duration::from_millis(250);
 pub(super) const FLUSH_PLAYBACK_SLACK: Duration = Duration::from_millis(250);
 
+/// What a confirmed audio flush achieved: the PAN-135 remote-disarm flush
+/// or the PAN-642 flush after a stopped transmission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DisarmFlush {
+pub(super) enum FlushOutcome {
     /// The audio thread confirmed the flush reached the output ring.
     Applied,
-    /// No confirmation: waited until the revoked audio had played out.
-    WaitedOutPlayback,
+    /// No confirmation by the deadline: the disarm flush waited until the
+    /// revoked audio had played out; a stop flush waited
+    /// [`FLUSH_ACK_MIN_WAIT`].
+    Unconfirmed,
     /// Shutdown ended the wait.
     Shutdown,
+}
+
+/// PAN-642: which stop sent a [`flush_stopped_audio_confirmed`], for its log
+/// line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoppedAudio {
+    /// An F8-class halt during Step 8 playback (single frame or bundle).
+    OperatorHalt,
+    /// A tune carrier stopped before its natural end.
+    TuneStop,
+    /// A Step 8 multi-TX supersede that requeued a single frame.
+    Supersede,
+}
+
+impl StoppedAudio {
+    fn label(self) -> &'static str {
+        match self {
+            StoppedAudio::OperatorHalt => "Operator halt",
+            StoppedAudio::TuneStop => "Tune stop",
+            StoppedAudio::Supersede => "Supersede",
+        }
+    }
 }
 
 /// PAN-135 (PR #362 rounds 4/6, Codex P1): flush the revoked remote
@@ -169,11 +195,43 @@ pub(super) async fn flush_disarmed_audio_confirmed(
     sample_rate: u32,
     playback_end: tokio::time::Instant,
     shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> DisarmFlush {
+) -> FlushOutcome {
     let deadline = std::cmp::max(
         playback_end + FLUSH_PLAYBACK_SLACK,
         tokio::time::Instant::now() + FLUSH_ACK_MIN_WAIT,
     );
+    flush_audio_until(message_bus, sample_rate, deadline, shutdown, None).await
+}
+
+/// PAN-642: after a stop unkeyed a transmission whose audio Step 7 (or the
+/// tune) already queued, flush its unplayed samples so they cannot air under
+/// the next key-down or push the next frame late. Same confirmed flush as
+/// the PAN-135 disarm (resent on a dropped ack, ordered behind the frame's
+/// samples on the Audio FIFO), but it waits at most [`FLUSH_ACK_MIN_WAIT`]
+/// (250 ms) for the ack, never until the frame's playback end: a halt must
+/// not wait out the frame, and no ack ever comes in `--no-audio`, stub or
+/// replay modes or on a slow audio callback. Call it after
+/// [`PttGuard::release`] (PAN-91 order).
+pub(super) async fn flush_stopped_audio_confirmed(
+    message_bus: &MessageBus,
+    sample_rate: u32,
+    shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cause: StoppedAudio,
+) -> FlushOutcome {
+    let deadline = tokio::time::Instant::now() + FLUSH_ACK_MIN_WAIT;
+    flush_audio_until(message_bus, sample_rate, deadline, shutdown, Some(cause)).await
+}
+
+/// The send, resend and ack wait shared by the disarm flush (`stopped:
+/// None`) and the stop flush (`Some(cause)`). Without an ack by `deadline`
+/// it logs and waits the deadline out.
+async fn flush_audio_until(
+    message_bus: &MessageBus,
+    sample_rate: u32,
+    deadline: tokio::time::Instant,
+    shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stopped: Option<StoppedAudio>,
+) -> FlushOutcome {
     'attempts: for attempt in 0..=SAFETY_SEND_RETRY_DELAYS.len() {
         let (ack, mut waiter) = DeliveryAck::new();
         let flush = ComponentMessage::new(
@@ -185,7 +243,7 @@ pub(super) async fn flush_disarmed_audio_confirmed(
         if matches!(message_bus.send_message_checked(flush).await, Ok(true)) {
             loop {
                 if shutdown.load(Ordering::Acquire) {
-                    return DisarmFlush::Shutdown;
+                    return FlushOutcome::Shutdown;
                 }
                 let now = tokio::time::Instant::now();
                 if now >= deadline {
@@ -195,7 +253,7 @@ pub(super) async fn flush_disarmed_audio_confirmed(
                     .wait_for((deadline - now).min(Duration::from_millis(50)))
                     .await
                 {
-                    AckState::Applied => return DisarmFlush::Applied,
+                    AckState::Applied => return FlushOutcome::Applied,
                     AckState::Pending => {}
                     AckState::NotApplied => break 'attempts,
                     AckState::Dropped => break, // lost in transit: send a fresh one
@@ -206,19 +264,27 @@ pub(super) async fn flush_disarmed_audio_confirmed(
             sleep(*delay).await;
         }
     }
-    error!(
-        target: "pancetta::tx.ptt",
-        "Remote disarm: audio flush not confirmed by the audio thread; holding the next request for {:?} until the revoked waveform has played out",
-        deadline.saturating_duration_since(tokio::time::Instant::now())
-    );
+    match stopped {
+        None => error!(
+            target: "pancetta::tx.ptt",
+            "Remote disarm: audio flush not confirmed by the audio thread; holding the next request for {:?} until the revoked waveform has played out",
+            deadline.saturating_duration_since(tokio::time::Instant::now())
+        ),
+        Some(cause) => warn!(
+            target: "pancetta::tx.ptt",
+            "{}: audio flush not confirmed by the audio thread within {} ms; the stopped transmission's unplayed audio may still be queued",
+            cause.label(),
+            FLUSH_ACK_MIN_WAIT.as_millis()
+        ),
+    }
     while tokio::time::Instant::now() < deadline {
         if shutdown.load(Ordering::Acquire) {
-            return DisarmFlush::Shutdown;
+            return FlushOutcome::Shutdown;
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         sleep(remaining.min(Duration::from_millis(50))).await;
     }
-    DisarmFlush::WaitedOutPlayback
+    FlushOutcome::Unconfirmed
 }
 
 /// PAN-273 (Codex P2, PR #587): the retrying PTT-off an armed
