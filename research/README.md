@@ -137,7 +137,11 @@ Manifest schema 1:
   `text`. `i3n3` comes from `ft8code`, which ships with jt9.
 - The set-level `jt9` records how the truth was made: `args`, the
   binary's `binary_sha256`, an operator `label` (jt9 has no version
-  flag), `imported_at` in UTC, and `ft8code_sha256`.
+  flag), `imported_at` in UTC (the latest import), `ft8code_sha256` and
+  `source`. A rerun that imports nothing leaves it as it was. A rerun
+  that keeps an imported window's truth (no recording found) while
+  importing others refuses, and writes nothing, unless its jt9, ft8code,
+  `--jt9-label` and source match the recorded ones.
 - `expected_jt9_count` is a regression anchor (for the 2026-12-05 set,
   the ticket's per-window counts). The import prints
   `MISMATCH <slot> expected <m> got <n>` when it differs and never fails

@@ -382,6 +382,17 @@ def resolve_executable(path: str, what: str) -> str:
     raise UsageError(f"{what} not found: {path}")
 
 
+# The set-level `jt9` fields that say which jt9 made a window's truth. A
+# rerun that keeps some windows' truth must not attribute it to another build.
+PROVENANCE_FIELDS = ("args", "binary_sha256", "label", "ft8code_sha256", "source")
+
+
+def provenance_differences(prior: Optional[dict], new: dict) -> List[str]:
+    """The PROVENANCE_FIELDS whose value differs between two set-level `jt9` blocks."""
+    prior = prior if isinstance(prior, dict) else {}
+    return [k for k in PROVENANCE_FIELDS if prior.get(k) != new.get(k)]
+
+
 def cmd_truth(args: argparse.Namespace) -> int:
     manifest = load_manifest(args.manifest)
     if not args.jt9 and not args.jt9_output_dir:
@@ -398,11 +409,30 @@ def cmd_truth(args: argparse.Namespace) -> int:
     if not (isinstance(root, str) and root.startswith("repo:")) and not args.wav_dir:
         raise UsageError("truth needs --wav-dir for a set without a repo: wav_root")
 
+    provenance = {
+        "args": list(JT9_ARGS),
+        "binary_sha256": sha256_file(Path(jt9)) if jt9 else None,
+        "label": args.jt9_label,
+        "ft8code_sha256": sha256_file(Path(ft8code)) if ft8code else None,
+        "source": "jt9-output-dir" if args.jt9_output_dir else "jt9",
+    }
+    located = [(w, locate_wav(manifest, w, args.wav_dir or [])) for w in manifest["windows"]]
+    kept = [w for w, wav in located if wav is None and w.get("status") == "imported"]
+    if kept and any(wav is not None for _, wav in located):
+        prior = manifest.get("jt9")
+        differs = provenance_differences(prior, provenance)
+        if differs:
+            raise UsageError(
+                f"truth would mix jt9 imports: {len(kept)} imported window(s) have no recording here and keep "
+                f"truth from the earlier import (label {json.dumps((prior or {}).get('label'))}), which differs "
+                f"from this one in {', '.join(differs)}; supply every imported window's recording, or import "
+                f"with the same jt9, ft8code and --jt9-label"
+            )
+
     total = 0
     imported = 0
-    for window in manifest["windows"]:
+    for window, wav in located:
         label = window_label(window)
-        wav = locate_wav(manifest, window, args.wav_dir or [])
         if wav is None and window.get("status") == "imported":
             print(f"KEPT {label}: no recording here; the imported truth stays")
             continue
@@ -441,14 +471,18 @@ def cmd_truth(args: argparse.Namespace) -> int:
         if expected is not None and expected != len(truths):
             print(f"MISMATCH {label} expected {expected} got {len(truths)}")
 
-    manifest["jt9"] = {
-        "args": list(JT9_ARGS),
-        "binary_sha256": sha256_file(Path(jt9)) if jt9 else None,
-        "label": args.jt9_label,
-        "imported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "ft8code_sha256": sha256_file(Path(ft8code)) if ft8code else None,
-        "source": "jt9-output-dir" if args.jt9_output_dir else "jt9",
-    }
+    if imported:
+        # Every imported window's truth now comes from this jt9: either it was
+        # imported here, or it was kept and the check above proved the same
+        # provenance. `imported_at` is the latest import's time.
+        manifest["jt9"] = {
+            "args": provenance["args"],
+            "binary_sha256": provenance["binary_sha256"],
+            "label": provenance["label"],
+            "imported_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "ft8code_sha256": provenance["ft8code_sha256"],
+            "source": provenance["source"],
+        }
     write_manifest(args.manifest, manifest)
     print(f"live_recall: imported {imported} of {len(manifest['windows'])} windows, {total} jt9 decodes")
     return EXIT_OK
@@ -738,6 +772,14 @@ def score(manifest: dict, run: dict, budget: Optional[int] = None) -> dict:
     candidates = run.get("candidates")
     if not isinstance(candidates, list):
         raise UsageError("run file has no candidates section; rerun opt_profile with --candidates")
+    mode = (run.get("config") or {}).get("mode")
+    if mode != "prod":
+        # A native- or ref-only run is one leg, not the shipped pipeline the
+        # report names; its recall and ceiling would be misread as the merge's.
+        raise UsageError(
+            f"run file was collected with mode {json.dumps(mode)}, not the shipped pipeline; "
+            f"rerun opt_profile with --mode prod (the default)"
+        )
 
     by_sha = {w["sha256"]: w for w in imported}
     rec_sha = {}

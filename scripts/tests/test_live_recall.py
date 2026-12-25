@@ -623,6 +623,41 @@ class Truth(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertIn("KEPT 2026-12-05T23:53:00Z", out)
 
+    def test_reimport_without_recordings_keeps_provenance(self):
+        self.write_manifest([("2026-12-05T23:53:00Z", "ft8_20261205_235313_20m.wav", None)])
+        path = os.path.join(self.wavs, "ft8_20261205_235313_20m.wav")
+        write_wav(path)
+        code, out, err = self.truth("--jt9", self.jt9, "--jt9-label", "first")
+        self.assertEqual(code, 0, err)
+        before = self.read_manifest()["jt9"]
+        os.remove(path)
+        code, out, err = self.truth("--jt9", self.jt9, "--ft8code", self.ft8code,
+                                    "--jt9-label", "second")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_manifest()["jt9"], before)
+
+    def test_partial_reimport_refuses_mixed_provenance(self):
+        self.write_manifest([("2026-12-05T23:53:00Z", "ft8_20261205_235313_20m.wav", None),
+                             ("2026-12-05T23:53:15Z", "ft8_20261205_235328_20m.wav", None)])
+        first = os.path.join(self.wavs, "ft8_20261205_235313_20m.wav")
+        write_wav(first)
+        write_wav(os.path.join(self.wavs, "ft8_20261205_235328_20m.wav"))
+        code, out, err = self.truth("--jt9", self.jt9, "--jt9-label", "first")
+        self.assertEqual(code, 0, err)
+        before = read_text(self.manifest)
+        os.remove(first)
+        code, out, err = self.truth("--jt9", self.jt9, "--jt9-label", "second")
+        self.assertEqual(code, 2)
+        self.assertIn("truth would mix jt9 imports", err)
+        self.assertIn("label", err)
+        self.assertEqual(read_text(self.manifest), before)
+        # The same jt9, ft8code and label may re-import the windows it has.
+        code, out, err = self.truth("--jt9", self.jt9, "--jt9-label", "first")
+        self.assertEqual(code, 0, err)
+        m = self.read_manifest()
+        self.assertEqual(m["jt9"]["label"], "first")
+        self.assertEqual([w["status"] for w in m["windows"]], ["imported", "imported"])
+
     def test_manifest_refuses_escaping_paths(self):
         for bad in ("../../etc/x.wav", "/abs/x.wav", "a/../../x.wav"):
             self.write_manifest([("2026-12-05T23:53:00Z", bad, None)])
@@ -856,6 +891,16 @@ class ScoreCommand(unittest.TestCase):
         code, out, err = call(["score", "--manifest", self.mp, "--run", self.rp])
         self.assertEqual(code, 2)
         self.assertIn("--candidates", err)
+
+    def test_score_refuses_single_leg_run(self):
+        for mode in ("native", "ref", None):
+            m, r = self.mixed()
+            r["config"]["mode"] = mode
+            self.dump(m, r)
+            code, out, err = call(["score", "--manifest", self.mp, "--run", self.rp])
+            self.assertEqual(code, 2, mode)
+            self.assertIn("not the shipped pipeline", err)
+            self.assertIn("--mode prod", err)
 
     def test_score_refuses_unknown_window_sha(self):
         m, r = self.mixed()
