@@ -329,16 +329,17 @@ impl super::ApplicationCoordinator {
     /// the decoder while the QSO engine is still rebuilding a large
     /// `qsos.adi`.
     ///
-    /// `health_audio_alive` is the same flag the real-device relay sets (see
-    /// `audio.rs`); the replay feeder sets it too, so a `--replay` session
-    /// does not render a false "AUDIO DEAD" alarm in the TUI health badge.
+    /// The coordinator's `health_audio_alive` is the same flag the
+    /// real-device relay sets (see `audio.rs`); the replay feeder sets it
+    /// too, so a `--replay` session does not render a false "AUDIO DEAD"
+    /// alarm in the TUI health badge.
     pub(crate) async fn start_replay_pipeline(
         &mut self,
         replay_dir: PathBuf,
         audio_to_dsp_tx: crossbeam_channel::Sender<Vec<f32>>,
-        health_audio_alive: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         self.audio_path_supervised = false;
+        let health_audio_alive = self.health_audio_alive.clone();
 
         let config = self.config.read().await;
         let sample_rate = config.audio.sample_rate;
@@ -845,9 +846,8 @@ mod tests {
         .await
         .unwrap();
         let (audio_tx, audio_rx) = crossbeam_channel::bounded::<Vec<f32>>(1024);
-        let alive = Arc::new(std::sync::atomic::AtomicBool::new(false));
         coordinator
-            .start_replay_pipeline(dir.path().to_path_buf(), audio_tx, alive.clone())
+            .start_replay_pipeline(dir.path().to_path_buf(), audio_tx)
             .await
             .unwrap();
         let (_, handle) = coordinator.named_task_handles.pop().unwrap();
@@ -862,6 +862,6 @@ mod tests {
             audio_rx.try_recv().is_err(),
             "no audio may be fed before the QSO consumer is ready"
         );
-        assert!(!alive.load(Ordering::Relaxed));
+        assert!(!coordinator.health_audio_alive.load(Ordering::Relaxed));
     }
 }

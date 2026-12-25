@@ -7,6 +7,10 @@
 //! Webhook POSTs are capped at `alerts.webhook.max_per_minute` in any rolling
 //! 60 s; alerts over the cap are held and coalesced into one summary POST
 //! (PAN-361).
+//! Station health alerts (PAN-564, I50) go through the same dispatcher, so
+//! the failure pause and the webhook cap apply to them too.
+pub(super) mod health;
+
 use pancetta_core::time::UtcTimestamp;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -98,6 +102,9 @@ const SUMMARY_LIST_MAX: usize = 20;
 /// summary POST. Each listed entry is (tier rank, arrival sequence, payload).
 /// PAN-563: called-me and logged-contact payloads are held with rank 0 and
 /// keep their `type` inside a summary; `decode_alert` entries lose it.
+/// PAN-564: a `health_alert` is held at rank 0 too, so routine pins never
+/// evict it. When every listed entry is already rank 0, it is refused rather
+/// than dropped, and the health watch offers it again.
 #[derive(Default)]
 struct HeldAlerts {
     count: u64,
@@ -107,28 +114,41 @@ struct HeldAlerts {
 impl HeldAlerts {
     /// Counts every held alert and lists at most `SUMMARY_LIST_MAX`. Once the
     /// list is full, a new alert replaces the least rare, latest entry only if
-    /// it is strictly rarer, so routine pins never push out an ATNO.
-    fn hold(&mut self, tier_rank: u8, payload: Value) {
+    /// it is strictly rarer, so routine pins never push out an ATNO. Returns
+    /// whether the alert is listed. PAN-564: with `must_list`, an alert that
+    /// cannot be listed is not counted either, so the caller can offer it
+    /// again instead of losing it.
+    fn hold(&mut self, tier_rank: u8, payload: Value, must_list: bool) -> bool {
+        let full = self.listed.len() >= SUMMARY_LIST_MAX;
+        let replace = if full {
+            self.listed
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, (rank, seq, _))| (*rank, *seq))
+                .filter(|(_, (rank, _, _))| tier_rank < *rank)
+                .map(|(index, _)| index)
+        } else {
+            None
+        };
+        let listed = !full || replace.is_some();
+        if !listed && must_list {
+            return false;
+        }
         self.count += 1;
         self.seq += 1;
         let entry = (tier_rank, self.seq, payload);
-        if self.listed.len() < SUMMARY_LIST_MAX {
-            self.listed.push(entry);
-            return;
+        match replace {
+            Some(index) => self.listed[index] = entry,
+            None if listed => self.listed.push(entry),
+            None => {}
         }
-        if let Some(worst) = self
-            .listed
-            .iter_mut()
-            .max_by_key(|(rank, seq, _)| (*rank, *seq))
-        {
-            if tier_rank < worst.0 {
-                *worst = entry;
-            }
-        }
+        listed
     }
 
-    /// One held alert posts as its own `decode_alert`; two or more post as a
+    /// One held alert posts as itself; two or more post as a
     /// `decode_alert_summary` listing the rarest first, then in arrival order.
+    /// PAN-564: a listed entry keeps its `type` unless it is a
+    /// `decode_alert`, so a `health_alert` stays recognisable.
     fn body(self, max_per_minute: u32) -> Value {
         let HeldAlerts {
             count, mut listed, ..
@@ -162,6 +182,18 @@ impl HeldAlerts {
             "max_per_minute": max_per_minute, "alerts": alerts,
         })
     }
+}
+
+/// PAN-361: what `AlertDispatcher::webhook_admit` did with a payload.
+#[derive(Debug, PartialEq, Eq)]
+enum WebhookAdmission {
+    /// Counted against the cap; post it now.
+    Post,
+    /// Held for the summary `flush_due` sends.
+    Held,
+    /// PAN-564: over the cap with `must_list` and a full summary list of
+    /// entries at least as rare. Neither held nor counted.
+    Refused,
 }
 
 // PAN-361: the resolve-time guard lives in `target_guard` (shared with the
@@ -289,6 +321,129 @@ impl AlertDispatcher {
             .retain(|sent| now.saturating_duration_since(*sent) < WEBHOOK_RATE_WINDOW);
         // `.max(1)` guards an unvalidated zero.
         self.webhook_sent.len() < self.config.webhook.max_per_minute.max(1) as usize
+    }
+
+    /// Whether delivery target `channel` (1 ntfy, 2 webhook) is not paused
+    /// after three failures.
+    fn target_available(&self, channel: usize, now: Instant) -> bool {
+        self.delivery[channel - 1]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .available(now)
+    }
+
+    /// PAN-361: at most `max_per_minute` webhook POSTs in any rolling 60 s.
+    /// `Post`: the POST is counted and goes out now. `Held`: over the cap,
+    /// or while older alerts are already held, the payload is held for one
+    /// summary that `flush_due` sends, so no new alert overtakes an older
+    /// summary. `Refused` (only with `must_list`, PAN-564): the summary list
+    /// is full of entries at least as rare, so the payload is not held.
+    fn webhook_admit(
+        &mut self,
+        now: Instant,
+        rank: u8,
+        payload: &Value,
+        must_list: bool,
+    ) -> WebhookAdmission {
+        if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
+            if self.webhook_held.count == 0 {
+                info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
+            }
+            if self.webhook_held.hold(rank, payload.clone(), must_list) || !must_list {
+                return WebhookAdmission::Held;
+            }
+            return WebhookAdmission::Refused;
+        }
+        self.webhook_sent.push_back(now);
+        WebhookAdmission::Post
+    }
+
+    /// PAN-564: whether any enabled ntfy or webhook target has `on_health`.
+    pub(super) fn health_enabled(&self) -> bool {
+        (self.config.ntfy.enabled && self.config.ntfy.on_health)
+            || (self.config.webhook.enabled && self.config.webhook.on_health)
+    }
+
+    /// PAN-564: sends one health event to every enabled target with
+    /// `on_health` that is not paused. Returns whether any target posted or
+    /// held it (the event counts as sent) and the detached HTTP tasks. A
+    /// webhook event the full summary list refuses is not held, so with no
+    /// other target it is not sent and the watch offers it again. The bell
+    /// never rings for a health alert.
+    pub(super) fn on_health(
+        &mut self,
+        now: Instant,
+        event: &health::HealthEvent,
+    ) -> (bool, Vec<tokio::task::JoinHandle<()>>) {
+        let mut tasks = vec![];
+        let mut raised = vec![];
+        if self.config.ntfy.enabled && self.config.ntfy.on_health && self.target_available(1, now) {
+            tasks.push(deliver(
+                self.client.clone(),
+                self.config.ntfy.server.clone(),
+                json!({
+                    "topic": self.config.ntfy.topic,
+                    "title": event.title(),
+                    "message": event.message(),
+                }),
+                self.delivery[0].clone(),
+                "ntfy",
+            ));
+            raised.push("ntfy");
+        }
+        if self.config.webhook.enabled
+            && self.config.webhook.on_health
+            && self.target_available(2, now)
+        {
+            let payload = event.webhook_payload(UtcTimestamp::now());
+            match self.webhook_admit(now, 0, &payload, true) {
+                WebhookAdmission::Post => {
+                    tasks.push(deliver(
+                        self.webhook_client.clone(),
+                        self.config.webhook.url.clone(),
+                        payload,
+                        self.delivery[1].clone(),
+                        "webhook",
+                    ));
+                    raised.push("webhook");
+                }
+                WebhookAdmission::Held => raised.push("webhook_held"),
+                // Every listed entry is rank 0 already: not held, so the
+                // watch keeps the event due and offers it again.
+                WebhookAdmission::Refused => {}
+            }
+        }
+        if !raised.is_empty() {
+            info!(target: "pancetta::alerts", condition = %event.condition.slug(), state = %event.state.as_str(), down_secs = event.down_secs, channels = %raised.join(","), "health alert");
+        }
+        (!raised.is_empty(), tasks)
+    }
+
+    /// PAN-564: one health observation, from the Autonomous task's 250 ms
+    /// timer. Does nothing, and does not call `read`, unless a target has
+    /// `on_health`. `now` is injected so tests drive the holds without
+    /// sleeping. Observe only: `read` loads health inputs, nothing here
+    /// writes a TX-gate input.
+    pub(super) fn observe_health(
+        &mut self,
+        watch: &Mutex<health::HealthWatch>,
+        read: impl FnOnce() -> [health::HealthObs; 5],
+        now: Instant,
+    ) -> Vec<tokio::task::JoinHandle<()>> {
+        if !self.health_enabled() {
+            return vec![];
+        }
+        let dedupe = Duration::from_secs(self.config.dedupe_secs);
+        let mut tasks = vec![];
+        let mut watch = watch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        watch.observe(now, read(), dedupe, &mut |event| {
+            let (admitted, sent) = self.on_health(now, event);
+            tasks.extend(sent);
+            admitted
+        });
+        tasks
     }
 
     /// PAN-361: posts the webhook alerts held over the per-minute cap, once
@@ -622,19 +777,11 @@ impl AlertDispatcher {
             }
             self.dedupe.insert(key, now);
         }
-        // PAN-361: at most `max_per_minute` webhook POSTs in any rolling
-        // 60 s. Over the cap, or while older alerts are already held, the
-        // alert is held for one summary that `flush_due` sends, so no new
-        // alert overtakes an older summary.
-        if channel == 2 {
-            if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
-                if self.webhook_held.count == 0 {
-                    info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
-                }
-                self.webhook_held.hold(held_rank, webhook_payload.clone());
-                return Some("webhook_held");
-            }
-            self.webhook_sent.push_back(now);
+        // PAN-361: the webhook cap; see `webhook_admit`.
+        if channel == 2
+            && self.webhook_admit(now, held_rank, webhook_payload, false) != WebhookAdmission::Post
+        {
+            return Some("webhook_held");
         }
         if channel == 0 {
             *bell = true;
@@ -1117,6 +1264,10 @@ mod webhook_rate_limit_tests;
 #[cfg(test)]
 #[path = "alerts/tests/webhook_dns_guard_tests.rs"]
 mod webhook_dns_guard_tests;
+
+#[cfg(test)]
+#[path = "alerts/tests/health_alert_tests.rs"]
+mod health_alert_tests;
 
 #[cfg(test)]
 #[path = "alerts/tests/called_me_alert_tests.rs"]
