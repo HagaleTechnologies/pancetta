@@ -128,7 +128,8 @@ round until a person resolves it.** A new push does not clear it, and the
 auto-resolve loop never resolves one; only P2 and P3 threads auto-resolve when
 their file changes. To unblock, resolve the thread on purpose, then push or
 re-request Codex review. The verdict step cuts each first-comment body to 200
-characters because each thread page reaches jq as one argument (128 KiB cap). See
+characters and keeps the thread JSON compact, because the thread list reaches jq
+as one argument (128 KiB cap). See
 [Codex gate keeps P0 and P1 findings open](../../docs/DECISIONS/config-and-platform.md#codex-gate-keeps-p0-and-p1-findings-open-pan-637-2026-12-25).
 
 Toolchain gotcha (PAN-56): **`rust-toolchain.toml` pins an exact Rust release

@@ -330,6 +330,16 @@ Dir.mktmpdir('pan637-severity-gate-') do |dir|
     raise 'body size' unless threads[0]['body'].bytesize == 1100
     passes_untouched.call(run.call(threads))
   end
+
+  # 220 threads with 200-character bodies are about 155 KB of indented JSON and
+  # about 110 KB compact, so this case needs the step to pass the list compact.
+  check.call('220 threads stay under the argument limit as compact JSON') do
+    threads = (1..220).map do |n|
+      body = badge.call(2) + ('x' * (200 - badge.call(2).length))
+      thread.call("T#{n}", body, path: "pancetta/src/f#{n}.rs", resolved: true)
+    end
+    passes_untouched.call(run.call(threads))
+  end
 end
 puts "PASS: #{count} codex severity gate cases"
 RUBY

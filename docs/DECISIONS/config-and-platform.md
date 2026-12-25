@@ -1045,11 +1045,13 @@ hand-port of that commit's verdict step.
 - Unblocking. A person resolves the P0 or P1 thread, then pushes a commit or
   posts a new `@codex review`. A resolved thread no longer counts, on a genuine
   push or on a bare re-request.
-- Truncation, on purpose. Each first-comment body is cut to 200 characters
-  where the step accumulates thread pages; Codex puts the badge in the first 20.
-  Every page reaches jq as one `--argjson` argument, which Linux caps at 128 KiB.
-  With full bodies the step failed at about 80 threads; with 200 characters the
-  limit moves to about 185 threads, well above the 56 Codex threads on
+- Truncation and compact JSON, on purpose. Each first-comment body is cut to
+  200 characters where the step accumulates thread pages; Codex puts the badge in
+  the first 20. The accumulated thread list reaches jq as one `--argjson`
+  argument, which Linux caps at 128 KiB. With full bodies the step failed at
+  about 80 threads. That line now also writes compact JSON (`jq -c`), so the
+  limit sits near 250 threads with one comment each and 165 with three, against
+  about 300 and 140 before this change, and well above the 56 Codex threads on
   pancetta's busiest PR. If the step does fail, `Update the check-run` still
   concludes the check as failure. Rewriting the `--argjson` plumbing is out of
   scope.
@@ -1058,10 +1060,11 @@ hand-port of that commit's verdict step.
   print `$path` are unchanged.
 - Offline test. `scripts/ci/test-ci-codex-severity-gate.sh` runs the real step
   body against a mock `gh` whose thread page returns the first-comment body only
-  when the query asks for it. Its 19 cases cover P0, P1, no badge, a null body, a
+  when the query asks for it. Its 20 cases cover P0, P1, no badge, a null body, a
   lowercase badge, P2, P3, P10, the first of two badges, an untouched file, a
   maintainer reply, P1 beside P2, a rerun, a person's resolve, a human thread, a
-  new P1, a newline in a path and 150 threads with 1,100-byte bodies. Against the
+  new P1, a newline in a path, 150 threads with 1,100-byte bodies and 220
+  threads that fit only as compact JSON. Against the
   pre-PAN-637 workflow its first case fails: the P1 round passed and was
   auto-resolved. `research-scan-tests` in `ci.yml` picks it up by glob. The
   workflow runs on `issue_comment` from main's copy, so the PR that adds this

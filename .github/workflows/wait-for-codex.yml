@@ -1011,9 +1011,9 @@ jobs:
                 }
               }' -f owner="$OWNER" -f name="$NAME" -F pr="$PR" -F after="$cursor")
             # PAN-637: each first-comment body is cut to 200 characters (the badge comes
-            # first). A page reaches jq as one argument, which Linux caps at 128 KiB, and
-            # full bodies hit that at about 80 threads.
-            all_nodes=$(jq -n --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq '.data.repository.pullRequest.reviewThreads.nodes | map(if .firstComment.nodes[0].body then .firstComment.nodes[0].body |= .[0:200] else . end)')" '$acc + $new')
+            # first), and the JSON is compact. The thread list reaches jq as one argument,
+            # which Linux caps at 128 KiB; full, indented bodies hit that at about 80 threads.
+            all_nodes=$(jq -cn --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes | map(if .firstComment.nodes[0].body then .firstComment.nodes[0].body |= .[0:200] else . end)')" '$acc + $new')
             has_next=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
             cursor=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor')
             [ "$has_next" = "true" ] || break
