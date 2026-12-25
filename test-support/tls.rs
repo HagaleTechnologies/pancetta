@@ -118,6 +118,8 @@ where
         description.push_str(&format!("; {cause}"));
         source = cause.source();
     }
+    // libtest captures this line in a passing run; `--nocapture` shows it (PAN-515).
+    eprintln!("untrusted TLS rejection text: {description}");
     let normalized = description.to_ascii_lowercase();
     assert!(
         is_untrusted_rejection_text(&normalized, cfg!(target_os = "macos")),
