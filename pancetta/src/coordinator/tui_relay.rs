@@ -1662,6 +1662,7 @@ impl RelayDriverHost for TuiRelayLoop {
             decode_panic_count: super::ft8::decode_panic_count(),
             wdt_panic_count: super::health::panic_count(),
             clock_skew_warning_s: clock_skew_relay.warning(),
+            development_build: crate::build_profile::is_development_build(),
         };
         if tui_msg_tx_relay
             .send(pancetta_tui::tui_runner::TuiMessage::PipelineHealth(health))
