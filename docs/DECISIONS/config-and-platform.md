@@ -924,8 +924,9 @@ written in place, once per start; it is not an `ft8_*` file.
   only narrow the window, not close it; not added.
 - Offline test: `scripts/ci/test-ci-codex-auto-resolve-head.sh` runs the real
   step body against a mock `gh` (head moves mid-loop, before the first thread,
-  never, every lookup failing with a JSON error body, and a head move with 160
-  long-path threads). `research-scan-tests` in `ci.yml` picks it
+  never, every lookup failing with a JSON error body, and a head move with 100
+  long-path threads; PAN-637 cut it from 160 so the thread JSON stays under
+  the argument limit described below). `research-scan-tests` in `ci.yml` picks it
   up by glob. The workflow runs on `issue_comment` from main's copy, so a PR
   cannot exercise its own change to this step.
 - Not ported: the other hunk of `f8e1243`, a retry on the request-marker POST
@@ -1009,6 +1010,69 @@ Evidence status:
 Cross-repo scope: pancetta only. The workflow interface is unchanged, so no `dispensa` contract
 applies; `dispensa` was not available to scan from the implementing session. Credenza's template
 was not inspected.
+
+## Codex gate keeps P0 and P1 findings open (PAN-637, 2026-12-25)
+
+Before this change `compute-verdict` in `wait-for-codex.yml` never read a review
+comment's body, so it could not tell a P1 finding from a P2. On a new push an
+unresolved P1 thread counted as baseline, the head got the `codex-clean:<sha12>`
+label, and the auto-resolve loop replied "Auto-resolved" and resolved the P1
+thread itself when its file had changed. A P1 on a file the push did not touch
+stayed open, but the gate was still green. Credenza's shared gate closed the same
+hole on 2026-12-06 (commit `a622cc0`, HAG-124) after vanity#593 merged an unfixed
+P1 this way. Pancetta is public and cannot call credenza's workflow, so this is a
+hand-port of that commit's verdict step.
+
+- Which threads block. Every unresolved thread that Codex
+  (`chatgpt-codex-connector`) started and whose severity is P0, P1 or unreadable.
+  Baseline membership, replies and whether the push touched the file do not
+  matter. Threads a person started stay ignored, as before.
+- Severity. The first match of `P<digits> Badge` in the thread's first comment,
+  case-sensitive. A number of 1 or less, or no match, is high severity. That
+  follows the convergence policy's "When genuinely unsure, treat it as P1"
+  (`2026-08-07-pr-review-convergence-policy.md`). The query reads the first
+  comment through `firstComment: comments(first: 1) { nodes { body } }`.
+- Verdict. A new `high_severity_open` list fails the round with one
+  `::error::Open P0/P1 (or unreadable-severity) Codex finding in <path> (thread
+  <id>) -- resolve the thread on purpose, then push a commit or re-request Codex
+  review.` line per thread, and applies no clean label. The branch runs after the
+  "new" and "restated" checks, so a P1 Codex raised this round still reports as
+  new, and before the rerun check, so a P1 on a rerun prints this message.
+- Never auto-resolved. `resolvable` drops every thread `high_severity_safe`
+  matches. The name follows credenza: it is true for the threads that must not be
+  resolved automatically, and the def carries a comment saying so. P2 and P3
+  threads keep the PAN-254 behaviour, including its per-thread head check.
+- Unblocking. A person resolves the P0 or P1 thread, then pushes a commit or
+  posts a new `@codex review`. A resolved thread no longer counts, on a genuine
+  push or on a bare re-request.
+- Truncation, on purpose. Each first-comment body is cut to 200 characters
+  where the step accumulates thread pages; Codex puts the badge in the first 20.
+  Every page reaches jq as one `--argjson` argument, which Linux caps at 128 KiB.
+  With full bodies the step failed at about 80 threads; with 200 characters the
+  limit moves to about 185 threads, well above the 56 Codex threads on
+  pancetta's busiest PR. If the step does fail, `Update the check-run` still
+  concludes the check as failure. Rewriting the `--argjson` plumbing is out of
+  scope.
+- Path sanitising. CR and LF in a thread's path become spaces on the new error
+  line, so a file name cannot start a new runner command. The older warnings that
+  print `$path` are unchanged.
+- Offline test. `scripts/ci/test-ci-codex-severity-gate.sh` runs the real step
+  body against a mock `gh` whose thread page returns the first-comment body only
+  when the query asks for it. Its 19 cases cover P0, P1, no badge, a null body, a
+  lowercase badge, P2, P3, P10, the first of two badges, an untouched file, a
+  maintainer reply, P1 beside P2, a rerun, a person's resolve, a human thread, a
+  new P1, a newline in a path and 150 threads with 1,100-byte bodies. Against the
+  pre-PAN-637 workflow its first case fails: the P1 round passed and was
+  auto-resolved. `research-scan-tests` in `ci.yml` picks it up by glob. The
+  workflow runs on `issue_comment` from main's copy, so the PR that adds this
+  cannot exercise it live.
+- Provenance. Credenza's text was not readable from the implementing session,
+  so the jq bodies and the message are this repository's. The names `severity`,
+  `high_severity_safe` and `high_severity_open` match credenza so the two files
+  stay comparable.
+- Out of scope: who may apply the clean label, request-comment provenance, the
+  App-created check (HAG-161), the generic check-run title "Codex raised new
+  concerns", and the same gap in the sibling repositories' inlined copies.
 
 ## macOS microphone identity: embedded Info.plist and responsibility relaunch (PAN-264, 2026-11-04)
 

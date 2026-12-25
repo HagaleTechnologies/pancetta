@@ -75,9 +75,15 @@ mock = <<~'MOCK'
   elsif graphql && args[3].include?('reviewThreads(first: 100')
     if args[4..] == ['-f', 'owner=test', '-f', 'name=repo', '-F', 'pr=17', '-F', 'after=null']
       log.call('threads')
+      # PAN-637: the gate reads severity from the first comment and never
+      # auto-resolves P0, P1 or an unreadable badge, so these threads are P2.
       nodes = s['threads'].map do |t|
-        {'id' => t['id'], 'isResolved' => t['resolved'], 'path' => t['path'],
-         'comments' => {'nodes' => t['comments']}}
+        node = {'id' => t['id'], 'isResolved' => t['resolved'], 'path' => t['path'],
+                'comments' => {'nodes' => t['comments']}}
+        if args[3].include?('firstComment: comments(first: 1) { nodes { body } }')
+          node['firstComment'] = {'nodes' => [{'body' => '![P2 Badge](x) Title'}]}
+        end
+        node
       end
       out = JSON.generate('data' => {'repository' => {'pullRequest' => {'reviewThreads' =>
         {'pageInfo' => {'hasNextPage' => false, 'endCursor' => nil}, 'nodes' => nodes}}}})
@@ -140,7 +146,7 @@ Dir.mktmpdir('pan254-auto-resolve-') do |dir|
   run = lambda do |scenario|
     scenario = scenario.dup
     thread_ids = (1..(scenario.delete('count') || ids.length)).map { |n| "T#{n}" }
-    dir_name = scenario.delete('long_paths') ? 'd' * 390 : 'src'
+    dir_name = scenario.delete('long_paths') ? 'd' * 650 : 'src'
     File.write(script, body_for.call(thread_ids))
     _, err, syntax = Open3.capture3('bash', '-n', script)
     raise "syntax: #{err}" unless syntax.success?
@@ -219,12 +225,14 @@ Dir.mktmpdir('pan254-auto-resolve-') do |dir|
     raise 'notice on a failed lookup' unless lines.call(r, '::notice::').empty?
   end
 
-  # 160 threads with 400-character paths give more TSV than a 64 KiB pipe buffer
+  # 100 threads with 657-character paths give more TSV than a 64 KiB pipe buffer
   # holds, so the loop's input must not be a pipe the `break` closes on a writer.
+  # The thread JSON stays under the 128 KiB limit on the one argument each page
+  # reaches jq as (PAN-637), which more threads with the first-comment body pass.
   check.call('head moves with more threads than a pipe buffer holds: the step still exits 0') do
-    r = run.call('count' => 160, 'long_paths' => true, 'move_after_resolve' => 1)
+    r = run.call('count' => 100, 'long_paths' => true, 'move_after_resolve' => 1)
     got = resolved.call(r)
-    raise "resolved #{got.length}/160 (#{got.first(3).join(',')}), expected T1" unless got == %w[T1]
+    raise "resolved #{got.length}/100 (#{got.first(3).join(',')}), expected T1" unless got == %w[T1]
   end
 end
 puts "PASS: #{count} codex auto-resolve head cases"

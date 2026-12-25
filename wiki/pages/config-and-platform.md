@@ -122,6 +122,15 @@ run whose base branch Dependabot created. The pass-through applies no `codex-cle
 admit Dependabot PRs to automatic merge. See
 [Dependabot pass-through publishes the required Codex check](../../docs/DECISIONS/config-and-platform.md#dependabot-pass-through-publishes-the-required-codex-check-pan-249-2026-11-01).
 
+Codex gate gotcha (PAN-637): **an unresolved Codex thread badged P0 or P1, or
+with no readable `P<n> Badge`, keeps the `Codex review clean` check red on every
+round until a person resolves it.** A new push does not clear it, and the
+auto-resolve loop never resolves one; only P2 and P3 threads auto-resolve when
+their file changes. To unblock, resolve the thread on purpose, then push or
+re-request Codex review. The verdict step cuts each first-comment body to 200
+characters because each thread page reaches jq as one argument (128 KiB cap). See
+[Codex gate keeps P0 and P1 findings open](../../docs/DECISIONS/config-and-platform.md#codex-gate-keeps-p0-and-p1-findings-open-pan-637-2026-12-25).
+
 Toolchain gotcha (PAN-56): **`rust-toolchain.toml` pins an exact Rust release
 (`1.98.0`, matching the Catalyst runner image), and the `dtolnay/rust-toolchain`
 steps in `ci.yml`, `demo-assets.yml` and `release.yml` pass the same
