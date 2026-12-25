@@ -1732,7 +1732,7 @@ async fn multi_reenqueue_preserves_in_flight_bundle_when_new_request_would_excee
 
     let inbox = super::TxInbox::new(tx_rx.clone(), Default::default());
     let mut guard = keyed_guard(&bus, &ptt_active, &last_ptt_on_ms, &last_ptt_off_ms).await;
-    super::supersede_multi_reenqueue(
+    let requeued_single = super::supersede_multi_reenqueue(
         superseding,
         &super::SupersedeInFlight {
             items: &in_flight,
@@ -1757,6 +1757,10 @@ async fn multi_reenqueue_preserves_in_flight_bundle_when_new_request_would_excee
         },
     )
     .await;
+    assert!(
+        !requeued_single,
+        "the preserved bundle is not a single frame (PAN-642)"
+    );
 
     // The preserved in-flight bundle is re-enqueued first, unchanged.
     let preserved = inbox
@@ -1967,12 +1971,14 @@ async fn multi_reenqueue_keys_the_new_request_on_identity_conflict_instead_of_pr
 
 // ── PAN-279: every abandoned in-flight item settles through one path ──
 
-/// Requeued messages, Autonomous `(qso, success, attempt)` completions
-/// and Qso `(qso, attempt)` not-sent reports from one multi-arm supersede.
+/// Requeued messages, Autonomous `(qso, success, attempt)` completions,
+/// Qso `(qso, attempt)` not-sent reports and the returned "requeued a single
+/// frame" flag (PAN-642) from one multi-arm supersede.
 type Pan279Reports = (
     Vec<MessageType>,
     Vec<(Option<String>, bool, Option<pancetta_qso::TxAttemptId>)>,
     Vec<(String, Option<pancetta_qso::TxAttemptId>)>,
+    bool,
 );
 
 fn pan279_item(
@@ -2058,7 +2064,7 @@ async fn pan279_multi(
     let last_ptt_on_ms = Arc::new(AtomicU64::new(0));
     let last_ptt_off_ms = Arc::new(AtomicU64::new(0));
     let mut guard = keyed_guard(&bus, &ptt_active, &last_ptt_on_ms, &last_ptt_off_ms).await;
-    super::supersede_multi_reenqueue(
+    let requeued_single = super::supersede_multi_reenqueue(
         new_request,
         &super::SupersedeInFlight {
             items: in_flight,
@@ -2108,7 +2114,7 @@ async fn pan279_multi(
         })
         .collect();
     qso.sort_by_key(|(_, a)| a.map(|a| a.0));
-    (requeued, autonomous, qso)
+    (requeued, autonomous, qso, requeued_single)
 }
 
 fn pan279_not_sent(rows: &[(&str, u64)]) -> Vec<(String, Option<pancetta_qso::TxAttemptId>)> {
@@ -2161,7 +2167,7 @@ async fn pan279_identity_conflict_withholds_the_same_qso_item() {
         remote,
         Some("client-b"),
     );
-    let (requeued, autonomous, qso) = pan279_multi(
+    let (requeued, autonomous, qso, requeued_single) = pan279_multi(
         pan279_request(&new, Some(cur)),
         &in_flight,
         remote,
@@ -2170,6 +2176,10 @@ async fn pan279_identity_conflict_withholds_the_same_qso_item() {
     )
     .await;
     assert_eq!(requeued.len(), 1);
+    assert!(
+        requeued_single,
+        "a single TransmitRequest was requeued (PAN-642)"
+    );
     assert!(matches!(
         &requeued[0],
         MessageType::TransmitRequest {
@@ -2193,9 +2203,10 @@ async fn pan279_bundle_success_rolls_back_the_replaced_same_qso_item() {
     ];
     let (cur, _) = pan279_parities();
     let new = pan279_local("qso-1", "W1ABC K1AAA RR73", 1800.0, 9);
-    let (requeued, autonomous, qso) =
+    let (requeued, autonomous, qso, requeued_single) =
         pan279_multi(pan279_request(&new, Some(cur)), &in_flight, local, None, 2).await;
     assert_eq!(requeued.len(), 1);
+    assert!(!requeued_single, "a bundle was requeued (PAN-642)");
     let MessageType::MultiTransmitRequest { items, .. } = &requeued[0] else {
         panic!("expected the folded bundle, got {:?}", requeued[0]);
     };
@@ -2222,9 +2233,13 @@ async fn pan279_bundle_collision_fallback_settles_every_abandoned_item() {
     ];
     let (cur, _) = pan279_parities();
     let new = pan279_local("qso-1", "W1ABC K1AAA RR73", 1410.0, 9);
-    let (requeued, autonomous, qso) =
+    let (requeued, autonomous, qso, requeued_single) =
         pan279_multi(pan279_request(&new, Some(cur)), &in_flight, local, None, 2).await;
     assert_eq!(requeued.len(), 1);
+    assert!(
+        requeued_single,
+        "a single TransmitRequest was requeued (PAN-642)"
+    );
     assert!(matches!(
         &requeued[0],
         MessageType::TransmitRequest {
@@ -2255,9 +2270,10 @@ async fn pan279_notviable_bundle_superseder_withholds_items_it_replaces() {
         origin: local,
         remote_client_key_id: None,
     };
-    let (requeued, autonomous, qso) =
+    let (requeued, autonomous, qso, requeued_single) =
         pan279_multi(superseder.clone(), &in_flight, local, None, 2).await;
     assert_eq!(requeued.len(), 1);
+    assert!(!requeued_single, "a bundle was requeued (PAN-642)");
     assert!(matches!(
         &requeued[0],
         MessageType::MultiTransmitRequest { items, .. } if items.len() == 2
@@ -2279,9 +2295,13 @@ async fn pan279_multi_notviable_requeues_a_transmit_request_superseder() {
     let (_, opposite) = pan279_parities();
     let new = pan279_local("qso-1", "W1ABC K1AAA RR73", 1000.0, 9);
     let request = pan279_request(&new, Some(opposite));
-    let (requeued, autonomous, qso) =
+    let (requeued, autonomous, qso, requeued_single) =
         pan279_multi(request.clone(), &in_flight, local, None, 2).await;
     assert_eq!(requeued.len(), 1, "{requeued:?}");
+    assert!(
+        requeued_single,
+        "a single TransmitRequest was requeued (PAN-642)"
+    );
     assert!(matches!(
         &requeued[0],
         MessageType::TransmitRequest {

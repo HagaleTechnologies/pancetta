@@ -175,6 +175,8 @@ fn pan273_no_best_effort_ptt_off_remains_in_tx_rs() {
         "Tune unkey",
         "Supersede",
         "Clock-step PTT hold guard",
+        "Operator halt mid-TX",
+        "Tune stop",
     ] {
         let call = [".release(\"", context, "\")"].concat();
         assert!(source.contains(&call), "missing {call}");
