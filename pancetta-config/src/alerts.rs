@@ -32,6 +32,10 @@ impl std::fmt::Display for DxTier {
 pub struct BellAlertConfig {
     pub enabled: bool,
     pub min_tier: DxTier,
+    /// PAN-563: also ring when a decode is addressed to `[station].callsign`.
+    pub on_called: bool,
+    /// PAN-563: also ring once when a contact is logged.
+    pub on_logged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,8 +45,15 @@ pub struct NtfyAlertConfig {
     pub min_tier: DxTier,
     pub server: String,
     pub topic: String,
+<<<<<<< HEAD
     /// PAN-564: also send station health alerts (lost and recovered) here.
     pub on_health: bool,
+=======
+    /// PAN-563: also notify when a decode is addressed to `[station].callsign`.
+    pub on_called: bool,
+    /// PAN-563: also notify once when a contact is logged.
+    pub on_logged: bool,
+>>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 }
 impl Default for NtfyAlertConfig {
     fn default() -> Self {
@@ -51,7 +62,12 @@ impl Default for NtfyAlertConfig {
             min_tier: DxTier::Atno,
             server: "https://ntfy.sh".into(),
             topic: String::new(),
+<<<<<<< HEAD
             on_health: false,
+=======
+            on_called: false,
+            on_logged: false,
+>>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
         }
     }
 }
@@ -71,8 +87,16 @@ pub struct WebhookAlertConfig {
     /// PAN-361: webhook POSTs allowed in any rolling 60 s, summaries included
     /// (1 to 600). Alerts over the cap are held and sent as one summary.
     pub max_per_minute: u32,
+<<<<<<< HEAD
     /// PAN-564: also POST station health alerts (lost and recovered) here.
     pub on_health: bool,
+=======
+    /// PAN-563: also post a `called_me_alert` when a decode is addressed to
+    /// `[station].callsign`.
+    pub on_called: bool,
+    /// PAN-563: also post one `qso_logged_alert` per logged contact.
+    pub on_logged: bool,
+>>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 }
 impl Default for WebhookAlertConfig {
     fn default() -> Self {
@@ -82,7 +106,12 @@ impl Default for WebhookAlertConfig {
             url: String::new(),
             allow_private_targets: false,
             max_per_minute: 10,
+<<<<<<< HEAD
             on_health: false,
+=======
+            on_called: false,
+            on_logged: false,
+>>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
         }
     }
 }

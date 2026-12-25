@@ -1966,6 +1966,8 @@ impl super::ApplicationCoordinator {
         let cached_lookup = self.cached_lookup.clone();
 
         let spot_reporter_callsign = our_callsign.clone();
+        // PAN-563: called-me alerts compare decodes against this callsign.
+        let alert_callsign = our_callsign.clone();
         let spot_reporter_grid = our_grid.clone();
         let operator = std::sync::Arc::new(tokio::sync::Mutex::new(
             pancetta_qso::AutonomousOperator::new(qso_auto_config, our_callsign, our_grid),
@@ -2061,6 +2063,7 @@ impl super::ApplicationCoordinator {
             (*cached_lookup).clone(),
             priority_weights.clone(),
             !self.headless,
+            &alert_callsign,
         )?;
         // PAN-564 (I50): station health alerts read five health inputs and
         // keep their state on the coordinator; observe only.
@@ -3464,6 +3467,12 @@ impl super::ApplicationCoordinator {
                                                     MessageType::DxWatchlistUpdate { callsigns: op.watchlist_callsigns(), pinned },
                                                     Instant::now(),
                                                 )).await;
+                                            }
+                                            MessageType::ContactLogged(logged) => {
+                                                // PAN-563: one logged-contact alert per contact,
+                                                // deliveries detached like decode alerts.
+                                                let _deliveries =
+                                                    alert_contact_logged(&mut alerts, &logged, &message_bus).await;
                                             }
                                             MessageType::DecodedMessage(decoded_msg) => {
                                                 let pins = operator.lock().await.pinned_watchlist_callsigns();
@@ -7668,9 +7677,37 @@ mod fq_f9_placement_feed_when_disabled_tests {
 #[path = "autonomous/tests/fp_filter_poison_tests.rs"]
 mod fp_filter_poison_tests;
 
+<<<<<<< HEAD
 #[cfg(test)]
 #[path = "autonomous/tests/health_alert_wiring_tests.rs"]
 mod health_alert_wiring_tests;
+=======
+/// PAN-563: hands a logged contact to the alert dispatcher and rings the TUI
+/// bell when the bell admitted it, as the `DecodedMessage` arm does. Returns
+/// the detached HTTP deliveries; the caller never awaits them.
+async fn alert_contact_logged(
+    alerts: &mut super::alerts::AlertDispatcher,
+    logged: &crate::message_bus::ContactLogged,
+    bus: &crate::message_bus::MessageBus,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let (bell, deliveries) = alerts.on_logged(logged);
+    if bell {
+        let _ = bus
+            .send_message(ComponentMessage::new(
+                ComponentId::Autonomous,
+                ComponentId::Tui,
+                MessageType::AlertBell,
+                Instant::now(),
+            ))
+            .await;
+    }
+    deliveries
+}
+
+#[cfg(test)]
+#[path = "autonomous/tests/contact_logged_alert_tests.rs"]
+mod contact_logged_alert_tests;
+>>>>>>> e087c1e5e8c78d9c1683dea52ac8a39cfd1c52fc
 
 /// Apply both operator edits and QSO-completion removal at the watchlist owner.
 pub(crate) fn apply_watchlist_edit(
