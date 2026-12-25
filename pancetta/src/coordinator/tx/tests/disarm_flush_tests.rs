@@ -35,7 +35,7 @@ async fn flush_returns_only_after_the_audio_thread_acks() {
     let out = flush_disarmed_audio_confirmed(&bus, 12_000, playback_end, &shutdown).await;
     let returned = Instant::now();
     consumer.await.unwrap();
-    assert_eq!(out, DisarmFlush::Applied);
+    assert_eq!(out, FlushOutcome::Applied);
     assert!(
         returned >= acked_at.lock().unwrap().expect("acked"),
         "never ahead of the ack"
@@ -60,7 +60,7 @@ async fn flush_resends_when_the_ack_is_dropped_in_transit() {
     let playback_end = tokio::time::Instant::now() + Duration::from_secs(5);
     assert_eq!(
         flush_disarmed_audio_confirmed(&bus, 12_000, playback_end, &shutdown).await,
-        DisarmFlush::Applied
+        FlushOutcome::Applied
     );
     consumer.await.unwrap();
 }
@@ -74,7 +74,7 @@ async fn unacknowledged_flush_waits_out_the_revoked_playback() {
     let outcome =
         flush_disarmed_audio_confirmed(&bus, 12_000, start + Duration::from_millis(200), &shutdown)
             .await;
-    assert_eq!(outcome, DisarmFlush::WaitedOutPlayback);
+    assert_eq!(outcome, FlushOutcome::Unconfirmed);
     assert!(start.elapsed() >= Duration::from_millis(450));
     assert!(start.elapsed() < Duration::from_secs(2));
 }
@@ -96,7 +96,7 @@ async fn not_applied_flush_waits_out_the_revoked_playback() {
             &shutdown,
         )
         .await,
-        DisarmFlush::WaitedOutPlayback
+        FlushOutcome::Unconfirmed
     );
     assert!(start.elapsed() >= Duration::from_millis(350));
     assert!(start.elapsed() < Duration::from_secs(2));
@@ -120,7 +120,7 @@ async fn flush_into_a_full_audio_channel_waits_out_the_revoked_playback() {
     let start = tokio::time::Instant::now();
     assert_eq!(
         flush_disarmed_audio_confirmed(&bus, 12_000, start, &shutdown).await,
-        DisarmFlush::WaitedOutPlayback
+        FlushOutcome::Unconfirmed
     );
     assert!(start.elapsed() >= Duration::from_millis(250));
     assert!(start.elapsed() < Duration::from_secs(2));
@@ -145,7 +145,7 @@ async fn shutdown_interrupts_the_flush_wait() {
     assert_eq!(
         flush_disarmed_audio_confirmed(&bus, 12_000, start + Duration::from_secs(10), &shutdown,)
             .await,
-        DisarmFlush::Shutdown
+        FlushOutcome::Shutdown
     );
     assert!(start.elapsed() < Duration::from_millis(300));
     stopper.await.unwrap();
