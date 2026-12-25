@@ -3,10 +3,13 @@
 
 Three subcommands, all Linux-only (they read /proc and use taskset):
 
-  idle   BIN CORPUS OUT_DIR [--seconds 70]
-         Start `BIN --headless --replay CORPUS`, read whole-process CPU from
-         /proc/<pid>/stat after --seconds, then send SIGINT. Prints one JSON
-         line: user, system, total, cores.
+  idle   BIN CORPUS OUT_DIR [--seconds 70] [--effort standard]
+         Start `BIN --headless --replay CORPUS` with `[decoder] effort =
+         EFFORT` (default "standard", the ticket's preset), read whole-process
+         CPU from /proc/<pid>/stat after --seconds, then send SIGINT. Prints
+         one JSON line: user, system, total, cores. A fresh OUT_DIR/data has
+         no tier_cache.json, so the hardware tier probe runs inside the
+         window; copy one in first to measure without it.
 
   replay LABEL=BIN:CPUS ... --corpus DIR --out DIR
          Start every run at the same instant, each under `taskset -c CPUS`,
@@ -75,7 +78,7 @@ def proc_cpu(pid: int) -> tuple:
 def cmd_idle(args) -> None:
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    config = write_config(out)
+    config = write_config(out, f'[decoder]\neffort = "{args.effort}"\n')
     env = scratch_env(out)
     env["RUST_LOG"] = "info"
     with open(out / "output.log", "wb") as log:
@@ -215,6 +218,8 @@ def main() -> None:
     idle.add_argument("corpus")
     idle.add_argument("out_dir")
     idle.add_argument("--seconds", type=float, default=70.0)
+    idle.add_argument("--effort", default="standard",
+                      choices=["auto", "eco", "standard", "deep", "max"])
     idle.set_defaults(func=cmd_idle)
     replay = sub.add_parser("replay")
     replay.add_argument("runs", nargs="+", metavar="LABEL=BIN:CPUS")

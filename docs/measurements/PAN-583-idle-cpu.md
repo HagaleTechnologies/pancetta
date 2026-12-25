@@ -1,11 +1,15 @@
 # PAN-583 idle CPU — measurement record
 
-Status: **implement host measured; Raspberry Pi 5 pending.** The scenario's
-own 70 s replay and the paired decode gate ran on the implement host below.
-The ticket's Raspberry Pi 5 figure has not been reproduced: there is no Pi
-and no 20 m corpus on that host.
+Status: **implement host measured; Raspberry Pi 5 measured, 6 s bar missed.**
+The scenario's own 70 s replay and the paired decode gate ran on the
+implement host below. The Raspberry Pi 5 protocol ran on 2026-12-24 and was
+reported on the PAN-583 ticket; decision PAN-603 accepted that check as the
+ticket's recording. On the Pi the candidate used 8.97 s of CPU in 70 s
+(Standard preset, warm tier cache), above the scenario's 6 s bar, against
+119.46 s for the parent. The decode gate and "native pass ends sooner"
+passed. See "Raspberry Pi 5 result" below.
 
-Pi qualification: not run (needs a Raspberry Pi 5 and the 20 m corpus at /Volumes/data/pancetta-corpus)
+Pi qualification: run 2026-12-24 on a Raspberry Pi 5 (candidate `3e73db08`, parent `b9bc127`); scenario 1's 6 s bar missed at 8.97 s, decode gate passed
 
 ## What is measured and why
 
@@ -49,12 +53,15 @@ directory, apart from the captured log.
 Command, per binary:
 
 ```sh
-python3 -I docs/measurements/PAN-583-idle-cpu.py idle <bin> "$PWD/assets/demo-wav" <scratch>
+python3 -I docs/measurements/PAN-583-idle-cpu.py idle --effort auto <bin> "$PWD/assets/demo-wav" <scratch>
 ```
 
 which runs `<bin> --config <scratch>/cfg/pancetta.toml --data-dir
 <scratch>/data --headless --replay assets/demo-wav` with `RUST_LOG=info`,
-reads `/proc/<pid>/stat` at 70 s, then sends SIGINT.
+reads `/proc/<pid>/stat` at 70 s, then sends SIGINT. These runs used Auto
+effort: the harness wrote no `[decoder]` section then. It now writes
+`[decoder] effort = "standard"` unless `--effort` says otherwise, so
+`--effort auto` reproduces the table below.
 
 | Build | User | System | Total CPU in 70 s | Cores | Load average at start | Exit |
 | -- | -- | -- | -- | -- | -- | -- |
@@ -124,14 +131,17 @@ The mean native pass was 461 and 487 ms for the candidate against 491 and
 reliable "native pass ends sooner" result; the Pi protocol below carries
 that rule.
 
-## Raspberry Pi 5 protocol (pending)
+## Raspberry Pi 5 protocol
 
 On a Raspberry Pi 5 (4 cores), quiet host, both builds `release-fast`,
 config with `[decoder] effort = "standard"` in its own directory:
 
 1. Scenario 1: for each build, run the `idle` subcommand above with the
    20 m corpus, `/Volumes/data/pancetta-corpus` (copied to the Pi), as
-   CORPUS. Record user, system and total CPU at 70 s.
+   CORPUS, and without `--effort`, so it writes the Standard preset. Copy
+   that build's `tier_cache.json` from an earlier run into
+   `<scratch>/data/` first; otherwise the hardware tier probe runs inside
+   the 70 s window. Record user, system and total CPU at 70 s.
 2. Decodes: a 4-core Pi cannot pin four runs to separate cores, so run the
    `replay` subcommand four times over the same 20 m corpus, one run each
    (`parent1=<parent>:0-3`, then `candidate1`, `parent2`, `candidate2`),
@@ -146,7 +156,107 @@ Pass rules:
 - a mean native-pass time (` native=` in the `window timing` lines) below
   the parent's on the same host ("native pass ends sooner").
 
-Until a person runs it, the status line at the top of this record stays.
+## Raspberry Pi 5 result (2026-12-24)
+
+Run 2026-12-24 19:52-20:13Z and reported on the PAN-583 ticket (comment of
+2026-12-24T20:14Z). Decision PAN-603 accepted it as the ticket's recording.
+
+- Host: `barnard`, Raspberry Pi 5 Model B Rev 1.1, 4 cores, 8 GB, kernel
+  6.18.65+rpt-rpi-2712. Quiet before every timed run (1-minute load at most
+  0.98, no other process above 5 % CPU). 54-57 °C, not throttled during
+  any run (`vcgencmd get_throttled` showed only the sticky since-boot bits,
+  `0xe0000`).
+- Builds: `release-fast` from `git archive` of the parent `b9bc127` and the
+  candidate `3e73db08` (the PR head then), each with `ft8_lib` at its pinned
+  submodule commit `9fec6ca3`, rustc 1.98.0. sha256: candidate
+  `cd57a803…cdf493b`, parent `2e7e846e…61d9496`.
+- Corpus: `/Volumes/data/pancetta-corpus/ft8/20m_20261220_15`, 239 off-air
+  20 m FT8 slots. `idle` used the whole directory; `replay` used its first
+  12 files (`150100` to `150345`, 3 minutes of audio).
+- The harness then wrote no `[decoder]` section for `idle`. The two Standard
+  rows below came from a copy with only that line changed to write
+  `effort = "standard"`, which is what `idle` now does by default.
+
+### Scenario 1: `idle`, 70 s
+
+| Run | Effort | Tier probe | User | System | Total | Cores | At most 6 s |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| candidate, fresh data dir | Auto | ran inside the window | 19.30 s | 0.30 s | 19.60 s | 0.280 | no |
+| parent, fresh data dir | Auto | ran inside the window | 90.07 s | 38.83 s | 128.90 s | 1.841 | no |
+| candidate, warm tier cache | Standard | cache hit, no probe | 8.73 s | 0.24 s | **8.97 s** | 0.128 | **no** |
+| parent, warm tier cache | Standard | cache hit, no probe | 79.88 s | 39.58 s | 119.46 s | 1.707 | no |
+
+All four runs exited 0. One run per row.
+
+### Decode gate: `replay` four times, then `pairs`
+
+Each run had its build's `tier_cache.json` pre-seeded, and every log shows
+a tier cache hit. The runs went one at a time, each on cores `0-3`.
+
+| Run | `FT8 decoded:` | Windows | Mean native pass | CPU (user + system) |
+| -- | -- | -- | -- | -- |
+| parent1 | 245 | 13 | 454 ms | 355.83 s (238.77 + 117.06) |
+| parent2 | 245 | 13 | 447 ms | 357.22 s (236.25 + 120.97) |
+| candidate1 | 248 | 13 | 377 ms | 19.18 s (18.93 + 0.25) |
+| candidate2 | 247 | 13 | 379 ms | 19.50 s (19.26 + 0.24) |
+
+| Pair | Only in first / only in second | Shared | Mean SNR shift (second minus first) | Median absolute SNR change |
+| -- | -- | -- | -- | -- |
+| parent1 vs parent2 | 1 / 1 | 244 | +0.04 dB | 0 dB |
+| parent1 vs candidate1 | 0 / 3 | 245 | -0.01 dB | 0 dB |
+| parent1 vs candidate2 | 0 / 2 | 245 | +0.00 dB | 0 dB |
+| parent2 vs candidate1 | 0 / 3 | 245 | -0.05 dB | 0 dB |
+| parent2 vs candidate2 | 0 / 2 | 245 | -0.04 dB | 0 dB |
+| candidate1 vs candidate2 | 1 / 0 | 247 | +0.01 dB | 0 dB |
+
+Decodes found by only one run of each pair (window, text, SNR):
+
+- parent1 vs parent2: only parent1: w8 `R1VAM I1RJP JN45` (-16); only parent2: w10 `TI5RR N7MPD DN40` (-17)
+- parent1 vs candidate1: only candidate1: w4 `TI5RR KC9NKI R+22` (-12); only candidate1: w5 `K5ARH VA3DP R MR80` (-15); only candidate1: w10 `TI5RR N7MPD DN40` (-17)
+- parent1 vs candidate2: only candidate2: w4 `TI5RR KC9NKI R+22` (-12); only candidate2: w10 `TI5RR N7MPD DN40` (-17)
+- parent2 vs candidate1: only candidate1: w4 `TI5RR KC9NKI R+22` (-12); only candidate1: w5 `K5ARH VA3DP R MR80` (-15); only candidate1: w8 `R1VAM I1RJP JN45` (-16)
+- parent2 vs candidate2: only candidate2: w4 `TI5RR KC9NKI R+22` (-12); only candidate2: w8 `R1VAM I1RJP JN45` (-16)
+- candidate1 vs candidate2: only candidate1: w5 `K5ARH VA3DP R MR80` (-15)
+
+### Pass rules
+
+| Rule | Result |
+| -- | -- |
+| Candidate at most 6 s of CPU in the first 70 s (scenario 1) | **missed**: 8.97 s (Standard, warm tier cache); 19.60 s (Auto, probe in the window) |
+| (a) candidate count at least parent minus 2 % (240) | pass: 248 and 247 against 245 and 245 |
+| (b) mean SNR shift within ±1 dB | pass: -0.05 to +0.00 dB |
+| (b) median absolute shift at most 1 dB | pass: 0 dB |
+| (c) one-sided decodes listed | listed above; the candidate never lost a decode the parent found |
+| Mean native pass below the parent's | pass: 377 and 379 ms against 454 and 447 ms |
+
+### Why the 6 s bar was missed, and how it was judged
+
+The candidate's 8.97 s is decoder work, not the spin this ticket removes:
+
+- System time fell from 39.58 s to 0.24 s per 70 s, so the scheduler and
+  futex churn of the poll loop is gone. Total CPU fell 13.3 times, more
+  than the 10.7 times the ticket owner's comment of 2026-12-23 expects for
+  a Pi 5 FT8 station.
+- The 6 s bar came from a 4.66 s experiment on a different set of 32
+  recordings. On this corpus the owner's own no-spin variant used 103 s
+  per 630 s on the same Pi model (owner's comment of 2026-12-23), about
+  11.4 s per 70 s, more than the candidate. The rest is the FT8 decoder
+  working through busy 20 m windows, which this ticket does not change
+  (AC9).
+
+The validate phase judged scenario 1 met in intent on that evidence, under
+the judgement the owner delegated in decision PAN-603, and kept the literal
+miss on record here. A Pi figure under 6 s on this corpus would need decoder
+work outside this ticket.
+
+### Not covered by this run
+
+- It predates main's PAN-591 (FT4 budget) and PAN-592 (budgeted FT8
+  a-priori retries), which the branch has since merged. Whole-process CPU at
+  the current head may differ from 8.97 s.
+- `replay` covered a 12-file subset, not the full hour.
+- No `idle` run with Standard effort and a fresh data dir, and one run per
+  `idle` row.
 
 ## Note: the debug-log flood beside the config
 
