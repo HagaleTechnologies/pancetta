@@ -129,26 +129,24 @@ pub fn production_pass(
 /// then `merge_ft8lib_first`, then `drop_unresolved_hash_twins`.
 ///
 /// `native` is the budget pass's long-lived native decoder. A fresh
-/// reference decoder is built here, before `measure_window` starts the
-/// timers and anchors the deadline, so its construction is neither window
-/// cost nor budget: the station builds its reference decoder once and
-/// reuses it.
+/// reference decoder is built here from `reference_config` (the caller's
+/// config: the plain default, or a PAN-533 station preset), before
+/// `measure_window` starts the timers and anchors the deadline, so its
+/// construction is neither window cost nor budget: the station builds its
+/// reference decoder once and reuses it. The window's protocol is
+/// `reference_config.protocol`.
 pub fn decode_one_window(
     native: &mut Ft8Decoder,
-    protocol: Protocol,
+    reference_config: &Ft8Config,
     mode: Mode,
     rel_path: &str,
     samples: &[f32],
     budget_ms: u64,
     instructions: &InstructionsState,
 ) -> WindowRecord {
-    let reference_decoder = (mode != Mode::Native).then(|| {
-        Ft8Decoder::new(Ft8Config {
-            protocol,
-            ..Ft8Config::default()
-        })
-        .expect("reference decoder")
-    });
+    let protocol = reference_config.protocol;
+    let reference_decoder = (mode != Mode::Native)
+        .then(|| Ft8Decoder::new(reference_config.clone()).expect("reference decoder"));
     measure_window(
         reference_decoder,
         native,
