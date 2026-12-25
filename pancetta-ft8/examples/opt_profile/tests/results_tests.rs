@@ -116,3 +116,57 @@ fn stage_table_includes_every_label() {
         assert!(labels.contains(&label.to_string()), "missing {label}");
     }
 }
+
+fn run_with(live_recall: LiveRecallFields<'_>) -> serde_json::Value {
+    build_run_json(
+        "adhoc",
+        "rev",
+        "id",
+        serde_json::Value::Null,
+        Protocol::Ft8,
+        Mode::Prod,
+        WindowSpec::Recorded,
+        &[0, 1000],
+        50,
+        serde_json::json!([]),
+        &[],
+        live_recall,
+    )
+}
+
+#[test]
+fn config_records_station_preset() {
+    let deep = super::super::presets::find_preset("deep").expect("deep");
+    let run = run_with(LiveRecallFields {
+        station_preset: Some(&deep),
+        candidates: None,
+    });
+    assert_eq!(run["config"]["station_preset"], "deep");
+    assert_eq!(run["config"]["station_preset_budget_ms"], 1000);
+    let overrides = &run["config"]["decoder_overrides"];
+    assert_eq!(overrides["impulse_robust_llr"], 6.0);
+    assert_eq!(overrides["max_decode_passes"], 1);
+    assert_eq!(overrides["fine_sync_enabled"], false);
+    assert_eq!(overrides["time_varying_subtraction_enabled"], false);
+
+    // Without the flag both keys are present and null.
+    let plain = run_with(LiveRecallFields::default());
+    let config = plain["config"].as_object().expect("config");
+    assert!(config.contains_key("station_preset"));
+    assert!(config.contains_key("decoder_overrides"));
+    assert!(plain["config"]["station_preset"].is_null());
+    assert!(plain["config"]["decoder_overrides"].is_null());
+}
+
+#[test]
+fn candidates_null_without_the_flag() {
+    let plain = run_with(LiveRecallFields::default());
+    assert!(plain.as_object().expect("run").contains_key("candidates"));
+    assert!(plain["candidates"].is_null());
+
+    let with = run_with(LiveRecallFields {
+        station_preset: None,
+        candidates: Some(serde_json::json!([{"path": "a.wav"}])),
+    });
+    assert_eq!(with["candidates"][0]["path"], "a.wav");
+}

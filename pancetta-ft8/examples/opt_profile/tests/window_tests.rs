@@ -20,6 +20,15 @@ fn unavailable_instructions() -> InstructionsState {
     }
 }
 
+/// The reference config the collector used before PAN-533 (and still
+/// uses without `--station-preset`).
+fn reference_config() -> Ft8Config {
+    Ft8Config {
+        protocol: Protocol::Ft8,
+        ..Ft8Config::default()
+    }
+}
+
 #[test]
 fn fixture_window_matches_hand_composition() {
     let samples = read_fixture("basicft8/live_now.wav");
@@ -31,7 +40,7 @@ fn fixture_window_matches_hand_composition() {
     // The collector's per-window function...
     let record = decode_one_window(
         &mut native,
-        Protocol::Ft8,
+        &reference_config(),
         Mode::Prod,
         "basicft8/live_now.wav",
         &samples,
@@ -97,7 +106,7 @@ fn native_mode_skips_the_reference_pass() {
     .expect("decoder");
     let record = decode_one_window(
         &mut native,
-        Protocol::Ft8,
+        &reference_config(),
         Mode::Native,
         "basicft8/live_now.wav",
         &samples,
@@ -119,7 +128,7 @@ fn budgeted_window_records_exhaustion() {
     .expect("decoder");
     let record = decode_one_window(
         &mut native,
-        Protocol::Ft8,
+        &reference_config(),
         Mode::Prod,
         "jtdx/190227_155815.wav",
         &samples,
@@ -168,7 +177,10 @@ fn ft4_synthetic_slot_is_delivered() {
     .expect("decoder");
     let record = decode_one_window(
         &mut native,
-        Protocol::Ft4,
+        &Ft8Config {
+            protocol: Protocol::Ft4,
+            ..Ft8Config::default()
+        },
         Mode::Prod,
         "synthetic-ft4.wav",
         &audio,
@@ -194,7 +206,10 @@ fn ft4_synthetic_slot_is_delivered() {
     .expect("decoder");
     let record2 = decode_one_window(
         &mut native2,
-        Protocol::Ft4,
+        &Ft8Config {
+            protocol: Protocol::Ft4,
+            ..Ft8Config::default()
+        },
         Mode::Prod,
         "synthetic-ft4.wav",
         &audio[..84_000],
@@ -232,7 +247,7 @@ fn measured_window_takes_a_prebuilt_reference_decoder() {
     let mut native2 = build();
     let whole = decode_one_window(
         &mut native2,
-        Protocol::Ft8,
+        &reference_config(),
         Mode::Prod,
         "generated/ft8_cq.wav",
         &samples,

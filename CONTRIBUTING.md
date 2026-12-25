@@ -436,6 +436,21 @@ SNR/frequency, and reports the CPU, wall and instruction cost per window
 alongside. It is local-only and never runs in CI; see
 `pancetta-ft8/README.md` § Profiling for the flags.
 
+#### Live-air recall against jt9 (PAN-533)
+
+To see how much of what jt9 hears the shipped pipeline recovers on real
+off-air audio, run
+`python3 scripts/live_recall.py run --manifest research/corpus/live-air/<set>.manifest.json`.
+It decodes the set's windows with the shipped FT8 config (preset `deep`
+by default), scores them against the manifest's `jt9 -8 -d 3` truth, and
+prints recall plus each miss's stage: merge, time budget, decode or
+candidate search. `list` shows a set and its truth; `truth` imports jt9
+truth on a host that has the recordings. The Python tests run with
+`python3 -I -m unittest discover -s scripts/tests -p 'test_live_recall.py'`.
+It is local-only and never runs in CI. The manifest format is in
+`research/README.md` § Live-air sets, the metrics in
+`docs/decoder-comparison.md`.
+
 ## Documentation
 
 ### Code Comments

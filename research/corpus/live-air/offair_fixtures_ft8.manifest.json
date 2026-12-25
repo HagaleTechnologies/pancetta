@@ -1,0 +1,1224 @@
+{
+  "schema": 1,
+  "kind": "pancetta-live-air-set",
+  "name": "offair_fixtures_ft8",
+  "description": "in-repo off-air FT8 recordings with jt9 truth (PAN-533); proves live_recall.py end to end without sophon",
+  "station": "various (WSJT-X, JTDX and basicft8 sample recordings)",
+  "band": null,
+  "protocol": "ft8",
+  "wav_root": "repo:pancetta-ft8/tests/fixtures/wav",
+  "where_to_find": "in the repository; basicft8/170923_082015 and wsjt/170709_135615 are left out (the 2017 FT8 format, jt9 finds 0)",
+  "jt9": {
+    "args": [
+      "-8",
+      "-d",
+      "3"
+    ],
+    "binary_sha256": "0ea5949d9b9065cc69ad6308b077ddf8459562481ec0d9b5d2dbfbe1aba8f808",
+    "label": "wsjtx 2.7.0~rc3+repack-1build2 (Ubuntu noble)",
+    "imported_at": "2026-12-25T00:41:49Z",
+    "ft8code_sha256": "60e5255825acd13899e913f8c586fbd53a03734affc5b4e9b09568e8d33484a6",
+    "source": "jt9"
+  },
+  "windows": [
+    {
+      "slot_utc": null,
+      "file": "basicft8/live_now.wav",
+      "expected_jt9_count": null,
+      "status": "imported",
+      "sha256": "f372884bb881aecc346ef8e3a1ffd43e3bcab9c600ce1d473ac5c502eac9d9cc",
+      "samples": 180000,
+      "jt9_count": 43,
+      "truth": [
+        {
+          "snr_db": -15,
+          "dt_s": 1.7,
+          "freq_hz": 1497.0,
+          "text": "W1HFB W6TOX DM24",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 1.6,
+          "freq_hz": 2519.0,
+          "text": "CQ AE6CH CM97",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -3,
+          "dt_s": 1.7,
+          "freq_hz": 1054.0,
+          "text": "N7KJL NV1U -04",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -4,
+          "dt_s": 2.0,
+          "freq_hz": 909.0,
+          "text": "CQ WA3YUV FM18",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 1.6,
+          "freq_hz": 790.0,
+          "text": "VE7LGP WB8P EM99",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": 1.9,
+          "freq_hz": 241.0,
+          "text": "CQ AD9DU EN52",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -8,
+          "dt_s": 1.2,
+          "freq_hz": 2135.0,
+          "text": "KG5FLJ K3GC FM29",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 6,
+          "dt_s": 1.5,
+          "freq_hz": 844.0,
+          "text": "TL8GD W9AV R-18",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 3,
+          "dt_s": 1.6,
+          "freq_hz": 2289.0,
+          "text": "VE7LGP KO4LRW +16",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 2,
+          "dt_s": 1.6,
+          "freq_hz": 741.0,
+          "text": "RX0AT KK4TE -02",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -13,
+          "dt_s": 1.6,
+          "freq_hz": 1748.0,
+          "text": "KE8USW K1HC -16",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -20,
+          "dt_s": 1.5,
+          "freq_hz": 1616.0,
+          "text": "CQ AG6X DM12",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 6,
+          "dt_s": 1.6,
+          "freq_hz": 548.0,
+          "text": "CQ KG4OJT FM18",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": 1.6,
+          "freq_hz": 626.0,
+          "text": "N0KK WA8AHZ 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 1928.0,
+          "text": "N6IGV W0OVX DN98",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -8,
+          "dt_s": 1.5,
+          "freq_hz": 2596.0,
+          "text": "N6IGV AC7WY R+07",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 1.6,
+          "freq_hz": 2071.0,
+          "text": "KG5FLJ NY6C CM88",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -18,
+          "dt_s": 1.5,
+          "freq_hz": 2021.0,
+          "text": "SV9TLU K4CUL FM18",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 1.4,
+          "freq_hz": 1679.0,
+          "text": "CQ AD8QW EM98",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 0,
+          "dt_s": 1.7,
+          "freq_hz": 1420.0,
+          "text": "N6IGV V31DL EK57",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 1.5,
+          "freq_hz": 1118.0,
+          "text": "K4TTL WA2HIP -16",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 1562.0,
+          "text": "OA4ENG VA3WHU 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 1.2,
+          "freq_hz": 296.0,
+          "text": "CQ WP4JKT EL95",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 1.5,
+          "freq_hz": 2797.0,
+          "text": "CQ KD2YCK FN20",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 2396.0,
+          "text": "CQ VA3WL FN03",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 2.1,
+          "freq_hz": 2614.0,
+          "text": "KD3ACB KB9DED R-03",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.7,
+          "freq_hz": 1796.0,
+          "text": "AK4T CE4KS -07",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 2.2,
+          "freq_hz": 930.0,
+          "text": "N6YYZ KG6VNX FN42",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.2,
+          "freq_hz": 1526.0,
+          "text": "EX2K W1YY -17",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -9,
+          "dt_s": 1.5,
+          "freq_hz": 1452.0,
+          "text": "VA3VD N3DAW FN31",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -13,
+          "dt_s": 1.4,
+          "freq_hz": 2278.0,
+          "text": "CQ KZ7Y EL95",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -23,
+          "dt_s": 1.5,
+          "freq_hz": 2255.0,
+          "text": "K6JBT 5Z4VJ -17",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 1960.0,
+          "text": "CQ K7FD CN74",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 6,
+          "dt_s": 1.5,
+          "freq_hz": 481.0,
+          "text": "WY7WL KK4OMJ 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.6,
+          "freq_hz": 1250.0,
+          "text": "VO1AE KA3KQO FM29",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.6,
+          "freq_hz": 2001.0,
+          "text": "CQ KK6KC DM03",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.8,
+          "freq_hz": 1860.0,
+          "text": "CQ W3JMD DM26",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -12,
+          "dt_s": 0.9,
+          "freq_hz": 1852.0,
+          "text": "TN8GD K3HRH FN01",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.6,
+          "freq_hz": 1831.0,
+          "text": "KJ5IAI W3BGE EN71",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.6,
+          "freq_hz": 395.0,
+          "text": "EX8ABR VA6SZ DO33",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.8,
+          "freq_hz": 1153.0,
+          "text": "CQ KD3BTG FN20",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 263.0,
+          "text": "D2UY W7WES 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": 1.5,
+          "freq_hz": 1669.0,
+          "text": "CQ AA2SD FM29",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        }
+      ]
+    },
+    {
+      "slot_utc": null,
+      "file": "jtdx/000000_000001.wav",
+      "expected_jt9_count": null,
+      "status": "imported",
+      "sha256": "3ec2101f875aa84886b2d770f2ff8b0e286439695ac282b3d2e8356761c4f679",
+      "samples": 180000,
+      "jt9_count": 5,
+      "truth": [
+        {
+          "snr_db": -21,
+          "dt_s": 0.2,
+          "freq_hz": 500.0,
+          "text": "CQ KB8CR EM79",
+          "annotations": [
+            "?",
+            "a1"
+          ],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 0.3,
+          "freq_hz": 2600.0,
+          "text": "CQ HB9EVC JN47",
+          "annotations": [
+            "a1"
+          ],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 0.2,
+          "freq_hz": 1600.0,
+          "text": "CQ KV4AJ EM87",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 0.6,
+          "freq_hz": 2399.0,
+          "text": "CQ W8SWR EN72",
+          "annotations": [
+            "?",
+            "a1"
+          ],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -21,
+          "dt_s": 0.3,
+          "freq_hz": 1000.0,
+          "text": "CQ CO2VE EL83",
+          "annotations": [
+            "a1"
+          ],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        }
+      ]
+    },
+    {
+      "slot_utc": null,
+      "file": "jtdx/190227_155815.wav",
+      "expected_jt9_count": null,
+      "status": "imported",
+      "sha256": "4c56900151e345dde9f8290731e52c0c6b5682947208dec697a00b8b413456d7",
+      "samples": 180000,
+      "jt9_count": 34,
+      "truth": [
+        {
+          "snr_db": 0,
+          "dt_s": 0.8,
+          "freq_hz": 1494.0,
+          "text": "YD1GNL UA8CW MO07",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 8,
+          "dt_s": 0.6,
+          "freq_hz": 200.0,
+          "text": "R9AA IK5EEA 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 1,
+          "dt_s": 1.5,
+          "freq_hz": 1150.0,
+          "text": "UA3AIU UR5GCK -03",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 3,
+          "dt_s": 0.2,
+          "freq_hz": 2378.0,
+          "text": "CQ UA3QNE LO01",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 7,
+          "dt_s": 0.6,
+          "freq_hz": 1658.0,
+          "text": "UN7LZ RV3DQC -01",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -5,
+          "dt_s": 0.6,
+          "freq_hz": 522.0,
+          "text": "CQ RD3FC KO95",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 0.7,
+          "freq_hz": 424.0,
+          "text": "R1BEQ UN7FU 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": -0.3,
+          "freq_hz": 2267.0,
+          "text": "GD3YUM YB0BTA OI33",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 12,
+          "dt_s": 2.1,
+          "freq_hz": 1294.0,
+          "text": "G3VAO UA3GDJ KO92",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 0.6,
+          "freq_hz": 1892.0,
+          "text": "EA7DGC IK8DYE 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -15,
+          "dt_s": 0.7,
+          "freq_hz": 1800.0,
+          "text": "YD1GNL UN7ZAI MO51",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 0.7,
+          "freq_hz": 605.0,
+          "text": "SP3DV YB0JVZ OI33",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 0,
+          "dt_s": 1.5,
+          "freq_hz": 961.0,
+          "text": "EA3HRU R6LCM RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -3,
+          "dt_s": 0.6,
+          "freq_hz": 1433.0,
+          "text": "YD1GNL R3KAB LN09",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 0.4,
+          "freq_hz": 2170.0,
+          "text": "CQ ES6DO KO27",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -13,
+          "dt_s": 0.6,
+          "freq_hz": 2310.0,
+          "text": "EA1IPH UN7LAY -16",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": 0.6,
+          "freq_hz": 2567.0,
+          "text": "UA6LIK SP3AVS R+00",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 0,
+          "dt_s": 0.7,
+          "freq_hz": 820.0,
+          "text": "YB3BBF SV2HXX R-20",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -8,
+          "dt_s": 0.5,
+          "freq_hz": 2441.0,
+          "text": "CQ RA9CAD LO96",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -8,
+          "dt_s": 1.6,
+          "freq_hz": 1503.0,
+          "text": "CQ LZ2SR KN23",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.3,
+          "freq_hz": 492.0,
+          "text": "UB9XT UB4C RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 0.8,
+          "freq_hz": 1926.0,
+          "text": "CQ RT4S LO36",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 1.1,
+          "freq_hz": 780.0,
+          "text": "YO9HP UR4IOR R+00",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -12,
+          "dt_s": 0.5,
+          "freq_hz": 1608.0,
+          "text": "YD1GNL PA1RZ -13",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 2,
+          "dt_s": 1.6,
+          "freq_hz": 1314.0,
+          "text": "OD5ZZ RA3SI LO04",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.7,
+          "freq_hz": 1089.0,
+          "text": "CQ A41ZZ LL93",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 1,
+          "dt_s": 0.5,
+          "freq_hz": 2512.0,
+          "text": "GD3YUM UT7ZA KN57",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 10,
+          "dt_s": 0.7,
+          "freq_hz": 1005.0,
+          "text": "LB8ZH R2FAQ KO04",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 0.6,
+          "freq_hz": 1169.0,
+          "text": "KM6PDW BH8NSC -18",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -19,
+          "dt_s": 0.6,
+          "freq_hz": 1554.0,
+          "text": "CQ OZ8GL JO65",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -10,
+          "dt_s": 0.6,
+          "freq_hz": 2241.0,
+          "text": "CQ R9AAB MO04",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 10,
+          "dt_s": 0.7,
+          "freq_hz": 2106.0,
+          "text": "KA7RLM R7NW R-23",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -18,
+          "dt_s": 1.3,
+          "freq_hz": 2018.0,
+          "text": "CQ YD0SCZ OI33",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -3,
+          "dt_s": 0.7,
+          "freq_hz": 2137.0,
+          "text": "CQ RN5AA KO85",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        }
+      ]
+    },
+    {
+      "slot_utc": null,
+      "file": "wsjt/181201_180245.wav",
+      "expected_jt9_count": null,
+      "status": "imported",
+      "sha256": "f9140305922701aa27fac712bb91d2a781c63829abcc810a8e65575573a451b0",
+      "samples": 180000,
+      "jt9_count": 22,
+      "truth": [
+        {
+          "snr_db": 20,
+          "dt_s": 0.1,
+          "freq_hz": 600.0,
+          "text": "KV4ZY NX8G 539 OH",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 2,
+          "dt_s": 0.1,
+          "freq_hz": 1000.0,
+          "text": "XE1MEX N0UX 559 CO",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 16,
+          "dt_s": 0.2,
+          "freq_hz": 653.0,
+          "text": "KV7J WD9HSY 529 IL",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 8,
+          "dt_s": 0.2,
+          "freq_hz": 2454.0,
+          "text": "WB3LGC AA5AU R 529 LA",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 7,
+          "dt_s": 0.1,
+          "freq_hz": 232.0,
+          "text": "K8RGI W6BQ 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 13,
+          "dt_s": 0.2,
+          "freq_hz": 2189.0,
+          "text": "N9LF WV4P R 529 TN",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.1,
+          "freq_hz": 1442.0,
+          "text": "K1JT 9A2JK RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 17,
+          "dt_s": 0.1,
+          "freq_hz": 1879.0,
+          "text": "W3RGA KM6JD RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -10,
+          "dt_s": 0.1,
+          "freq_hz": 923.0,
+          "text": "XE1MEX KE7MSU 549 OR",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 7,
+          "dt_s": 0.5,
+          "freq_hz": 786.0,
+          "text": "N8HRZ W7CD 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 2,
+          "dt_s": 0.0,
+          "freq_hz": 446.0,
+          "text": "CQ RU W7BOB DN14",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -1,
+          "dt_s": 0.1,
+          "freq_hz": 1979.0,
+          "text": "CQ RU NT2A FN20",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.2,
+          "freq_hz": 325.0,
+          "text": "CQ RU K1BAA DM03",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 8,
+          "dt_s": 0.6,
+          "freq_hz": 1151.0,
+          "text": "KC8YDS KF6CRW R 559 ID",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": -4,
+          "dt_s": 0.1,
+          "freq_hz": 1799.0,
+          "text": "N9CIF KE0PX DM67",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -12,
+          "dt_s": 0.3,
+          "freq_hz": 1719.0,
+          "text": "W3RGA KJ7G 529 WA",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": -0.0,
+          "freq_hz": 754.0,
+          "text": "CQ UW5EJX/MM",
+          "annotations": [],
+          "i3n3": "4.",
+          "type_name": "Nonstandard call"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": -0.1,
+          "freq_hz": 462.0,
+          "text": "HI8DL KB9A 559 FL",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 0.1,
+          "freq_hz": 842.0,
+          "text": "W7PP AF4T 539 TN",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 0.2,
+          "freq_hz": 1247.0,
+          "text": "W1ATV F6DKQ 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 0.1,
+          "freq_hz": 1062.0,
+          "text": "N6OIL W1GKT 569 AL",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        },
+        {
+          "snr_db": 0,
+          "dt_s": 0.1,
+          "freq_hz": 1898.0,
+          "text": "N0TA K7STO R 579 WA",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        }
+      ]
+    },
+    {
+      "slot_utc": null,
+      "file": "wsjt/210703_133430.wav",
+      "expected_jt9_count": null,
+      "status": "imported",
+      "sha256": "9feb99c275770a6618538026da7decc6b09eb6cf63121e5168fa86dcdf00c2f5",
+      "samples": 180000,
+      "jt9_count": 22,
+      "truth": [
+        {
+          "snr_db": 16,
+          "dt_s": 0.3,
+          "freq_hz": 2571.0,
+          "text": "W1FC F5BZB -08",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": 12,
+          "dt_s": -0.1,
+          "freq_hz": 2157.0,
+          "text": "WM3PEN EA6VQ -09",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": -0.8,
+          "freq_hz": 1197.0,
+          "text": "CQ F5RXL IN94",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -12,
+          "dt_s": 0.3,
+          "freq_hz": 641.0,
+          "text": "N1JFU EA6EE R-07",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -7,
+          "dt_s": 0.1,
+          "freq_hz": 723.0,
+          "text": "A92EE F5PSR -14",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -3,
+          "dt_s": -0.1,
+          "freq_hz": 2695.0,
+          "text": "K1BZM EA3GP -09",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 0.3,
+          "freq_hz": 400.0,
+          "text": "W0RSJ EA3BMU RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.3,
+          "freq_hz": 590.0,
+          "text": "K1JT HA0DU KN07",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -7,
+          "dt_s": 0.4,
+          "freq_hz": 2733.0,
+          "text": "W1DIG SV9CVY -14",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -16,
+          "dt_s": 0.1,
+          "freq_hz": 1648.0,
+          "text": "K1JT EA3AGB -15",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -11,
+          "dt_s": 0.2,
+          "freq_hz": 2852.0,
+          "text": "XE2X HA2NP RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -7,
+          "dt_s": 0.2,
+          "freq_hz": 2522.0,
+          "text": "K1BZM EA3CJ JN01",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -9,
+          "dt_s": -0.1,
+          "freq_hz": 2546.0,
+          "text": "WA2FZW DL5AXX RR73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -14,
+          "dt_s": 0.3,
+          "freq_hz": 2238.0,
+          "text": "N1API HA6FQ -23",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -2,
+          "dt_s": 0.2,
+          "freq_hz": 466.0,
+          "text": "N1PJT HB9CQK -10",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -17,
+          "dt_s": 0.7,
+          "freq_hz": 1513.0,
+          "text": "N1API F2VX 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -17,
+          "dt_s": 0.2,
+          "freq_hz": 2606.0,
+          "text": "CQ DX DL8YHR JO41",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -20,
+          "dt_s": 0.1,
+          "freq_hz": 2039.0,
+          "text": "K1JT HA5WA 73",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -6,
+          "dt_s": 0.4,
+          "freq_hz": 472.0,
+          "text": "KD2UGC F6GCP R-23",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -17,
+          "dt_s": 0.1,
+          "freq_hz": 2280.0,
+          "text": "CQ EA2BFM IN83",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -20,
+          "dt_s": 0.5,
+          "freq_hz": 244.0,
+          "text": "K1BZM DK8NE -10",
+          "annotations": [],
+          "i3n3": "1.",
+          "type_name": "Standard msg"
+        },
+        {
+          "snr_db": -24,
+          "dt_s": -0.3,
+          "freq_hz": 3390.0,
+          "text": "TU; 7N9RST EI8TRF 589 5732",
+          "annotations": [],
+          "i3n3": "3.",
+          "type_name": "ARRL RTTY Roundup"
+        }
+      ]
+    }
+  ]
+}

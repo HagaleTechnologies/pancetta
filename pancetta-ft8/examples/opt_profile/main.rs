@@ -10,12 +10,19 @@
 //!   which prints per-window, `SUMMARY` and `STAGE` lines and writes the
 //!   4-column TSV, taking its thread count from `RAYON_NUM_THREADS`.
 //!
+//! PAN-533 adds two opt-in flags to flag mode: `--station-preset` builds
+//! both decoders from a station decoder preset (`presets.rs`), and
+//! `--candidates` adds an untimed candidate pass (`candidates.rs`) that
+//! `scripts/live_recall.py` reads to split recall misses by stage.
+//!
 //! Internal tooling only: local runs, never in required CI.
 
 mod args;
+mod candidates;
 mod corpus;
 mod cost;
 mod counters;
+mod presets;
 mod results;
 mod window;
 
@@ -47,13 +54,9 @@ fn die2(msg: String) -> ! {
     std::process::exit(2);
 }
 
-fn build_native_decoder(protocol: Protocol, ldpc_iterations: usize) -> Ft8Decoder {
-    Ft8Decoder::new(Ft8Config {
-        protocol,
-        ldpc_iterations,
-        ..Ft8Config::default()
-    })
-    .unwrap_or_else(|e| die2(format!("cannot build the native decoder: {e}")))
+fn build_native_decoder(config: &Ft8Config) -> Ft8Decoder {
+    Ft8Decoder::new(config.clone())
+        .unwrap_or_else(|e| die2(format!("cannot build the native decoder: {e}")))
 }
 
 fn run_collector(a: Args) {
@@ -89,17 +92,29 @@ fn run_collector(a: Args) {
     let ldpc_iterations = a
         .ldpc_iterations
         .unwrap_or_else(|| Ft8Config::default().ldpc_iterations);
+    // PAN-533: both decoders come from the same preset config; only the
+    // native decoder takes --ldpc-iterations, as before.
+    let preset = a.station_preset.as_deref().map(|name| {
+        presets::find_preset(name)
+            .unwrap_or_else(|| die2(format!("unknown station preset {name:?}")))
+    });
+    let native_config = presets::config_for(preset.as_ref(), a.protocol, ldpc_iterations);
+    let reference_config = presets::config_for(
+        preset.as_ref(),
+        a.protocol,
+        Ft8Config::default().ldpc_iterations,
+    );
     let host = host_json(&a, &instructions);
 
     // One untimed warmup decode of the first window with throwaway
     // decoders, so first-window page faults and lazy allocations do not
     // land in the first measured window.
     {
-        let mut warm_native = build_native_decoder(a.protocol, ldpc_iterations);
+        let mut warm_native = build_native_decoder(&native_config);
         let samples = window_samples_of(&recordings[0], a.window, a.protocol);
         let _ = window::decode_one_window(
             &mut warm_native,
-            a.protocol,
+            &reference_config,
             a.mode,
             &recordings[0].rel_path,
             &recordings[0].samples[..samples],
@@ -110,14 +125,14 @@ fn run_collector(a: Args) {
 
     let mut passes = Vec::with_capacity(a.budgets_ms.len());
     for &budget_ms in &a.budgets_ms {
-        let mut native = build_native_decoder(a.protocol, ldpc_iterations);
+        let mut native = build_native_decoder(&native_config);
         counters::reset();
         let mut records = Vec::with_capacity(recordings.len());
         for recording in &recordings {
             let samples = window_samples_of(recording, a.window, a.protocol);
             let record = window::decode_one_window(
                 &mut native,
-                a.protocol,
+                &reference_config,
                 a.mode,
                 &recording.rel_path,
                 &recording.samples[..samples],
@@ -140,6 +155,17 @@ fn run_collector(a: Args) {
             counters::snapshot_json(),
         ));
     }
+
+    // PAN-533: the untimed candidate pass, after every budget pass so it
+    // touches no cost field.
+    let candidates_json = if a.candidates {
+        eprintln!("opt_profile: candidate pass (unlimited, untimed)");
+        let entries = candidates::candidate_pass(&recordings, a.window, &native_config)
+            .unwrap_or_else(|e| die2(e));
+        Some(candidates::candidates_json(&entries))
+    } else {
+        None
+    };
 
     let recordings_json = json!(recordings
         .iter()
@@ -169,6 +195,10 @@ fn run_collector(a: Args) {
         ldpc_iterations,
         recordings_json,
         &passes,
+        results::LiveRecallFields {
+            station_preset: preset.as_ref(),
+            candidates: candidates_json,
+        },
     );
 
     let text =
@@ -260,7 +290,9 @@ fn run_legacy(l: args::LegacyArgs) {
 
     let mut last_records: Vec<window::WindowRecord> = Vec::new();
     for run in 0..runs {
-        let mut native = build_native_decoder(Protocol::Ft8, Ft8Config::default().ldpc_iterations);
+        let legacy_config =
+            presets::config_for(None, Protocol::Ft8, Ft8Config::default().ldpc_iterations);
+        let mut native = build_native_decoder(&legacy_config);
         let instructions = cost::InstructionsState::Unavailable {
             reason: "legacy mode does not count instructions".to_string(),
         };
@@ -271,7 +303,7 @@ fn run_legacy(l: args::LegacyArgs) {
             let samples = &recording.samples[..];
             let record = window::decode_one_window(
                 &mut native,
-                Protocol::Ft8,
+                &legacy_config,
                 l.mode,
                 &recording.rel_path,
                 samples,
