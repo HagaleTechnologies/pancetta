@@ -3034,6 +3034,8 @@ impl super::ApplicationCoordinator {
                 let ptt_watchdog_tracker = ptt_on_since.clone();
                 let ptt_unkey_failed_watchdog = ptt_unkey_failed.clone();
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
+                let gain_tx_gate_watchdog = message_bus_for_connect.gain_tx_gate.clone();
+                let gain_tx_epoch_watchdog = message_bus_for_connect.gain_tx_epoch.clone();
                 let shutdown_for_watchdog = shutdown.clone();
                 let ptt_active_watchdog = ptt_active.clone();
                 let ptt_off_unconfirmed_watchdog = ptt_off_unconfirmed.clone();
@@ -3108,6 +3110,10 @@ impl super::ApplicationCoordinator {
                                         "PTT SAFETY WATCHDOG: retrying a PTT-off the rig did not acknowledge"
                                     );
                                 }
+                                // PAN-635: key-downs enqueued from here on must
+                                // keep the keyed level set (see below).
+                                let key_down_epoch =
+                                    gain_tx_epoch_watchdog.load(Ordering::Acquire);
                                 match rig_for_watchdog
                                     .set_ptt(
                                         pancetta_hamlib::Vfo::Current,
@@ -3135,6 +3141,20 @@ impl super::ApplicationCoordinator {
                                         // key-down was recorded while `set_ptt` was in flight.
                                         *guard = None;
                                         ptt_unkey_failed_watchdog.store(false, Ordering::Release);
+                                        // PAN-635: the rig acknowledged receive, so the
+                                        // keyed level (bit 1, set by every key-down
+                                        // enqueue) clears here too, as the command
+                                        // loop's acknowledged PTT-off does. Without it a
+                                        // manual key-down the watchdog forced off still
+                                        // reads as keyed, and the next `p` sends PTT-off.
+                                        // A key-down enqueued while `set_ptt` was in
+                                        // flight keeps the bit (it waits on this lock in
+                                        // the command loop before re-asserting it).
+                                        clear_keyed_level_after_forced_unkey(
+                                            &gain_tx_gate_watchdog,
+                                            &gain_tx_epoch_watchdog,
+                                            key_down_epoch,
+                                        );
                                     }
                                     Err(e) => {
                                         error!(
@@ -4901,6 +4921,30 @@ pub(crate) fn confirm_ptt_off(
     }
     confirms.fetch_add(1, Ordering::SeqCst);
     flag.swap(false, Ordering::SeqCst)
+}
+
+/// PAN-635: after the PTT safety watchdog's forced unkey (or its retry of a
+/// rejected unkey) is acknowledged, clear the keyed level, bit 1 of
+/// `gain_tx_gate`, unless a key-down may still be pending. `epoch_before` is
+/// `gain_tx_epoch` read before the watchdog's `set_ptt(Off)`. A key-down
+/// enqueued since then bumped the epoch, and one still mid-enqueue holds a
+/// count in bits 2+; either keeps bit 1 set, so the level never reads "not
+/// keyed" while a key-down sent during the unkey sits in Hamlib's queue. The
+/// bit is cleared first and re-set after the checks, so an enqueue on either
+/// side of the clear is seen. Keeping it set is the safe direction: the
+/// command loop re-asserts it on admission anyway, and a later acknowledged
+/// PTT-off clears it.
+pub(crate) fn clear_keyed_level_after_forced_unkey(
+    gain_tx_gate: &std::sync::atomic::AtomicU64,
+    gain_tx_epoch: &std::sync::atomic::AtomicU64,
+    epoch_before: u64,
+) {
+    gain_tx_gate.fetch_and(!2, Ordering::AcqRel);
+    if gain_tx_epoch.load(Ordering::Acquire) != epoch_before
+        || gain_tx_gate.load(Ordering::Acquire) & !3 != 0
+    {
+        gain_tx_gate.fetch_or(2, Ordering::AcqRel);
+    }
 }
 
 /// PAN-89: set the `ptt_off_unconfirmed` latch after a teardown failed to
@@ -12158,3 +12202,7 @@ mod rigctld_stderr_tests {
 #[cfg(test)]
 #[path = "hamlib/tests/mode_dial_tests.rs"]
 mod mode_dial_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/manual_ptt_level_tests.rs"]
+mod manual_ptt_level_tests;
