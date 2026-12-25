@@ -216,6 +216,7 @@ async fn manual_sending_report_repeated_report_stays_and_resends() {
             Some(-15.0),
             CallInitiation::Manual,
             false,
+            0,
         )
         .await
         .unwrap();
