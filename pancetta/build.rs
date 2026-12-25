@@ -38,4 +38,10 @@ fn emit_build_identity(manifest: &std::path::Path) {
         "cargo:rustc-env=PANCETTA_BUILD_TARGET={}",
         std::env::var("TARGET").expect("cargo TARGET")
     );
+    // PAN-588: `debug` for the dev and test profiles (and profiles inheriting
+    // them), `release` for release, release-fast and bench.
+    println!(
+        "cargo:rustc-env=PANCETTA_BUILD_PROFILE={}",
+        std::env::var("PROFILE").expect("cargo PROFILE")
+    );
 }

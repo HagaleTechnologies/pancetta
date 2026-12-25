@@ -1544,6 +1544,14 @@ the lock and paths (CI compiles both, Linux CI runs the tests).
 - Wire versions, user agents and cache keys retain bare semver. The generated zsh completion script is not checked in. It follows clap's live command tree, including global flags as `--help` lists them, and uses first-sentence descriptions. Only zsh is supported. Completions return before logging and config startup; broken pipes are tolerated.
 - No `vergen`, `clap_complete` or `clap_mangen` dependency is needed. The release gate `scripts/check-build-identity.sh` verifies the binary's identity against the checked-out commit and matrix target.
 
+## Build profile notice (PAN-588, 2026-12-25)
+
+- A development build decodes about 30 % slower, so it completes fewer decode trials inside the wall-clock budget. The live station had been started by hand from one. `pancetta/build.rs` now emits Cargo's `PROFILE` as `PANCETTA_BUILD_PROFILE`, and `pancetta::build_profile` reads it: `debug` is a development build, anything else (release, release-fast, bench, and the release workflow's `CARGO_PROFILE_RELEASE_DEBUG=1`) is not. A release profile with `debug-assertions = true` still reports `release`; the operator chose that.
+- A development build logs one `WARN` in `async_main`, beside the startup line, so subcommands write it to the log file too. It is not repeated in the 60 s health log. `pancetta info` prints `Build profile:` for both builds; `--version` stays as PAN-377 pinned it.
+- The relay sets `PipelineHealth.development_build`; the TUI reads that typed flag, never `cfg!`, because every `cargo test` is a development build. `pancetta-tui/src/readiness.rs` owns the wording (`DEVELOPMENT_BUILD_LABEL`, `DEVELOPMENT_BUILD_DETAIL`) and `main.rs` logs the detail constant, so the log and Shift+S say the same thing. The chip is a Warning like `⚠ DECODER STUB`: `!` acknowledges it and it never changes the TX verdict. It ranks after every other warning and sticky alert, so its 59-column label never pushes one that needs action off an 80-column strip.
+- `pancetta-core::version_string()` stays unchanged because `pancetta-core` is published (I24). `--plain` gets no notice; the log file carries the line. `[profile.dev.package.pancetta-ft8]` keeps the decoder's debug assertions and overflow checks in development builds; dropping them is the trade-off filed as PAN-648.
+- The runbook installs the station with `cargo install --path pancetta --locked`, so a rebuild never replaces the binary a running station uses, and the systemd unit's `%h/.cargo/bin/pancetta` is already right. The release workflow greps `info` for `Build profile: release`.
+
 ## Merge-group-verified pushes skip the heavy lanes (PAN-367, 2026-11-19)
 
 Every merge through the native merge queue ran CI twice on a byte-identical
