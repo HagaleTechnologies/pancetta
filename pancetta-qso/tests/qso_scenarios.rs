@@ -661,3 +661,80 @@ async fn scenario_19_operator_abort() {
     tl.assert_failed_with(QsoFailureReason::UserCancelled);
     tl.assert_not_completed_with("VB7F");
 }
+
+// =====================================================================
+// 20. Missed RR73 (PAN-630) — we CQ (autonomous); the caller sends its
+//     R-report, we send RR73, and the caller repeats its R-report because it
+//     never copied our RR73. We send RR73 again, once per repeat (same-slot
+//     copies count once), and its 73 then completes the contact.
+// =====================================================================
+#[tokio::test]
+async fn scenario_20_missed_rr73_resent_on_repeated_r_report() {
+    let mut sim = sim().await;
+
+    sim.cq_auto(FREQ).await;
+    sim.tick().await;
+
+    sim.inject_decode("K5ARH W5XO EM12", FREQ, -10.0, 0.1);
+    sim.tick().await;
+
+    // Their R-report, decoded twice in one slot -> one RR73.
+    sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+    sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+    sim.tick().await;
+    sim.tick().await;
+
+    // They repeat it two slots later (missed our RR73), again two copies.
+    sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+    sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+    sim.tick().await;
+    sim.tick().await;
+
+    sim.inject_decode("K5ARH W5XO 73", FREQ, -10.0, 0.1);
+    sim.tick().await;
+
+    let tl = sim.into_timeline();
+    assert_eq!(
+        tl.count_transmitted_containing("W5XO K5ARH RR73"),
+        2,
+        "one first RR73 and one re-send\n{tl}"
+    );
+    tl.assert_completed_with("W5XO");
+    tl.assert_no_duplicate_qsos();
+}
+
+// =====================================================================
+// 21. Stuck caller (PAN-630) — the caller repeats its R-report five times.
+//     We re-send RR73 at most 3 times (4 RR73 frames in all), then stop, and
+//     the confirmation timeout retires the contact unlogged.
+// =====================================================================
+#[tokio::test]
+async fn scenario_21_rr73_resend_is_bounded_then_times_out() {
+    let mut sim = sim().await;
+
+    sim.cq_auto(FREQ).await;
+    sim.tick().await;
+
+    sim.inject_decode("K5ARH W5XO EM12", FREQ, -10.0, 0.1);
+    sim.tick().await;
+
+    sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+    sim.tick().await;
+
+    for _ in 0..5 {
+        sim.tick().await;
+        sim.inject_decode("K5ARH W5XO R-09", FREQ, -10.0, 0.1);
+        sim.tick().await;
+    }
+    sim.tick_n(3).await;
+
+    let tl = sim.into_timeline();
+    assert_eq!(
+        tl.count_transmitted_containing("W5XO K5ARH RR73"),
+        4,
+        "one first RR73 plus at most 3 re-sends\n{tl}"
+    );
+    tl.assert_not_completed_with("W5XO");
+    tl.assert_failed_with(QsoFailureReason::Timeout);
+    tl.assert_no_duplicate_qsos();
+}
