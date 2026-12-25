@@ -4,8 +4,9 @@ name: macOS Full Suite
 # per-PR macOS leg in ci.yml only type-checks test targets (PAN-516). This
 # runs on manual dispatch, and on a push to a working branch that edits this
 # file, so a change to it runs before merge. main, the merge queue and
-# Dependabot never start it, so a run of up to four hours never starts by
-# accident.
+# Dependabot never start it. GitHub's path filter compares a push with the
+# branch's previous head, so a branch rebased onto or merged with a main that
+# changed this file also starts one run (PAN-515 decision record).
 on:
   workflow_dispatch:
   push:
@@ -67,8 +68,11 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         run: |
           df -h .
-          awk '/^test result:/ { runs++; for (i = 1; i < NF; i++) { if ($(i+1) == "passed;") p += $i; if ($(i+1) == "failed;") f += $i; if ($(i+1) == "ignored;") g += $i } }
-               END { printf "::notice title=macOS suite totals::%d test runs, %d passed, %d failed, %d ignored\n", runs, p, f, g }' suite.log
+          # A test binary that crashes prints no `test result:` line, so cargo's
+          # own per-target failure line is counted as well.
+          { grep -oE 'to rerun pass `[^`]+`' suite.log || true; } | sed -E 's/^to rerun pass `(.*)`$/\1/' | sort -u > failed-targets.txt
+          awk -v t="$(wc -l < failed-targets.txt | tr -d ' ')" '/^test result:/ { runs++; for (i = 1; i < NF; i++) { if ($(i+1) == "passed;") p += $i; if ($(i+1) == "failed;") f += $i; if ($(i+1) == "ignored;") g += $i } }
+               END { printf "::notice title=macOS suite totals::%d test runs, %d passed, %d failed, %d ignored, %d test targets failed\n", runs, p, f, g, t }' suite.log
           last=$(grep -E '^ +(Running|Doc-tests) ' suite.log | tail -n 1 | sed -E 's/^ +//' || true)
           echo "::notice title=Last test binary started::${last}"
           sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p' suite.log | sort -u > failed.txt
@@ -78,7 +82,10 @@ jobs:
           done
           extra=$(( $(wc -l < failed.txt) - 9 ))
           if [ "$extra" -gt 0 ]; then echo "::error title=macOS test failure::and ${extra} more (see the job log)"; fi
-          { echo '## macOS suite'; grep '^test result:' suite.log || true; echo; echo '### Failed tests'; cat failed.txt; } >> "$GITHUB_STEP_SUMMARY"
+          head -n 9 failed-targets.txt | while IFS= read -r target; do echo "::error title=macOS failed test target::cargo test ${target}"; done
+          { grep -E "process didn't exit successfully: .*\(signal: " suite.log || true; } | sed -E 's/^ +//' > crashed.txt
+          head -n 9 crashed.txt | while IFS= read -r line; do echo "::error title=macOS test binary crashed::${line//"%"/%25}"; done
+          { echo '## macOS suite'; grep '^test result:' suite.log || true; echo; echo '### Failed tests'; cat failed.txt; echo; echo '### Failed test targets'; cat failed-targets.txt; cat crashed.txt; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Capture the TLS rejection text
         if: always() && steps.build.outcome == 'success'

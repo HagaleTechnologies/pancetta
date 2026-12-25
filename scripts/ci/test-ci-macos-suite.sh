@@ -31,6 +31,7 @@ gate = "always() && steps.build.outcome == 'success'"
 report = steps.find { |s| s['name'] == 'Report suite results' } || raise('no result step')
 raise 'result step must run after a failing suite' unless report['if'] == gate
 raise 'result step must publish totals' unless report['run'].include?('title=macOS suite totals')
+raise 'result step must count test targets that crash' unless report['run'].include?('to rerun pass')
 tls = steps.find { |s| s['run'].to_s.include?('--lib tls_untrusted -- --nocapture --test-threads=1') }
 raise 'no TLS capture step' unless tls
 raise 'TLS capture step must run after a failing suite' unless tls['if'] == gate
