@@ -1227,14 +1227,72 @@ tune in the same state played a tone with no carrier.
   audit and relay; a bus drop is not an arm event. The drop raises a `tx.ptt` Warn diagnostic
   instead (`PTT-on dropped (rig not keyed): '<text>' not sent`, `... multi-TX bundle of <n> items
   not sent`, `Tune: PTT-on dropped (rig not keyed); tune abandoned`).
-- **Gap left open.** Hamlib can still discard an enqueued PTT-on with no acknowledgement to the
-  worker: its command loop skips a key-down during a receive-gain transition, while the restart
-  inhibit is active, or when `hardware_ptt_on` refuses (`coordinator/hamlib.rs`, the `SetPtt`
-  handling). So `TxFrameSent` is still not proof of keying.
+- **Gap closed (PAN-643).** Hamlib can still discard an enqueued PTT-on or fail it at the rig.
+  The worker now reads the frame's `TxDriveAttempt` confirmation at completion; see the PAN-643
+  section.
 - **Tests.** `dropped_ptt_on_tests` fills Hamlib's channel and reads its backlog only
   after the outcome settles (draining earlier lets the key-down through and hides the defect).
   It covers single TX, a two-item bundle, a tune, and the no-route proceed path on
   `worker_harness_without_rig`.
+
+## An unconfirmed key-down settles the frame as not sent (PAN-643, 2026-12-25)
+
+PAN-278 closed the bus-drop case, but an enqueued key-down could still fail at the rig owner.
+Hamlib's command loop discards a key-down before data mode is ready, during a receive-gain
+transition, while the restart inhibit is active, and when `hardware_ptt_on` refuses; a CAT error
+on `set_ptt(On)` only logged. The worker still reported `success = audio_enqueued`, so the QSO
+engine got `TxFrameSent`, Autonomous got `TransmitComplete { success: true }`, and retry and
+stall counters, the keep-calling bound and a closing 73's log entry all counted a frame that
+never aired.
+
+- **Check at completion.** The key-down goes out `ptt_lead_ms` (80 ms by default) before the
+  audio, too short to wait for a CAT answer, and a Step 7 check would change what airs. The
+  worker reads the confirmation about 12.7 s later, after playback, so only bookkeeping changes.
+- **Predicate.** `key_down_unconfirmed = audio_enqueued && message_bus.has_rig_route() &&
+  !drive_attempt.key_down_confirmed()`, and `success = audio_enqueued && !key_down_unconfirmed`.
+  `TxDriveAttempt::key_down_confirmed()` reads the flag the Hamlib loop sets through `confirm()`
+  only when `set_ptt(On)` returns `Ok`. The check takes no lock and no await, so Step 9's
+  PTT-off is not delayed and still goes through `PttGuard::release` (I12). Drive training stays
+  skipped for an unconfirmed frame, because it is gated on `success`. A frame whose audio never
+  enqueued keeps its PAN-182 report and gets no warning.
+- **Settle as itself, then roll back the replaced frame.** `report_unconfirmed_frame` settles
+  the frame with its own text and attempt (`AutonomousOutcome::Report`), then rolls back the
+  frame a Step 4c pivot replaced through `report_pivot_duplicate_dropped` (Autonomous withheld).
+  This is not PAN-278's pivot-aware `report_unaired_frame`: by completion the Step 6 and Step 8
+  sleeps have already dropped the producing request as a pivot duplicate, so that report would
+  leave the QSO with no outcome and the pivoted frame's attempt neither sent nor rolled back. The
+  worker removes the tombstone and the `pivoted_from` entry first (`pivoted_this_key.take()`,
+  `unwind_bundle_pivots` for bundles), so a retry with the same text and offset is not eaten at
+  Step 0-dup. Bundles go through `report_unconfirmed_bundle`, per item with
+  `take_bundle_replaced`.
+- **Warning.** One `tx.ptt` Warn per transmission, as a log line and a Diagnostics event:
+  `rig never confirmed transmit: '<text>' not sent`, or `rig never confirmed transmit: multi-TX
+  bundle of <n> items not sent`. No remote-arm audit signal, as in the PAN-278 drop arms.
+- **Logs not retracted.** The TX log, ALL.TXT and the Band Activity line record audio handed to
+  playback, written when the audio starts (`logging-uploads.md` D10 and D11; I47 forbids other
+  writers). The `tx.ptt` warning marks such a line.
+- **Routes.** `has_rig_route()` is the only gate. `--replay` has no route and keeps the
+  audio-only verdict. The default rig-control-off session and `PANCETTA_MOCK_RIG` do have a
+  route; they are unchanged because `MockRig` confirms its key-downs.
+- **Fixture switch.** Worker fixtures that hand Hamlib's receiver to the test never execute a
+  key-down, so they would now see every frame unconfirmed. `MessageBus::test_confirm_key_downs`
+  (compiled only under `cfg(any(test, feature = "test-harness"))`, false by default) makes
+  `send_ptt_command_with_attempt` confirm an `Enqueued` key-down itself. Both worker harness
+  builders set it; a test that needs an unconfirmed key-down clears it. A `Dropped` or `Denied`
+  key-down stays unconfirmed, so the PAN-278 tests are unaffected, and the seam adds no lock or
+  await to the key-down path (I10). Real-loop tests never set it.
+- **Accepted risks.** A lost CAT reply can mean the rig keyed; the frame is then reported not
+  sent and repeated once, which is the safe direction. A Hamlib loop still wedged when the frame
+  ends reports it unconfirmed, and its queued key-down would key after the audio; PAN-634 and
+  the PTT watchdog cover that existing behaviour. Nothing here ran on hardware.
+- **Tests.** `hamlib/tests/key_down_confirmation_tests.rs` pins the confirmation contract on
+  the real Hamlib loop (`Ok` confirms; CAT error, data mode, receive-gain transition, restart
+  inhibit and hardware gate do not) and runs a CAT-error frame and a confirmed frame through the
+  real worker. `tx/tests/unconfirmed_key_down_tests.rs` covers a self-CQ, a two-item bundle and
+  the no-route path; `worker_gate_tests.rs`
+  `pan643_unconfirmed_pivoted_frame_settles_once_and_clears_its_tombstone` covers the pivot; and
+  `coord_sim.rs` `unconfirmed_closing_73_is_not_logged_and_reopens` covers a closing 73 through
+  the QSO engine.
 
 ## A failed PTT-off keeps the PTT watchdog armed (PAN-272, 2026-11-10)
 

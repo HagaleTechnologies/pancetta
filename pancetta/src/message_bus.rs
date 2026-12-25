@@ -1780,6 +1780,13 @@ pub struct MessageBus {
         Arc<std::sync::Mutex<Option<Arc<crate::coordinator::tx_meter::DriveCalibrationReads>>>>,
     pub(crate) tx_meter_capability:
         Arc<std::sync::Mutex<Option<pancetta_core::tx_meter::TxMeterCapability>>>,
+    /// PAN-643 test seam: when set, `send_ptt_command_with_attempt` confirms
+    /// an enqueued key-down's `TxDriveAttempt` itself, standing in for a
+    /// Hamlib command loop whose rig answered `Ok`. Only fixtures that hand
+    /// Hamlib's receiver to the test (and so never execute key-downs) set
+    /// it; a test that wants an unconfirmed key-down clears it.
+    #[cfg(any(test, feature = "test-harness"))]
+    pub(crate) test_confirm_key_downs: Arc<std::sync::atomic::AtomicBool>,
     /// Configuration
     config: MessageBusConfig,
     /// Component channels
@@ -1816,6 +1823,8 @@ impl MessageBus {
             active_tx_drive_attempt: Arc::new(std::sync::Mutex::new(None)),
             active_drive_calibration: Arc::new(std::sync::Mutex::new(None)),
             tx_meter_capability: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(any(test, feature = "test-harness"))]
+            test_confirm_key_downs: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
             receive_gain: Arc::new(crate::coordinator::receive_overload::GainSafety::default()),
             gain_tx_gate: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -1841,6 +1850,8 @@ impl MessageBus {
             active_tx_drive_attempt: Arc::new(std::sync::Mutex::new(None)),
             active_drive_calibration: Arc::new(std::sync::Mutex::new(None)),
             tx_meter_capability: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(any(test, feature = "test-harness"))]
+            test_confirm_key_downs: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
             receive_gain: Arc::new(crate::coordinator::receive_overload::GainSafety::default()),
             gain_tx_gate: Arc::new(std::sync::atomic::AtomicU64::new(0)),

@@ -465,6 +465,10 @@ pub(super) fn send_ptt_command_with_attempt(
         MessageType::RigControl(crate::message_bus::RigControlMessage::SetPtt { state }),
         Instant::now(),
     );
+    #[cfg(any(test, feature = "test-harness"))]
+    let test_confirm = attempt
+        .clone()
+        .filter(|_| state && message_bus.test_confirm_key_downs.load(Ordering::Acquire));
     command.tx_drive_attempt = attempt;
     let outcome = message_bus.send_rig_command_if(command, || {
         if !authorize() {
@@ -483,6 +487,15 @@ pub(super) fn send_ptt_command_with_attempt(
     });
     if admitted && outcome != SendIfOutcome::Enqueued {
         message_bus.receive_gain.ptt_command_consumed();
+    }
+    // PAN-643 test seam (`MessageBus::test_confirm_key_downs`): stand in for
+    // the Hamlib loop's `set_ptt(On)` `Ok`. A `Dropped` or `Denied` key-down
+    // stays unconfirmed.
+    #[cfg(any(test, feature = "test-harness"))]
+    if outcome == SendIfOutcome::Enqueued {
+        if let Some(attempt) = test_confirm {
+            attempt.confirm();
+        }
     }
     if state {
         if outcome == SendIfOutcome::Enqueued {
