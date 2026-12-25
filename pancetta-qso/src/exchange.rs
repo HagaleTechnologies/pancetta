@@ -654,6 +654,16 @@ impl MessageExchange {
                 from_station: self.our_callsign.clone(),
             })),
 
+            // PAN-630: the partner repeated its R-report from WaitingForConfirmation,
+            // so it never copied our RR73. Send RR73 again.
+            (
+                QsoState::WaitingForConfirmation { their_callsign, .. },
+                MessageType::ReportAck { .. },
+            ) => Ok(Some(MessageType::FinalConfirmation {
+                to_station: their_callsign.clone(),
+                from_station: self.our_callsign.clone(),
+            })),
+
             // STATE REGRESSION (manual QSOs): we sent RR73 but the DX is still
             // sending us their report — they never copied our R. The state
             // machine has just regressed us to SendingReport; re-send our

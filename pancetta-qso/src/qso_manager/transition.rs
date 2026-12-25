@@ -173,6 +173,10 @@ impl QsoManager {
         // `initiated_by` is threaded through so the manual-only state-regression
         // arms ("back up to where the DX thinks we are") never fire for
         // autonomous QSOs.
+        // PAN-630: how many RR73 re-sends this contact has already made for a
+        // repeated R-report, counted from its history before the write guard
+        // is lent to `determine_state_transition`.
+        let rr73_resends = Self::rr73_repeat_resends(&progress.state_history);
         let mut new_state = self
             .determine_state_transition(
                 qso_id,
@@ -181,6 +185,7 @@ impl QsoManager {
                 message.signal_strength,
                 qso_initiated_by,
                 qso_contest_engaged,
+                rr73_resends,
             )
             .await?;
 
@@ -966,6 +971,24 @@ impl QsoManager {
         true
     }
 
+    /// PAN-630: RR73 re-sends this contact has made for a repeated R-report.
+    /// Only the `(WaitingForConfirmation, ReportAck)` arm produces a
+    /// `WaitingForConfirmation -> WaitingForConfirmation` entry driven by a
+    /// received `ReportAck`, so counting those entries counts the re-sends.
+    pub(super) fn rr73_repeat_resends(history: &[StateTransition]) -> usize {
+        history
+            .iter()
+            .filter(|t| {
+                matches!(t.from_state, QsoState::WaitingForConfirmation { .. })
+                    && matches!(t.to_state, QsoState::WaitingForConfirmation { .. })
+                    && matches!(
+                        t.reason,
+                        TransitionReason::MessageReceived(MessageType::ReportAck { .. })
+                    )
+            })
+            .count()
+    }
+
     /// The **responder-flow** ladder, deliberately aligned 1:1 with
     /// [`Self::step_ladder_rank`]'s [`pancetta_core::ResponseStep`] mapping so
     /// an operator's context reply can be compared against where an existing
@@ -1076,6 +1099,7 @@ impl QsoManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn determine_state_transition(
         &self,
         qso_id: QsoId,
@@ -1084,6 +1108,7 @@ impl QsoManager {
         signal_strength: Option<f32>,
         initiated_by: CallInitiation,
         contest_engaged: bool,
+        rr73_resends: usize,
     ) -> Result<QsoState, QsoManagerError> {
         match (current_state, message_type) {
             // CQ call received response (CQer flow). A station answered our CQ
@@ -1747,6 +1772,76 @@ impl QsoManager {
                     grid_square: grid_square.clone(),
                     completed_at: self.now_utc(),
                     duration_seconds: duration,
+                })
+            }
+
+            // PAN-630: we sent RR73 and the partner repeats its R-report, so it never
+            // copied our RR73. Stay in WaitingForConfirmation with the same call,
+            // reports and grid, and refresh `started_at`. The refresh is the state
+            // change that lets the reply emitter send RR73 again, and it gives that
+            // RR73 a full `confirmation_timeout` for its answer. Copies inside one
+            // slot of the last stamp are the same decode, and a contact re-sends at
+            // most RR73_REPEAT_MAX_RESENDS times. Manual and Auto alike, because the
+            // bound is this arm's own (see the SM-F6 notes on REGRESSION 1 and 3).
+            (
+                QsoState::WaitingForConfirmation {
+                    their_callsign,
+                    their_report,
+                    our_report,
+                    frequency,
+                    grid_square,
+                    started_at,
+                },
+                MessageType::ReportAck {
+                    from_station,
+                    to_station,
+                    ..
+                },
+            ) => {
+                if self
+                    .reject_sender(qso_id, from_station, their_callsign, to_station)
+                    .await
+                {
+                    warn!(
+                        target: "qso.security",
+                        expected_from = %their_callsign,
+                        got_from = %from_station,
+                        got_to = %to_station,
+                        "spurious ReportAck in WaitingForConfirmation ignored, no RR73 re-send"
+                    );
+                    return Ok(current_state.clone());
+                }
+                let now = self.now_utc();
+                if now - *started_at < SignedDuration::from_millis(self.rearm_slot_millis()) {
+                    debug!(
+                        target: "qso.regression",
+                        %their_callsign,
+                        "repeated R-report is a copy from the same decode window; no RR73 re-send"
+                    );
+                    return Ok(current_state.clone());
+                }
+                if rr73_resends >= RR73_REPEAT_MAX_RESENDS {
+                    info!(
+                        target: "qso.regression",
+                        %their_callsign,
+                        resends = rr73_resends,
+                        "RR73 re-send cap reached; the confirmation timeout retires the contact"
+                    );
+                    return Ok(current_state.clone());
+                }
+                info!(
+                    target: "qso.regression",
+                    %their_callsign,
+                    resend = rr73_resends + 1,
+                    "partner repeated its R-report (never copied our RR73); sending RR73 again"
+                );
+                Ok(QsoState::WaitingForConfirmation {
+                    their_callsign: their_callsign.clone(),
+                    their_report: *their_report,
+                    our_report: *our_report,
+                    frequency: *frequency,
+                    grid_square: grid_square.clone(),
+                    started_at: now,
                 })
             }
 

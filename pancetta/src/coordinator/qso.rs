@@ -8718,3 +8718,7 @@ mod n1mm_udp_wiring_tests;
 #[cfg(test)]
 #[path = "qso/tests/never_call_admission_tests.rs"]
 mod never_call_admission_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/rr73_repeat_decode_loop_tests.rs"]
+mod rr73_repeat_decode_loop_tests;

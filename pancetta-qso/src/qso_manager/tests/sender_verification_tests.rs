@@ -80,7 +80,7 @@ async fn spoofed_signal_report_does_not_advance_state() {
         report: -12,
     };
     let new_state = manager
-        .determine_state_transition(qso_id, &state, &spoof, None, CallInitiation::Auto, false)
+        .determine_state_transition(qso_id, &state, &spoof, None, CallInitiation::Auto, false, 0)
         .await
         .unwrap();
     // State must NOT advance.
@@ -122,6 +122,7 @@ async fn legitimate_signal_report_advances_state() {
             None,
             CallInitiation::Auto,
             false,
+            0,
         )
         .await
         .unwrap();
@@ -1552,6 +1553,7 @@ async fn spoofed_report_ack_does_not_advance_to_completion() {
             None,
             CallInitiation::Auto,
             false,
+            0,
         )
         .await
         .unwrap();
@@ -1581,10 +1583,64 @@ async fn spoofed_final_confirmation_does_not_complete_qso() {
             None,
             CallInitiation::Auto,
             false,
+            0,
         )
         .await
         .unwrap();
     assert!(matches!(new_state, QsoState::WaitingForConfirmation { .. }));
+}
+
+/// PAN-630: a stranger's R-report that reaches the
+/// `(WaitingForConfirmation, ReportAck)` arm directly is refused like the
+/// neighbouring arms refuse one: the state is unchanged and one
+/// `SenderNotPartner` rejection is emitted, so no RR73 is re-sent.
+#[tokio::test]
+async fn spoofed_report_ack_in_waiting_for_confirmation_is_rejected() {
+    let manager = manager_with_call("K5ARH");
+    let mut events = manager.subscribe();
+    let qso_id = Uuid::new_v4();
+    let state = QsoState::WaitingForConfirmation {
+        their_callsign: "K9ZZ".into(),
+        their_report: -15,
+        our_report: -10,
+        frequency: 1500.0,
+        grid_square: None,
+        started_at: UtcTimestamp::now(),
+    };
+    let spoof = MessageType::ReportAck {
+        to_station: "K5ARH".into(),
+        from_station: "NF4KE".into(),
+        report: -10,
+    };
+    let new_state = manager
+        .determine_state_transition(qso_id, &state, &spoof, None, CallInitiation::Auto, false, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        new_state, state,
+        "a stranger's R-report must not change the state"
+    );
+    let mut rejections = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let QsoEvent::MessageRejected {
+            qso_id: got,
+            reason,
+            from_callsign,
+            ..
+        } = event
+        {
+            rejections.push((got, reason, from_callsign));
+        }
+    }
+    assert_eq!(
+        rejections,
+        vec![(
+            qso_id,
+            RejectionReason::SenderNotPartner,
+            Some("NF4KE".to_string())
+        )],
+        "exactly one SenderNotPartner rejection for the stranger"
+    );
 }
 
 #[tokio::test]
@@ -1610,6 +1666,7 @@ async fn legitimate_final_confirmation_completes_qso() {
             None,
             CallInitiation::Auto,
             false,
+            0,
         )
         .await
         .unwrap();
