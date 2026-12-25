@@ -924,8 +924,9 @@ written in place, once per start; it is not an `ft8_*` file.
   only narrow the window, not close it; not added.
 - Offline test: `scripts/ci/test-ci-codex-auto-resolve-head.sh` runs the real
   step body against a mock `gh` (head moves mid-loop, before the first thread,
-  never, every lookup failing with a JSON error body, and a head move with 160
-  long-path threads). `research-scan-tests` in `ci.yml` picks it
+  never, every lookup failing with a JSON error body, and a head move with 100
+  long-path threads; PAN-637 cut it from 160 so the thread JSON stays under
+  the argument limit described below). `research-scan-tests` in `ci.yml` picks it
   up by glob. The workflow runs on `issue_comment` from main's copy, so a PR
   cannot exercise its own change to this step.
 - Not ported: the other hunk of `f8e1243`, a retry on the request-marker POST
@@ -1009,6 +1010,72 @@ Evidence status:
 Cross-repo scope: pancetta only. The workflow interface is unchanged, so no `dispensa` contract
 applies; `dispensa` was not available to scan from the implementing session. Credenza's template
 was not inspected.
+
+## Codex gate keeps P0 and P1 findings open (PAN-637, 2026-12-25)
+
+Before this change `compute-verdict` in `wait-for-codex.yml` never read a review
+comment's body, so it could not tell a P1 finding from a P2. On a new push an
+unresolved P1 thread counted as baseline, the head got the `codex-clean:<sha12>`
+label, and the auto-resolve loop replied "Auto-resolved" and resolved the P1
+thread itself when its file had changed. A P1 on a file the push did not touch
+stayed open, but the gate was still green. Credenza's shared gate closed the same
+hole on 2026-12-06 (commit `a622cc0`, HAG-124) after vanity#593 merged an unfixed
+P1 this way. Pancetta is public and cannot call credenza's workflow, so this is a
+hand-port of that commit's verdict step.
+
+- Which threads block. Every unresolved thread that Codex
+  (`chatgpt-codex-connector`) started and whose severity is P0, P1 or unreadable.
+  Baseline membership, replies and whether the push touched the file do not
+  matter. Threads a person started stay ignored, as before.
+- Severity. The first match of `P<digits> Badge` in the thread's first comment,
+  case-sensitive. A number of 1 or less, or no match, is high severity. That
+  follows the convergence policy's "When genuinely unsure, treat it as P1"
+  (`2026-08-07-pr-review-convergence-policy.md`). The query reads the first
+  comment through `firstComment: comments(first: 1) { nodes { body } }`.
+- Verdict. A new `high_severity_open` list fails the round with one
+  `::error::Open P0/P1 (or unreadable-severity) Codex finding in <path> (thread
+  <id>) -- resolve the thread on purpose, then push a commit or re-request Codex
+  review.` line per thread, and applies no clean label. The branch runs after the
+  "new" and "restated" checks, so a P1 Codex raised this round still reports as
+  new, and before the rerun check, so a P1 on a rerun prints this message.
+- Never auto-resolved. `resolvable` drops every thread `high_severity_safe`
+  matches. The name follows credenza: it is true for the threads that must not be
+  resolved automatically, and the def carries a comment saying so. P2 and P3
+  threads keep the PAN-254 behaviour, including its per-thread head check.
+- Unblocking. A person resolves the P0 or P1 thread, then pushes a commit or
+  posts a new `@codex review`. A resolved thread no longer counts, on a genuine
+  push or on a bare re-request.
+- Truncation and compact JSON, on purpose. Each first-comment body is cut to
+  200 characters where the step accumulates thread pages; Codex puts the badge in
+  the first 20. The accumulated thread list reaches jq as one `--argjson`
+  argument, which Linux caps at 128 KiB. With full bodies the step failed at
+  about 80 threads. That line now also writes compact JSON (`jq -c`), so the
+  limit sits near 250 threads with one comment each and 165 with three, against
+  about 300 and 140 before this change, and well above the 56 Codex threads on
+  pancetta's busiest PR. If the step does fail, `Update the check-run` still
+  concludes the check as failure. Rewriting the `--argjson` plumbing is out of
+  scope.
+- Path sanitising. CR and LF in a thread's path become spaces on the new error
+  line, so a file name cannot start a new runner command. The older warnings that
+  print `$path` are unchanged.
+- Offline test. `scripts/ci/test-ci-codex-severity-gate.sh` runs the real step
+  body against a mock `gh` whose thread page returns the first-comment body only
+  when the query asks for it. Its 20 cases cover P0, P1, no badge, a null body, a
+  lowercase badge, P2, P3, P10, the first of two badges, an untouched file, a
+  maintainer reply, P1 beside P2, a rerun, a person's resolve, a human thread, a
+  new P1, a newline in a path, 150 threads with 1,100-byte bodies and 220
+  threads that fit only as compact JSON. Against the
+  pre-PAN-637 workflow its first case fails: the P1 round passed and was
+  auto-resolved. `research-scan-tests` in `ci.yml` picks it up by glob. The
+  workflow runs on `issue_comment` from main's copy, so the PR that adds this
+  cannot exercise it live.
+- Provenance. Credenza's text was not readable from the implementing session,
+  so the jq bodies and the message are this repository's. The names `severity`,
+  `high_severity_safe` and `high_severity_open` match credenza so the two files
+  stay comparable.
+- Out of scope: who may apply the clean label, request-comment provenance, the
+  App-created check (HAG-161), the generic check-run title "Codex raised new
+  concerns", and the same gap in the sibling repositories' inlined copies.
 
 ## macOS microphone identity: embedded Info.plist and responsibility relaunch (PAN-264, 2026-11-04)
 
@@ -2002,3 +2069,94 @@ Gate evidence, `python3 scripts/opt_gate.py run --base origin/main --budgets unl
 | recorded (180,000) | 3274 → 1533 ms (−53.2 %) | 12,107 → 24,691 (+104 %) | 69 → 72 | 2,687 → 5,765 (+115 %) | 68 → 68 |
 
 Delivered counts are medians over the three runs. No budgeted run lost a decode. Both runs were measured before the branch merged PAN-591 (#881), which changes FT4 budgeting only. Not measured here: the maintainer's 40-window off-air corpus, the FT4 corpus, the hard-200 scorecard, and a Raspberry Pi 5 or Apple Silicon host; those are the pre-merge checks in the PAN-584 plan.
+
+## The full test suite runs on a Mac on demand (PAN-515, 2026-12-25)
+
+PAN-501 fixed the macOS build break and two macOS-only test failure classes,
+and proved them on Linux. PAN-516 made the macOS leg of `cross-platform-check`
+type-check every test target, so the ticket's note that the lane compiles only
+default members was stale by the time PAN-515 started. No lane linked or ran
+the suite on a Mac. PAN-515 adds `.github/workflows/macos-suite.yml`
+(`macOS Full Suite`), which builds and runs
+`cargo test --workspace --exclude pancetta-research --features transmit` on
+`macos-latest` with `--no-fail-fast`, and publishes the result as public
+annotations.
+
+**The run of record.**
+<https://github.com/HagaleTechnologies/pancetta/actions/runs/51692504812>
+(commit `1bf530e`). The build took 19 minutes. The suite step then hit its
+120-minute timeout, so this was not a full run.
+
+- Environment notice: `macOS 26.7.3 (25G342), arm64, Apple M1 (Virtual),
+  rustc 1.98.0 (88d9e12ae 2026-08-18)`.
+- Totals notice: `28 test runs, 3350 passed, 0 failed, 0 ignored, 0 test
+  targets failed`. Linux runs 141 test runs (8438 tests) with the same
+  command, so about 113 test binaries did not run on the Mac.
+- `0 failed` among the tests that ran.
+- One hang: `pancetta/tests/tx_drive_pty.rs::attached_terminal_reaches_the_running_station`,
+  the last binary started (`Last test binary started` notice). Class:
+  macOS-only. It passes in 0.16 s on Linux, and `.config/nextest.toml`
+  neither isolates nor serialises it. Follow-up: PAN-608.
+- TLS notices, verbatim:
+  - `TLS rejection text (6x)`: `error sending request for url
+    (https://127.0.0.1:PORT/); client error (Connect); invalid peer
+    certificate: Other(OtherError("“localhost” certificate is not standards
+    compliant: -67901"))`
+  - `TLS rejection text (1x)`: `ws transport error: connect
+    wss://127.0.0.1:PORT/: IO error: invalid peer certificate: UnknownIssuer`
+  - `TLS rejection text (1x)`: `External service error: WebSocket connection
+    failed: IO error: invalid peer certificate: UnknownIssuer`
+
+**What changed because of it.**
+
+- **The Apple phrase list is what Apple printed.** `APPLE` in
+  `test-support/tls.rs` keeps `not standards compliant`, which every HTTPS
+  rejection printed, and drops `not trusted`, which came from reading code and
+  which the Mac never printed. `tls_security_tests.rs` feeds the observed text
+  and asserts that `not trusted` is now refused with `macos = true`. Both
+  WebSocket texts carry `UnknownIssuer`, so they need no Apple phrase.
+- **The workflow skips the hung test until PAN-608 lands.** The suite step
+  passes `-- --skip attached_terminal_reaches_the_running_station`, so the
+  remaining binaries run inside the step's timeout, and a `Skipped on macOS`
+  notice names the skip and PAN-608 in every run. Only this workflow skips it;
+  Linux CI and the developer gate still run it. The push that added the skip
+  starts the next run; its result is not recorded here.
+- **The result step stays within 10 errors.** The Actions runner keeps only a
+  step's first 10 error annotations. Crashed binaries and failed targets are
+  printed first, then failed tests, and past 10 the tenth error says how many
+  more the job summary lists. `scripts/ci/test-ci-macos-suite.sh` feeds the
+  step 12 failures and one crash and checks this.
+
+**Decisions.**
+
+1. **The Mac is GitHub's `macos-latest` runner**, Apple-silicon hardware
+   running macOS. It has the same `accept()` flags, libc signatures and
+   Security.framework as a desk Mac. It does not cover Intel Macs, other
+   macOS versions or a local keychain's trust settings.
+2. **A lasting on-demand workflow, not a probe and revert.** It runs only when
+   dispatched or when a push edits it.
+3. **`push` with a path filter, not `pull_request`.** A push that edits the
+   file is the only way to start a run before the pull request exists. main,
+   the merge queue and Dependabot never start it. GitHub's path filter compares
+   a push with the branch's previous head, so a branch rebased onto or merged
+   with a main that changed the file also starts one run.
+4. **`--exclude pancetta-research`**, because the PAN-372 guard forbids the
+   research crate in CI. Results go out as annotations, because job logs need
+   a GitHub login. `rejects_untrusted` prints the rejection text to stderr,
+   because libtest hides it in a passing run unless `--nocapture` is given.
+5. **Phrase-list rule.** Keep `not standards compliant`, add any other
+   non-webpki phrase the Mac prints, and drop `not trusted` unless the Mac
+   prints it. It did not.
+
+Not proven by this run: `dispensa_vectors_test` takes its `HashesOnly` path on
+macOS, so a pass there checks hashes, not decoder parity. Apple's wording
+may come from the 3650-day fixture's lifetime rather than its issuer, so the
+macOS HTTPS rejection tests do not prove the issuer check; PAN-609 tracks a
+fixture lifetime macOS accepts. The pre-fix
+`test_rig_cli` count from PAN-501 (12 reported, 14 emulated) needs the defect
+put back on a Mac and is out of scope.
+
+**Re-running.** Actions, `macOS Full Suite`, Run workflow, on any branch. A
+run takes about 20 minutes to build and up to 120 minutes to test. Read the
+result without a login:
+`curl -s https://api.github.com/repos/HagaleTechnologies/pancetta/check-runs/<job_id>/annotations`.

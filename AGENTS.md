@@ -27,6 +27,7 @@ cargo test -p pancetta --test loopback_qso               # end-to-end QSO: encod
 cargo test -p pancetta-hamlib --lib -- --test-threads=1  # per-test current_thread runtime; deterministic mock-rig tests
 cargo sweep --installed && cargo sweep --maxsize 10GB    # Build hygiene: target/ reaches 40-50 GB; run periodically
 python3 scripts/opt_gate.py run                          # local decoder cost gate (PAN-582): unlimited set must not lose a decode; never in CI
+python3 scripts/live_recall.py run --manifest research/corpus/live-air/<set>.manifest.json   # shipped-pipeline recall vs jt9, misses by stage (PAN-533); never in CI
 ```
 
 New unit tests go in the same crate, `src/<module>/tests/<behaviour>_tests.rs`, declared with `#[cfg(test)] #[path = "..."] mod <behaviour>_tests;` (CONTRIBUTING.md § Unit Tests); renaming a test module renames its tests.
@@ -84,6 +85,7 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - Decode history (PAN-567): ALL.TXT lines come only from `relay_native_decode` and the two TX-log append sites via the non-blocking `DecodeHistory::record`; `--replay` and `enabled = false` write and delete nothing. [I47](docs/invariants.md#i47)
 - Never-call (PAN-565): every named-partner open, latch, automatic answer, promotion, rearm and single-frame final pre-PTT gate refuses a `pancetta_core::never_call` match; only a QSO whose partner has answered finishes; a poisoned list fails closed. [I48](docs/invariants.md#i48)
 - PSKReporter heard-by (PAN-569): opt-in, callsign-only, within 30 min of a key-down, a 300 s floor held by HeardByClient across failures; reports reach only the TUI relay snapshot, never the bus. [I49](docs/invariants.md#i49)
+- Station health alerts (PAN-564) only load five health inputs and send through `AlertDispatcher::on_health`; they never write a TX-gate input or clear, delay or change a transmit mute. [I50](docs/invariants.md#i50)
 
 ## Where Things Live
 

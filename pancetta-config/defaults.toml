@@ -18,6 +18,7 @@ on_logged = false
 enabled = false
 min_tier = "atno"
 on_called = false
+on_health = false
 on_logged = false
 server = "https://ntfy.sh"
 topic = ""
@@ -28,6 +29,7 @@ enabled = false
 max_per_minute = 10
 min_tier = "atno"
 on_called = false
+on_health = false
 on_logged = false
 url = ""
 

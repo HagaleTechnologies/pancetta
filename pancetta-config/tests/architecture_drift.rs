@@ -44,7 +44,7 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
-            "Decode alert evaluation and bell/ntfy/webhook deliveries.",
+            "Decode and station-health alert evaluation and bell/ntfy/webhook deliveries.",
         ),
         ("audio", "Audio component startup."),
         (

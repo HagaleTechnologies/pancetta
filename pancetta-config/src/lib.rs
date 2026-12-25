@@ -2485,11 +2485,11 @@ mod merge_guard {
                 ),
                 (
                     "ntfy",
-                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_called":true,"on_logged":true}),
+                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_called":true,"on_logged":true,"on_health":true}),
                 ),
                 (
                     "webhook",
-                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_called":true,"on_logged":true}),
+                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_called":true,"on_logged":true,"on_health":true}),
                 ),
             ],
             |a, b| a.merge_with(b),

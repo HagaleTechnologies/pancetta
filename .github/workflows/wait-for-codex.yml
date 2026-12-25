@@ -1003,13 +1003,17 @@ jobs:
                         id
                         isResolved
                         path
+                        firstComment: comments(first: 1) { nodes { body } }
                         comments(first: 50) { nodes { author { login } createdAt originalCommit { oid } } }
                       }
                     }
                   }
                 }
               }' -f owner="$OWNER" -f name="$NAME" -F pr="$PR" -F after="$cursor")
-            all_nodes=$(jq -n --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq '.data.repository.pullRequest.reviewThreads.nodes')" '$acc + $new')
+            # PAN-637: each first-comment body is cut to 200 characters (the badge comes
+            # first), and the JSON is compact. The thread list reaches jq as one argument,
+            # which Linux caps at 128 KiB; full, indented bodies hit that at about 80 threads.
+            all_nodes=$(jq -cn --argjson acc "$all_nodes" --argjson new "$(echo "$page" | jq -c '.data.repository.pullRequest.reviewThreads.nodes | map(if .firstComment.nodes[0].body then .firstComment.nodes[0].body |= .[0:200] else . end)')" '$acc + $new')
             has_next=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
             cursor=$(echo "$page" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor')
             [ "$has_next" = "true" ] || break
@@ -1020,6 +1024,10 @@ jobs:
               def codex_initiated: (.comments.nodes[0].author.login == "chatgpt-codex-connector");
               def restated_by_codex:
                 [.comments.nodes[] | select(.author.login == "chatgpt-codex-connector" and .createdAt >= $since)] | length > 0;
+              # PAN-637 (credenza a622cc0, HAG-124): high_severity_safe is TRUE for P0, P1 and an
+              # unreadable badge -- the fail-safe reading. Such a thread fails the round and is never auto-resolved.
+              def severity: ((.firstComment.nodes[0].body // "") | capture("P(?<n>[0-9]+) Badge") | .n | tonumber) // null;
+              def high_severity_safe: severity as $s | ($s == null or $s <= 1);
               .data.repository.pullRequest.reviewThreads.nodes as $nodes
               | ($nodes
                   | map(select(.isResolved == false)
@@ -1034,10 +1042,12 @@ jobs:
                     | select(restated_by_codex)
                   ] | length),
                   unresolved_baseline_count: ([$codex_unresolved[] | select(. as $id | $baselineInitiated | index($id))] | length),
+                  high_severity_open: [$nodes[] | select(.isResolved == false) | select(codex_initiated) | select(high_severity_safe) | {id, path}],
                   resolvable: [
                     $nodes[]
                     | select(.isResolved == false)
                     | select(.id as $id | $baseline | index($id))
+                    | select(high_severity_safe | not)
                     | select([.comments.nodes[].author.login] | all(ignorable_author))
                     | select([.comments.nodes[] | select(.createdAt >= $since)] | length == 0)
                     | {id, path, findingSha: (.comments.nodes[0].originalCommit.oid // "")}
@@ -1055,6 +1065,14 @@ jobs:
           fi
           if [ "$restated_count" -gt 0 ]; then
             echo "::error::Codex restated $restated_count still-live concern(s) in an existing thread on this revision — resolve or ticket them, then push a remediation commit to trigger a fresh re-review."
+            echo "outcome=failure" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # PAN-637: an open P0, P1 or unreadable-severity Codex thread fails every round,
+          # whether or not it is baseline or its file changed, until a person resolves it.
+          high_severity_open_count=$(echo "$result" | jq '.high_severity_open | length')
+          if [ "$high_severity_open_count" -gt 0 ]; then
+            echo "$result" | jq -r '.high_severity_open[] | "::error::Open P0/P1 (or unreadable-severity) Codex finding in \((.path // "an unknown file") | gsub("[\r\n]"; " ")) (thread \(.id)) -- resolve the thread on purpose, then push a commit or re-request Codex review."'
             echo "outcome=failure" >> "$GITHUB_OUTPUT"
             exit 0
           fi

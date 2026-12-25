@@ -2110,6 +2110,7 @@ topic = ""
 min_tier = "atno"
 on_called = false
 on_logged = false
+on_health = false
 
 [alerts.webhook]
 enabled = false
@@ -2122,6 +2123,7 @@ allow_private_targets = false
 max_per_minute = 10
 on_called = false
 on_logged = false
+on_health = false
 ```
 
 `ttl_secs` governs automatically remembered near-miss stations; operator pins
@@ -2135,7 +2137,8 @@ callsign. Two more triggers are off by default on every target (PAN-563):
 does not count as a call. When one decode is both a call to us and a tier or
 pin alert, a target with `on_called` sends only the called-me alert.
 `dedupe_secs` suppresses repeats per channel, alert kind, callsign and band; a
-logged-contact alert is sent once per contact and ignores that window.
+logged-contact alert is sent once per contact and ignores that window. Repeat
+health alerts are suppressed per condition.
 Both duration fields must be at least 1. Enabled ntfy requires a non-empty
 topic and an HTTP(S) server. An enabled webhook must be an `https://` URL on
 a public host: plain `http://`, loopback, private, link-local, CGNAT,
@@ -2167,11 +2170,35 @@ five minutes. Tier alerts suppress uncertain cqdx fallback evidence during
 need-list outages, while locally established band needs and pins remain usable.
 These settings require a restart, like existing autonomous score settings.
 
+### Station health alerts
+
+With `on_health = true` on an enabled ntfy or webhook target, pancetta alerts
+when the station stops working and again when it recovers (PAN-564). It
+watches five conditions: the rig CAT link is lost, receive audio is dead,
+transmit audio is dead, the clock is skewed, and the rig has not confirmed
+PTT off. A condition must last 60 s before it alerts; an unconfirmed PTT off
+alerts at once. A recovery is sent once, after 60 s of health, and only after
+a lost alert, so a short glitch sends nothing. After a lost alert the same
+condition does not alert again until `dedupe_secs` has passed. Under
+`--no-audio` receive audio is never reported, a mock or disabled rig never
+reports the rig link, and an unreachable or rechecking clock neither opens
+nor closes a clock alert. `--replay` sends none. Health alerts share the
+three-failure pause and the webhook's `max_per_minute` with decode alerts;
+while every health target is paused, a due alert waits rather than being
+dropped, even if the fault clears meanwhile; its recovery then follows 60 s
+after that alert if the condition stays healthy. The webhook receives a
+health_alert JSON payload with condition, state (lost or recovered),
+down_secs, title and message; held over the cap, it keeps its type inside the
+decode_alert_summary. Messages come from a fixed table and never include
+URLs, file paths, error text or the station callsign.
+Alerting only reads the station's health and never changes a transmit mute.
+An unconfirmed PTT off during process shutdown may not be sent.
+
 ### `[alerts]`
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `dedupe_secs` | integer, seconds (at least 1) | `300` | A target does not repeat an alert of the same kind for the same callsign and band within this window. A logged-contact alert is sent once per contact and ignores this window. Restart required. |
+| `dedupe_secs` | integer, seconds (at least 1) | `300` | A target does not repeat an alert of the same kind for the same callsign and band within this window. A logged-contact alert is sent once per contact and ignores this window. A station health alert for one condition waits this long before it is sent again. Restart required. |
 
 ### `[alerts.bell]`
 
@@ -2192,6 +2219,7 @@ These settings require a restart, like existing autonomous score settings.
 | `topic` | string | `""` | ntfy topic. Required when `enabled`. |
 | `on_called` | bool | `false` | PAN-563: also notify when a decode is addressed to `[station].callsign`, naming the caller, band, audio offset and SNR. A 73 does not notify. Needs `enabled`. |
 | `on_logged` | bool | `false` | PAN-563: also notify once when a contact is logged, naming the call, band, mode and reports. Needs `enabled`. |
+| `on_health` | bool | `false` | PAN-564: send ntfy notifications when the station stops working and when it recovers. Needs `enabled`. Repeats wait `[alerts].dedupe_secs`. Restart required. |
 
 ### `[alerts.webhook]`
 
@@ -2204,6 +2232,7 @@ These settings require a restart, like existing autonomous score settings.
 | `max_per_minute` | integer, 1 to 600 | `10` | Webhook POSTs allowed in any 60 s, summaries included. Alerts over the cap are held and sent as one summary. Applies to every alert kind. |
 | `on_called` | bool | `false` | PAN-563: also post a called_me_alert when a decode is addressed to `[station].callsign`. A 73 does not post. Needs `enabled`. |
 | `on_logged` | bool | `false` | PAN-563: also post one qso_logged_alert per logged contact. Needs `enabled`. |
+| `on_health` | bool | `false` | PAN-564: POST a health_alert payload when the station stops working and when it recovers. Needs `enabled`. Repeats wait `[alerts].dedupe_secs`. Restart required. |
 
 ## Never-call list
 

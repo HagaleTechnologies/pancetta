@@ -21,8 +21,16 @@ table) overstated how much it proved.
   **11/50** CQs at −20 dB and reaches 50% recall at **−19.5 dB**
   (−19.3 dB for the native decoder alone, same run), at
   `Deep` on an x86-64 container host; Raspberry Pi and MiniPC are unmeasured.
-  FT4 reaches 50% at −14.8 dB. The bullets below describe the native
-  decoder alone. See [Production pipeline (what ships)](#production-pipeline-what-ships).
+  FT4 reaches 50% at −14.8 dB. Apart from the next one, the bullets below
+  describe the native decoder alone. See [Production pipeline (what ships)](#production-pipeline-what-ships).
+- **Shipped pipeline on off-air audio**: 54-56% of jt9 at Deep on the
+  in-repo off-air set; most misses are decode-stage. The shipped pipeline
+  delivers **70/126** of `jt9 -8 -d 3`'s decodes (55.6%, equal to the
+  unlimited ceiling; 68/126, 54.0%, under heavier host load) on five
+  off-air recordings in a Linux container. Of the 56 misses, 45 had a
+  candidate in the gate but did not decode, 11 had no candidate, 0 were
+  the time budget and 0 the merge. The sophon 2026-12-05 set awaits its truth
+  import. See [Shipped pipeline against jt9 on off-air audio](#shipped-pipeline-against-jt9-on-off-air-audio-pan-533).
 - **Recall against jt9 on real off-air recordings (native decoder alone)**: Pancetta recovers **62.5%**
   of what `jt9 -d 3` decodes on the curated hard-200 corpus (1,251 of 2,001
   jt9-verified truth messages, current production defaults) — up from a
@@ -154,6 +162,144 @@ Scorecards and write-up:
 - [`research/scorecards/pan110-synth-clean-max-merged.json`](../research/scorecards/pan110-synth-clean-max-merged.json)
 - [`research/scorecards/pan110-synth-ft4-max-merged.json`](../research/scorecards/pan110-synth-ft4-max-merged.json)
 - Experiment note: [`research/experiments/2026-10-22-pan110-production-pipeline-snr.md`](../research/experiments/2026-10-22-pan110-production-pipeline-snr.md)
+
+## Shipped pipeline against jt9 on off-air audio (PAN-533)
+
+The section above measures the shipped pipeline on synthetic audio, and
+the jt9 recall further down is the native decoder alone. This section
+scores what ships, on real off-air windows, against `jt9 -8 -d 3`, and
+says which stage lost each jt9 decode the pipeline did not deliver.
+
+`python3 scripts/live_recall.py run` decodes each window of a live-air
+set with the `opt_profile` collector in the shipped configuration:
+ft8_lib and the native decoder overlapped under the per-window budget,
+then `merge_ft8lib_first`, then `drop_unresolved_hash_twins`. Both
+decoders are built as production builds them for preset `deep`, which is
+what `Auto` resolves to on a Fast host: `max_decode_passes=1`,
+`osd_depth=Some(0)`, `fine_sync_enabled=false`, `impulse_robust_llr=6.0`.
+It runs the unlimited budget, the 1000 ms budget three times, and one
+untimed unlimited pass that dumps the native sync candidates and the
+ft8_lib seeds. Then it scores the run file against the truth stored in
+the set's manifest (`research/README.md` § Live-air sets).
+
+### Metric definitions
+
+Matching is per window and per occurrence. A jt9 truth is matched by a
+decode with the same normalised text: whitespace collapsed, jt9's
+trailing `?` and `aN` tokens removed, and every `<...>` hash rendering
+mapped to `<...>` on both sides. Each decode matches at most one truth.
+Each missed truth gets exactly one stage, tested in the order merge,
+time budget, decode, candidate search.
+
+| Metric | Definition |
+|---|---|
+| Recall | jt9 truths matched in the delivered set (after merge and twin drop) of the headline-budget run, over all jt9 truths of the imported windows. Measured before the FP filter. |
+| Ceiling | The same count on the unlimited pass. |
+| Recall over accepted types | Recall restricted to truths whose `ft8code` type has i3 1, 2 or 4, the only types `is_plausible` accepts. |
+| Missed: merge | A miss present in the run's ft8_lib leg or native leg but absent from its delivered set. |
+| Missed: time budget | Otherwise, a miss present in either leg of the unlimited pass. |
+| Missed: decode | Otherwise, a miss with a native candidate or an ft8_lib seed inside the gate. |
+| Missed: candidate search | Otherwise. No candidate from either leg inside the gate. |
+| Rejected type | Of each stage's misses, those whose type pancetta rejects by design (i3 not 1, 2 or 4; hb-058). |
+| Gate | ±6.25 Hz around jt9's frequency and ±0.16 s around jt9's DT plus the leg's DT offset. Each leg's offset is the median of (leg DT − jt9 DT) over the truths that leg decoded at unlimited, or a default when fewer than 5 exist (native +0.50 s, ft8_lib +0.66 s). |
+| Calibration | Per leg, the share of truths that leg decoded at unlimited that have one of that leg's candidates inside the gate. Below 95% the report warns that the decode and candidate-search split is unreliable. |
+| Delivered decodes jt9 lacks | Delivered decodes in the headline run that match no truth. |
+
+With several runs at the headline budget, the report shows the median
+run by recovered count and prints every run's count, because budgeted
+yield wobbles between identical runs.
+
+<!-- PAN-533 numbers: begin -->
+### Result: Linux x86_64 container, in-repo off-air recordings (5 windows, 126 jt9 truths, jt9 2.7.0~rc3)
+
+Set `research/corpus/live-air/offair_fixtures_ft8.manifest.json`: the
+five decodable off-air WAVs under `pancetta-ft8/tests/fixtures/wav/`,
+decoded as recorded (180,000 samples each), truth from
+`jt9 -8 -d 3` (wsjtx 2.7.0~rc3+repack-1build2, Ubuntu noble), types from
+`ft8code`. Host: AMD Ryzen 9 5950X container, rayon 4 threads
+(`--threads 4`). Preset `deep`, budget 1000 ms. Measured 2026-12-25 with
+`python3 scripts/live_recall.py run --manifest research/corpus/live-air/offair_fixtures_ft8.manifest.json --threads 4`.
+
+| Measure | Value |
+|---|---:|
+| **Recall at 1000 ms** (median of 3 runs: 70, 70, 70) | **70/126 (55.6%)** |
+| Ceiling (unlimited) | 70/126 (55.6%) |
+| Recall over types pancetta accepts (i3 1, 2, 4) | 70/113 (61.9%) |
+| Delivered decodes jt9 lacks (median run) | 3 |
+
+| Missed by stage (median 1000 ms run) | Missed | Share | Rejected type |
+|---|---:|---:|---:|
+| Merge | 0 | 0.0% | 0 |
+| Time budget | 0 | 0.0% | 0 |
+| Decode | 45 | 80.4% | 11 |
+| Candidate search | 11 | 19.6% | 2 |
+| **Total** | **56** | 100% | 13 |
+
+Time budget across the three runs: 0-0. Budgeted yield wobbles with host
+load: the plan-phase probe of the same composition, on the same
+container under a load average near 40, got 68, 68 and 69 at 1000 ms,
+with the time budget costing 1-2. On the unlimited pass alone the split
+is merge 0, decode 45, candidate search 11 (rejected type 11 in decode,
+2 in candidate search).
+
+At unlimited, ft8_lib found 63 of the jt9 truths, the native decoder 68,
+and either of them 70; all 70 were delivered. DT offsets: native +0.50 s
+(median of 68), ft8_lib +0.66 s (median of 63). Gate calibration: native
+68/68 (100%), ft8_lib 63/63 (100%).
+
+| Window | jt9 | Recovered | Merge | Budget | Decode | Cand | Raw cands |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `basicft8/live_now.wav` | 43 | 26 | 0 | 0 | 12 | 5 | 4113 |
+| `jtdx/000000_000001.wav` | 5 | 0 | 0 | 0 | 5 | 0 | 1360 |
+| `jtdx/190227_155815.wav` | 34 | 25 | 0 | 0 | 8 | 1 | 4761 |
+| `wsjt/181201_180245.wav` | 22 | 8 | 0 | 0 | 12 | 2 | 2330 |
+| `wsjt/210703_133430.wav` | 22 | 11 | 0 | 0 | 8 | 3 | 2835 |
+<!-- PAN-533 numbers: end -->
+
+What this says:
+
+- Most misses are decode-stage: a candidate sat inside the gate and
+  neither leg decoded it. Candidate search is next. Merge loses nothing,
+  and the 1000 ms budget cost 0 decodes in this run (1-2 under heavier
+  load) against the unlimited ceiling.
+- 13 of the 56 misses are RTTY Roundup exchanges (i3 3), which pancetta
+  rejects by design, and neither leg produced any of the 14 truths that
+  are not type `1.`. Recall over the types pancetta accepts is 61.9%.
+- Every window filled the native decoder's 200-candidate cap (1,360 to
+  4,761 pre-cap candidates). The report does not split candidate-search
+  misses into "cut by the cap" and "below the sync threshold".
+- This is a Linux container, not the station. Linux and macOS ft8_lib
+  builds differ on weak decodes, so it does not stand in for sophon.
+
+Not modelled: the FP filter (its ADIF, cqdx and observed-call state
+cannot be rebuilt offline), the station's AP context, the native
+decoder's ±60 Hz band collapse during a QSO, and windows the station
+dropped before decoding. Recall is measured on the merged set before the
+FP filter, as the ticket's live 66% was.
+
+### The 2026-12-05 sophon set: truth pending import
+
+`research/corpus/live-air/ft8_20m_20261205_2353.manifest.json` holds the
+20 slots from 2026-12-05 23:53:00Z to 23:57:45Z on 20m, with the
+ticket's 16 per-window jt9 counts (589 decodes) as `expected_jt9_count`.
+The WAVs exist only on sophon or the NAS, so every window is `pending`
+and no sophon number exists yet. On sophon (macOS), copy the recordings
+out of the live buffer and import the truth, then score:
+
+```bash
+mkdir -p ~/.pancetta/corpus/live-air/2026-12-05
+cp ~/.pancetta/recordings/ft8_20261205_235[3-7]*_20m.wav ~/.pancetta/corpus/live-air/2026-12-05/   # or from the NAS shard 2026-12
+python3 scripts/live_recall.py truth --manifest research/corpus/live-air/ft8_20m_20261205_2353.manifest.json \
+  --wav-dir ~/.pancetta/corpus/live-air/2026-12-05 \
+  --jt9 /Applications/wsjtx.app/Contents/MacOS/jt9 --jt9-label "wsjtx <version from the app's About box>"
+python3 scripts/live_recall.py list --manifest research/corpus/live-air/ft8_20m_20261205_2353.manifest.json
+python3 scripts/live_recall.py run  --manifest research/corpus/live-air/ft8_20m_20261205_2353.manifest.json \
+  --wav-dir ~/.pancetta/corpus/live-air/2026-12-05 --json /tmp/pan533-sophon.json --misses
+```
+
+Commit the updated manifest and add the sophon numbers here. Check the
+window sample counts against the expected 162,000, and look at any
+`MISMATCH` line against the ticket's counts.
 
 ## Methodology
 
@@ -436,6 +582,11 @@ B="--budget-anchor receipt --merge-ft8lib --ap-my-call W1PAN"
 ./target/release/eval --tier synth-clean --mode ft8 $B --effort deep --output research/scorecards/pan110-synth-clean-deep-merged.json
 ./target/release/eval --tier synth-ft4 --mode ft4 $B --effort max --output research/scorecards/pan110-synth-ft4-max-merged.json
 ./target/release/eval --tier synth-clean --mode ft8 $B --effort max --max-passes 2 --time-varying-subtraction-enabled --output research/scorecards/pan110-synth-clean-max-merged.json
+
+# Shipped pipeline against jt9 on off-air audio, misses by stage — PAN-533:
+python3 scripts/live_recall.py list --manifest research/corpus/live-air/offair_fixtures_ft8.manifest.json
+python3 scripts/live_recall.py run --manifest research/corpus/live-air/offair_fixtures_ft8.manifest.json \
+  --threads 4 --json /tmp/pan533-report.json --misses
 
 # Historical ft8_lib-vs-Pancetta comparison (secondary table above):
 cargo run --release -- benchmark-decode /path/to/wavs --format text

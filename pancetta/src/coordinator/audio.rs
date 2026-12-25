@@ -412,7 +412,6 @@ impl super::ApplicationCoordinator {
         &mut self,
         audio_to_dsp_tx: crossbeam_channel::Sender<Vec<f32>>,
         tx_audio_rx: crossbeam_channel::Receiver<TxAudioCommand>,
-        health_audio_alive: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         if self.no_audio {
             self.audio_path_supervised = false;
@@ -427,7 +426,7 @@ impl super::ApplicationCoordinator {
 
         if let Some(replay_dir) = self.replay_path.clone() {
             return self
-                .start_replay_pipeline(replay_dir, audio_to_dsp_tx, health_audio_alive)
+                .start_replay_pipeline(replay_dir, audio_to_dsp_tx)
                 .await;
         }
 
@@ -982,7 +981,7 @@ impl super::ApplicationCoordinator {
             });
 
             // Async relay: tokio mpsc -> crossbeam point-to-point
-            let health_audio_alive_relay = health_audio_alive.clone();
+            let health_audio_alive_relay = self.health_audio_alive.clone();
             let sweep_capture = self.sweep_capture.clone();
             let handle = tokio::spawn(async move {
                 let mut relay_count: u64 = 0;
@@ -1112,6 +1111,11 @@ impl super::ApplicationCoordinator {
                     }
                 }
 
+                // PAN-564: a stopped relay delivers no audio, so receive
+                // audio is dead. Without this the flag kept its last `true`
+                // when the audio thread or the DSP stage went away, and
+                // neither the strip nor the station health alert noticed.
+                health_audio_alive_relay.store(false, Ordering::Relaxed);
                 info!("Audio relay task stopped (total: {} batches)", relay_count);
                 Ok(())
             });
