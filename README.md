@@ -469,6 +469,10 @@ Honest gaps, so you can judge whether it fits your station:
 - **The decoder cost gate** (`python3 scripts/opt_gate.py run`, PAN-582)
   is local-only too, excluded from CI and unsupported; only its example
   and guard test compile in CI.
+- **The live-air recall tool** (`python3 scripts/live_recall.py`, PAN-533)
+  scores the shipped decode pipeline against `jt9 -8 -d 3` truth on
+  recorded off-air windows and splits the misses by stage. It is
+  local-only and unsupported, like the cost gate, and shares its guard test.
 
 ## Building, testing, lint
 

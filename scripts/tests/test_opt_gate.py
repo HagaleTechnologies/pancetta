@@ -154,6 +154,43 @@ class Gate(unittest.TestCase):
         self.assertIn("jtdx/190227_155815.wav", out.stdout)
         self.assertIn('"IE2JUO ZP1EUJ R HL33"', out.stdout)
 
+    def test_run_files_with_live_recall_fields_compare(self):
+        # PAN-533: `--station-preset` and `--candidates` add config keys and a
+        # top-level `candidates` section; the gate compares such runs normally.
+        def with_live_recall_fields(label):
+            data = run_file(label=label)
+            data["config"]["station_preset"] = "deep"
+            data["config"]["station_preset_budget_ms"] = 1000
+            data["config"]["decoder_overrides"] = {
+                "fine_sync_enabled": False,
+                "impulse_robust_llr": 6.0,
+                "max_decode_passes": 1,
+                "time_varying_subtraction_enabled": False,
+            }
+            data["candidates"] = [
+                {
+                    "path": "jtdx/190227_155815.wav",
+                    "sha256": "h1",
+                    "native_candidates": [
+                        {"freq_hz": 1494.0, "dt_s": 1.3, "sync_score": 4.2,
+                         "decoded": True, "pass": 1}
+                    ],
+                    "native_raw_candidates": 4761,
+                    "native_texts": ["YD1GNL UA8CW MO07"],
+                    "ft8lib_seeds": [{"freq_hz": 1494.0, "dt_s": 1.46, "score": 31}],
+                }
+            ]
+            return data
+
+        with open(self.base_path, "w") as f:
+            json.dump(with_live_recall_fields("base"), f)
+        with open(self.head_path, "w") as f:
+            json.dump(with_live_recall_fields("head"), f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        self.assertIn("RESULT: PASS", out.stdout)
+        self.assertIn("unlimited reference, native and delivered sets match", out.stdout)
+
     def test_snr_shift_over_tolerance_fails(self):
         base_msg = [entry("CQ RT4S LO36", 1.0, 400.0)]
         head_msg = [entry("CQ RT4S LO36", 4.76, 400.0)]
