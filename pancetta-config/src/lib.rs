@@ -2479,14 +2479,17 @@ mod merge_guard {
         assert_carries_all::<AlertsConfig>(
             "AlertsConfig",
             &[
-                ("bell", json!({"enabled":true,"min_tier":"standard"})),
+                (
+                    "bell",
+                    json!({"enabled":true,"min_tier":"standard","on_called":true,"on_logged":true}),
+                ),
                 (
                     "ntfy",
-                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx"}),
+                    json!({"enabled":true,"min_tier":"special_station","server":"https://localhost","topic":"dx","on_called":true,"on_logged":true}),
                 ),
                 (
                     "webhook",
-                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30}),
+                    json!({"enabled":true,"min_tier":"per_band_dxcc_new","url":"https://localhost/hook","allow_private_targets":true,"max_per_minute":30,"on_called":true,"on_logged":true}),
                 ),
             ],
             |a, b| a.merge_with(b),

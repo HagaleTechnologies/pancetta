@@ -222,6 +222,13 @@ pub enum MessageType {
     /// QSO reaching a terminal state, never per-decode.
     RecentQsoOutcome(RecentQsoOutcome),
 
+    /// PAN-563: a logged contact, for the logged-contact alert. Sent once per
+    /// `QsoEvent::QsoCompleted` from the same arm and the same
+    /// `their_callsign` guard as the "Recent QSOs" `RecentQsoOutcome`, to
+    /// `ComponentId::Autonomous` only (the task that owns the alert
+    /// dispatcher). `QsoFailed` never sends it.
+    ContactLogged(ContactLogged),
+
     /// Per-window TX-placement ranking for the TUI instrument
     /// (docs/superpowers/specs/2026-07-03-tui-redesign-design.md §2). Computed
     /// in the autonomous tick from the SAME `SmartFrequencyAllocator` /
@@ -650,6 +657,28 @@ pub struct RecentQsoOutcome {
     /// (start time, exchanged reports, final outcome) — a brief digest, NOT
     /// the full per-message `state_history` timeline (that's Task 4).
     pub brief_timeline: Vec<String>,
+}
+
+/// PAN-563: payload of `MessageType::ContactLogged`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContactLogged {
+    /// The QSO's UUID, the once-per-contact key for the logged-contact alert.
+    /// Internal only; never added to any external message.
+    pub qso_uuid: String,
+    /// The DX station's callsign.
+    pub callsign: String,
+    /// Lower-case band name (`"20m"`) from the QSO's completed RF frequency
+    /// (dial plus offset); `None` when no rig dial was known. Never derived
+    /// from the audio-offset `QsoMetadata::frequency`.
+    pub band: Option<String>,
+    /// Mode, e.g. `"FT8"`.
+    pub mode: String,
+    /// Report we sent, in dB.
+    pub rst_sent: Option<i8>,
+    /// Report we received, in dB.
+    pub rst_received: Option<i8>,
+    /// When the contact ended (`QsoMetadata::end_time`, else when it was sent).
+    pub logged_at: UtcTimestamp,
 }
 
 /// One item in a `MessageType::ActiveQsosSnapshot` payload — flattened
