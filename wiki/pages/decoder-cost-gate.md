@@ -44,3 +44,13 @@
   dev-dependency in `pancetta-ft8`); the runner exits 2 naming that
   instead of failing the build. To compare against an older decoder, run
   the collector by hand on each side and `opt_gate.py compare` the files.
+
+- PAN-584: the fallback sweep's ±0.5 bin sharing is exact only where the
+  tone spacing equals the FFT bin `SAMPLE_RATE / sps` (FT8 6.25 Hz, FT2
+  25 Hz; never FT4, whose 20.8333 Hz spacing is not 12000/576). The
+  `+0.5` trial reuses the `-0.5` trial's extra bin row only when it comes
+  right after it at the same time offset, so a grid change must keep `df`
+  inner and `-0.5` before `+0.5`, or sharing silently stops: the decode
+  set stays the same, and only the gate's CPU and `fft-fallback` "done"
+  figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
+  pins 7 shared reuses per FT8 sweep.

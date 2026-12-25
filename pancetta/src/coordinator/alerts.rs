@@ -1,5 +1,9 @@
 //! Decode alerts run inside the supervised Autonomous task, including manual mode.
 //! HTTP deliveries never hold up decode admission or TX decisions.
+//! PAN-563: the same dispatcher raises called-me alerts (a decode addressed
+//! to `[station].callsign`) and logged-contact alerts (one per
+//! `QsoCompleted`), per target, through the same dedupe, failure pause and
+//! webhook cap.
 //! Webhook POSTs are capped at `alerts.webhook.max_per_minute` in any rolling
 //! 60 s; alerts over the cap are held and coalesced into one summary POST
 //! (PAN-361).
@@ -61,6 +65,28 @@ impl DeliveryState {
     }
 }
 
+/// PAN-563: which trigger raised an alert. Part of the dedupe key, so a tier
+/// or pin alert never hides a later call to us (or the reverse) for
+/// `dedupe_secs`. `Logged` is never put in the dedupe map: logged-contact
+/// alerts dedupe once per contact through `logged_seen`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum AlertKind {
+    Decode,
+    Called,
+    Logged,
+}
+
+/// (channel, kind, subject callsign, band). Channel 0 is the bell, 1 ntfy,
+/// 2 the webhook.
+type DedupeKey = (usize, AlertKind, String, String);
+
+/// PAN-563: QSO ids remembered for the once-per-contact rule.
+const LOGGED_SEEN_MAX: usize = 256;
+
+/// PAN-563: the held-summary rank of called-me and logged-contact alerts,
+/// ahead of every tier (ATNO is 1).
+const PERSONAL_ALERT_RANK: u8 = 0;
+
 /// PAN-361: the rolling window `alerts.webhook.max_per_minute` counts
 /// webhook POST admissions in, summaries included.
 const WEBHOOK_RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -69,8 +95,9 @@ const WEBHOOK_RATE_WINDOW: Duration = Duration::from_secs(60);
 const SUMMARY_LIST_MAX: usize = 20;
 
 /// PAN-361: webhook alerts held over the per-minute cap, waiting for one
-/// summary POST. Each listed entry is (tier rank, arrival sequence,
-/// `decode_alert` payload).
+/// summary POST. Each listed entry is (tier rank, arrival sequence, payload).
+/// PAN-563: called-me and logged-contact payloads are held with rank 0 and
+/// keep their `type` inside a summary; `decode_alert` entries lose it.
 #[derive(Default)]
 struct HeldAlerts {
     count: u64,
@@ -116,7 +143,12 @@ impl HeldAlerts {
             .into_iter()
             .map(|(_, _, mut payload)| {
                 if let Some(fields) = payload.as_object_mut() {
-                    for key in ["type", "source", "version"] {
+                    // PAN-563: only `decode_alert` entries lose their `type`,
+                    // so a held call to us or logged contact stays readable.
+                    if fields.get("type").and_then(Value::as_str) == Some("decode_alert") {
+                        fields.remove("type");
+                    }
+                    for key in ["source", "version"] {
                         fields.remove(key);
                     }
                 }
@@ -137,6 +169,18 @@ impl HeldAlerts {
 #[cfg(test)]
 pub(super) use super::target_guard::public_addrs;
 pub(super) use super::target_guard::{system_lookup, TargetLookup as WebhookLookup};
+
+/// PAN-563: whether `message` is a plain 73. A standard (i3=1/2) frame
+/// says so in `standard_type`. The native i3=4 parser (compound or
+/// nonstandard callsign) never sets `standard_type` and keeps the 73 in
+/// `contest_exchange` instead, as `ft8_message_to_qso_type` notes.
+fn is_plain_73(message: &pancetta_ft8::Ft8Message) -> bool {
+    use pancetta_ft8::message::StandardMessageType;
+    match message.standard_type {
+        Some(kind) => kind == StandardMessageType::Final73,
+        None => message.contest_exchange.as_deref() == Some("73"),
+    }
+}
 
 /// PAN-361: whether the webhook client applies the resolve-time guard.
 fn webhook_guard_applies(webhook: &pancetta_config::alerts::WebhookAlertConfig) -> bool {
@@ -169,7 +213,13 @@ pub(super) struct AlertDispatcher {
     tui: bool,
     /// (cqdx list loaded, local logbook available) at the last log line.
     available: Option<(bool, bool)>,
-    dedupe: HashMap<(usize, String, String), Instant>,
+    dedupe: HashMap<DedupeKey, Instant>,
+    /// PAN-563: `[station].callsign`, trimmed; empty when unset or `N0CALL`,
+    /// so no decode is ever called-me.
+    our_callsign: String,
+    /// PAN-563: the last `LOGGED_SEEN_MAX` QSO ids a logged-contact alert
+    /// was considered for, oldest first.
+    logged_seen: VecDeque<String>,
     delivery: [Arc<Mutex<DeliveryState>>; 2],
     /// PAN-361: admission times of webhook POSTs within `WEBHOOK_RATE_WINDOW`.
     webhook_sent: VecDeque<Instant>,
@@ -188,6 +238,7 @@ impl AlertDispatcher {
         lookup: CachedStationLookup,
         weights: pancetta_qso::priority::PriorityWeights,
         tui: bool,
+        our_callsign: &str,
     ) -> anyhow::Result<Self> {
         // PAN-361: re-check the webhook target, so a config that reached the
         // station without validation still never posts to a private or
@@ -200,6 +251,19 @@ impl AlertDispatcher {
                 config.webhook.enabled = false;
             }
         }
+        // PAN-563: an unset station callsign never matches a decode.
+        let our_callsign = our_callsign.trim();
+        let our_callsign = if our_callsign.eq_ignore_ascii_case("N0CALL") {
+            String::new()
+        } else {
+            our_callsign.to_string()
+        };
+        let called_on = (config.bell.enabled && config.bell.on_called)
+            || (config.ntfy.enabled && config.ntfy.on_called)
+            || (config.webhook.enabled && config.webhook.on_called);
+        if called_on && our_callsign.is_empty() {
+            warn!(target: "pancetta::alerts", "called-me alerts are on but [station].callsign is not set; none will fire");
+        }
         let webhook_client = webhook_client(&config.webhook, system_lookup())?;
         Ok(Self {
             config,
@@ -210,6 +274,8 @@ impl AlertDispatcher {
             tui,
             available: None,
             dedupe: HashMap::new(),
+            our_callsign,
+            logged_seen: VecDeque::new(),
             delivery: std::array::from_fn(|_| Arc::new(Mutex::new(DeliveryState::default()))),
             webhook_sent: VecDeque::new(),
             webhook_held: HeldAlerts::default(),
@@ -328,34 +394,221 @@ impl AlertDispatcher {
         let window = Duration::from_secs(self.config.dedupe_secs);
         self.dedupe
             .retain(|_, seen| now.duration_since(*seen) < window);
+        let entity = pancetta_core::dxcc::entity_for_callsign(&call).unwrap_or("unknown entity");
+        let decode_ntfy = json!({
+            "topic": self.config.ntfy.topic,
+            "title": format!("Decode alert: {} - {}", call, if tier == PriorityTier::Atno { "all-time new entity" } else { tier_name(tier) }),
+            "message": format!("{} ({}) {} on {} at {} Hz, SNR {}", call, entity, if cq { "CQ" } else { "heard" }, band, decoded.frequency_offset, decoded.snr_db),
+        });
+        // PAN-563: decided once per decode from typed fields only.
+        let called = self.called_me(decoded, &call);
+        let called_alert = called.then(|| {
+            let payload = json!({
+                "type": "called_me_alert", "source": "pancetta", "version": 1,
+                "utc_time": UtcTimestamp::try_from(decoded.timestamp).expect("system time is within jiff's range").to_rfc3339(),
+                "callsign": call, "entity": entity,
+                "band": band, "audio_offset_hz": decoded.frequency_offset,
+                "snr_db": decoded.snr_db, "text": decoded.text,
+            });
+            let ntfy = json!({
+                "topic": self.config.ntfy.topic,
+                "title": format!("{call} is calling you"),
+                "message": format!("{} ({}) called you on {} at {} Hz, SNR {}: {}", call, entity, band, decoded.frequency_offset, decoded.snr_db, decoded.text),
+            });
+            (payload, ntfy)
+        });
         let channels = [
             (
                 self.config.bell.enabled && self.tui,
                 self.config.bell.min_tier,
+                self.config.bell.on_called,
             ),
-            (self.config.ntfy.enabled, self.config.ntfy.min_tier),
-            (self.config.webhook.enabled, self.config.webhook.min_tier),
+            (
+                self.config.ntfy.enabled,
+                self.config.ntfy.min_tier,
+                self.config.ntfy.on_called,
+            ),
+            (
+                self.config.webhook.enabled,
+                self.config.webhook.min_tier,
+                self.config.webhook.on_called,
+            ),
         ];
         let mut bell = false;
         let mut tasks = vec![];
         let mut raised = vec![];
-        for (channel, (enabled, min_tier)) in channels.into_iter().enumerate() {
-            if !enabled || !(pinned || cq && tier >= priority_tier(min_tier)) {
+        let mut called_raised = vec![];
+        for (channel, (enabled, min_tier, on_called)) in channels.into_iter().enumerate() {
+            if !enabled {
                 continue;
             }
-            let key = (channel, call.clone(), band.clone());
-            if self.dedupe.contains_key(&key) {
-                continue;
-            }
-            if channel > 0 {
-                let state = &self.delivery[channel - 1];
-                let guard = state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !guard.available(now) {
-                    continue;
+            // PAN-563 D5: a call to us on a target with `on_called` is
+            // handled as a called-me alert only, even when deduped.
+            if let (true, Some((called_payload, called_ntfy))) = (on_called, &called_alert) {
+                let key = (channel, AlertKind::Called, call.clone(), band.clone());
+                if let Some(label) = self.raise(
+                    channel,
+                    Some(key),
+                    PERSONAL_ALERT_RANK,
+                    called_payload,
+                    called_ntfy,
+                    now,
+                    &mut bell,
+                    &mut tasks,
+                ) {
+                    called_raised.push(label);
                 }
+                continue;
             }
+            if !(pinned || cq && tier >= priority_tier(min_tier)) {
+                continue;
+            }
+            let key = (channel, AlertKind::Decode, call.clone(), band.clone());
+            if let Some(label) = self.raise(
+                channel,
+                Some(key),
+                6 - tier as u8,
+                &payload,
+                &decode_ntfy,
+                now,
+                &mut bell,
+                &mut tasks,
+            ) {
+                raised.push(label);
+            }
+        }
+        if !raised.is_empty() {
+            info!(target: "pancetta::alerts", callsign = %call, tier = tier_name(tier), trigger = %payload["trigger"], band = %band, offset_hz = decoded.frequency_offset, entity = %payload["entity"], channels = %raised.join(","), "decode alert");
+        }
+        if !called_raised.is_empty() {
+            info!(target: "pancetta::alerts", callsign = %call, band = %band, offset_hz = decoded.frequency_offset, snr_db = decoded.snr_db, entity = %entity, channels = %called_raised.join(","), "called-me alert");
+        }
+        (bell, tasks)
+    }
+
+    /// PAN-563: whether `decoded` is addressed to our callsign, decided by
+    /// the shared [`pancetta_core::callsign::decode_directed_at_us`]
+    /// predicate on the typed destination (compound and resolved hashed
+    /// forms match; `<...>` never does). A plain 73 needs no reply, so it is
+    /// not a call; our own frame is never a call to us. `sender` is the
+    /// trimmed, upper-cased sender `on_decode` already checked.
+    fn called_me(&self, decoded: &pancetta_ft8::DecodedMessage, sender: &str) -> bool {
+        use pancetta_core::callsign::{callsigns_match, decode_directed_at_us};
+        !self.our_callsign.is_empty()
+            && decode_directed_at_us(decoded.message.to_callsign.as_deref(), &self.our_callsign)
+            && !is_plain_73(&decoded.message)
+            && !callsigns_match(sender, &self.our_callsign)
+    }
+
+    /// PAN-563: raises a logged-contact alert on each target with
+    /// `on_logged`, once per contact (keyed by its QSO id, never by
+    /// `dedupe_secs`). Returns bell admission and detached single-attempt
+    /// HTTP tasks, like [`Self::on_decode`]. The QSO id never appears in a
+    /// payload.
+    pub(super) fn on_logged(
+        &mut self,
+        logged: &crate::message_bus::ContactLogged,
+    ) -> (bool, Vec<tokio::task::JoinHandle<()>>) {
+        let channels = [
+            self.config.bell.enabled && self.tui && self.config.bell.on_logged,
+            self.config.ntfy.enabled && self.config.ntfy.on_logged,
+            self.config.webhook.enabled && self.config.webhook.on_logged,
+        ];
+        if !channels.contains(&true) || self.logged_seen.contains(&logged.qso_uuid) {
+            return (false, vec![]);
+        }
+        // Marked seen even when every target is paused: once per contact.
+        if self.logged_seen.len() >= LOGGED_SEEN_MAX {
+            self.logged_seen.pop_front();
+        }
+        self.logged_seen.push_back(logged.qso_uuid.clone());
+        let entity =
+            pancetta_core::dxcc::entity_for_callsign(&logged.callsign).unwrap_or("unknown entity");
+        let payload = json!({
+            "type": "qso_logged_alert", "source": "pancetta", "version": 1,
+            "utc_time": logged.logged_at.to_rfc3339(),
+            "callsign": logged.callsign, "entity": entity,
+            "band": logged.band.as_deref().unwrap_or("unknown"),
+            "mode": logged.mode,
+            "rst_sent": logged.rst_sent, "rst_received": logged.rst_received,
+        });
+        let rst = |r: Option<i8>| {
+            r.map(|v| format!("{v:+}"))
+                .unwrap_or_else(|| "--".to_string())
+        };
+        let ntfy = json!({
+            "topic": self.config.ntfy.topic,
+            "title": format!("QSO logged: {}", logged.callsign),
+            "message": format!(
+                "QSO with {} ({}) logged on {} {} (RST {}/{})",
+                logged.callsign,
+                entity,
+                logged.band.as_deref().unwrap_or("unknown band"),
+                logged.mode,
+                rst(logged.rst_sent),
+                rst(logged.rst_received),
+            ),
+        });
+        let now = Instant::now();
+        let mut bell = false;
+        let mut tasks = vec![];
+        let mut raised = vec![];
+        for (channel, on) in channels.into_iter().enumerate() {
+            if !on {
+                continue;
+            }
+            if let Some(label) = self.raise(
+                channel,
+                None,
+                PERSONAL_ALERT_RANK,
+                &payload,
+                &ntfy,
+                now,
+                &mut bell,
+                &mut tasks,
+            ) {
+                raised.push(label);
+            }
+        }
+        if !raised.is_empty() {
+            info!(target: "pancetta::alerts", callsign = %logged.callsign, band = logged.band.as_deref().unwrap_or("unknown"), mode = %logged.mode, kind = ?AlertKind::Logged, channels = %raised.join(","), "logged-contact alert");
+        }
+        (bell, tasks)
+    }
+
+    /// The one rules path every alert kind goes through (PAN-563 D12): the
+    /// dedupe check and insert (when `key` is set), the three-failure pause,
+    /// the 4096-entry dedupe cap, the webhook per-minute cap and hold, then
+    /// the bell admission or a detached single-attempt delivery. Returns the
+    /// channel label, or `None` when deduped or paused.
+    #[allow(clippy::too_many_arguments)]
+    fn raise(
+        &mut self,
+        channel: usize,
+        key: Option<DedupeKey>,
+        held_rank: u8,
+        webhook_payload: &Value,
+        ntfy_body: &Value,
+        now: Instant,
+        bell: &mut bool,
+        tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+    ) -> Option<&'static str> {
+        if key
+            .as_ref()
+            .is_some_and(|key| self.dedupe.contains_key(key))
+        {
+            return None;
+        }
+        if channel > 0 {
+            let state = &self.delivery[channel - 1];
+            let guard = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !guard.available(now) {
+                return None;
+            }
+        }
+        if let Some(key) = key {
             // Hard cap also bounds memory under maliciously varied decodes.
             if self.dedupe.len() >= 4096 {
                 if let Some(oldest) = self
@@ -368,54 +621,48 @@ impl AlertDispatcher {
                 }
             }
             self.dedupe.insert(key, now);
-            // PAN-361: at most `max_per_minute` webhook POSTs in any rolling
-            // 60 s. Over the cap, or while older alerts are already held, the
-            // alert is held for one summary that `flush_due` sends, so no new
-            // alert overtakes an older summary.
-            if channel == 2 {
-                if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
-                    if self.webhook_held.count == 0 {
-                        info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
-                    }
-                    self.webhook_held.hold(6 - tier as u8, payload.clone());
-                    raised.push("webhook_held");
-                    continue;
+        }
+        // PAN-361: at most `max_per_minute` webhook POSTs in any rolling
+        // 60 s. Over the cap, or while older alerts are already held, the
+        // alert is held for one summary that `flush_due` sends, so no new
+        // alert overtakes an older summary.
+        if channel == 2 {
+            if self.webhook_held.count > 0 || !self.webhook_has_room(now) {
+                if self.webhook_held.count == 0 {
+                    info!(target: "pancetta::alerts", "webhook alerts over {} per minute; holding further alerts for one summary", self.config.webhook.max_per_minute);
                 }
-                self.webhook_sent.push_back(now);
+                self.webhook_held.hold(held_rank, webhook_payload.clone());
+                return Some("webhook_held");
             }
-            raised.push(["bell", "ntfy", "webhook"][channel]);
-            if channel == 0 {
-                bell = true;
-                continue;
-            }
-            let (url, body) = if channel == 1 {
-                (
-                    self.config.ntfy.server.clone(),
-                    json!({
-                        "topic": self.config.ntfy.topic,
-                        "title": format!("Decode alert: {} - {}", call, if tier == PriorityTier::Atno { "all-time new entity" } else { tier_name(tier) }),
-                        "message": format!("{} ({}) {} on {} at {} Hz, SNR {}", call, payload["entity"].as_str().unwrap_or("unknown entity"), if cq { "CQ" } else { "heard" }, band, decoded.frequency_offset, decoded.snr_db),
-                    }),
-                )
-            } else {
-                (self.config.webhook.url.clone(), payload.clone())
-            };
-            tasks.push(deliver(
-                if channel == 1 {
-                    self.client.clone()
-                } else {
-                    self.webhook_client.clone()
-                },
-                url,
-                body,
-                self.delivery[channel - 1].clone(),
-                if channel == 1 { "ntfy" } else { "webhook" },
-            ));
+            self.webhook_sent.push_back(now);
         }
-        if !raised.is_empty() {
-            info!(target: "pancetta::alerts", callsign = %call, tier = tier_name(tier), trigger = %payload["trigger"], band = %band, offset_hz = decoded.frequency_offset, entity = %payload["entity"], channels = %raised.join(","), "decode alert");
+        if channel == 0 {
+            *bell = true;
+            return Some("bell");
         }
-        (bell, tasks)
+        let (client, url, body, label) = if channel == 1 {
+            (
+                self.client.clone(),
+                self.config.ntfy.server.clone(),
+                ntfy_body.clone(),
+                "ntfy",
+            )
+        } else {
+            (
+                self.webhook_client.clone(),
+                self.config.webhook.url.clone(),
+                webhook_payload.clone(),
+                "webhook",
+            )
+        };
+        tasks.push(deliver(
+            client,
+            url,
+            body,
+            self.delivery[channel - 1].clone(),
+            label,
+        ));
+        Some(label)
     }
 }
 
@@ -473,7 +720,14 @@ mod tests {
         msg
     }
     fn dispatcher(config: AlertsConfig, tui: bool) -> AlertDispatcher {
-        AlertDispatcher::new(config, CachedStationLookup::new(), Default::default(), tui).unwrap()
+        AlertDispatcher::new(
+            config,
+            CachedStationLookup::new(),
+            Default::default(),
+            tui,
+            "",
+        )
+        .unwrap()
     }
     async fn complete(tasks: Vec<tokio::task::JoinHandle<()>>) {
         for task in tasks {
@@ -489,7 +743,8 @@ mod tests {
         config.bell.enabled = true;
         config.bell.min_tier = DxTier::Atno;
         let mut dispatcher =
-            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true).unwrap();
+            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true, "")
+                .unwrap();
         for call in ["7K1ABC", "JR1ABC", "JH1ABC", "KG4OJT"] {
             assert_eq!(lookup.needed_atno_shown(call), (true, true), "{call}");
             assert!(
@@ -505,7 +760,8 @@ mod tests {
 
         lookup.update_needed_atno(Default::default());
         let mut needed_only =
-            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true).unwrap();
+            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true, "")
+                .unwrap();
         assert_eq!(lookup.needed_atno_shown("7K1ABC"), (true, false));
         assert!(
             !needed_only
@@ -514,7 +770,7 @@ mod tests {
         );
         config.bell.min_tier = DxTier::PerBandDxccNew;
         let mut needed_threshold =
-            AlertDispatcher::new(config, lookup, Default::default(), true).unwrap();
+            AlertDispatcher::new(config, lookup, Default::default(), true, "").unwrap();
         assert!(
             needed_threshold
                 .on_decode(&decode("7K1ABC", true), 14_074_000, &[])
@@ -743,7 +999,8 @@ mod evidence_tests {
         lookup.update_needed_atno(["VP8".into()].into());
         let mut config = AlertsConfig::default();
         config.bell.enabled = true;
-        let mut d = AlertDispatcher::new(config, lookup.clone(), Default::default(), true).unwrap();
+        let mut d =
+            AlertDispatcher::new(config, lookup.clone(), Default::default(), true, "").unwrap();
         let msg = cq("VP8ABC", 14_074_000);
         assert!(d.on_decode(&msg, 14_074_000, &[]).0);
         assert!(!d.on_decode(&msg, 14_074_000, &[]).0);
@@ -768,9 +1025,14 @@ mod evidence_tests {
         let mut config = AlertsConfig::default();
         config.bell.enabled = true;
         config.bell.min_tier = DxTier::PerBandDxccNew;
-        let mut d =
-            AlertDispatcher::new(config, CachedStationLookup::new(), Default::default(), true)
-                .unwrap();
+        let mut d = AlertDispatcher::new(
+            config,
+            CachedStationLookup::new(),
+            Default::default(),
+            true,
+            "",
+        )
+        .unwrap();
         // Without a known dial neither local-band nor remote needed-list evidence exists.
         assert!(!d.on_decode(&cq("VP8PJ", 0), 0, &[]).0);
         assert!(d.on_decode(&cq("VP8PJ", 14_074_000), 14_074_000, &[]).0);
@@ -786,7 +1048,8 @@ mod evidence_tests {
         config.bell.enabled = true;
         config.bell.min_tier = DxTier::Atno;
         let mut d =
-            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true).unwrap();
+            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true, "")
+                .unwrap();
         let tier = d
             .scorer
             .score_tiered_explained("ZL1ABC", None, -8, 14_074_000.0)
@@ -795,9 +1058,14 @@ mod evidence_tests {
         assert_eq!(tier, PriorityTier::Atno);
         assert!(d.on_decode(&cq("ZL1ABC", 14_074_000), 14_074_000, &[]).0);
         // Without the local log, the same CQ never reaches the ATNO threshold.
-        let mut unseeded =
-            AlertDispatcher::new(config, CachedStationLookup::new(), Default::default(), true)
-                .unwrap();
+        let mut unseeded = AlertDispatcher::new(
+            config,
+            CachedStationLookup::new(),
+            Default::default(),
+            true,
+            "",
+        )
+        .unwrap();
         assert!(
             !unseeded
                 .on_decode(&cq("ZL1ABC", 14_074_000), 14_074_000, &[])
@@ -813,7 +1081,8 @@ mod evidence_tests {
         config.bell.enabled = true;
         config.bell.min_tier = DxTier::SpecialStation;
         let mut d =
-            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true).unwrap();
+            AlertDispatcher::new(config.clone(), lookup.clone(), Default::default(), true, "")
+                .unwrap();
         // W1A is a recognized special station; its US entity was already worked on this band.
         let msg = cq("W1A", 14_074_000);
         let tier = d
@@ -825,7 +1094,7 @@ mod evidence_tests {
         assert!(d.on_decode(&msg, 14_074_000, &[]).0);
         config.bell.min_tier = DxTier::PerBandDxccNew;
         assert!(
-            !AlertDispatcher::new(config, lookup, Default::default(), true)
+            !AlertDispatcher::new(config, lookup, Default::default(), true, "")
                 .unwrap()
                 .on_decode(&msg, 14_074_000, &[])
                 .0
@@ -848,3 +1117,11 @@ mod webhook_rate_limit_tests;
 #[cfg(test)]
 #[path = "alerts/tests/webhook_dns_guard_tests.rs"]
 mod webhook_dns_guard_tests;
+
+#[cfg(test)]
+#[path = "alerts/tests/called_me_alert_tests.rs"]
+mod called_me_alert_tests;
+
+#[cfg(test)]
+#[path = "alerts/tests/logged_alert_tests.rs"]
+mod logged_alert_tests;

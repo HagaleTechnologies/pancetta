@@ -205,7 +205,10 @@ PAN-358: `pancetta_core::SlotClock` is the one time source for slot timing in th
 
 **Communication model**: crossbeam channels carry point-to-point data (audio samples,
 decoded messages, waterfall frames). A `MessageBus` handles broadcast control events
-(frequency changes, QSO state transitions, DX spots, health signals).
+(frequency changes, QSO state transitions, DX spots, health signals). A component that
+must react to a bus message promptly waits on `DurableInbox::recv`, which every enqueue
+and every durable park wakes (PAN-583); the other bus consumers poll with `try_recv`
+and a short sleep. None may poll and yield in a loop: that keeps a core busy.
 
 The core channel topology established in `pipeline.rs`:
 
@@ -377,8 +380,9 @@ sync candidates ranked by sync score
         |       UNCONDITIONALLY (always runs -- this alone matches the
         |       pre-overhaul single-pass decoder's recall floor). The
         |       FFT sweep after a failed coarse attempt is budget-gated
-        |       (FT8: PAN-313; FT4: PAN-591). On FT8 the sweep and AP
-        |       retry run inside S1-floor; on FT4 S1-floor is coarse only
+        |       (FT8: PAN-313; FT4: PAN-591). On FT8 the sweep runs
+        |       inside S1-floor and the a-priori retries moved to
+        |       ap-retry (PAN-592); on FT4 S1-floor is coarse only
         v
   S1-sweep   -- FT4 only (PAN-591): each failed floor candidate's
         |       follow-up (budgeted FFT sweep, then the AP retry),
@@ -387,6 +391,16 @@ sync candidates ranked by sync score
         v
   S2-rest    -- remaining candidates, gated by DecodeBudget.has_time()
         |       (skipped once the budget is exhausted)
+        v
+  ap-retry   -- FT8 only (PAN-592): a-priori (AP1/AP2/AP3/AP4) retries
+        |       for candidates whose ordinary attempt failed, gated per
+        |       candidate, per frequency trial and per BP run. Candidates
+        |       within 31.25 Hz of the QSO partner go first. Rows
+        |       ("ap-retry", wall ms, decodes, skipped) and
+        |       ("ap-retry-work", worker ms, candidates, BP runs). Eco
+        |       (1 ms) has no budget left here, so it runs no AP retries.
+        |       FT4/FT2 keep the AP retry, unbudgeted, inside the
+        |       candidate attempt (FT4 floor: in the S1-sweep follow-up)
         v
   S3         -- BP escalation ladder: candidates that fail LDPC at a
         |       floor iteration count get a continued (not restarted)

@@ -672,7 +672,7 @@ beside each client, not config:
   status, with the outcome set by the HTTP status. The cqdx, QRZ Logbook and eQSL error bodies are
   read only up to 4 KiB, so an error message carries at most that much of the body. Budgets: cqdx
   JSON 10 MiB, cqdx `log_qso` 2xx 64 KiB, QRZ XML 64 KiB, QRZ Logbook/eQSL 64 KiB, ClubLog 4 KiB,
-  LoTW pages 1 MiB and report 64 MiB, PSKReporter query 16 MiB, `pancetta pair` 64 KiB with a 30 s
+  LoTW pages 1 MiB and report 64 MiB, PSKReporter heard-by 1 MiB, `pancetta pair` 64 KiB with a 30 s
   timeout. `pancetta-dx` decodes text the way `Response::text` does (Content-Type charset, BOM
   sniffing).
 - **DX cluster.** Telnet lines longer than 4096 bytes (line ending included) are discarded without
@@ -1983,6 +1983,7 @@ The two peeled `^{}` refs must equal the two full revisions above. Publish `panc
 - **Permissions.** The top level is `contents: read`, and only `analyze` holds `security-events: write`. Section 4 of `scripts/ci/test-ci-action-pins.sh` asserts the triggers, the languages and this split.
 - **Rust results are in test code.** A local CodeQL 2.27.6 run on 2026-12-12 found 41 `rust/hard-coded-cryptographic-value` and 8 `rust/cleartext-logging` results, none outside tests. They are dismissed as "used in tests" and are not filtered: 13 sit in inline `#[cfg(test)]` modules that no path filter reaches, and dropping the rule would also hide production code.
 
+<<<<<<< HEAD
 ## The full test suite runs on a Mac on demand (PAN-515, 2026-12-25)
 
 PAN-501 fixed the macOS build break and two macOS-only test failure classes,
@@ -2073,3 +2074,24 @@ put back on a Mac and is out of scope.
 run takes about 20 minutes to build and up to 120 minutes to test. Read the
 result without a login:
 `curl -s https://api.github.com/repos/HagaleTechnologies/pancetta/check-runs/<job_id>/annotations`.
+=======
+## Fallback sweep computes only the tones it reads (PAN-584, 2026-12-24)
+
+When a sync candidate fails its coarse decode, the native decoder sweeps up to 21 time/frequency trials (7 eighth-symbol offsets × 3 frequencies). Each trial used to mix the audio to baseband, window it and run a 1920-point complex f64 FFT per symbol (79 symbols), then read 8 bins. The sweep's default trials now read `pancetta-ft8/src/decoder/sweep_tones.rs`'s `SweepToneBank`, one per rayon worker inside `SweepScratch`.
+
+- **Identity.** For a symbol starting at sample `s`, `FFT(b)[k] = exp(-j2π f s/fs) · Σ_m x[s+m]·K_k[m]` with `K_k[m] = w[m]·exp(-j2π(f + k·fs/sps)·m/fs)`. The leading factor has modulus 1, so one real-input table per trial frequency gives every symbol's and every time offset's tone magnitudes. The table is built at most once per trial frequency per sweep, which shares the mixing across the 7 offsets.
+- **Kernel.** f64 dot products, two symbols per pass over the table, plain multiply and add (no `mul_add`, so no FMA contraction). An AVX2 build of the same body is picked at run time on x86_64 (`is_x86_feature_detected!`), and a test proves it bit-identical to the baseline build. aarch64 uses the baseline (NEON) build. Nothing is allocated per symbol or per trial; tables are overwritten in place.
+- **±0.5 sharing.** The +0.5 trial at a time offset reuses the -0.5 trial's bins 1..=8 when the tone spacing equals the FFT bin `SAMPLE_RATE/sps` (FT8, FT2; never FT4), the offsets match and the frequencies differ by exactly one bin (1e-9 Hz). The -0.5 slot computes the extra bin in a separate 2-wide pass: an 18-wide two-symbol kernel spilled registers and ran 5-7x slower than the 16-wide one in a microbenchmark (1.24 ms against 0.17-0.22 ms per 80-symbol pass), which made the first build of this change reach only +24 % trials at 1000 ms. FT8 therefore builds 2 tables per sweep, not 3.
+- **Tracker path.** With `per_candidate_freq_tracker_enabled` (default off), the tracker rotates by absolute sample phase and running state, so that path keeps `par_extract_symbols_complex`, now through `process_with_scratch` with the worker's scratch (bit-identical to the allocating `process`).
+- **Unchanged.** The grid and its order, the skips, PAN-313's admission estimates (20 ms sweep, 2 ms trial) and trial counting. A +0.5 trial served from shared bins still counts as an attempt because it still runs its own LLRs and BP.
+- **Rejected.** A shared mixed-signal buffer (1.5-1.7x, 7.4 MB per worker) and a complex-window table feeding an FFT with scratch (1.55-1.75x), both measured while planning. Single precision was also left out: the f64 design clears the bar, and f32 moved BP convergence in research's spike.
+
+Gate evidence, `python3 scripts/opt_gate.py run --base origin/main --budgets unlimited,1000,250 --repeat 3 --counters`, base `ba8e006`, 13 fixture recordings, host `x86_64 linux, AMD Ryzen 9 5950X 16-Core Processor, 1 rayon worker, 3 runs per side (alternating)`, shared with other jobs. Both runs print `RESULT: PASS`, with 0 lost and 0 gained at the unlimited budget, 0.00 dB and 0.00 Hz on shared decodes, and identical BP iteration histograms and sweep success grids.
+
+| `--window` | Unlimited CPU per window | Trials done at 1000 ms | Delivered at 1000 ms | Trials done at 250 ms | Delivered at 250 ms |
+|---|---|---|---|---|---|
+| production (162,000) | 1951 → 1029 ms (−47.2 %) | 19,002 → 30,961 (+63 %) | 72 → 74 | 6,917 → 11,248 (+63 %) | 69 → 70 |
+| recorded (180,000) | 3274 → 1533 ms (−53.2 %) | 12,107 → 24,691 (+104 %) | 69 → 72 | 2,687 → 5,765 (+115 %) | 68 → 68 |
+
+Delivered counts are medians over the three runs. No budgeted run lost a decode. Both runs were measured before the branch merged PAN-591 (#881), which changes FT4 budgeting only. Not measured here: the maintainer's 40-window off-air corpus, the FT4 corpus, the hard-200 scorecard, and a Raspberry Pi 5 or Apple Silicon host; those are the pre-merge checks in the PAN-584 plan.
+>>>>>>> 965917c530a26c29581b501a7677aab543c8f0b0

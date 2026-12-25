@@ -17,9 +17,11 @@ Four constraints shape any per-candidate retry:
   still overrun, and under a finite budget it can take time from later
   candidates.
 - **Optional FFT refinement is also budget-gated, including inside the floor
-  (PAN-313).** The legacy per-symbol FFT fallback (the 21-trial time/frequency
-  sweep after a coarse decode fails, ~80k 1920-point FFTs worst case for the
-  50 floor candidates) is admitted only while the budget covers a sweep
+  (PAN-313).** The legacy per-symbol fallback (the 21-trial time/frequency
+  sweep after a coarse decode fails; since PAN-584 each trial is a
+  kernel-table dot product over only the 8 tone bins it reads, with the
+  +0.5 trial reusing the -0.5 trial's bins, so LDPC BP is now most of a
+  trial's cost) is admitted only while the budget covers a sweep
   estimate and re-checked per trial; refusal skips just the sweep and the
   candidate worker moves on. The floor's unconditional promise covers the
   coarse spectrogram attempt. Watch the sample length, too. At exactly
@@ -27,6 +29,20 @@ Four constraints shape any per-candidate retry:
   offset returns `InsufficientData`. Production's 162,000-sample windows
   admit offsets up to ~0.86 s, while full recordings admit more offsets. Fixture tests that truncate to one window exercise a different
   sweep than the coordinator or research harness.
+- **A-priori retries are budgeted retries too (PAN-592).** On FT8 the AP
+  retries (AP1, one AP2 per recent call, AP3, the AP4 tokens, AP4) used to
+  run inside each candidate's attempt, so the 50 floor candidates ran them
+  with no budget check. With my call and a 20-call pool that is
+  2 x (1 + 20) = 42 BP runs per failed candidate, and on a Pi 5 the floor
+  took 790-1330 ms of a 250 ms Standard budget once callsigns were heard.
+  They now run in the FT8 `ap-retry` stage after `S2-rest`, gated per
+  candidate, per frequency trial and per BP run, with candidates near the
+  QSO partner first. Results go back into each candidate's slot, so an
+  unlimited budget gives the same decodes. Keep each candidate's whole AP
+  ladder together: splitting levels across the two frequency trials
+  reorders attempts and can move a reported frequency by 3.125 Hz. This
+  is FT8 only; FT4's AP retry still runs unbudgeted (in `S1-sweep` for
+  floor candidates).
 - **On FT4 the floor runs coarse first, then sweeps best-first (PAN-591).**
   Until PAN-591 the sweep's budget checks applied to FT8 only, so on FT4 every
   failed floor candidate ran its whole sweep at every budget, and Eco cost what
@@ -58,5 +74,6 @@ CI builds do not enable.
 
 Sources: `research/experiments/2026-10-26-pan155-bessel-fallback.md`,
 `research/experiments/2026-11-13-pan313-fft-fallback-budget.md`,
+`research/experiments/2026-12-24-pan592-ap-retry-budget.md`,
 `research/experiments/2026-12-24-pan591-ft4-budget.md`,
 `research/hypothesis_bank.md` hb-253. Code and docs win any conflict.
