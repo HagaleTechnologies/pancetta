@@ -3046,6 +3046,30 @@ fn recent_qso_outcome(
     }
 }
 
+/// PAN-563: build the `ContactLogged` the logged-contact alert reads, from
+/// the same `QsoCompleted` metadata `recent_qso_outcome` reads. The band
+/// comes only from `completed_rf_frequency_hz` (dial plus offset); the
+/// audio-offset `frequency` field never names a band.
+fn contact_logged(
+    their_call: &str,
+    metadata: &pancetta_qso::QsoMetadata,
+) -> crate::message_bus::ContactLogged {
+    let band = metadata
+        .completed_rf_frequency_hz
+        .filter(|hz| hz.is_finite() && *hz > 0.0)
+        .and_then(|hz| pancetta_core::Band::from_frequency(hz as u64))
+        .map(|band| band.name().to_string());
+    crate::message_bus::ContactLogged {
+        qso_uuid: metadata.qso_id.to_string(),
+        callsign: their_call.to_string(),
+        band,
+        mode: metadata.mode.clone(),
+        rst_sent: metadata.reports.sent,
+        rst_received: metadata.reports.received,
+        logged_at: metadata.end_time.unwrap_or_else(UtcTimestamp::now),
+    }
+}
+
 // =============================================================================
 // Task 5 (gap 2 of 4): coordinator priority-ranking wiring for the AP context.
 // docs/superpowers/plans/2026-07-25-ap-content-decoding.md / the "Multi-QSO +
@@ -4619,6 +4643,21 @@ impl super::ApplicationCoordinator {
                                         Instant::now(),
                                     );
                                     let _ = snapshot_bus.send_message(recent_msg).await;
+
+                                    // PAN-563: the logged-contact alert rides on the
+                                    // same event and guard as the Recent-QSOs outcome
+                                    // above, once per contact. Durable, like the
+                                    // unpin above, so a busy inbox parks it.
+                                    let _ = snapshot_bus
+                                        .send_message_durable(ComponentMessage::new(
+                                            ComponentId::Qso,
+                                            ComponentId::Autonomous,
+                                            MessageType::ContactLogged(contact_logged(
+                                                their_call, &metadata,
+                                            )),
+                                            Instant::now(),
+                                        ))
+                                        .await;
 
                                     // item-2-auto-73: stash MANUAL completions so
                                     // that if this DX keeps re-sending RR73/RRR (they
@@ -8489,6 +8528,10 @@ mod caller_dedup_tests;
 #[cfg(test)]
 #[path = "qso/tests/replay_local_log_tests.rs"]
 mod replay_local_log_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/contact_logged_tests.rs"]
+mod contact_logged_tests;
 
 /// PAN-41 round 4: coverage for the actual replay-history-seed branch in
 /// `start_qso_component` (introduced round 2, revised rounds 3-4) —
