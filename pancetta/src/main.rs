@@ -584,6 +584,10 @@ async fn async_main(cli: Cli) -> Result<()> {
         "Data directory: {}",
         pancetta_core::data_dir::current().display()
     );
+    // PAN-588: a development build completes fewer decode trials per budget.
+    if pancetta_lib::build_profile::is_development_build() {
+        warn!("{}", pancetta_tui::readiness::DEVELOPMENT_BUILD_DETAIL);
+    }
 
     responsibility::log_outcome();
 
@@ -2212,6 +2216,10 @@ async fn info_command() -> Result<()> {
     println!("Commit: {}", env!("PANCETTA_GIT_SHA"));
     println!("Build date: {}", env!("PANCETTA_BUILD_DATE"));
     println!("Target: {}", env!("PANCETTA_BUILD_TARGET"));
+    println!(
+        "Build profile: {}",
+        pancetta_lib::build_profile::profile_label(pancetta_lib::build_profile::BUILD_PROFILE)
+    );
     println!();
 
     // System information
