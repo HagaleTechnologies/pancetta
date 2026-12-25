@@ -501,7 +501,8 @@ impl QsoManager {
             ) => Self::is_partner(from_station, their_callsign) && self.is_us(to_station),
 
             // Awaiting RR73 — verify both directions. Accept a plain 73 too
-            // (DX skipped RR73).
+            // (DX skipped RR73), and the partner's repeated R-report
+            // (PAN-630).
             (
                 QsoState::WaitingForConfirmation { their_callsign, .. },
                 MessageType::FinalConfirmation {
@@ -511,6 +512,11 @@ impl QsoManager {
                 | MessageType::SeventyThree {
                     to_station,
                     from_station,
+                }
+                | MessageType::ReportAck {
+                    to_station,
+                    from_station,
+                    ..
                 },
             ) => Self::is_partner(from_station, their_callsign) && self.is_us(to_station),
 

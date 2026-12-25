@@ -108,3 +108,10 @@ boost a score or initiate TX. Edits and completion removal converge through
 - A `CallingCq` QSO latches any answerer unless gated; the never-call hit rides the same sender flag as the PAN-14 guard.
 - `first_answer_at` is set only for answers to our CQ. Use `QsoProgress::partner_has_answered()` to ask whether a contact is in progress.
 - `promote_pending_manual_calls` re-queues calls that fail to start, so a deterministic refusal there must drop the call explicitly.
+
+## Missed-RR73 re-send gotchas (PAN-630)
+
+- A stay arm sends nothing unless the state value changes, because of the reply gate in `process_message_for_qso` (`new_state != old_state || is_manual_regression`). Refreshing `started_at` fires the gate and restarts the timeout.
+- Decoders emit several copies of one decode and nothing deduplicates them before the QSO manager, so a re-send arm needs a per-slot guard.
+- `determine_state_transition` runs under the `qsos` write guard and cannot read metadata or history, so the re-send count is passed in.
+- The default relevance arm routes any to-us frame within 100 Hz into an established QSO. A transition-arm `reject_sender` on such a frame shows a `qso.security` warning to the operator, so add a partner-only relevance arm first.
