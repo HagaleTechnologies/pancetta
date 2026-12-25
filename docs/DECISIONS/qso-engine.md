@@ -134,6 +134,10 @@ Codex's round-4 re-review asked pancetta to investigate, not assume: is "a stand
 
 No code changes to the encoder/decoder/hash-table logic were needed or made — this section exists specifically so the limitation is documented (per the review's own request) and doesn't get "rediscovered" as a bug in a future review.
 
+### PAN-610: bounded table and pinned callsigns
+
+Round 4's "the hash table only ever grows from decoded plaintext" no longer holds. Since PAN-610 the decoder keeps the 512 most recently learned callsigns, two retained callsigns in one bucket stay ambiguous until one ages out, and the station callsign, active QSO partners and engaged Foxes are pinned so they win their bucket. A caller heard longer ago than the bound is treated like the never-heard caller above. See [2026-12-25-hashed-callsign-retention.md](2026-12-25-hashed-callsign-retention.md).
+
 ## Stale-band decode rejection at every acting consumer (PAN-69, 2026-10-24)
 
 `pancetta/src/coordinator/mod.rs::is_stale_band_decode`, applied at `qso.rs`'s `MessageType::DecodedMessage` arm (whole arm, before `maybe_auto_resend_73`/`process_message_with_parity`/dedup/`maybe_answer_caller`/`record_dx_activity`), `autonomous.rs`'s equivalent arm (before the `slot_messages` push, so a stale decode can never influence slot-activity stats, the frequency allocator's occupancy model, decode history, `pending_cqs`, collision-listen, or `plan_slot_transmissions`), and `wsjtx_udp/mod.rs`'s decode-relay drop. Filed from PAN-67/PR #336's round-3 review ("reject decodes captured on a previous band") plus the maintainer's scope-widening comment covering the relay as a third consumer; the relay had already shipped its own check under this ticket's umbrella, and this change unified it onto the shared predicate.
