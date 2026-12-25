@@ -504,8 +504,10 @@ pub(super) async fn supersede_and_rekey_or_bundle(
     // Doing this up front (rather than after the `TransmitRequest`
     // destructure) is what fixes the stuck-PTT bug when the superseding message
     // is a `MultiTransmitRequest`. (The aborted transmission's audio may still
-    // be draining from the ring buffer; PTT-off means that's harmless — the
-    // flush happens next, before new audio is pushed in Step 7 of the retry.)
+    // be draining from the ring buffer; PTT-off means that's harmless. A re-key
+    // or a requeued bundle flushes it at its Step 7 with `flush_first: true`;
+    // a single frame requeued by a Step 8 multi-TX supersede is flushed by
+    // that caller before it continues (PAN-642).)
     //
     // PAN-273: the unkey goes through the caller's guard. A delivered
     // PTT-off stands the guard down (stamps `last_ptt_off_ms`, clears
@@ -920,13 +922,20 @@ pub(super) async fn settle_items_abandoned_for(
 /// In every case `supersede_and_rekey_or_bundle` has already released PTT
 /// through the caller's `PttGuard` (PAN-273), so the caller `continue`s after
 /// this returns.
+///
+/// Returns `true` exactly when the requeued successor is a single
+/// `TransmitRequest` (the identity-conflict `Replace`, the frequency-collision
+/// fallback, a `NotViable` single superseder). That frame keys through the
+/// first pass with `flush_first: false`, so a Step 8 caller flushes the
+/// bundle's unplayed tail before it continues (PAN-642). A requeued bundle
+/// enqueues with `flush_first: true` (PAN-294) and returns `false`.
 pub(super) async fn supersede_multi_reenqueue(
     new_request: MessageType,
     in_flight: &SupersedeInFlight<'_>,
     timing: &SlotTimingContext,
     max_concurrent_qsos: u32,
     io: SupersedeIo<'_>,
-) {
+) -> bool {
     let SupersedeIo {
         message_bus,
         inbox,
@@ -1025,6 +1034,7 @@ pub(super) async fn supersede_multi_reenqueue(
                 )
                 .await;
             }
+            matches!(reenqueued, MessageType::TransmitRequest { .. })
         }
         SupersedeOutcome::Bundle {
             items,
@@ -1084,6 +1094,7 @@ pub(super) async fn supersede_multi_reenqueue(
             // settles here, leaving the Autonomous outcome to a same-QSO
             // successor.
             settle_items_abandoned_for(message_bus, in_flight_items, &successor, None).await;
+            matches!(successor, MessageType::TransmitRequest { .. })
         }
         SupersedeOutcome::Replace {
             origin: new_origin,
@@ -1137,7 +1148,7 @@ pub(super) async fn supersede_multi_reenqueue(
                     )
                     .await;
                 }
-                return;
+                return true;
             }
 
             // PR #348 review round 2 (Codex P2): the multi-TX arm's in-flight
@@ -1193,6 +1204,7 @@ pub(super) async fn supersede_multi_reenqueue(
                 warn!("Failed to send TransmitComplete: {}", e);
             }
             let _ = scratch_freq; // written by supersede_and_rekey_or_bundle, unused on this path
+            false
         }
     }
 }

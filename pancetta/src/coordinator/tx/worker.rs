@@ -1028,9 +1028,10 @@ pub(super) fn remote_arm_gate<'a>(
 /// [`interruptible_sleep_or_supersede_with_clock`] outcome. `Completed`
 /// continues. Shutdown only logs and stops the worker; the call site's
 /// `PttGuard` drop unkeys, as before. An F8 abort reports every frame as a
-/// failed `TransmitComplete`. A disarm releases PTT first, then settles every
-/// frame (see the arm). `Superseded` is handed back unchanged for the call
-/// site's supersede handler.
+/// failed `TransmitComplete`; in playback it first releases PTT, then flushes
+/// the unplayed audio, waiting at most 250 ms for the ack (PAN-642). A disarm
+/// releases PTT first, then settles every frame (see the arm). `Superseded` is
+/// handed back unchanged for the call site's supersede handler.
 pub(super) async fn on_sleep_outcome(
     outcome: SleepOutcome,
     phase: SleepPhase,
@@ -1053,6 +1054,20 @@ pub(super) async fn on_sleep_outcome(
                 "{}",
                 sleep_abort_log_line(shape, phase, SleepAbort::Operator)
             );
+            // PAN-642: Step 7 queued this transmission's audio. Unkey first (PAN-91),
+            // then flush the unplayed samples so they cannot air under the next
+            // key-down (a tune, a manual key-down, the next frame). Wait at most
+            // 250 ms for the ack: a halt never waits out the frame.
+            if let SleepPhase::Playback { .. } = phase {
+                ctx.ptt_guard.release("Operator halt mid-TX").await;
+                flush_stopped_audio_confirmed(
+                    ctx.message_bus,
+                    ctx.sample_rate,
+                    ctx.shutdown,
+                    StoppedAudio::OperatorHalt,
+                )
+                .await;
+            }
             // PAN-38 round 4 (Codex): report the failed completion here too,
             // for every frame (every bundle item) -- see `on_ptt_wait`'s F8
             // abort for the full leak this closes.
@@ -7049,7 +7064,7 @@ impl super::super::ApplicationCoordinator {
                                         }
                                         SleepFlow::Break(SleepBreak::Superseded(boxed)) => {
                                             let new_request = *boxed;
-                                            supersede_multi_reenqueue(
+                                            let requeued_single = supersede_multi_reenqueue(
                                                 new_request,
                                                 &SupersedeInFlight {
                                                     items: &items,
@@ -7069,6 +7084,21 @@ impl super::super::ApplicationCoordinator {
                                                 },
                                             )
                                             .await;
+                                            // PAN-642: a requeued single frame keys
+                                            // through the no-flush first pass, possibly
+                                            // in this slot, so flush the bundle's
+                                            // unplayed tail now (the supersede already
+                                            // released PTT). A bundle successor flushes
+                                            // at its own Step 7 (PAN-294).
+                                            if requeued_single {
+                                                flush_stopped_audio_confirmed(
+                                                    &message_bus,
+                                                    sample_rate,
+                                                    &shutdown,
+                                                    StoppedAudio::Supersede,
+                                                )
+                                                .await;
+                                            }
                                             continue;
                                         }
                                     }
@@ -7417,9 +7447,10 @@ impl super::super::ApplicationCoordinator {
                                     // Wait for the duration. F4-toggle-off
                                     // and F8-halt both flip
                                     // abort_current_tx and wake the sleep
-                                    // within 50ms; on wake, ptt_guard's
-                                    // Drop fires PTT-off and we exit the
-                                    // arm cleanly.
+                                    // within 50ms; the arm then releases
+                                    // PTT and flushes the unplayed tone
+                                    // (PAN-642). Shutdown leaves the unkey
+                                    // to ptt_guard's Drop.
                                     if interruptible_sleep(
                                         Duration::from_millis(audio_duration_ms),
                                         &shutdown,
@@ -7432,7 +7463,17 @@ impl super::super::ApplicationCoordinator {
                                             break;
                                         }
                                         info!("Tune aborted by operator");
-                                        // Drop ptt_guard via continue.
+                                        // PAN-642: unkey, then flush the unplayed
+                                        // tone so it cannot air under the next
+                                        // key-down or delay the next frame.
+                                        ptt_guard.release("Tune stop").await;
+                                        flush_stopped_audio_confirmed(
+                                            &message_bus,
+                                            sample_rate,
+                                            &shutdown,
+                                            StoppedAudio::TuneStop,
+                                        )
+                                        .await;
                                         continue;
                                     }
 
