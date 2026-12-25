@@ -694,7 +694,11 @@ and is not gated on the flush wait. Since PAN-272, a failed CAT unkey keeps
 Hamlib's PTT watchdog armed with its original key-down time, and the watchdog
 retries the unkey within a second until the rig confirms it or a later
 key-down starts a fresh timer. Non-remote PTT-off sites (clock-step hold, normal
-Step 9, supersede, tune completion) keep best-effort delivery.
+Step 9, supersede, tune completion) keep best-effort delivery. PAN-642 sends the
+same confirmed flush after an operator halt during playback, a tune stopped
+early and a Step 8 multi-TX supersede that requeues a single frame, waiting at
+most 250 ms for the ack; see
+[the decision](tx-scheduling.md#a-stopped-transmissions-unplayed-audio-is-flushed-pan-642-2026-12-25).
 
 ## PAN-136: bundle items carry their own authorization
 

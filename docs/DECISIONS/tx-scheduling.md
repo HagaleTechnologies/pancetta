@@ -1639,7 +1639,9 @@ PAN-322 moves each outcome into one handler. Behaviour and log lines do not chan
   `PttGuard` drop task's PTT-off races the TUI messages. Per-channel order was stable in 5 runs.
   The test checks order directly where the code awaits in sequence: in every disarm and supersede
   cell the first post-action `SetPtt(false)` precedes every post-action Autonomous, Qso and
-  diagnostic message, and in playback disarm it also precedes `AudioFlush` (PAN-91).
+  diagnostic message, and in playback disarm and playback operator aborts it also precedes
+  `AudioFlush` (PAN-91). In playback operator aborts the `AudioFlush` precedes every post-action
+  Autonomous and Qso message (PAN-642).
 - **Asymmetries kept on purpose.** After an F8 abort before PTT the single-frame arm clears the TX
   strip, but the bundle arm sends nothing, so its deferred rows stay on screen. A pre-slot
   supersede is always `NotViable`. `schedule_tx` marks any slot but the current one `deferred`,
@@ -1651,3 +1653,51 @@ PAN-322 moves each outcome into one handler. Behaviour and log lines do not chan
   `on_sleep_outcome` cover pivot unwinding on a pre-slot disarm, for both shapes. The real worker
   cannot reach the single-frame Step 6 `Replace` and `Bundle` handling, and only
   `supersede_rekey_tests` exercises those outcomes, on `supersede_and_rekey_or_bundle` itself.
+
+## A stopped transmission's unplayed audio is flushed (PAN-642, 2026-12-25)
+
+Unkeying does not stop the audio already queued for output. The relay appends each
+`AudioOutput` to the output ring unless it carries `flush_first: true`, and the ring holds about
+16 s. A stopped frame or tone kept draining in real time while unkeyed, so anything keyed
+within its unplayed length (up to about 12 s) aired it first: a tune or manual key-down after
+an F8 halt, or the next slot's frame after F4 stopped a tune early. That frame was also pushed
+late, cut off by its own playback timer and still reported as sent. Only the PAN-135 remote
+disarm flushed.
+
+Three stop sites now unkey through `PttGuard::release` first (PAN-91 order), then send the
+PAN-135 confirmed `AudioFlush` (`flush_stopped_audio_confirmed` in `tx/ptt.rs`), then report:
+
+- An F8-class halt during Step 8 playback, single frame or bundle: `on_sleep_outcome`'s
+  `AbortedByOperator` arm in `SleepPhase::Playback`, release context `"Operator halt mid-TX"`.
+  Every abort-flag setter (TUI halt key, tune toggle-off, TX policy to Disabled, WSJT-X halt,
+  the shared `tx_halt`, the SWR guard) reaches this one arm.
+- A tune stopped before its natural end: release context `"Tune stop"`.
+- A Step 8 multi-TX supersede that requeues a single `TransmitRequest`:
+  `supersede_multi_reenqueue` returns `true` for it, and the Step 8 caller flushes. That frame
+  keys through the first pass with `flush_first: false`, possibly in the same slot. A requeued
+  bundle already enqueues with `flush_first: true` (PAN-294), so it is not flushed twice.
+
+The stop flush waits at most `FLUSH_ACK_MIN_WAIT` (250 ms) for the ack, never until the
+frame's playback end as the disarm flush does: a halt must not wait out the frame, and no ack
+ever comes in `--no-audio`, stub or replay modes or on a slow callback. Without an ack it logs
+`<Operator halt|Tune stop|Supersede>: audio flush not confirmed by the audio thread within 250
+ms; the stopped transmission's unplayed audio may still be queued` at `warn` and moves on. The
+TX badge can clear up to 250 ms later in those modes; `ptt_active` still clears at `release`.
+The disarm flush keeps its own deadline and error text; both share one send, resend and ack
+loop (`flush_audio_until`), and the outcome enum is now `FlushOutcome`.
+
+Left as they were: the single frame's first-pass enqueue (`flush_first: is_rekey`), the
+bundle's `flush_first: true`, the tune's `flush_first: false` enqueue, drive calibration
+(it clears its carrier before unkeying), the remote-disarm arm, the pre-slot operator abort (no
+audio was routed; its unkey stays the guard's `Drop`), a tune that runs to its end, and
+shutdown (the worker exits). The abort golden gained one `post audio AudioFlush` line in
+`[Single/Playback/Operator]` and `[Bundle/Playback/Operator]`, re-blessed from the base commit
+(I45).
+
+Limits: up to about 50 ms of leftover airs between the abort flag and the worker's poll. The
+Step 7 `Denied` re-key arm still leaves the aborted frame's tail queued (PAN-135's follow-up).
+So does a single-frame Step 8 supersede that ends `NotViable`: its superseder is deferred to its
+own next slot, by which time the tail has drained, but a key-down that slips in first (for
+example after that superseder is refused before PTT) could still carry it.
+A flush that times out the 20 ms `queue_output` handshake stays pending and can clear a later
+frame's audio (PAN-135's limit). Decode-only mode playing TX audio is PAN-617.
