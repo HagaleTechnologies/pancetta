@@ -54,3 +54,22 @@
   set stays the same, and only the gate's CPU and `fft-fallback` "done"
   figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
   pins 7 shared reuses per FT8 sweep.
+
+- PAN-587: a successful fallback sweep decodes at about five of its 21
+  positions (13-15 % at exactly one), and the decode it delivers comes
+  from the earliest in sweep order, the early edge of that block. A
+  cheap Costas score finds a decoding position in its top 3 for 96-100 %
+  of successes, but the delivered one for only 46-65 %. A change that
+  delivers another decoding position keeps the text and fails the gate
+  as a shift on SNR and frequency. Trial outcomes do not depend on
+  order (fresh tracker per trial, `decode_soft(&self)`, exact bin
+  sharing), so a reorder that backfills earlier positions in sweep
+  order keeps every delivered decode (PAN-653).
+
+- PAN-587: the sweep counters overcount. "Sweep successes" are not
+  distinct decodes (102 successes carry 40 texts on the fixtures at the
+  recorded window), because neighbouring candidates decode the same
+  message. "Sweeps started" includes sweeps with no position that fits
+  the buffer (910 of 1,936 at the station's 162,000-sample window, 215
+  of 1,985 at the recorded window), and every trial of those returns
+  `InsufficientData` at no cost.
