@@ -150,6 +150,15 @@ pub(super) const SCENARIOS: &[Scenario] = &[
         rich: true,
         setup: |a| a.tx_policy = pancetta_core::TxPolicy::Disabled,
     },
+    // PAN-635: with the TX badge lit, `p` unkeys, so it passes under Disabled.
+    Scenario {
+        name: "rich/band/tx-disabled+transmitting",
+        rich: true,
+        setup: |a| {
+            a.tx_policy = pancetta_core::TxPolicy::Disabled;
+            a.is_transmitting = true;
+        },
+    },
     // PAN-566: a Band Activity filter on (Esc clears it), and its open
     // filter-text prompt (a text-entry scope).
     Scenario {

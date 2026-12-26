@@ -205,6 +205,9 @@ pub struct CoordSim {
     home: tempfile::TempDir,
     pub observations: Arc<Mutex<Observations>>,
     stop_consumers: Arc<AtomicBool>,
+    /// PAN-643: while set, the Hamlib stub discards key-downs (no rig PTT,
+    /// no edge) and the worker sees them unconfirmed.
+    reject_key_downs: Arc<AtomicBool>,
     consumers: Vec<tokio::task::JoinHandle<()>>,
     outcomes: crossbeam_channel::Receiver<ComponentMessage>,
     arm_now: pancetta_agent::arm::ArmTime,
@@ -287,11 +290,13 @@ impl CoordSim {
         rig.connect().await.expect("mock connect");
         let observations = Arc::new(Mutex::new(Observations::default()));
         let stop_consumers = Arc::new(AtomicBool::new(false));
+        let reject_key_downs = Arc::new(AtomicBool::new(false));
         let mut consumers = Vec::new();
         {
             let rx = worker.hamlib.clone();
             let rig = rig.clone();
             let stop = stop_consumers.clone();
+            let reject = reject_key_downs.clone();
             let obs = observations.clone();
             consumers.push(tokio::spawn(async move {
                 loop {
@@ -299,6 +304,10 @@ impl CoordSim {
                         if let MessageType::RigControl(RigControlMessage::SetPtt { state }) =
                             message.message_type
                         {
+                            // PAN-643: model Hamlib discarding the key-down.
+                            if state && reject.load(Ordering::Acquire) {
+                                continue;
+                            }
                             rig.set_ptt(
                                 Vfo::Current,
                                 if state { PttState::On } else { PttState::Off },
@@ -409,6 +418,7 @@ impl CoordSim {
             home,
             observations,
             stop_consumers,
+            reject_key_downs,
             consumers,
             outcomes,
             arm_now,
@@ -453,6 +463,14 @@ impl CoordSim {
 
     pub fn set_policy(&self, policy: TxPolicy) {
         self.tx_policy.store(policy.as_u8(), Ordering::Release);
+    }
+
+    /// PAN-643: from now on the rig never confirms a key-down. The Hamlib
+    /// stub discards key-downs and the worker stops standing in for a
+    /// confirming rig, so a frame plays into an unkeyed rig.
+    pub fn reject_key_downs(&self) {
+        self.reject_key_downs.store(true, Ordering::Release);
+        self.worker.set_confirm_key_downs(false);
     }
 
     pub fn arm_remote_tx(&self) {
@@ -724,7 +742,11 @@ impl CoordSim {
                 !obs.ptt[ptt_start..].contains(&true),
                 "refused requests keyed PTT"
             );
-            assert_eq!(obs.audio, before, "refused requests produced playback");
+            // PAN-643: a frame whose key-down the rig never confirmed still
+            // plays its audio into the unkeyed rig, then settles as not sent.
+            if !self.reject_key_downs.load(Ordering::Acquire) {
+                assert_eq!(obs.audio, before, "refused requests produced playback");
+            }
         }
         let more = self.pump_qso_events();
         self.deferred_pending = more;

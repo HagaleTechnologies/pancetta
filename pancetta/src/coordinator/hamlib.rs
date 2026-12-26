@@ -3034,6 +3034,13 @@ impl super::ApplicationCoordinator {
                 let ptt_watchdog_tracker = ptt_on_since.clone();
                 let ptt_unkey_failed_watchdog = ptt_unkey_failed.clone();
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
+                // PAN-634, PAN-635: the watchdog's acknowledged forced-off clears
+                // the keyed level (bit 1), as the command loop's does. The epoch,
+                // the enqueue count and the generation guard that clear.
+                let gain_tx_gate_watchdog = message_bus_for_connect.gain_tx_gate.clone();
+                let gain_tx_epoch_watchdog = message_bus_for_connect.gain_tx_epoch.clone();
+                let ptt_sync_gate_watchdog = overload_gate.clone();
+                let hamlib_generation_for_gate_clear = hamlib_generation.clone();
                 let shutdown_for_watchdog = shutdown.clone();
                 let ptt_active_watchdog = ptt_active.clone();
                 let ptt_off_unconfirmed_watchdog = ptt_off_unconfirmed.clone();
@@ -3079,6 +3086,10 @@ impl super::ApplicationCoordinator {
                         // transmission off (PR #612 review).
                         let mut guard = ptt_watchdog_tracker.write().await;
                         let unkey_failed = ptt_unkey_failed_watchdog.load(Ordering::Acquire);
+                        // PAN-634, PAN-635: every enqueued key-down bumps this
+                        // epoch. One enqueued from here on must keep the keyed
+                        // level set (see the `Ok` arm).
+                        let gain_tx_epoch_at_lock = gain_tx_epoch_watchdog.load(Ordering::Acquire);
 
                         if let Some(on_since) = *guard {
                             // PAN-272: a PTT-off the rig rejected is overdue at
@@ -3135,6 +3146,40 @@ impl super::ApplicationCoordinator {
                                         // key-down was recorded while `set_ptt` was in flight.
                                         *guard = None;
                                         ptt_unkey_failed_watchdog.store(false, Ordering::Release);
+                                        // PAN-635: the rig acknowledged receive, so the
+                                        // keyed level (bit 1, set by every key-down
+                                        // enqueue) clears here too, as the command
+                                        // loop's acknowledged PTT-off does. Without it a
+                                        // manual key-down the watchdog forced off still
+                                        // reads as keyed, and the next `p` sends PTT-off.
+                                        // A key-down enqueued while `set_ptt` was in
+                                        // flight keeps the bit (it waits on this lock in
+                                        // the command loop before re-asserting it).
+                                        // PR #895 review (Codex P1): the clear never drops
+                                        // bit 1 for a key-down enqueued meanwhile, even for
+                                        // an instant. It runs here, before the tracker lock
+                                        // is released, so a recheck waiting on that lock or
+                                        // on `ptt_sync_gate` reads the cleared level. The
+                                        // gate is only tried, never awaited: the watchdog
+                                        // holds the tracker lock, and `retune_for_mode`
+                                        // takes the gate and then the tracker. When free,
+                                        // holding it keeps gated key-downs and rechecks out
+                                        // of the clear.
+                                        // PAN-634: skipped in a watchdog orphaned from
+                                        // an older generation, whose tracker lock does
+                                        // not serialize the current command loop. The
+                                        // skip over-reports "keyed", the safe direction.
+                                        if hamlib_generation_for_gate_clear
+                                            .load(Ordering::Acquire)
+                                            == this_generation
+                                        {
+                                            let _ptt_sync = ptt_sync_gate_watchdog.try_lock();
+                                            clear_keyed_level_after_forced_unkey(
+                                                &gain_tx_gate_watchdog,
+                                                &gain_tx_epoch_watchdog,
+                                                gain_tx_epoch_at_lock,
+                                            );
+                                        }
                                     }
                                     Err(e) => {
                                         error!(
@@ -4901,6 +4946,45 @@ pub(crate) fn confirm_ptt_off(
     }
     confirms.fetch_add(1, Ordering::SeqCst);
     flag.swap(false, Ordering::SeqCst)
+}
+
+/// PAN-635: after the PTT safety watchdog's forced unkey (or its retry of a
+/// rejected unkey) is acknowledged, clear the keyed level, bit 1 of
+/// `gain_tx_gate`, unless a key-down may still be pending. `epoch_before` is
+/// `gain_tx_epoch` read before the watchdog's `set_ptt(Off)`. A key-down
+/// enqueued since then bumped the epoch, and one still mid-enqueue holds a
+/// count in bits 2+; in either case the bit is left untouched (PR #895 review,
+/// Codex P1): an earlier version cleared it first and re-set it after the
+/// checks, so a spot-call recheck could read "not keyed" in between and
+/// enqueue a retune behind the queued key-down. The checks run inside the
+/// compare-and-swap, so an enqueue that starts before the swap fails it. The
+/// one gap left is an enqueue that runs from start to finish between the
+/// epoch read and the swap; the epoch is read again after the swap and the bit
+/// re-set, so the level reads "not keyed" only for that instant. The watchdog
+/// holds `ptt_sync_gate` here when it is free, which keeps gated key-downs out
+/// of that gap. Keeping the bit set is the safe direction: the command loop
+/// re-asserts it on admission anyway, and a later acknowledged PTT-off clears
+/// it.
+pub(crate) fn clear_keyed_level_after_forced_unkey(
+    gain_tx_gate: &std::sync::atomic::AtomicU64,
+    gain_tx_epoch: &std::sync::atomic::AtomicU64,
+    epoch_before: u64,
+) {
+    let cleared = gain_tx_gate
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            if value & 2 == 0
+                || value & !3 != 0
+                || gain_tx_epoch.load(Ordering::Acquire) != epoch_before
+            {
+                None
+            } else {
+                Some(value & !2)
+            }
+        })
+        .is_ok();
+    if cleared && gain_tx_epoch.load(Ordering::Acquire) != epoch_before {
+        gain_tx_gate.fetch_or(2, Ordering::AcqRel);
+    }
 }
 
 /// PAN-89: set the `ptt_off_unconfirmed` latch after a teardown failed to
@@ -11702,12 +11786,12 @@ mod pan272_ptt_off_watchdog_tests {
         .expect("coordinator creation should succeed")
     }
 
-    struct Started {
-        coordinator: super::super::ApplicationCoordinator,
-        rig: Arc<MockRig>,
+    pub(super) struct Started {
+        pub(super) coordinator: super::super::ApplicationCoordinator,
+        pub(super) rig: Arc<MockRig>,
     }
 
-    fn mock_rig() -> Arc<MockRig> {
+    pub(super) fn mock_rig() -> Arc<MockRig> {
         Arc::new(MockRig::new(MockRigConfig {
             connection_delay_ms: 0,
             operation_delay_ms: 0,
@@ -11715,13 +11799,13 @@ mod pan272_ptt_off_watchdog_tests {
         }))
     }
 
-    async fn start() -> Started {
+    pub(super) async fn start() -> Started {
         let rig = mock_rig();
         let coordinator = start_with(rig.clone()).await;
         Started { coordinator, rig }
     }
 
-    async fn start_with(
+    pub(super) async fn start_with(
         rig: Arc<dyn RigControl + Send + Sync>,
     ) -> super::super::ApplicationCoordinator {
         let mut coordinator = test_coordinator(Config::default()).await;
@@ -11745,13 +11829,13 @@ mod pan272_ptt_off_watchdog_tests {
         coordinator
     }
 
-    fn ptt(c: &super::super::ApplicationCoordinator, on: bool) -> SendIfOutcome {
+    pub(super) fn ptt(c: &super::super::ApplicationCoordinator, on: bool) -> SendIfOutcome {
         super::super::tx::send_ptt_command(&c.message_bus, ComponentId::Tui, on, || true)
     }
 
     /// Polls the mock until it reports `want`, for at most `within`. A
     /// disconnected mock's `get_ptt` fails, which counts as "not yet".
-    async fn rig_reports(rig: &MockRig, want: PttState, within: Duration) -> bool {
+    pub(super) async fn rig_reports(rig: &MockRig, want: PttState, within: Duration) -> bool {
         let deadline = Instant::now() + within;
         loop {
             if rig.get_ptt(Vfo::Current).await.ok() == Some(want) {
@@ -11827,11 +11911,11 @@ mod pan272_ptt_off_watchdog_tests {
     /// Delegates to `MockRig`. Once `hold_next_off` is set, the next
     /// `set_ptt(Off)` signals `off_held` and waits for `release_off`, so a
     /// test can land a key-down while that PTT-off is in flight.
-    struct GatedOffRig {
-        inner: Arc<MockRig>,
-        hold_next_off: AtomicBool,
-        off_held: tokio::sync::Notify,
-        release_off: tokio::sync::Notify,
+    pub(super) struct GatedOffRig {
+        pub(super) inner: Arc<MockRig>,
+        pub(super) hold_next_off: AtomicBool,
+        pub(super) off_held: tokio::sync::Notify,
+        pub(super) release_off: tokio::sync::Notify,
     }
 
     #[async_trait::async_trait]
@@ -12156,5 +12240,16 @@ mod rigctld_stderr_tests {
 }
 
 #[cfg(test)]
+#[path = "hamlib/tests/key_down_confirmation_tests.rs"]
+mod key_down_confirmation_tests;
+#[cfg(test)]
 #[path = "hamlib/tests/mode_dial_tests.rs"]
 mod mode_dial_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/manual_ptt_level_tests.rs"]
+mod manual_ptt_level_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/watchdog_unkey_gate_tests.rs"]
+mod watchdog_unkey_gate_tests;

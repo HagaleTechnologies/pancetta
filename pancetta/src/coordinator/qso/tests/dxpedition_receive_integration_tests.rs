@@ -81,9 +81,9 @@ async fn dxpedition_unknown_and_collided_fox_audio_yields_no_actions() {
     decoder.set_hound_foxes(&["W1ABC".into()]);
     for collided in [false, true] {
         if collided {
-            // Independent fixture generator: both hashes are 201.
-            decoder.seed_hash_callsign("W2X93");
-            decoder.set_hound_foxes(&["KH1/KH7Z".into()]);
+            // Independent fixture generator: both hashes are 201. Two
+            // engaged Foxes sharing one bucket stay ambiguous (PAN-610).
+            decoder.set_hound_foxes(&["KH1/KH7Z".into(), "W2X93".into()]);
         }
         let frames = receive(&mut decoder, &REPORT, 600.0);
         let frame = frames
@@ -104,7 +104,7 @@ async fn dxpedition_unknown_and_collided_fox_audio_yields_no_actions() {
             for call in decoder.learned_callsigns() {
                 rebuilt.seed_hash_callsign(&call);
             }
-            rebuilt.set_hound_foxes(&["KH1/KH7Z".into()]);
+            rebuilt.set_hound_foxes(&["KH1/KH7Z".into(), "W2X93".into()]);
             let frames = receive(&mut rebuilt, &REPORT, 600.0);
             let frame = frames
                 .iter()
@@ -113,6 +113,41 @@ async fn dxpedition_unknown_and_collided_fox_audio_yields_no_actions() {
             assert_eq!(deliver(&manager, frame, 14_074_000, "W9XYZ").await, 0);
         }
     }
+}
+
+/// PAN-610 AC4: an engaged Fox wins its 10-bit bucket over a learned
+/// callsign that shares it (`W2X93`, also 201), so the Fox frame still
+/// resolves its sender and reaches the Hound QSO.
+#[tokio::test]
+async fn dxpedition_engaged_fox_wins_bucket_over_learned_callsign() {
+    let manager = QsoManager::new(QsoManagerConfig {
+        our_callsign: "W9XYZ".into(),
+        ..Default::default()
+    });
+    manager
+        .engage_hound("KH1/KH7Z", 600.0, None, None)
+        .await
+        .unwrap();
+    let mut decoder = Ft8Decoder::new(Ft8Config::default()).unwrap();
+    decoder.seed_hash_callsign("W2X93");
+    decoder.set_hound_foxes(&manager.active_hound_foxes().await);
+    assert!(decoder.learned_callsigns().contains(&"W2X93".to_string()));
+    let frames = receive(&mut decoder, &REPORT, 600.0);
+    let frame = frames
+        .iter()
+        .find(|m| m.message.dxpedition.is_some())
+        .unwrap();
+    assert_eq!(
+        frame
+            .message
+            .dxpedition
+            .as_ref()
+            .unwrap()
+            .fox_call
+            .as_deref(),
+        Some("KH1/KH7Z")
+    );
+    assert_eq!(deliver(&manager, frame, 14_074_000, "W9XYZ").await, 2);
 }
 
 #[tokio::test]
