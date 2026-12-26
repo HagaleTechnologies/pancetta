@@ -55,9 +55,9 @@ fn old_defaults_warning() -> String {
         })
         .collect();
     entries.sort();
-    assert_eq!(entries.len(), 152);
+    assert_eq!(entries.len(), 153);
     format!(
-        "152 settings in your config no longer exist and have no effect. Remove them: {}",
+        "153 settings in your config no longer exist and have no effect. Remove them: {}",
         entries.join(", ")
     )
 }
@@ -139,10 +139,54 @@ fn pan524_candidates_leave_schema_and_join_removed_settings() {
     }
 }
 
+/// PAN-624: deleting `pancetta-dsp`'s dead `FilterConfig` left this key
+/// with no runtime reference; it never had an effect.
+const PAN624_REMOVED: [&str; 1] = ["audio.processing.bandwidth.filter_type"];
+
+#[test]
+fn pan624_removal_leaves_schema_and_joins_removed_settings() {
+    let snapshot: toml::Table = PRE_PAN524_DEFAULTS.parse().unwrap();
+    let current: toml::Table = Config::defaults_toml().parse().unwrap();
+    for path in PAN624_REMOVED {
+        assert!(
+            table_at(&snapshot, path).is_some_and(|value| !value.is_table()),
+            "not a leaf in the pre-PAN-524 snapshot: {path}"
+        );
+        assert_eq!(
+            REMOVED_SETTINGS.iter().filter(|p| **p == path).count(),
+            1,
+            "listed once in REMOVED_SETTINGS: {path}"
+        );
+        assert!(
+            table_at(&current, path).is_none(),
+            "still in schema: {path}"
+        );
+    }
+}
+
+#[test]
+fn removed_filter_type_loads_with_the_singular_warning() {
+    let loader = ConfigLoader::new().unwrap();
+    loader
+        .parse_toml("[audio.processing.bandwidth]\nfilter_type = \"butterworth\"\n")
+        .unwrap();
+    assert_eq!(
+        loader.load_warnings(),
+        vec!["1 setting in your config no longer exists and has no effect. Remove it: audio.processing.bandwidth.filter_type"]
+    );
+}
+
 fn pre_pan524_warning() -> String {
+    let mut entries: Vec<&str> = PAN524_REMOVED
+        .iter()
+        .chain(&PAN624_REMOVED)
+        .copied()
+        .collect();
+    entries.sort();
     format!(
-        "24 settings in your config no longer exist and have no effect. Remove them: {}",
-        PAN524_REMOVED.join(", ")
+        "{} settings in your config no longer exist and have no effect. Remove them: {}",
+        entries.len(),
+        entries.join(", ")
     )
 }
 

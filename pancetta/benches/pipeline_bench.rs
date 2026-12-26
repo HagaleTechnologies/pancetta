@@ -35,45 +35,6 @@ fn bench_ft8_decoder(c: &mut Criterion) {
     group.finish();
 }
 
-/// Benchmark DSP pipeline processing
-fn bench_dsp_pipeline(c: &mut Criterion) {
-    use pancetta_dsp::factory;
-
-    let mut group = c.benchmark_group("dsp_pipeline");
-    group.measurement_time(Duration::from_secs(5));
-
-    // Create pipeline
-    let (mut pipeline, input_tx, output_rx) = factory::create_ft8_pipeline().unwrap();
-
-    // Start pipeline
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let _ = pipeline.start().await;
-        });
-    });
-
-    // Benchmark different buffer sizes
-    for buffer_size in [256, 512, 1024, 2048].iter() {
-        let samples = vec![0.1_f32; *buffer_size];
-
-        group.throughput(Throughput::Elements(*buffer_size as u64));
-        group.bench_with_input(
-            BenchmarkId::new("process_buffer", buffer_size),
-            &samples,
-            |b, samples| {
-                b.iter(|| {
-                    let _ = input_tx.try_send(samples.clone());
-                    // Try to receive (may timeout if pipeline is saturated)
-                    let _ = output_rx.try_recv();
-                });
-            },
-        );
-    }
-
-    group.finish();
-}
-
 /// Benchmark message bus throughput
 fn bench_message_bus(c: &mut Criterion) {
     use pancetta_lib::message_bus::{ComponentId, ComponentMessage, MessageBus, MessageType};
@@ -117,45 +78,6 @@ fn bench_message_bus(c: &mut Criterion) {
     group.finish();
 }
 
-/// Benchmark audio buffer operations
-fn bench_audio_buffer(c: &mut Criterion) {
-    use pancetta_dsp::factory;
-
-    let mut group = c.benchmark_group("audio_buffer");
-
-    let buffer = factory::create_audio_buffer(48000.0, 1.0).unwrap();
-
-    // Benchmark write operations
-    for size in [256, 512, 1024].iter() {
-        let samples = vec![0.1_f32; *size];
-
-        group.throughput(Throughput::Elements(*size as u64));
-        group.bench_with_input(BenchmarkId::new("write", size), &samples, |b, samples| {
-            b.iter(|| {
-                let _ = buffer.write(black_box(samples));
-            });
-        });
-    }
-
-    // Benchmark read operations
-    for size in [256, 512, 1024].iter() {
-        // Pre-fill buffer
-        let samples = vec![0.1_f32; *size * 10];
-        let _ = buffer.write(&samples);
-
-        // `read` fills a caller-provided slice (returns the count read).
-        let mut out = vec![0.0_f32; *size];
-        group.throughput(Throughput::Elements(*size as u64));
-        group.bench_function(BenchmarkId::new("read", size), |b| {
-            b.iter(|| {
-                let _ = buffer.read(black_box(&mut out));
-            });
-        });
-    }
-
-    group.finish();
-}
-
 /// Generate test signal for benchmarking
 fn generate_test_signal(snr_db: f32) -> Vec<f32> {
     let mut samples = vec![0.0_f32; 151680]; // FT8 window size
@@ -179,11 +101,5 @@ fn generate_test_signal(snr_db: f32) -> Vec<f32> {
     samples
 }
 
-criterion_group!(
-    benches,
-    bench_ft8_decoder,
-    bench_dsp_pipeline,
-    bench_message_bus,
-    bench_audio_buffer
-);
+criterion_group!(benches, bench_ft8_decoder, bench_message_bus);
 criterion_main!(benches);
