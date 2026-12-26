@@ -991,6 +991,10 @@ pub struct ApplicationCoordinator {
     rigctld_spawned_ptt: Option<(ptt_line::RigctldPtt, String, u16)>,
     /// PAN-542: retry a managed spawn after its old PTT line is confirmed low.
     rigctld_start_deferred: bool,
+    /// PAN-611: set while the managed rigctld child has exited mid-session
+    /// and rig control is being recovered; `None` when healthy or when the
+    /// rigctld is external (pancetta does not own that process).
+    pub(crate) managed_rigctld_recovery: Option<ManagedRigctldRecovery>,
     pub(crate) rig_handle: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
     /// PAN-357: the serial PTT line, opened once and held for the session.
     /// `start_hamlib_component` reconciles it with `rig.ptt` and wraps the rig
@@ -2118,6 +2122,20 @@ impl std::fmt::Display for ComponentState {
     }
 }
 
+/// PAN-611: recovery state for a managed rigctld child that exited
+/// mid-session. See `ApplicationCoordinator::recover_dead_managed_rigctld`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ManagedRigctldRecovery {
+    /// The exit of the current child has been logged; repeated health ticks
+    /// against the same dead child stay quiet. Cleared when a respawn is
+    /// dispatched, so the next child's exit gets its own WARN.
+    pub(crate) warned: bool,
+    /// The shared Hamlib restart budget refused a respawn: rig control is
+    /// reported failed and no further automatic attempt follows until an
+    /// explicit reconnect (re-applying the rig) succeeds.
+    pub(crate) exhausted: bool,
+}
+
 /// Per-component status tracked by the coordinator health monitor
 #[derive(Debug, Clone)]
 pub struct ComponentStatus {
@@ -2717,6 +2735,7 @@ impl ApplicationCoordinator {
             rigctld_process: None,
             rigctld_spawned_ptt: None,
             rigctld_start_deferred: false,
+            managed_rigctld_recovery: None,
             rig_handle: None,
             ptt_line: Arc::new(ptt_line::PttLine::serial()),
             #[cfg(test)]

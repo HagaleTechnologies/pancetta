@@ -4344,6 +4344,177 @@ impl super::ApplicationCoordinator {
         }
     }
 
+    /// PAN-611: recover rig control after the managed rigctld child exited
+    /// mid-session. Runs on every 5 s health tick of the supervised main
+    /// loop. An external rigctld (no tracked child) never enters this path.
+    ///
+    /// Each tick: detect a confirmed exit of the tracked child (one WARN per
+    /// dead child); complete a recovery once CAT answers a running child
+    /// (pays back leaked TX inhibits, one INFO); otherwise respawn through
+    /// [`Self::handle_hamlib_reconnect_request`], the supervised restart
+    /// that holds the TX inhibit, tears down (PTT-off) and kills the old
+    /// child before spawning. A respawn is refused while PTT is active,
+    /// while a previous PTT line is not confirmed low, and once the shared
+    /// Hamlib [`super::restart_budget::RestartBudget`] (5 per 10 minutes)
+    /// refuses: then rig control is reported failed and TX stays inhibited
+    /// until an explicit reconnect succeeds.
+    pub(crate) async fn recover_dead_managed_rigctld(&mut self) {
+        if self.shutdown_signal.load(Ordering::Acquire) {
+            return;
+        }
+        let mock_rig = std::env::var("PANCETTA_MOCK_RIG")
+            .map(|v| v.to_lowercase() == "true" || v == "1")
+            .unwrap_or(false);
+        if mock_rig || !self.config.read().await.rig.interface.enabled {
+            return;
+        }
+
+        // Detection. A poisoned lock still reads the child (as
+        // `managed_rigctld_exited` does), so a dead one is always seen.
+        if let Some(child) = self.rigctld_process.as_ref() {
+            let status = child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .try_wait();
+            match status {
+                Ok(Some(status)) => {
+                    let recovery = self
+                        .managed_rigctld_recovery
+                        .get_or_insert_with(Default::default);
+                    if !recovery.warned {
+                        recovery.warned = true;
+                        warn!(
+                            "Managed rigctld exited ({status}) — recovering rig control automatically"
+                        );
+                        crate::coordinator::tx::emit_diagnostic(
+                            &self.message_bus,
+                            "hamlib",
+                            pancetta_core::DiagnosticLevel::Warn,
+                            format!(
+                                "Managed rigctld exited ({status}) — recovering rig control \
+                                 automatically"
+                            ),
+                            None,
+                        )
+                        .await;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    debug!("Cannot read the managed rigctld status: {e}");
+                    return;
+                }
+            }
+        }
+        let Some(recovery) = self.managed_rigctld_recovery else {
+            return;
+        };
+
+        // Completion: CAT answers a running child, or a listener the
+        // restart adopted (no tracked child). Covers a respawn whose CAT
+        // confirm ran out (a slow bind leaked one TX inhibit; the poll
+        // loop's redial has since reached the new child) and any other
+        // restart that replaced the dead child, even after the budget ran
+        // out. A dead child stays tracked until a restart kills it, so this
+        // never fires for the child that died.
+        let child_running = self
+            .rigctld_process
+            .as_deref()
+            .is_some_and(super::ptt_line::managed_rigctld_running);
+        let cat_up = self.rig_conn_state.load(Ordering::Acquire) == RigConnState::Connected.as_u8()
+            && self.hamlib_command_loop_ready.load(Ordering::Acquire);
+        if cat_up && (child_running || self.rigctld_process.is_none()) {
+            self.finish_managed_rigctld_recovery().await;
+            return;
+        }
+        if recovery.exhausted || child_running {
+            return;
+        }
+
+        // Attempt. The deferred-start path owns a spawn waiting on a PTT
+        // line; it runs first on the same tick.
+        if self.rigctld_start_deferred
+            || self.ptt_active.load(Ordering::Acquire)
+            || self.ptt_line.unreleased_device().is_some()
+        {
+            return;
+        }
+        let now = Instant::now();
+        if !self.restart_budget.may_restart(ComponentId::Hamlib, now) {
+            error!(
+                "Hamlib restarted too many times — rig control failed, needs manual recovery \
+                 (re-apply the rig or restart pancetta)"
+            );
+            self.component_status
+                .write()
+                .await
+                .entry(ComponentId::Hamlib)
+                .or_insert_with(super::ComponentStatus::new_running);
+            self.report_restart_budget_exhausted(
+                ComponentId::Hamlib,
+                "restarted too many times — rig control failed, needs manual recovery",
+            )
+            .await;
+            // Terminal until an explicit reconnect succeeds: keep TX
+            // inhibited regardless of link state (supervisor parity).
+            let tx_inhibit = super::health::TxInhibitGuard::for_component(
+                ComponentId::Hamlib,
+                self.tx_restart_inhibit.clone(),
+            );
+            self.hamlib_leaked_tx_inhibits += 1;
+            std::mem::forget(tx_inhibit);
+            if let Some(recovery) = self.managed_rigctld_recovery.as_mut() {
+                recovery.exhausted = true;
+            }
+            return;
+        }
+        self.restart_budget
+            .record_attempt_and_backoff(ComponentId::Hamlib, now);
+        if let Some(recovery) = self.managed_rigctld_recovery.as_mut() {
+            // The next child's exit gets its own WARN.
+            recovery.warned = false;
+        }
+        info!("Restarting rig control: spawning a new managed rigctld");
+        let (respond, response) = tokio::sync::oneshot::channel();
+        self.handle_hamlib_reconnect_request(HamlibReconnectRequest { respond })
+            .await;
+        if let Ok(Err(error)) = response.await {
+            if self
+                .rigctld_process
+                .as_deref()
+                .is_some_and(super::ptt_line::managed_rigctld_running)
+            {
+                info!("New managed rigctld is running; waiting for CAT to answer ({error:#})");
+            } else {
+                warn!("Managed rigctld restart failed: {error:#}");
+            }
+        }
+    }
+
+    /// PAN-611: end a managed-rigctld recovery once CAT answers: pay back
+    /// leaked Hamlib TX inhibits, clear a `Failed` Hamlib state and log the
+    /// recovery once. A no-op when no recovery is in progress.
+    async fn finish_managed_rigctld_recovery(&mut self) {
+        if self.managed_rigctld_recovery.take().is_none() {
+            return;
+        }
+        if self.hamlib_leaked_tx_inhibits > 0 {
+            let owed = std::mem::take(&mut self.hamlib_leaked_tx_inhibits);
+            self.tx_restart_inhibit.fetch_sub(owed, Ordering::AcqRel);
+        }
+        if let Some(status) = self
+            .component_status
+            .write()
+            .await
+            .get_mut(&ComponentId::Hamlib)
+        {
+            if matches!(status.state, super::ComponentState::Failed(_)) {
+                status.state = super::ComponentState::Running;
+            }
+        }
+        info!("Managed rigctld recovery complete — CAT restored, TX re-enabled");
+    }
+
     /// Handle a PAN-59 live rig-config-switch request: refuse while PTT is
     /// active (tearing down Hamlib mid-key-down would yank CAT/PTT control
     /// out from under an active transmission -- the same safety instinct as
@@ -4503,6 +4674,10 @@ impl super::ApplicationCoordinator {
                     let owed = std::mem::take(&mut self.hamlib_leaked_tx_inhibits);
                     self.tx_restart_inhibit.fetch_sub(owed, Ordering::AcqRel);
                 }
+                // PAN-611: CAT is confirmed up, so a managed-rigctld death
+                // recovery (automatic, or re-armed by re-applying the rig
+                // after its budget ran out) is complete.
+                self.finish_managed_rigctld_recovery().await;
             }
             Err(_) => {
                 // Terminal for this attempt: `start_hamlib_component`
