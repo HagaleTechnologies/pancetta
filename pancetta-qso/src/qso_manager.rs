@@ -104,6 +104,10 @@ const TX_OFFSET_NOOP_TOLERANCE_HZ: f64 = 1.0;
 /// PAST the cap -- see that block's doc comment.
 const AUTO_RESEND_MAX_CALLS: u32 = 2;
 
+/// PAN-630: how many times one contact re-sends its RR73 when the partner
+/// repeats its R-report from `WaitingForConfirmation`.
+const RR73_REPEAT_MAX_RESENDS: usize = 3;
+
 /// Hound calling region: Hounds call the Fox in 1000–2700 Hz, where a WSJT-X
 /// Fox listens (PAN-259).
 const HOUND_CALL_MIN_HZ: f64 = 1000.0;
@@ -5462,3 +5466,7 @@ mod busy_hold_classify_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/busy_hold_tests.rs"]
 mod busy_hold_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/rr73_repeat_resend_tests.rs"]
+mod rr73_repeat_resend_tests;
