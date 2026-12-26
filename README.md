@@ -470,6 +470,10 @@ Honest gaps, so you can judge whether it fits your station:
 - **The decoder cost gate** (`python3 scripts/opt_gate.py run`, PAN-582)
   is local-only too, excluded from CI and unsupported; only its example
   and guard test compile in CI.
+  PAN-585 added the collector's `--bp-early-stop on|off` switch, the
+  counters' failed-iteration total and the `PANCETTA_BP_PROBE_OUT` probe
+  that `scripts/bp_early_stop_refit.py` refits the LDPC early-stop
+  thresholds from.
 - **The live-air recall tool** (`python3 scripts/live_recall.py`, PAN-533)
   scores the shipped decode pipeline against `jt9 -8 -d 3` truth on
   recorded off-air windows and splits the misses by stage. It is

@@ -2180,3 +2180,70 @@ put back on a Mac and is out of scope.
 run takes about 20 minutes to build and up to 120 minutes to test. Read the
 result without a login:
 `curl -s https://api.github.com/repos/HagaleTechnologies/pancetta/check-runs/<job_id>/annotations`.
+
+## LDPC attempts stop early when they will not converge (PAN-585, 2026-12-26)
+
+Every layered belief-propagation (BP) attempt could run `LDPC_MAX_ITERATIONS = 100` sweeps. On the 13 fixture recordings 99.9 % of BP iterations went to attempts that never converged (2,698,800 of about 2,701,000, the research phase's count, reproduced by this record's rule-off counters), and three quarters of those were fallback-sweep trials. PAN-585 ends a hopeless attempt early in `belief_propagation_with_features_capturing`'s layered loop (`pancetta-ft8/src/decoder.rs`).
+
+- **The rule.** At iterations 10, 15, 20, 25, 30, 40, 50, 60 and 75 the loop counts unsatisfied checks (`count_parity_errors`), keeps the fewest counted at any checkpoint so far, and stops the attempt when that best-so-far count exceeds the checkpoint's threshold. Counting happens only at checkpoints: counting every iteration cost +8.4 % of window CPU in research, a third of the prize. The early exit reports exactly like an exhausted attempt at the iteration it stopped (trajectory tail fill, `bp_iterations_used`, OSD fallback unchanged).
+- **No sweep ceiling.** The plan shipped a 50-iteration ceiling on FT8 fallback-sweep trials (research: PASS on the fixtures and synthetic set A). On synthetic set B it failed the gate: `SHIFT  native  slot_036.wav::CQ N9JEA LP77  SNR +1.25 dB`, no decode lost. Decoding slot 36 alone: rule off -11.53 dB at dt 0.42 s, ladder plus ceiling -10.29 dB at 0.46 s (a sweep trial that converged after iteration 50 was cut and another grid position won), ladder alone -11.53 dB at 0.42 s. Raising the thresholds (the plan's first fallback) cannot fix a ceiling-caused shift, so the plan's second fallback applies: both protocols ship ladder-only. `decode_soft_sweep` and `BpEarlyStopRule::sweep_iteration_ceiling` remain as the seam for a ceiling a future measurement justifies. FT4 never had one: every FT4 ceiling of 50 or less lost or moved a decode in research.
+- **Scope.** FT8 and FT4 get their own tables (`BP_EARLY_STOP_LADDER_FT8`, `BP_EARLY_STOP_LADDER_FT4`); FT2 has no measurement and returns no rule. The flooding schedule, `belief_propagation_continue` and any continuation-capturing attempt (the escalation ladder, off in production) are untouched. `LdpcDecoder::new` attaches no rule; only the two production construction sites (`Ft8Decoder::with_message_handler`, `decode_window`'s `ldpc_init`) do.
+- **Switch.** `Ft8Config::bp_early_stop: bool`, default `true`, `serde(default)` so older serialized configs load with it on. It is not a station setting (`docs/CONFIG.md` has no LDPC knobs) and the thresholds are constants, not config: they are refit by measurement. `opt_profile --bp-early-stop off` is the A/B baseline.
+- **Counters.** `decode_counters::Snapshot::bp_failed_iterations` sums the iterations each failed attempt actually ran. The ticket's 5,431,100 was `bp_not_converged x 100`, never a measured count. The `decode-counters` probe (`PANCETTA_BP_PROBE_OUT=<file>` on `opt_profile`) writes one line per attempt, `converged_at,c1,c2,...`, for refitting.
+
+**Refit.** Thresholds are `M_k + 1`, where `M_k` is the largest best-so-far count at checkpoint `k` among attempts that converged after `k`, under the checkpoint-only counting the decoder uses. Corpora: the 13 fixture recordings and three synthetic sets from `pancetta-research/examples/p585_synthetic_corpus.rs` (AWGN, ideal timing, truth in `truth.tsv`). Commands, from a clean checkout:
+
+```
+cargo build --release -p pancetta-ft8 --features decode-counters --example opt_profile
+cargo run --release -p pancetta-research --example p585_synthetic_corpus -- --protocol ft8 --slots 40 --per-slot 14 --snr-min -24 --snr-max -10 --seed 20261226 --out /tmp/p585/synthA
+cargo run --release -p pancetta-research --example p585_synthetic_corpus -- --protocol ft8 --slots 40 --per-slot 14 --snr-min -26 --snr-max -14 --seed 777 --out /tmp/p585/synthB
+cargo run --release -p pancetta-research --example p585_synthetic_corpus -- --protocol ft4 --slots 40 --per-slot 8 --snr-min -20 --snr-max -8 --seed 4242 --out /tmp/p585/ft4
+PANCETTA_BP_PROBE_OUT=/tmp/p585/fixture.probe target/release/examples/opt_profile --mode native --budgets unlimited --window production --threads 1 --bp-early-stop off --json /tmp/p585/fixture.json
+#   same for synthA and synthB with --corpus <dir>, and ft4 with --protocol ft4 --corpus /tmp/p585/ft4
+python3 scripts/bp_early_stop_refit.py --corpus fixture=/tmp/p585/fixture.probe --corpus synthA=/tmp/p585/synthA.probe --corpus synthB=/tmp/p585/synthB.probe --corpus ft4=/tmp/p585/ft4.probe --pool FT8=fixture,synthA,synthB --pool FT4=ft4
+```
+
+| `M_k (n later convergers)` | 10 | 15 | 20 | 25 | 30 | 40 | 50 | 60 | 75 |
+|---|---|---|---|---|---|---|---|---|---|
+| fixture (30,627 attempts) | 17 (27) | 11 (15) | 11 (11) | 11 (10) | 11 (9) | 11 (8) | 11 (8) | 11 (7) | none |
+| synthetic A (119,455) | 23 (130) | 19 (77) | 14 (55) | 13 (47) | 11 (35) | 9 (13) | 9 (8) | 7 (6) | 7 (5) |
+| synthetic B (128,605) | 28 (108) | 19 (66) | 14 (48) | 12 (39) | 12 (31) | 9 (23) | 9 (16) | 9 (12) | 9 (4) |
+| FT8 pooled | 28 (265) | 19 (158) | 14 (114) | 13 (96) | 12 (75) | 11 (44) | 11 (32) | 11 (25) | 9 (9) |
+| synthetic FT4 (182,375) | 19 (46) | 15 (30) | 15 (25) | 15 (18) | 15 (11) | 10 (6) | 10 (2) | 9 (2) | 4 (1) |
+
+Shipped: FT8 `[(10, 29), (15, 20), (20, 15), (25, 14), (30, 13), (40, 12), (50, 12), (60, 12), (75, 10)]`, the pooled `M_k + 1`. FT4 `[(10, 20), (15, 16), (20, 16), (25, 16), (30, 16), (40, 11), (50, 11), (60, 10), (75, 9)]`: the refit's `M_k + 1` except at 75, where the refit's 5 rests on one attempt and is 4 below research's 9, so the plan's rule keeps the safer 9. In sample both tables cut 0 converged attempts. Offline, the ladder saves 32.4 % of failed iterations on pooled FT8 and 39.4 % on FT4; with a 50-iteration ceiling on every failed attempt it would be at most 59.8 % on FT8 (the probe does not tag sweep trials, so that is an upper bound). Research's tables (fitted with counting every iteration) do not transfer: under checkpoint-only counting they would cut 74 converged FT8 attempts and 17 FT4 ones. The FT8 table applied to FT4 cuts 1.
+
+**Gate evidence.** `python3 scripts/opt_gate.py run --same-build --base-args "--bp-early-stop off" --budgets unlimited,1000,250 --window production --repeat 3 --counters` (one binary, rule off versus on; synthetic sets add `--corpus <dir>`, FT4 adds `--protocol ft4` and `--budgets unlimited,800,250`), host `x86_64 linux, AMD Ryzen 9 5950X 16-Core Processor, 1 rayon worker`, shared with two to four other gate runs and builds, so CPU is noisy (about ±10 %). No budgeted run in any row lost a decode.
+
+| Corpus, rule | Repeats | Unlimited lost / gained, max dSNR | CPU per window (median) | Failed iterations, rule off to on | Delivered at the middle budget (median) | Delivered at 250 ms (median) | Result |
+|---|---|---|---|---|---|---|---|
+| fixture (13), ladder + sweep ceiling 50 | 3 | 0 / 0, 0.00 dB | 1334 → 798 ms (−40.2 %) | 2,698,800 → 1,248,600 (46.3 %) | 1000 ms: 72 → 74 | 69 → 70 | PASS |
+| synthetic A (40), ladder + ceiling 50 | 3 | 0 / 0, 0.00 dB | 1797 → 1061 ms (−41.0 %) | 11,322,300 → 5,420,575 (47.9 %) | 1000 ms: 375 → 375 | 361 → 367 | PASS |
+| synthetic B (40), ladder + ceiling 50 | 3 | 0 / 0, 1.25 dB | 1951 → 1158 ms (−40.7 %) | 12,403,600 → 5,874,330 (47.4 %) | 1000 ms: 256 → 256 | 254 → 255 | **FAIL**: `CQ N9JEA LP77` +1.25 dB |
+| **fixture (13), ladder only (shipped)** | 3 | 0 / 0, 0.00 dB | 1143 → 885 ms (−22.6 %) | 2,698,800 → 1,716,325 (63.6 %) | 1000 ms: 72 → 72 (range 71-74 → 72-75) | 69 → 68 (range 67-70 → 68-71) | PASS |
+| **synthetic A (40), ladder only (shipped)** | 1 | 0 / 0, 0.00 dB | 1446 → 1408 ms (−2.6 %, one run beside a workspace build: not a CPU measurement) | 11,322,300 → 7,793,575 (68.8 %) | 1000 ms: 373 → 375 | 360 → 360 | PASS |
+| **synthetic B (40), ladder only (shipped)** | 1 | 0 / 0, 0.00 dB | 1574 → 1482 ms (−5.9 %, one run beside a workspace build: not a CPU measurement) | 12,403,600 → 8,359,055 (67.4 %) | 1000 ms: 256 → 256 | 253 → 254 | PASS |
+| **synthetic FT4 (40), ladder only (shipped)** | 3 | 0 / 0, 0.00 dB | 2290 → 1454 ms (−36.5 %) | 17,731,600 → 10,750,700 (60.6 %) | 800 ms: 176 → 179 | 173 → 173 | PASS |
+
+The shipped rule's fixture run, verbatim key lines: `lost 0  gained 0  shared 214: max |dSNR| 0.00 dB, max |dfreq| 0.00 Hz`; `CPU (median run)  1143 ms  885 ms  -22.6%`; counters base `not converged: 26988`, `failed iterations: 2698800`, head `not converged: 26988`, `failed iterations: 1716325`; `== 1000 ms ==` delivered `base 71/72/74  head 72/72/75`, `lost (in every base run, in no head run): none`; `== 250 ms ==` delivered `base 67/69/70  head 68/68/71`, `lost ... none`; `RESULT: PASS`.
+
+**Bars missed, recorded rather than tuned.** With the ceiling dropped, failed iterations on the rule-on side are 63.6 % of the rule-off side on the fixtures (60.6 % on FT4), so the ticket's "at most half" (2,700,000 of 5,431,100) is not met in this container; the ceiling met it (46-48 %) but moved a decode. The 250 ms median moved 69 → 68 within overlapping run ranges with no lost decode; the 1000 ms median held at 72. The ticket's projected +1-2 % delivered at 1000 ms appeared only with the ceiling (72 → 74). Closing the gap needs either a sweep-trial ceiling refit on probe data tagged by path (the probe does not record which path ran an attempt) or a decision that a whole-dB SNR move on a sweep-recovered decode is acceptable; neither is taken here.
+
+**Against the base commit.** `opt_gate.py run --base 244780d` cannot build here: it copies the head's collector into the base worktree, and the head collector names `Ft8Config::bp_early_stop`, which `244780d` lacks (`error[E0609]`). Instead the base's own collector ran three times on the fixtures (production window, budgets 0,1000,250, one worker) and a stdlib script compared its unlimited sets with the same-build sides: base commit against rule off, identical reference (66), native (73) and delivered (75) sets, 0.00 dB, CPU 1336 against 1334 ms per window, so the rule-off side is the base decoder; base commit against the rule-on side of the ceiling run, also identical, 0.00 dB.
+
+**Rejected rules** (research phase, 13 fixture recordings and synthetic sets):
+
+- A global iteration cap. It loses no fixture decode but moves `CQ RT4S LO36` by 0.72 dB at cap 50 and 2.33 dB at cap 25, failing the gate's 0.1 dB limit before any decode is lost; cap 25 on synthetic set A loses 2 true decodes and moves 2 by 7.8 and 8.7 dB. The ticket's own Pi 5 table shows cap 50/25 losing 2-4 decodes at unlimited.
+- The existing parity threshold (stop at iteration 25 when more than 30 checks are unsatisfied). It cuts 0.17 % of failed attempts here: failed attempts and late convergers both sit at 4-20 unsatisfied checks at iteration 25.
+- Stall rules (stop when the unsatisfied count stops falling). At equal saving they cut as many late convergers as a cap of equal value.
+- An FT4 sweep ceiling (50 or less) and the FT8 table on FT4 (moves a true FT4 decode by 10.46 dB end to end).
+
+**Not measured here, pre-merge operator checks.** No container holds these; run them before merging and refit if any fails.
+
+- The 40-window off-air FT8 corpus: `python3 scripts/opt_gate.py run --corpus /Volumes/data/pancetta-corpus --budgets unlimited,1000,250 --window production --repeat 5 --counters`, and the same with `--same-build --base-args "--bp-early-stop off"` for the failed-iteration ratio. The ticket's bar: all 861 baseline decodes delivered within 0.1 dB, delivered at 1000 ms and 250 ms not lower, failed iterations at most half.
+- The off-air FT4 corpus: `python3 scripts/opt_gate.py run --same-build --base-args "--bp-early-stop off" --protocol ft4 --corpus /Volumes/data/pancetta-corpus/ft4/20m_20261220_15 --budgets unlimited,800,250 --window production --repeat 3 --counters`.
+- The hard-200 scorecard: `python3 scripts/live_recall.py run --manifest research/corpus/live-air/<set>.manifest.json` on both builds, plus the gate on the curated corpus; no recall loss.
+- A Raspberry Pi 5: `opt_profile --mode native --budgets unlimited,1000,250 --window production --threads 1 --counters` on the 40-window corpus, rule on and off.
+- Refit for any corpus whose gate fails: run the collector with `PANCETTA_BP_PROBE_OUT=<file> --bp-early-stop off` over it and pass the log to `scripts/bp_early_stop_refit.py` with the existing corpora, then ship the pooled `M_k + 1`.
+
+Synthetic signals are AWGN with ideal timing; real fading and interference shift the late-converger tail the thresholds depend on, which is why the off-air checks above gate the merge.

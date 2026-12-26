@@ -123,16 +123,19 @@ fn apply_fields(preset: &StationPreset, config: &mut Ft8Config) -> Result<(), St
 /// The decoder config the collector builds both decoders from:
 /// `Ft8Config { protocol, ..Ft8Config::default() }`, the production
 /// starting point (`coordinator/mod.rs`), with the preset's fields applied
-/// when one is given. `ldpc_iterations` applies to the native decoder only
-/// (the caller passes the default for the reference decoder).
+/// when one is given. `ldpc_iterations` and `bp_early_stop` (PAN-585, the
+/// `--bp-early-stop` kill switch) apply to the native decoder only (the
+/// caller passes the defaults for the reference decoder).
 pub fn config_for(
     preset: Option<&StationPreset>,
     protocol: Protocol,
     ldpc_iterations: usize,
+    bp_early_stop: bool,
 ) -> Ft8Config {
     let mut config = Ft8Config {
         protocol,
         ldpc_iterations,
+        bp_early_stop,
         ..Ft8Config::default()
     };
     if let Some(preset) = preset {

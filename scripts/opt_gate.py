@@ -101,8 +101,9 @@ def check_side_runs_agree(side: str, runs: list) -> None:
 
 # Values that may differ between the two sides (config variants, different
 # builds) but never between the runs of one side: one side is one binary
-# run with one configuration.
-WITHIN_SIDE_CONFIG_KEYS = ("ldpc_iterations",)
+# run with one configuration. bp_early_stop is the PAN-585 LDPC early-stop
+# switch (`opt_profile --bp-early-stop on|off`).
+WITHIN_SIDE_CONFIG_KEYS = ("ldpc_iterations", "bp_early_stop")
 WITHIN_SIDE_HOST_KEYS = ("rustc",)
 
 
@@ -154,8 +155,9 @@ def _check_pair_identity(one: dict, two: dict) -> None:
         a, b = one["host"].get(key), two["host"].get(key)
         if a != b:
             raise UsageError(f"host mismatch on {key}: {a!r} != {b!r}")
-    # ldpc_iterations, revision and rustc may differ between sides (config
-    # variants, different builds); they print in the header instead.
+    # ldpc_iterations, bp_early_stop, revision and rustc may differ between
+    # sides (config variants, different builds); ldpc_iterations, revision
+    # and rustc print in the header instead.
     for key in ("protocol", "mode", "window", "budgets_ms", "budget_anchor", "ap_context"):
         a, b = one["config"].get(key), two["config"].get(key)
         if a != b:
@@ -783,6 +785,10 @@ def _bp_histogram_lines(snap: dict) -> list:
         )
         lines.append(f"    iterations {label:>6}: {count}")
     lines.append(f"    not converged: {snap.get('bp_not_converged', 0)}")
+    # PAN-585: BP iterations spent on runs that never converged; JSON from a
+    # collector that predates the counter has no such key.
+    failed = snap.get("bp_failed_iterations")
+    lines.append(f"    failed iterations: {'n/a' if failed is None else failed}")
     lines.append(f"    continuation runs: {snap.get('bp_continuations', 0)}")
     lines.append(f"    total BP runs: {total}")
     return lines

@@ -54,3 +54,24 @@
   set stays the same, and only the gate's CPU and `fft-fallback` "done"
   figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
   pins 7 shared reuses per FT8 sweep.
+
+- PAN-585: a global LDPC iteration cap fails the gate on SNR before it
+  fails on decodes. A cut late convergence lets another candidate or
+  sweep position win the same text, and its SNR estimate moves by whole
+  dB (0.72 dB at cap 50, 2.33 dB at cap 25 on the fixtures), so the
+  0.1 dB rule is the binding one for any early-stop rule.
+- PAN-585: early-stop thresholds are protocol-specific and counting-scheme
+  specific. FT4 late convergers sit higher than FT8's, and a table fitted
+  by counting unsatisfied checks every iteration cuts dozens of converged
+  attempts when the decoder only counts at checkpoints. Refit with
+  `PANCETTA_BP_PROBE_OUT=<file> opt_profile --bp-early-stop off ...` and
+  `scripts/bp_early_stop_refit.py`, never by hand.
+- PAN-585: `bp_not_converged x 100` was never a measured iteration count
+  (the PAN-585 ticket's 5,431,100 is exactly that product). Use the
+  counters' `failed iterations:` line (`bp_failed_iterations`), which sums
+  what each failed attempt actually ran.
+- PAN-585: `opt_gate.py run --base <rev>` copies the head's collector into
+  the base worktree, so a collector that names a new `Ft8Config` field
+  (PAN-585's `--bp-early-stop`) cannot build against an older base. Run
+  the base's own collector by hand and compare decode sets, or use
+  `--same-build` with the kill switch as the baseline.

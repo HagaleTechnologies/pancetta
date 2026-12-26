@@ -571,6 +571,23 @@ class Identity(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("ldpc base 100 / head 5", out.stdout)
 
+    def test_bp_early_stop_may_differ_between_sides(self):
+        # PAN-585: the --bp-early-stop kill switch is a config variant, like
+        # ldpc_iterations; sides differing only on it pass identity.
+        with open(self.base_path) as f:
+            base = json.load(f)
+        base["config"]["bp_early_stop"] = True
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+
+        def mutate(d):
+            d["config"]["bp_early_stop"] = False
+
+        self.rewrite_head(mutate)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS", out.stdout)
+
 
 class Report(unittest.TestCase):
     def setUp(self):
@@ -687,6 +704,35 @@ class Report(unittest.TestCase):
         self.assertIn("sweep success trial ordinals: 21:1", out.stdout)
         self.assertIn("[6,2]=1", out.stdout)
         self.assertIn("sweeps started 21", out.stdout)
+
+    def test_counters_render_failed_iterations(self):
+        # PAN-585: bp_failed_iterations renders in the counters block; JSON
+        # from a collector that predates it renders n/a.
+        counters = {
+            "bp_converged_at": [0] * 256,
+            "bp_not_converged": 3,
+            "bp_continuations": 1,
+            "bp_failed_iterations": 412,
+            "sweeps_started": 21,
+            "sweep_success": [[0] * 3 for _ in range(7)],
+            "sweep_success_trial": [0] * 21,
+        }
+        old = {k: v for k, v in counters.items() if k != "bp_failed_iterations"}
+        base = run_file(label="base", counters=counters)
+        head = run_file(label="head", counters=old)
+        for r in (base, head):
+            r["config"]["counters"] = "on"
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        base_block = out.stdout.split("counters (base, unlimited) BP runs histogram:\n")[1]
+        base_block = base_block.split("counters (head")[0]
+        self.assertIn("    failed iterations: 412\n", base_block)
+        head_block = out.stdout.split("counters (head, unlimited) BP runs histogram:\n")[1]
+        self.assertIn("    failed iterations: n/a\n", head_block.split("sweeps started")[0])
 
     def test_counters_unavailable_side(self):
         counters = {
@@ -1000,6 +1046,18 @@ class EveryRun(unittest.TestCase):
         out = self.compare([b1], [h1, h2])
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("head side disagree on config ldpc_iterations", out.stderr)
+
+    def test_bp_early_stop_fixed_within_one_side(self):
+        b1 = self.write("b1.json", run_file(label="base"))
+        h1_data = run_file(label="head")
+        h1_data["config"]["bp_early_stop"] = False
+        h2_data = run_file(label="head")
+        h2_data["config"]["bp_early_stop"] = True
+        h1 = self.write("h1.json", h1_data)
+        h2 = self.write("h2.json", h2_data)
+        out = self.compare([b1], [h1, h2])
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("head side disagree on config bp_early_stop", out.stderr)
 
     def test_snr_drift_in_a_later_unlimited_run_is_refused(self):
         same = [entry("CQ RT4S LO36", -10.0, 1500.0)]
