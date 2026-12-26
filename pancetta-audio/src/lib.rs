@@ -8,7 +8,7 @@
 //! the DSP pipeline via a lock-free ring buffer.
 //!
 //! ## Data Flow
-//! hardware audio device -> **pancetta-audio** -> `pancetta-dsp` (raw f32 samples via crossbeam channel)
+//! hardware audio device -> **pancetta-audio** -> coordinator DSP worker (raw f32 samples via crossbeam channel)
 //!
 //! ## Key Types
 //! - [`AudioManager`] -- top-level audio I/O lifecycle manager
@@ -18,7 +18,7 @@
 //!
 //! ## Crate Relationships
 //! - Receives from: system audio hardware (via `cpal`)
-//! - Sends to: `pancetta-dsp`
+//! - Sends to: `pancetta` coordinator (DSP worker)
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
 #![deny(unsafe_op_in_unsafe_fn)]

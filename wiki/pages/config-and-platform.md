@@ -9,6 +9,7 @@ sources:
   - pancetta-config/src/network.rs
   - pancetta/src/coordinator/effort.rs
   - pancetta/src/coordinator/dsp.rs
+  - pancetta-config/tests/serialized_key_consumers.rs
 verified:
   commit: eac7aab
   date: 2026-07-07
@@ -211,3 +212,13 @@ PAN-293: recent-failure scoring history stores the latest monotonic timestamp pe
 resolved callsign, shared by cloned lookups. Reads and recordings prune entries
 at the window boundary. `[autonomous] recent_failure_window_secs` is seeded at
 startup, defaults to 1800 seconds, and requires restart; zero disables history.
+
+## Why can deleting dead code break the config-key guard? (PAN-624)
+
+`every_serialized_key_has_a_reference` (`pancetta-config/tests/serialized_key_consumers.rs`)
+counts identifiers in every non-test source file outside `pancetta-config` and `pancetta-research`,
+dead code included. A never-read key can pass only because dead code elsewhere has a field
+with the same name: `audio.processing.bandwidth.filter_type` survived on `pancetta-dsp`'s unused
+`FilterConfig`. When you delete a module, run `cargo test -p pancetta-config --test
+serialized_key_consumers`. If a key is orphaned, retire it through `REMOVED_SETTINGS`; do not add
+a fake reference. The guard has no per-key exemption.

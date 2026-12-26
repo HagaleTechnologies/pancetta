@@ -71,7 +71,6 @@ enabled = true
 
 [audio.processing.bandwidth]
 enabled = true
-filter_type = "butterworth"
 order = 6
 
 [audio.processing.compression]
