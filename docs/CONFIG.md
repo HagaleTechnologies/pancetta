@@ -115,7 +115,7 @@ additionally needs `[autonomous] enabled = true` (see below).
 |---|---|---|---|
 | `input_device` | string | `"default"` | Exact cpal device name. Run `pancetta test-audio --list` to enumerate. |
 | `output_device` | string | `"default"` | Same. Most ham USB CODECs present input and output under the same name. |
-| `sample_rate` | integer | `48000` | Pancetta resamples internally to 12 kHz; 48 kHz is the recommended capture rate. |
+| `sample_rate` | integer | `48000` | Capture rate in Hz: 48000, 96000 or 192000. Pancetta does not resample received audio. It divides the capture rate down to FT8's 12 kHz by a whole number (4, 8 or 16), so the rate must be a whole multiple of 12000 Hz. Any other value, such as 44100 or 22050, fails `pancetta config --validate`, startup and `pancetta doctor`. `decimation_antialias_filter` applies only at 48000, and raw 48 kHz capture needs 48000. |
 | `buffer_size` | integer | `512` | cpal frame size. 512 trades latency for stability. |
 | `input_channels` | integer | `2` | Most CODECs are 2-channel; Pancetta downmixes to mono. |
 | `output_channels` | integer | `2` | TX path will write mono into both channels. |
@@ -1515,6 +1515,18 @@ frame within 5 seconds. The gateway sends no Welcome, snapshot or live events
 until that token matches. Authentication failure closes with WebSocket code
 1008 and reason `authentication required`. Inbound messages and frames are
 limited to 64 KiB. Authenticated clients can only read; commands are ignored.
+
+The gateway holds at most 16 concurrent TCP connections, authenticated or not.
+A further connection is accepted and closed immediately, with no bytes sent. A
+connection that has not sent a complete request head within 5 seconds is closed,
+and so is one that has not upgraded to a WebSocket within 5 seconds.
+A connection that fails authentication is closed by the end of the 5-second
+hello window; the 1008 Close is skipped if its socket cannot take it by then.
+An authenticated client whose socket has accepted no data for 30 seconds is
+closed when the next write to it is due, or when a write already blocked reaches
+that 30 seconds. All of these free the connection's slot. These
+limits are constants, not configuration keys; like the other gateway settings
+they take effect on restart.
 
 Browser requests must carry an Origin matching an entry in `allowed_origins`,
 ignoring ASCII case. Unlisted origins and `null` receive HTTP 403 before upgrade.

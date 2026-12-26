@@ -18,7 +18,13 @@ fn logged_message() -> MessageType {
 #[tokio::test]
 async fn authenticated_client_receives_qso_logged() {
     let snapshot = Arc::new(RwLock::new(empty_snapshot()));
-    let (addr, evt_tx) = spawn_gateway_shared(snapshot.clone(), &[], Duration::from_secs(5)).await;
+    let (addr, evt_tx) = spawn_gateway_shared(
+        snapshot.clone(),
+        &[],
+        Duration::from_secs(5),
+        auth::GatewayLimits::production(),
+    )
+    .await;
     let (mut ws, _) = connect(addr, None).await.unwrap();
     ws.send(ClientMessage::Text(hello_text(Some(TEST_TOKEN)).into()))
         .await
@@ -52,7 +58,13 @@ async fn authenticated_client_receives_qso_logged() {
 #[tokio::test]
 async fn qso_logged_is_not_in_the_welcome_snapshot() {
     let snapshot = Arc::new(RwLock::new(empty_snapshot()));
-    let (addr, evt_tx) = spawn_gateway_shared(snapshot.clone(), &[], Duration::from_secs(5)).await;
+    let (addr, evt_tx) = spawn_gateway_shared(
+        snapshot.clone(),
+        &[],
+        Duration::from_secs(5),
+        auth::GatewayLimits::production(),
+    )
+    .await;
     handle_bus_msg(
         &logged_message(),
         &AtomicU64::new(14_074_000),
@@ -96,7 +108,13 @@ async fn pan570_client_never_receives_a_wavelog_qso_logged() {
         crate::coordinator::remote_gateway::translate::server_event_from_bus(&wavelog).is_none()
     );
     let snapshot = Arc::new(RwLock::new(empty_snapshot()));
-    let (addr, evt_tx) = spawn_gateway_shared(snapshot.clone(), &[], Duration::from_secs(5)).await;
+    let (addr, evt_tx) = spawn_gateway_shared(
+        snapshot.clone(),
+        &[],
+        Duration::from_secs(5),
+        auth::GatewayLimits::production(),
+    )
+    .await;
     let (mut ws, _) = connect(addr, None).await.unwrap();
     ws.send(ClientMessage::Text(hello_text(Some(TEST_TOKEN)).into()))
         .await

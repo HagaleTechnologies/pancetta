@@ -275,6 +275,52 @@ fn validate_and_doctor_agree_on_broken_file() {
     }
 }
 
+/// PAN-619: an `[audio] sample_rate` the receiver cannot decimate fails
+/// `config --validate` (exit 1) and doctor's `audio input device` row (NOT
+/// READY, exit 3), both with the one shared sentence naming the usable rates.
+#[test]
+fn validate_and_doctor_reject_unusable_sample_rate() {
+    for rate in [44_100u32, 22_050] {
+        let sentence = format!(
+            "[audio] sample_rate = {rate} is not supported. The receiver needs a whole \
+             multiple of 12000 Hz: use 48000 (the default), 96000 or 192000."
+        );
+        let s = Scratch::new();
+        s.write_default_config(&format!("[audio]\nsample_rate = {rate}\n"));
+
+        let validate = s.validate(None);
+        assert_eq!(
+            validate.status.code(),
+            Some(1),
+            "{rate}: stdout={} stderr={}",
+            stdout(&validate),
+            stderr(&validate)
+        );
+        assert!(
+            stdout(&validate).contains("Configuration validation: FAIL"),
+            "{rate}: {}",
+            stdout(&validate)
+        );
+        assert!(
+            stderr(&validate).contains(&sentence),
+            "{rate}: {}",
+            stderr(&validate)
+        );
+
+        let doctor = s.command().args(["doctor", "--json"]).output().unwrap();
+        assert_doctor_json(&doctor, "NOT READY", 3);
+        let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+        let audio = report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["name"] == "audio input device")
+            .unwrap_or_else(|| panic!("{rate}: no audio input device row: {report}"));
+        assert_eq!(audio["status"], "FAIL", "{rate}: {audio}");
+        assert_eq!(audio["detail"], sentence.as_str(), "{rate}: {audio}");
+    }
+}
+
 /// Gherkin scenario 1, end to end: the README toggle, auto-discovered.
 #[test]
 fn validate_passes_readme_recipe_auto_discovered() {
