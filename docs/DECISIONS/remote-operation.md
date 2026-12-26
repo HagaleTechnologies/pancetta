@@ -571,6 +571,41 @@ Merge prerequisite: file the dispensa question in the design spec's
 `Proposed dispensa question` section before merging. Panino's `?gateway=` mode
 cannot connect until it sends `hello.gatewayToken`.
 
+## Bounded local-gateway connections (PAN-612), 2026-12-26
+
+The local gateway was served with `axum::serve`, which builds hyper's connection
+builder with no timer, so hyper drops its default header read timeout. A peer
+that sent nothing held its socket forever, there was no cap on accepted sockets,
+and a write to a client that stopped reading had no deadline. With
+`allow_network_exposure = true` any reachable host could exhaust the station
+process's file descriptors before a token or Origin check ran.
+`pancetta/src/coordinator/remote_gateway/serve.rs` now serves the router itself.
+
+| Decision | Required behavior |
+|----------|-------------------|
+| D1 | Hold at most 16 TCP connections (`MAX_CONNECTIONS`), authenticated or not. An accepted socket without a free `Semaphore` permit is dropped at once with no bytes sent. The cap is global, with no per-address share: a peer that keeps 16 sockets open can refuse a legitimate client until their deadlines close them. Per-address admission is out of scope; the trade is a bounded process. |
+| D2 | The permit lives in the IO wrapper (`PermitIo`) around the `TcpStream`, not in the connection task. hyper's upgradeable connection completes at a WebSocket upgrade and hands the socket to axum, so a task-held permit is released while the WebSocket stays open. |
+| D3 | Serve with `hyper::server::conn::http1::Builder`, a `TokioTimer` and `header_read_timeout` 5 s (`HEADER_READ_TIMEOUT`), with upgrades. The `auto` builder sniffs for an HTTP/2 preface with no timer running and cannot close a peer that sends nothing. The gateway's WebSocket upgrade is HTTP/1.1 only. The whole HTTP phase has the same 5 s deadline: a connection that has not upgraded by then is dropped, so a peer cannot hold a slot by sending a cheap request (a 403 or 404) on a keep-alive connection before each header deadline. Turning keep-alive off instead breaks the upgrade. |
+| D4 | Bound both sends to an authenticated client, the Welcome and each event, at 30 s (`SEND_TIMEOUT`), and the policy Close after a failed hello too. On the deadline the client is dropped without a Close frame, which would block on the same socket. The deadline bounds a blocked write: it fires only after the kernel's buffers fill, so a slow peer on a low-rate feed is not dropped. A ping/pong keepalive is a deliberate non-goal. |
+| D5 | The limits are constants carried in `GatewayLimits`, not configuration keys. Tests shorten them the way they shorten `hello_timeout`. |
+| D6 | The serving task keeps its supervisor contract. It returns `Ok(())` only when the shutdown flag is set. Connection-level accept errors retry at once; anything else, EMFILE included, is logged and retried after 1 s, as axum does. On shutdown, pre-upgrade connections are asked to finish gracefully. |
+| D7 | Refusals log the first one and then at most one counted line per 60 s, with no station data. |
+| D8 | No new invariant. I8 holds: nothing reaches a peer before an authenticated hello, and an over-cap peer gets no bytes at all. I4 holds: no bus send changed. No wire change, so nothing goes to dispensa. |
+
+Production and tests serve through the one `serve_gateway` function. The
+startup log line names the cap. `docs/CONFIG.md` states the three limits.
+
+| Scenario | Regression tests |
+|----------|------------------|
+| Silent or half-sent request closed | `silent_and_partial_tcp_peers_are_closed_within_the_header_read_timeout` |
+| Repeated cheap requests cannot hold a slot | `repeated_cheap_requests_cannot_hold_a_connection_past_the_deadline` |
+| Over-cap connection refused, others served, slot freed | `connection_beyond_the_cap_is_refused_and_existing_clients_keep_receiving` |
+| Stalled reader dropped, slot freed | `stalled_reader_is_dropped_and_its_slot_freed` |
+| Documented numbers | `production_limits_match_the_documented_values` |
+| Supervisor contract | `serve_gateway_returns_after_the_shutdown_flag_is_set`, `accept_error_classification_matches_axum` |
+
+All are in `pancetta/src/coordinator/remote_gateway/tests/connection_limits_tests.rs`.
+
 ## PAN-134: authorize PTT and audio after the bus lock wait
 
 `MessageBus::send_message_if` waits for the channel table's read lock, calls a

@@ -3037,6 +3037,8 @@ dependencies = [
  "futures-util",
  "geographiclib-rs",
  "hound",
+ "hyper",
+ "hyper-util",
  "jiff",
  "libc",
  "num_cpus",

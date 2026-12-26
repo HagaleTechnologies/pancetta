@@ -1516,6 +1516,15 @@ until that token matches. Authentication failure closes with WebSocket code
 1008 and reason `authentication required`. Inbound messages and frames are
 limited to 64 KiB. Authenticated clients can only read; commands are ignored.
 
+The gateway holds at most 16 concurrent TCP connections, authenticated or not.
+A further connection is accepted and closed immediately, with no bytes sent. A
+connection that has not sent a complete request head within 5 seconds is closed,
+and so is one that has not upgraded to a WebSocket within 5 seconds.
+An authenticated client whose socket stops accepting data is closed once a write
+to it has been blocked for 30 seconds. Both free the connection's slot. These
+limits are constants, not configuration keys; like the other gateway settings
+they take effect on restart.
+
 Browser requests must carry an Origin matching an entry in `allowed_origins`,
 ignoring ASCII case. Unlisted origins and `null` receive HTTP 403 before upgrade.
 Native requests without Origin still need the token. There is no implicit

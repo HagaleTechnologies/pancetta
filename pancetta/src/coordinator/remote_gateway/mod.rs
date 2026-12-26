@@ -1,8 +1,11 @@
 //! Token-gated read-only remote view for Panino. Default OFF; loopback unless
 //! explicitly exposed. Browser Origins are checked before WebSocket upgrade.
 //! Authenticated clients receive the v1 snapshot and live deltas over ws://.
-//! Inbound commands remain ignored; TLS (wss) is deferred.
+//! Inbound commands remain ignored; TLS (wss) is deferred. Connections are
+//! bounded (PAN-612): at most 16 at once, a 5 s deadline for a complete
+//! request head, and a 30 s deadline on a blocked write to a client.
 pub(crate) mod auth;
+pub(crate) mod serve;
 pub(crate) mod translate;
 
 use pancetta_core::time::UtcTimestamp;
@@ -85,6 +88,9 @@ pub(crate) struct GatewayState {
     /// allow-list (before upgrade) and the `hello` gateway token (before
     /// any station data is sent).
     pub auth: auth::GatewayAuth,
+    /// Connection-level limits (PAN-612): the cap and header deadline the
+    /// accept loop enforces, and the send deadline [`handle_socket`] applies.
+    pub limits: auth::GatewayLimits,
 }
 
 /// Build the axum `Router` for the gateway (routes: `GET /ws`).
@@ -131,6 +137,23 @@ async fn await_authenticated_hello(
     }
 }
 
+/// One send to an authenticated client, bounded by `send_timeout` (PAN-612).
+/// Returns `false` when the caller must drop the client: the send failed, or
+/// the write stayed blocked past the deadline because the client stopped
+/// reading. No Close frame follows a deadline: it would block on the same
+/// stalled socket. Dropping the socket frees its broadcast subscription and
+/// its connection slot.
+async fn send_bounded(socket: &mut WebSocket, text: String, send_timeout: Duration) -> bool {
+    match tokio::time::timeout(send_timeout, socket.send(Message::Text(text.into()))).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => false,
+        Err(_) => {
+            warn!("remote_gateway dropped a client that stopped reading (send deadline elapsed)");
+            false
+        }
+    }
+}
+
 async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
     if let Err(why) = await_authenticated_hello(&mut socket, &state.auth).await {
         warn!(
@@ -141,16 +164,20 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
         // errored (e.g. an oversized first frame) — the write would be
         // pointless or fail, and 1008 "authentication required" would
         // mislabel a size/protocol failure.
+        // The Close write is bounded like every other send (PAN-612): a peer
+        // that stopped reading must not hold its connection slot here.
         if !matches!(
             why,
             auth::AuthFailure::ClosedBeforeHello | auth::AuthFailure::ConnectionErrorBeforeHello
         ) {
-            let _ = socket
-                .send(Message::Close(Some(CloseFrame {
+            let _ = tokio::time::timeout(
+                state.limits.send_timeout,
+                socket.send(Message::Close(Some(CloseFrame {
                     code: close_code::POLICY,
                     reason: "authentication required".into(),
-                })))
-                .await;
+                }))),
+            )
+            .await;
         }
         return;
     }
@@ -171,7 +198,7 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
         Ok(txt) => {
             // axum 0.8: Message::Text wraps axum::extract::ws::Utf8Bytes;
             // String implements Into<Utf8Bytes>.
-            if socket.send(Message::Text(txt.into())).await.is_err() {
+            if !send_bounded(&mut socket, txt, state.limits.send_timeout).await {
                 return;
             }
         }
@@ -186,7 +213,7 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
             ev = rx.recv() => match ev {
                 Ok(event) => {
                     if let Ok(txt) = serde_json::to_string(&ServerFrame::event(event)) {
-                        if socket.send(Message::Text(txt.into())).await.is_err() {
+                        if !send_bounded(&mut socket, txt, state.limits.send_timeout).await {
                             break;
                         }
                     }
@@ -583,28 +610,25 @@ impl super::ApplicationCoordinator {
                 gw_cfg.auth_token.as_deref().unwrap_or_default(),
                 &gw_cfg.allowed_origins,
             ),
+            limits: auth::GatewayLimits::production(),
         };
 
-        // ── axum WebSocket server ─────────────────────────────────────────────
+        // ── axum WebSocket server, bounded accept loop (PAN-612) ──────────────
         let server = {
             let shutdown = self.shutdown_signal.clone();
 
             tokio::spawn(async move {
                 let listener = tokio::net::TcpListener::bind(bind_addr).await?;
                 let local = listener.local_addr()?;
+                let limits = state.limits;
+                let max = limits.max_connections;
                 if exposed {
-                    warn!("remote_gateway listening on ws://{local}/ws (read-only, NETWORK-EXPOSED by allow_network_exposure, unencrypted, clients must authenticate)");
+                    warn!("remote_gateway listening on ws://{local}/ws (read-only, NETWORK-EXPOSED by allow_network_exposure, unencrypted, max {max} connections, clients must authenticate)");
                 } else {
-                    info!("remote_gateway listening on ws://{local}/ws (read-only, loopback only, clients must authenticate)");
+                    info!("remote_gateway listening on ws://{local}/ws (read-only, loopback only, max {max} connections, clients must authenticate)");
                 }
                 let router = build_router(state);
-                axum::serve(listener, router)
-                    .with_graceful_shutdown(async move {
-                        while !shutdown.load(Ordering::Acquire) {
-                            sleep(Duration::from_millis(200)).await;
-                        }
-                    })
-                    .await?;
+                serve::serve_gateway(listener, router, limits, shutdown).await?;
                 Ok::<(), anyhow::Error>(())
             })
         };
@@ -670,6 +694,10 @@ mod remote_decode_dial_hz_tests {
 mod qso_logged_tests;
 
 #[cfg(test)]
+#[path = "tests/connection_limits_tests.rs"]
+mod connection_limits_tests;
+
+#[cfg(test)]
 mod server_tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
@@ -703,22 +731,25 @@ mod server_tests {
         snapshot: StateSnapshot,
         allowed_origins: &[&str],
         hello_timeout: Duration,
+        limits: auth::GatewayLimits,
     ) -> (SocketAddr, broadcast::Sender<ServerEvent>) {
         spawn_gateway_shared(
             Arc::new(RwLock::new(snapshot)),
             allowed_origins,
             hello_timeout,
+            limits,
         )
         .await
     }
 
-    /// [`spawn_gateway`] over an already-shared snapshot, so a test can keep
-    /// pumping bus messages into the same state a later Welcome reads.
-    pub(super) async fn spawn_gateway_shared(
+    /// The [`GatewayState`] [`spawn_gateway_shared`] serves, with its event
+    /// sender, for tests that drive [`serve::serve_gateway`] themselves.
+    pub(super) fn test_state(
         snapshot: Arc<RwLock<StateSnapshot>>,
         allowed_origins: &[&str],
         hello_timeout: Duration,
-    ) -> (SocketAddr, broadcast::Sender<ServerEvent>) {
+        limits: auth::GatewayLimits,
+    ) -> (GatewayState, broadcast::Sender<ServerEvent>) {
         let (evt_tx, _) = broadcast::channel(16);
         let mut auth = auth::GatewayAuth::new(
             TEST_TOKEN,
@@ -733,12 +764,30 @@ mod server_tests {
             snapshot,
             server_version: "v0.9.9-test".into(),
             auth,
+            limits,
         };
+        (state, evt_tx)
+    }
+
+    /// [`spawn_gateway`] over an already-shared snapshot, so a test can keep
+    /// pumping bus messages into the same state a later Welcome reads. Serves
+    /// through the production [`serve::serve_gateway`]; the shutdown flag is
+    /// never set, so the server lives as long as the test runtime.
+    pub(super) async fn spawn_gateway_shared(
+        snapshot: Arc<RwLock<StateSnapshot>>,
+        allowed_origins: &[&str],
+        hello_timeout: Duration,
+        limits: auth::GatewayLimits,
+    ) -> (SocketAddr, broadcast::Sender<ServerEvent>) {
+        let (state, evt_tx) = test_state(snapshot, allowed_origins, hello_timeout, limits);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, build_router(state)).await.unwrap();
-        });
+        tokio::spawn(serve::serve_gateway(
+            listener,
+            build_router(state),
+            limits,
+            Arc::new(AtomicBool::new(false)),
+        ));
         (addr, evt_tx)
     }
 
@@ -800,7 +849,13 @@ mod server_tests {
             dx_parity: None,
             waited_secs: 3,
         });
-        let (addr, evt_tx) = spawn_gateway(snapshot, &[], Duration::from_millis(200)).await;
+        let (addr, evt_tx) = spawn_gateway(
+            snapshot,
+            &[],
+            Duration::from_millis(200),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         let _ = evt_tx.send(ServerEvent::TxStatus { active: true });
         assert_eq!(
@@ -812,7 +867,13 @@ mod server_tests {
     }
 
     async fn assert_origin_refused(origin: &str) {
-        let (addr, _) = spawn_gateway(empty_snapshot(), &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway(
+            empty_snapshot(),
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         match connect(addr, Some(origin)).await {
             Err(tungstenite::Error::Http(response)) => {
                 assert_eq!(response.status(), 403);
@@ -836,7 +897,13 @@ mod server_tests {
     }
 
     async fn assert_first_text_refused(text: String) {
-        let (addr, _) = spawn_gateway(empty_snapshot(), &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway(
+            empty_snapshot(),
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         ws.send(ClientMessage::Text(text.into())).await.unwrap();
         assert_policy_close(&mut ws).await;
@@ -854,7 +921,13 @@ mod server_tests {
 
     #[tokio::test]
     async fn non_hello_first_frame_is_closed_without_welcome() {
-        let (addr, _) = spawn_gateway(empty_snapshot(), &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway(
+            empty_snapshot(),
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         ws.send(ClientMessage::Text(
             r#"{"frame":"command","command":{"cmd":"stopCq"}}"#.into(),
@@ -870,7 +943,13 @@ mod server_tests {
 
     #[tokio::test]
     async fn oversized_first_message_is_rejected_without_welcome() {
-        let (addr, _) = spawn_gateway(empty_snapshot(), &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway(
+            empty_snapshot(),
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         let _ = ws
             .send(ClientMessage::Text("x".repeat(128 * 1024).into()))
@@ -887,6 +966,7 @@ mod server_tests {
             empty_snapshot(),
             &["http://localhost:8081"],
             Duration::from_secs(5),
+            auth::GatewayLimits::production(),
         )
         .await;
         let (mut ws, _) = connect(addr, Some("HTTP://LocalHost:8081")).await.unwrap();
@@ -902,7 +982,13 @@ mod server_tests {
 
     #[tokio::test]
     async fn authenticated_client_gets_welcome_then_events() {
-        let (addr, evt_tx) = spawn_gateway(empty_snapshot(), &[], Duration::from_secs(5)).await;
+        let (addr, evt_tx) = spawn_gateway(
+            empty_snapshot(),
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         ws.send(ClientMessage::Text(hello_text(Some(TEST_TOKEN)).into()))
             .await
@@ -928,7 +1014,13 @@ mod server_tests {
         snap.frequency_hz = 7_074_000;
         snap.split_tx_hz = 7_075_500;
         snap.tx_policy = TxPolicy::RespondOnly;
-        let (addr, _) = spawn_gateway(snap, &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway(
+            snap,
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         ws.send(ClientMessage::Text(hello_text(Some(TEST_TOKEN)).into()))
             .await
@@ -984,8 +1076,13 @@ mod server_tests {
 
         // A client that connects only now sees the folded value in Welcome.
         let snapshot_for_server = snapshot.clone();
-        let (addr, _) =
-            spawn_gateway_shared(snapshot_for_server, &[], Duration::from_secs(5)).await;
+        let (addr, _) = spawn_gateway_shared(
+            snapshot_for_server,
+            &[],
+            Duration::from_secs(5),
+            auth::GatewayLimits::production(),
+        )
+        .await;
         let (mut ws, _) = connect(addr, None).await.unwrap();
         ws.send(ClientMessage::Text(hello_text(Some(TEST_TOKEN)).into()))
             .await

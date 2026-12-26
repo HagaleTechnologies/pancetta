@@ -9,6 +9,37 @@ use subtle::ConstantTimeEq;
 pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const MAX_INBOUND_BYTES: usize = 64 * 1024;
 
+/// PAN-612: most TCP connections the gateway holds at once, authenticated or
+/// not. A connection beyond it is accepted and dropped with no bytes sent.
+pub(crate) const MAX_CONNECTIONS: usize = 16;
+/// PAN-612: a connection that has not sent a complete HTTP request head
+/// within this is closed (also between keep-alive requests). Matches
+/// [`HELLO_TIMEOUT`], so an unauthenticated socket is gone within ~10 s.
+pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// PAN-612: an authenticated client whose socket write has been blocked this
+/// long (it stopped reading) is dropped without a Close frame.
+pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Connection-level admission limits (PAN-612). Production always uses
+/// [`GatewayLimits::production`]; tests shorten the durations the way they
+/// override [`GatewayAuth::hello_timeout`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GatewayLimits {
+    pub max_connections: usize,
+    pub header_read_timeout: Duration,
+    pub send_timeout: Duration,
+}
+
+impl GatewayLimits {
+    pub(crate) fn production() -> Self {
+        Self {
+            max_connections: MAX_CONNECTIONS,
+            header_read_timeout: HEADER_READ_TIMEOUT,
+            send_timeout: SEND_TIMEOUT,
+        }
+    }
+}
+
 // No Debug: this holds a plaintext credential.
 #[derive(Clone)]
 pub(crate) struct GatewayAuth {
