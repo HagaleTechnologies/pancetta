@@ -3034,11 +3034,12 @@ impl super::ApplicationCoordinator {
                 let ptt_watchdog_tracker = ptt_on_since.clone();
                 let ptt_unkey_failed_watchdog = ptt_unkey_failed.clone();
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
-                // PAN-634: the watchdog's acknowledged forced-off clears the
-                // keyed reservation (bit 1), as the command loop's does. The
-                // epoch and generation guard that clear (see the `Ok` arm).
+                // PAN-634, PAN-635: the watchdog's acknowledged forced-off clears
+                // the keyed level (bit 1), as the command loop's does. The epoch,
+                // the enqueue count and the generation guard that clear.
                 let gain_tx_gate_watchdog = message_bus_for_connect.gain_tx_gate.clone();
                 let gain_tx_epoch_watchdog = message_bus_for_connect.gain_tx_epoch.clone();
+                let ptt_sync_gate_watchdog = overload_gate.clone();
                 let hamlib_generation_for_gate_clear = hamlib_generation.clone();
                 let shutdown_for_watchdog = shutdown.clone();
                 let ptt_active_watchdog = ptt_active.clone();
@@ -3085,7 +3086,9 @@ impl super::ApplicationCoordinator {
                         // transmission off (PR #612 review).
                         let mut guard = ptt_watchdog_tracker.write().await;
                         let unkey_failed = ptt_unkey_failed_watchdog.load(Ordering::Acquire);
-                        // PAN-634: every enqueued key-down bumps this epoch.
+                        // PAN-634, PAN-635: every enqueued key-down bumps this
+                        // epoch. One enqueued from here on must keep the keyed
+                        // level set (see the `Ok` arm).
                         let gain_tx_epoch_at_lock = gain_tx_epoch_watchdog.load(Ordering::Acquire);
 
                         if let Some(on_since) = *guard {
@@ -3133,28 +3136,6 @@ impl super::ApplicationCoordinator {
                                         if !unkey_failed {
                                             ptt_active_watchdog.store(false, Ordering::Release);
                                         }
-                                        // PAN-634: the rig acknowledged PTT-off, so
-                                        // release the keyed reservation (bit 1 of
-                                        // `gain_tx_gate`) as the command loop's
-                                        // acknowledged PTT-off does. Only bit 1:
-                                        // the gain bit and the enqueue counter
-                                        // stay. Skipped when a key-down was
-                                        // enqueued while this PTT-off was in
-                                        // flight (it waits on this lock and keeps
-                                        // its reservation), and in a watchdog
-                                        // orphaned from an older generation, whose
-                                        // lock does not serialize the current
-                                        // command loop. Both skips over-report
-                                        // "keyed", the safe direction.
-                                        if gain_tx_epoch_watchdog.load(Ordering::Acquire)
-                                            == gain_tx_epoch_at_lock
-                                            && hamlib_generation_for_gate_clear
-                                                .load(Ordering::Acquire)
-                                                == this_generation
-                                        {
-                                            gain_tx_gate_watchdog
-                                                .fetch_and(!2, Ordering::AcqRel);
-                                        }
                                         confirm_ptt_off(
                                             &ptt_off_unconfirmed_watchdog,
                                             &ptt_off_confirmations_watchdog,
@@ -3165,6 +3146,40 @@ impl super::ApplicationCoordinator {
                                         // key-down was recorded while `set_ptt` was in flight.
                                         *guard = None;
                                         ptt_unkey_failed_watchdog.store(false, Ordering::Release);
+                                        // PAN-635: the rig acknowledged receive, so the
+                                        // keyed level (bit 1, set by every key-down
+                                        // enqueue) clears here too, as the command
+                                        // loop's acknowledged PTT-off does. Without it a
+                                        // manual key-down the watchdog forced off still
+                                        // reads as keyed, and the next `p` sends PTT-off.
+                                        // A key-down enqueued while `set_ptt` was in
+                                        // flight keeps the bit (it waits on this lock in
+                                        // the command loop before re-asserting it).
+                                        // PR #895 review (Codex P1): the clear never drops
+                                        // bit 1 for a key-down enqueued meanwhile, even for
+                                        // an instant. It runs here, before the tracker lock
+                                        // is released, so a recheck waiting on that lock or
+                                        // on `ptt_sync_gate` reads the cleared level. The
+                                        // gate is only tried, never awaited: the watchdog
+                                        // holds the tracker lock, and `retune_for_mode`
+                                        // takes the gate and then the tracker. When free,
+                                        // holding it keeps gated key-downs and rechecks out
+                                        // of the clear.
+                                        // PAN-634: skipped in a watchdog orphaned from
+                                        // an older generation, whose tracker lock does
+                                        // not serialize the current command loop. The
+                                        // skip over-reports "keyed", the safe direction.
+                                        if hamlib_generation_for_gate_clear
+                                            .load(Ordering::Acquire)
+                                            == this_generation
+                                        {
+                                            let _ptt_sync = ptt_sync_gate_watchdog.try_lock();
+                                            clear_keyed_level_after_forced_unkey(
+                                                &gain_tx_gate_watchdog,
+                                                &gain_tx_epoch_watchdog,
+                                                gain_tx_epoch_at_lock,
+                                            );
+                                        }
                                     }
                                     Err(e) => {
                                         error!(
@@ -4931,6 +4946,45 @@ pub(crate) fn confirm_ptt_off(
     }
     confirms.fetch_add(1, Ordering::SeqCst);
     flag.swap(false, Ordering::SeqCst)
+}
+
+/// PAN-635: after the PTT safety watchdog's forced unkey (or its retry of a
+/// rejected unkey) is acknowledged, clear the keyed level, bit 1 of
+/// `gain_tx_gate`, unless a key-down may still be pending. `epoch_before` is
+/// `gain_tx_epoch` read before the watchdog's `set_ptt(Off)`. A key-down
+/// enqueued since then bumped the epoch, and one still mid-enqueue holds a
+/// count in bits 2+; in either case the bit is left untouched (PR #895 review,
+/// Codex P1): an earlier version cleared it first and re-set it after the
+/// checks, so a spot-call recheck could read "not keyed" in between and
+/// enqueue a retune behind the queued key-down. The checks run inside the
+/// compare-and-swap, so an enqueue that starts before the swap fails it. The
+/// one gap left is an enqueue that runs from start to finish between the
+/// epoch read and the swap; the epoch is read again after the swap and the bit
+/// re-set, so the level reads "not keyed" only for that instant. The watchdog
+/// holds `ptt_sync_gate` here when it is free, which keeps gated key-downs out
+/// of that gap. Keeping the bit set is the safe direction: the command loop
+/// re-asserts it on admission anyway, and a later acknowledged PTT-off clears
+/// it.
+pub(crate) fn clear_keyed_level_after_forced_unkey(
+    gain_tx_gate: &std::sync::atomic::AtomicU64,
+    gain_tx_epoch: &std::sync::atomic::AtomicU64,
+    epoch_before: u64,
+) {
+    let cleared = gain_tx_gate
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            if value & 2 == 0
+                || value & !3 != 0
+                || gain_tx_epoch.load(Ordering::Acquire) != epoch_before
+            {
+                None
+            } else {
+                Some(value & !2)
+            }
+        })
+        .is_ok();
+    if cleared && gain_tx_epoch.load(Ordering::Acquire) != epoch_before {
+        gain_tx_gate.fetch_or(2, Ordering::AcqRel);
+    }
 }
 
 /// PAN-89: set the `ptt_off_unconfirmed` latch after a teardown failed to
@@ -12191,6 +12245,10 @@ mod key_down_confirmation_tests;
 #[cfg(test)]
 #[path = "hamlib/tests/mode_dial_tests.rs"]
 mod mode_dial_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/manual_ptt_level_tests.rs"]
+mod manual_ptt_level_tests;
 
 #[cfg(test)]
 #[path = "hamlib/tests/watchdog_unkey_gate_tests.rs"]

@@ -176,10 +176,9 @@ async fn pan634_watchdog_retry_of_rejected_unkey_clears_keyed() {
     c.shutdown_signal.store(true, Ordering::Release);
 }
 
-/// The watchdog clears bit 1 only: the receive-gain bit (0) and the
-/// in-flight enqueue counter (bits 2+) survive.
+/// The watchdog clears bit 1 only: the receive-gain bit (0) survives.
 #[tokio::test]
-async fn pan634_watchdog_clear_keeps_gain_bit_and_enqueue_counter() {
+async fn pan634_watchdog_clear_keeps_gain_bit() {
     let s = start().await;
     let c = &s.coordinator;
     assert_eq!(ptt(c, true), SendIfOutcome::Enqueued);
@@ -189,8 +188,7 @@ async fn pan634_watchdog_clear_keeps_gain_bit_and_enqueue_counter() {
     assert_eq!(ptt(c, false), SendIfOutcome::Enqueued);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(gate(c), 2, "only the keyed reservation is set");
-    // Bit 0 and one enqueue-counter unit (4), held while the unkey fails.
-    c.message_bus.gain_tx_gate.fetch_add(5, Ordering::AcqRel);
+    c.message_bus.gain_tx_gate.fetch_add(1, Ordering::AcqRel);
 
     s.rig.connect().await.unwrap();
     assert!(rig_reports(&s.rig, PttState::Off, Duration::from_millis(1500)).await);
@@ -199,11 +197,44 @@ async fn pan634_watchdog_clear_keeps_gain_bit_and_enqueue_counter() {
         "the watchdog's acknowledged retry must clear bit 1 (gate={})",
         gate(c)
     );
-    assert_eq!(gate(c), 5, "only bit 1 may be cleared");
-    assert!(keyed(c), "an in-flight enqueue still reads as keyed");
+    assert_eq!(gate(c), 1, "only bit 1 may be cleared");
+    assert!(!keyed(c), "a receive-gain transition is not a key-down");
+    c.shutdown_signal.store(true, Ordering::Release);
+}
 
-    c.message_bus.gain_tx_gate.fetch_sub(5, Ordering::AcqRel);
-    assert!(!keyed(c));
+/// PAN-635 (PR #895 review): a key-down still mid-enqueue (bits 2+) may have
+/// set bit 1 without having bumped the epoch yet, so the watchdog leaves the
+/// whole gate alone. The next acknowledged PTT-off from the bus releases it.
+#[tokio::test]
+async fn pan634_watchdog_clear_stands_down_for_a_mid_enqueue_key_down() {
+    let s = start().await;
+    let c = &s.coordinator;
+    assert_eq!(ptt(c, true), SendIfOutcome::Enqueued);
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    s.rig.disconnect().await.unwrap();
+    assert_eq!(ptt(c, false), SendIfOutcome::Enqueued);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(gate(c), 2, "only the keyed reservation is set");
+    c.message_bus.gain_tx_gate.fetch_add(4, Ordering::AcqRel);
+
+    s.rig.connect().await.unwrap();
+    assert!(rig_reports(&s.rig, PttState::Off, Duration::from_millis(1500)).await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        gate(c),
+        6,
+        "a mid-enqueue key-down keeps bit 1 and its count"
+    );
+    assert!(keyed(c));
+
+    c.message_bus.gain_tx_gate.fetch_sub(4, Ordering::AcqRel);
+    assert_eq!(ptt(c, false), SendIfOutcome::Enqueued);
+    assert!(
+        keyed_clears_within(c, Duration::from_secs(3)).await,
+        "an acknowledged bus PTT-off releases the reservation (gate={})",
+        gate(c)
+    );
     c.shutdown_signal.store(true, Ordering::Release);
 }
 

@@ -69,6 +69,7 @@ mod tui_relay;
 mod tx;
 mod tx_drive;
 mod tx_halt;
+mod tx_indicator;
 mod tx_log;
 pub(crate) mod tx_meter;
 mod tx_outcome;
@@ -1669,8 +1670,9 @@ pub struct ApplicationCoordinator {
     ///
     /// PAN-287: the TUI relay's spot-call QSY also holds it for its final
     /// `spot_call::rig_is_keyed` recheck and the `SetFrequency` enqueue, and
-    /// the TUI's manual key-down (`tui_relay::manual_key_down`) holds it across
-    /// its last pre-PTT gates and the PTT-on enqueue, so a spot QSY can never
+    /// the TUI's manual PTT toggle (`tui_relay::manual_ptt_toggle`) holds it
+    /// across its keyed-level read, its last pre-PTT gates and the PTT enqueue
+    /// (PAN-635), so a spot QSY can never
     /// land while PTT is keyed. Rule: never lock the
     /// autonomous operator while holding this gate — the Autonomous task holds
     /// the operator lock while its offset drain takes this gate.
