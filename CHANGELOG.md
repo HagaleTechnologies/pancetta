@@ -7,11 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-643: When rig control is on and the rig never confirms a frame's key-down, the frame is now reported as not sent once its audio ends. That covers a rig that answers the PTT command with an error, and pancetta's rig controller discarding the key-down before data mode is ready, during a receive-gain change, during a Hamlib restart, or when the receive-gain guard refuses it. The QSO engine retries the frame instead of counting it toward the keep-calling limit, a closing 73 that never keyed is no longer logged, and the Diagnostics overlay shows a `tx.ptt` warning: `rig never confirmed transmit: '<frame>' not sent` (`multi-TX bundle of <n> items` for a bundle). The audio still plays, and its `tx-log.jsonl` and ALL.TXT lines stay. `--replay` and the built-in mock rig are unchanged. Tested against a mock rig only; not yet checked on a radio.
-=======
+
 - PAN-610: a station left running for days keeps completing contacts with compound-callsign stations. pancetta used to remember every callsign it ever decoded, and once two of them shared a hash it stopped resolving that hash for good, so after a few thousand heard callsigns a compound station's reply to you showed as `<...>` and never reached the QSO. Your own callsign, your active QSO partners and an engaged DXpedition Fox now always resolve, and other callsigns resolve while they are among the 512 most recently heard; two of those 512 that share a hash still show `<...>`. A callsign heard longer ago than that is no longer remembered. `pancetta-ft8` adds `Ft8Decoder::set_station_callsign`, `Ft8Decoder::set_active_partners` and `message::LEARNED_CALLSIGN_LIMIT`; `learned_callsigns()` now returns at most 512 callsigns, oldest first, and `set_hound_foxes` replaces the engaged Foxes instead of adding to them. Simulated audio and unit tests only; not yet run on air.
->>>>>>> e91d489d8b6696574bd26e59071e9a2c22b8723f
 
 - PAN-630: when pancetta has sent RR73 and the other station repeats its R-report because it did not copy the RR73, pancetta now sends RR73 again in its next slot instead of letting the contact time out unlogged. Each repeat restarts the 30 s wait for the 73 and keeps the contact's grid and both reports. A contact answers at most 3 repeats, and copies of one decode count once. An R-report from any other station is ignored. Applies to manual and autonomous contacts. Tested on the simulated band only; not yet observed on air.
 
