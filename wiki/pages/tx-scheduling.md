@@ -85,6 +85,15 @@ fixes, including the open double-PTT-for-73 bug — see that doc and
   carried bundle item) will report. A `NotViable` superseder is requeued at the
   front of the inbox, never dropped. Coalescer-excluded entries report to both
   consumers; folded entries with an attempt id roll back their own attempt.
+- **Aired means confirmed (PAN-643):** Step 10's `success` needs the audio
+  enqueued and, when Hamlib's route is registered,
+  `TxDriveAttempt::key_down_confirmed()`, which only the Hamlib loop's
+  `set_ptt(On)` `Ok` sets. Worker fixtures that hand Hamlib's receiver to the
+  test never execute a key-down, so they must confirm key-downs themselves:
+  both harnesses set `MessageBus::test_confirm_key_downs` (clear it to test an
+  unconfirmed key-down; `CoordSim::reject_key_downs` does both halves). An
+  unconfirmed pivoted frame settles itself and rolls back its replaced frame,
+  because the playback sleep already dropped the producing request.
 
 A registered self-CQ opening has no accepted predecessor. The QSO forwarder
 marks it before starting the CQ and consumes that marker on its first

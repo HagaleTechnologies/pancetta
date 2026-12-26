@@ -1283,7 +1283,7 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
     ),
     kb(
         "p",
-        "Toggle PTT (blocked while TX DISABLED)",
+        "Toggle PTT (keying blocked while TX DISABLED)",
         Category::TxControl,
         false,
         &[main_no_ctrl_alt(c('p'), Action::TogglePtt)],

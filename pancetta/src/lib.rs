@@ -11,7 +11,7 @@
 //! and the priority evaluator selects which stations to work each 15-second slot.
 //!
 //! ## Data Flow
-//! `pancetta-audio` -> `pancetta-dsp` -> `pancetta-ft8` -> **pancetta** coordinator
+//! `pancetta-audio` -> **pancetta** coordinator DSP worker (decimation via `pancetta-dsp`) -> `pancetta-ft8`
 //! -> `pancetta-qso` (decisions) + `pancetta-hamlib` (PTT/freq) + `pancetta-tui` (display)
 //!
 //! ## Key Types

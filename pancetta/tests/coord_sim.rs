@@ -2149,6 +2149,63 @@ async fn dropped_closing_73_is_not_logged_and_reopens() {
     sim.shutdown().await;
 }
 
+/// PAN-643: the DX's RR73 completes the QSO and our 73 is queued; the rig
+/// then never confirms the key-down and the 73 plays into an unkeyed rig.
+/// Nothing is logged; the QSO is open again in SendingReport.
+#[tokio::test]
+async fn unconfirmed_closing_73_is_not_logged_and_reopens() {
+    let mut sim = CoordSim::new("K5ARH").await;
+    sim.set_rx_dial(14_074_000);
+    let audio_offset = 1500.0_f64;
+
+    let qso_id = sim
+        .autonomous_pounce("VB7F", audio_offset, Some(SlotParity::Odd))
+        .await;
+    let pending = sim.pump_qso_events();
+    sim.drive_slot(pending).await;
+    sim.inject_decode("K5ARH VB7F -12", audio_offset).await;
+    let pending = sim.pump_qso_events();
+    sim.drive_slot(pending).await;
+
+    // The DX's RR73: the QSO completes and our 73 is queued.
+    sim.inject_decode("K5ARH VB7F RR73", audio_offset).await;
+    let pending = sim.pump_qso_events();
+    let seventy_three = pending
+        .iter()
+        .rev()
+        .find(|p| p.text.ends_with(" 73"))
+        .cloned()
+        .unwrap_or_else(|| panic!("our 73 is queued, got {pending:?}"));
+    assert!(
+        sim.completed.is_empty(),
+        "nothing is logged at queue time.\n{}",
+        sim.timeline
+    );
+
+    sim.reject_key_downs();
+    sim.drive_slot(vec![seventy_three]).await;
+    let id: pancetta_qso::QsoId = qso_id.parse().unwrap();
+
+    assert!(
+        sim.completed.is_empty(),
+        "a 73 the rig never keyed logs nothing.\n{}",
+        sim.timeline
+    );
+    let state = sim.manager.get_qso(id).await.unwrap().state;
+    assert!(
+        matches!(state, QsoState::SendingReport { .. }),
+        "the QSO is open again in its pre-73 state, got {state:?}"
+    );
+    assert!(
+        sim.active_tx_qsos
+            .read()
+            .unwrap()
+            .contains(&active_tx_qso_key(&qso_id.to_string())),
+        "the reopened QSO is live for TX again"
+    );
+    sim.shutdown().await;
+}
+
 #[tokio::test]
 async fn supersede_during_playback_unkeys_before_rekey() {
     // Submit during the opposite parity so the first waveform starts at the

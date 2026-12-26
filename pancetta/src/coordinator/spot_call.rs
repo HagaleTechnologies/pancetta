@@ -9,7 +9,7 @@
 //! - A dial change never happens while the rig is keyed: the final
 //!   [`rig_is_keyed`] recheck and the `SetFrequency` enqueue run under
 //!   `ptt_sync_gate`, so neither `PttGuard::new` nor the TUI's manual
-//!   key-down (`tui_relay::manual_key_down`) can key in between. The
+//!   PTT toggle (`tui_relay::manual_ptt_toggle`) can key in between. The
 //!   autonomous operator is **never** locked while that gate is held (the
 //!   Autonomous task holds the operator lock while its offset drain takes
 //!   `ptt_sync_gate` — the opposite order would deadlock).
@@ -54,13 +54,22 @@ const SPOT_QSY_POLL: Duration = Duration::from_millis(100);
 /// `true` while the rig is keyed or a key-down is being enqueued. `ptt_active`
 /// is the TX worker's flag. Manual PTT and tune key through
 /// `tx::send_ptt_command`, which sets bit 1 of `gain_tx_gate` once a key-down
-/// is enqueued; Hamlib clears it when the rig acknowledges a PTT-off from the
-/// bus or one forced by the PTT safety watchdog (PAN-634). Bits 2+
-/// count key-downs mid-enqueue. Bit 0 is the receive-gain transition, which
-/// is not a key-down. Shared by the station agent's remote QSY refusal
-/// (PAN-252) and the spot-call QSY (PAN-287).
+/// is enqueued; Hamlib clears it on a bus PTT-off the command loop saw
+/// acknowledged, or on an unkey the PTT safety watchdog forced and the rig
+/// acknowledged (PAN-634, PAN-635). Bits 2+ count key-downs mid-enqueue. Bit 0 is the
+/// receive-gain transition, which is not a key-down. Shared by the station
+/// agent's remote QSY refusal (PAN-252), the spot-call QSY (PAN-287), the
+/// TUI's TX badge and its manual PTT toggle (PAN-635).
 pub(crate) fn rig_is_keyed(ptt_active: &AtomicBool, bus: &MessageBus) -> bool {
-    ptt_active.load(Ordering::Acquire) || bus.gain_tx_gate.load(Ordering::Acquire) & !1 != 0
+    keyed_level(ptt_active, &bus.gain_tx_gate)
+}
+
+/// The one definition of "keyed" (PAN-635), on the two atomics themselves so
+/// a holder of the `Arc`s without a [`MessageBus`] (the TUI relay's thread)
+/// reads the same truth as [`rig_is_keyed`]: `ptt_active`, or any bit of
+/// `gain_tx_gate` above bit 0.
+pub(crate) fn keyed_level(ptt_active: &AtomicBool, gain_tx_gate: &AtomicU64) -> bool {
+    ptt_active.load(Ordering::Acquire) || gain_tx_gate.load(Ordering::Acquire) & !1 != 0
 }
 
 /// Partners of every active QSO whose exchange is in progress (the partner
@@ -520,7 +529,7 @@ async fn execute_spot_call(
         {
             // Every key-down passes this gate before its PTT-on enqueue
             // (`PttGuard::new` stores `ptt_active` under it;
-            // `tui_relay::manual_key_down` holds it across the enqueue), so no
+            // `tui_relay::manual_ptt_toggle` holds it across the enqueue), so no
             // PTT-on can be enqueued between this recheck and `SetFrequency`.
             // Never read the QSO manager here: `apply_tx_offset_switch` takes
             // its `qsos` lock before this gate.

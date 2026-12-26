@@ -323,6 +323,97 @@ pub(super) async fn report_unaired_frame(
     Ok(())
 }
 
+/// PAN-643: a frame whose audio played while Hamlib's route is registered,
+/// but whose key-down the Hamlib command loop never confirmed (its
+/// `set_ptt(On)` did not return `Ok`: a CAT error, or a discard before data
+/// mode was ready, during a receive-gain transition, under the restart
+/// inhibit, or at the receive-gain hardware gate). It never aired.
+///
+/// Emits one `tx.ptt` warning, then settles the frame as itself (its own
+/// text and attempt, Autonomous told it failed), then rolls back the frame
+/// a Step 4c pivot replaced, if any, with Autonomous withheld. This differs
+/// from [`report_unaired_frame`]'s pivot rule on purpose: by completion the
+/// Step 6 and Step 8 sleeps have already dropped the request that produced
+/// the pivoted payload as a pivot duplicate, so nothing else would report
+/// the QSO's outcome or roll back the pivoted frame's attempt. The caller
+/// clears the pivot tombstone first, so a retry is not eaten at Step 0-dup.
+pub(super) async fn report_unconfirmed_frame(
+    message_bus: &MessageBus,
+    message_text: String,
+    qso_id: Option<String>,
+    attempt_id: Option<pancetta_qso::TxAttemptId>,
+    pivot_replaced: Option<ReplacedFrame>,
+) {
+    warn_unconfirmed_key_down(message_bus, format!("'{message_text}'"), qso_id.as_deref()).await;
+    settle_unconfirmed_item(
+        message_bus,
+        message_text,
+        qso_id,
+        attempt_id,
+        pivot_replaced,
+    )
+    .await;
+}
+
+/// PAN-643: the bundle form of [`report_unconfirmed_frame`]. One warning for
+/// the bundle, then each `(message_text, qso_id, attempt_id)` item settles
+/// as itself and rolls back the frame its pivot replaced, if any.
+/// `bundle_replaced` is what `unwind_bundle_pivots` returned.
+pub(super) async fn report_unconfirmed_bundle(
+    message_bus: &MessageBus,
+    frames: Vec<(String, Option<String>, Option<pancetta_qso::TxAttemptId>)>,
+    mut bundle_replaced: PivotReplaced,
+) {
+    warn_unconfirmed_key_down(
+        message_bus,
+        format!("multi-TX bundle of {} items", frames.len()),
+        None,
+    )
+    .await;
+    for (message_text, qso_id, attempt_id) in frames {
+        let replaced = take_bundle_replaced(&mut bundle_replaced, qso_id.as_deref());
+        settle_unconfirmed_item(message_bus, message_text, qso_id, attempt_id, replaced).await;
+    }
+}
+
+async fn settle_unconfirmed_item(
+    message_bus: &MessageBus,
+    message_text: String,
+    qso_id: Option<String>,
+    attempt_id: Option<pancetta_qso::TxAttemptId>,
+    pivot_replaced: Option<ReplacedFrame>,
+) {
+    settle_unaired(
+        message_bus,
+        TxFrame {
+            qso_id: qso_id.clone(),
+            message_text,
+            attempt_id,
+        },
+        None,
+        AutonomousOutcome::Report,
+    )
+    .await;
+    if pivot_replaced.is_some() {
+        report_pivot_duplicate_dropped(message_bus, qso_id, pivot_replaced).await;
+    }
+}
+
+/// PAN-643: the one `tx.ptt` warning for an unconfirmed key-down, as a log
+/// line and a Diagnostics event (the PAN-278 wording style and label).
+async fn warn_unconfirmed_key_down(message_bus: &MessageBus, what: String, qso_id: Option<&str>) {
+    let text = format!("rig never confirmed transmit: {what} not sent");
+    warn!(target: "pancetta::tx.ptt", "{}", text);
+    emit_diagnostic(
+        message_bus,
+        "tx.ptt",
+        pancetta_core::DiagnosticLevel::Warn,
+        text,
+        qso_id,
+    )
+    .await;
+}
+
 /// Step 0-dup: this request's payload already aired through an earlier
 /// request's pivot. Autonomous gets nothing: the pivoted frame keyed and
 /// already reported (ownership rule: [`report_unaired_frame`], PAN-185). The

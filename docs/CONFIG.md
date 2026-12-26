@@ -121,22 +121,22 @@ additionally needs `[autonomous] enabled = true` (see below).
 | `output_channels` | integer | `2` | TX path will write mono into both channels. |
 | `decimation_antialias_filter` | boolean | `false` | Enable the unity-gain FIR anti-alias filter for 48 kHz to 12 kHz receive decimation. Set false to use the original subsampler. Restart required. Other supported input rates retain their existing path. The shipped default is false until station recordings show a strictly larger merged decode count with the filter ([PAN-320](measurements/PAN-320-decimation.md)). |
 
-The `[audio.processing]` block controls the DSP chain (bandpass filter,
-compression). The defaults are tuned for FT8 and most users won't
-need to touch them; see `defaults.toml` for the full key list.
+Nothing in the station reads the `[audio.processing]` block (bandwidth,
+compression, equalizer); its keys have no effect. See `defaults.toml` for
+the full key list.
 
 The obsolete `[audio.agc]` section is ignored. Loading a legacy config
 returns one warning for the section: "The [audio.agc] automatic-gain setting
 no longer exists and has no effect. Remove this section from your config."
 Fresh generated configs omit it. This setting never applied automatic gain.
 
-Removed settings (PAN-410, PAN-524): old config files still load, but report one
+Removed settings (PAN-410, PAN-524, PAN-624): old config files still load, but report one
 warning listing all settings that no longer exist. For example:
 `1 setting in your config no longer exists and has no effect. Remove it: audio.bit_depth`.
 Delete the listed lines. PAN-524 removed 24 more settings that nothing read.
 They had passed the unused-key check only because a code word shared their
 name. An old file that sets them still loads and lists them in the same
-warning.
+warning. PAN-624 removed `audio.processing.bandwidth.filter_type`.
 
 `[audio.levels].input_gain_db` applies a fixed gain at the resampler
 input. Negative values attenuate; useful when a hot CODEC saturates the
@@ -2007,7 +2007,7 @@ ports. Pancetta does not check those.
 
 | File | Role | Safe to delete? |
 |---|---|---|
-| `~/.pancetta/tx-log.jsonl` | One JSON line per transmitted frame, appended (and fsynced) as the frame's audio starts. Written headless and with the TUI. | Yes — an operating record only; not used by pancetta at runtime. |
+| `~/.pancetta/tx-log.jsonl` | One JSON line per transmitted frame, appended (and fsynced) as the frame's audio starts. Written headless and with the TUI. A frame whose key-down the rig never confirmed keeps its line; a `tx.ptt` warning in the log marks it (PAN-643). | Yes — an operating record only; not used by pancetta at runtime. |
 | `~/.pancetta/tx-log.jsonl.1` … `.7` | Rotated archives, `.1` newest. Rotation happens before an append that would push the active file past 8 MiB; a bundle is never split across files. At most 64 MiB in total. | Yes — an operating record only; not used by pancetta at runtime. |
 | `~/.pancetta/tx-log.jsonl.rotating` | The active file mid-rotation; normally absent. A rotation that fails (for example another program holds the file open on Windows) puts it back and pancetta keeps appending to the active file without shifting or dropping archives; one left by a crash holds records and is moved to `.1` by the next rotation. | Yes, but it holds the most recent records before the archives. |
 

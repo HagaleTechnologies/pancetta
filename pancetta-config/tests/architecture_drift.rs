@@ -40,7 +40,7 @@ fn coordinator_dir() -> PathBuf {
 /// One concise, accurate role per immediate coordinator module. Keys are
 /// names without the directory suffix. Keep in sync with the module docs.
 fn roles() -> BTreeMap<&'static str, &'static str> {
-    let entries: [(&str, &str); 59] = [
+    let entries: [(&str, &str); 60] = [
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
@@ -208,6 +208,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         (
             "tx_halt",
             "Station-wide TX halt shared by emergency stop and SWR trip.",
+        ),
+        (
+            "tx_indicator",
+            "Title-bar TX badge: forwards TX edges and reconciles them against the keyed level each relay health tick (PAN-635).",
         ),
         (
             "tx_drive",

@@ -1345,6 +1345,77 @@ rich/band/tx-disabled | End | none,shift,ctrl,alt,ctrl+shift | status_message: "
 rich/band/tx-disabled | F(7) | none | cmds=["AdjustTxDrive { delta_db: -1 }"]
 rich/band/tx-disabled | F(8) | none | cmds=["AdjustTxDrive { delta_db: 1 }"]
 rich/band/tx-disabled | F(9) | none | cmds=["ToggleTxDriveMode"]
+rich/band/tx-disabled+transmitting | Char(' ') | none,shift | cmds=["RespondToCaller { callsign: \"G8KHF\", frequency: 1234, dx_parity: Some(Even), step: Report, snr: Some(-8.0) }"]; status_message: "Pancetta TUI Ready" -> "Replying report to G8KHF"
+rich/band/tx-disabled+transmitting | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Nothing to acknowledge"
+rich/band/tx-disabled+transmitting | Char(',') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to newest (realtime)"
+rich/band/tx-disabled+transmitting | Char('-') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
+rich/band/tx-disabled+transmitting | Char('.') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to oldest"
+rich/band/tx-disabled+transmitting | Char('/') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Compose TX message — type, Enter to send, Esc to cancel"; compose_mode: false -> true
+rich/band/tx-disabled+transmitting | Char('1') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel: Band Activity"
+rich/band/tx-disabled+transmitting | Char('2') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel: QSO Status"; active_panel: BandActivity -> QsoStatus
+rich/band/tx-disabled+transmitting | Char('3') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel: Callers"; active_panel: BandActivity -> Callers
+rich/band/tx-disabled+transmitting | Char('4') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel: DX Hunter"; active_panel: BandActivity -> DxHunter
+rich/band/tx-disabled+transmitting | Char('5') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel: TX Placement"; active_panel: BandActivity -> TxPlacement
+rich/band/tx-disabled+transmitting | Char('<') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to newest (realtime)"
+rich/band/tx-disabled+transmitting | Char('=') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 18100000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 17M — 18.100 MHz"; current_band_index: 5 -> 6; operating_frequency: 14.074 -> 18.1
+rich/band/tx-disabled+transmitting | Char('>') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to oldest"
+rich/band/tx-disabled+transmitting | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Help — press Escape or ? to close"; help_visible: false -> true
+rich/band/tx-disabled+transmitting | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
+rich/band/tx-disabled+transmitting | Char('C') | none,shift | status_message: "Pancetta TUI Ready" -> "Can't calibrate — TX is DISABLED (press g to re-enable)"
+rich/band/tx-disabled+transmitting | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/tx-disabled+transmitting | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
+rich/band/tx-disabled+transmitting | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
+rich/band/tx-disabled+transmitting | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/tx-disabled+transmitting | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
+rich/band/tx-disabled+transmitting | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
+rich/band/tx-disabled+transmitting | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
+rich/band/tx-disabled+transmitting | Char('P') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Autonomous paused"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: true, state: "Paused", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
+rich/band/tx-disabled+transmitting | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true
+rich/band/tx-disabled+transmitting | Char('R') | none,shift,ctrl,alt,ctrl+shift | show_recent_qsos: false -> true; recent_qsos_scroll: 0 -> 1
+rich/band/tx-disabled+transmitting | Char('S') | none,shift,ctrl,alt,ctrl+shift | show_health: false -> true
+rich/band/tx-disabled+transmitting | Char('T') | none,shift | status_message: "Pancetta TUI Ready" -> "Can't tune — TX is DISABLED (press g to re-enable)"
+rich/band/tx-disabled+transmitting | Char('V') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Monitor view"; active_view: Operate -> Monitor
+rich/band/tx-disabled+transmitting | Char('W') | none,shift | watchlist_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
+rich/band/tx-disabled+transmitting | Char('X') | none,shift | cmds=["ToggleFoxMode"]; status_message: "Pancetta TUI Ready" -> "Fox mode ON — calling CQ + answering callers (Shift+X to disengage)"; fox_mode: false -> true
+rich/band/tx-disabled+transmitting | Char('Y') | none,shift,ctrl,alt,ctrl+shift | show_heard_by: false -> true
+rich/band/tx-disabled+transmitting | Char('[') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
+rich/band/tx-disabled+transmitting | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
+rich/band/tx-disabled+transmitting | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
+rich/band/tx-disabled+transmitting | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
+rich/band/tx-disabled+transmitting | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
+rich/band/tx-disabled+transmitting | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/tx-disabled+transmitting | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
+rich/band/tx-disabled+transmitting | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
+rich/band/tx-disabled+transmitting | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
+rich/band/tx-disabled+transmitting | Char('g') | none,shift | cmds=["CycleTxPolicy"]; status_message: "Pancetta TUI Ready" -> "TX policy: FULL"; tx_policy: Disabled -> Full
+rich/band/tx-disabled+transmitting | Char('h') | none,shift,ctrl,alt,ctrl+shift | cmds=["StopTx"]
+rich/band/tx-disabled+transmitting | Char('i') | none,shift,ctrl,alt,ctrl+shift | cmds=["RequestRigConfig"]; status_message: "Pancetta TUI Ready" -> "Edit rig config (Tab: next, Up/Down: change, F2: load bookmark, F3: save bookmark, Enter: apply, Esc: cancel)"; rig_selection: RigSelectionState { visible: false, available_ports: ["/dev/ttyUSB0"], model: "", selected_port_idx: 0, selected_baud_idx: 1, selected_ptt_idx: 0, live_baud_rate: 9600, live_ptt_method: None, active_field: Model, committed_model: "", committed_port_idx: 0, committed_baud_idx: 1, committed_ptt_idx: 0, bookmarks: [RigBookmark { name: "home", model: "1042", port: "/dev/ttyUSB0", baud_rate: 38400, ptt_method: Cat }], bookmark_overlay_visible: false, selected_bookmark_idx: 0, naming_bookmark: false, bookmark_name_input: "", submits_sent: 0 } -> RigSelectionState { visible: true, available_ports: ["/dev/ttyUSB0"], model: "", selected_port_idx: 0, selected_baud_idx: 1, selected_ptt_idx: 0, live_baud_rate: 9600, live_ptt_method: None, active_field: Model, committed_model: "", committed_port_idx: 0, committed_baud_idx: 1, committed_ptt_idx: 0, bookmarks: [RigBookmark { name: "home", model: "1042", port: "/dev/ttyUSB0", baud_rate: 38400, ptt_method: Cat }], bookmark_overlay_visible: false, selected_bookmark_idx: 0, naming_bookmark: false, bookmark_name_input: "", submits_sent: 0 }
+rich/band/tx-disabled+transmitting | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
+rich/band/tx-disabled+transmitting | Char('m') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Audio monitoring enabled"; is_monitoring: false -> true
+rich/band/tx-disabled+transmitting | Char('n') | none,shift | status_message: "Pancetta TUI Ready" -> "Band Activity filter: needed"; band_filter: BandFilter { preset: All, text: "" } -> BandFilter { preset: Needed, text: "" }
+rich/band/tx-disabled+transmitting | Char('o') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: enter Hz (200–2800), blank=Auto, Enter, Esc"; offset_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
+rich/band/tx-disabled+transmitting | Char('p') | none,shift | cmds=["TogglePtt"]
+rich/band/tx-disabled+transmitting | Char('q') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Quit pancetta? Press y/Enter to confirm, n/Esc/q to cancel"; quit_confirm_visible: false -> true
+rich/band/tx-disabled+transmitting | Char('r') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the QSO Status panel (2) to re-send (r)"
+rich/band/tx-disabled+transmitting | Char('s') | none,shift,ctrl,alt,ctrl+shift | cmds=["StopCq"]
+rich/band/tx-disabled+transmitting | Char('t') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetTxOffset { offset_hz: Some(500) }"]; status_message: "Pancetta TUI Ready" -> "TX cursor → 500 Hz (clear, held)"; tx_frequency_offset: 1500.0 -> 500.0; tx_offset_hold_hz: None -> Some(500); parked_since: false -> true
+rich/band/tx-disabled+transmitting | Char('u') | none,shift | cmds=["NudgeTxOffset"]
+rich/band/tx-disabled+transmitting | Char('v') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Hunt view"; active_view: Operate -> Hunt
+rich/band/tx-disabled+transmitting | Char('w') | none,shift | show_why: false -> true
+rich/band/tx-disabled+transmitting | Char('x') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "press x again within 3s to clear decodes"; clear_armed_at: false -> true
+rich/band/tx-disabled+transmitting | Char('z') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Panel zoomed"; zoomed: false -> true
+rich/band/tx-disabled+transmitting | Char('{') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
+rich/band/tx-disabled+transmitting | Char('}') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
+rich/band/tx-disabled+transmitting | Enter | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Press / to compose a free-text TX message"
+rich/band/tx-disabled+transmitting | Tab | none,shift,ctrl,alt,ctrl+shift | active_panel: BandActivity -> QsoStatus
+rich/band/tx-disabled+transmitting | BackTab | none,shift,ctrl,alt,ctrl+shift | active_panel: BandActivity -> TxPlacement
+rich/band/tx-disabled+transmitting | Left | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1450 Hz"; tx_frequency_offset: 1500.0 -> 1450.0
+rich/band/tx-disabled+transmitting | Right | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "TX offset: 1550 Hz"; tx_frequency_offset: 1500.0 -> 1550.0
+rich/band/tx-disabled+transmitting | Home | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to newest (realtime)"
+rich/band/tx-disabled+transmitting | End | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to oldest"
+rich/band/tx-disabled+transmitting | F(7) | none | cmds=["AdjustTxDrive { delta_db: -1 }"]
+rich/band/tx-disabled+transmitting | F(8) | none | cmds=["AdjustTxDrive { delta_db: 1 }"]
+rich/band/tx-disabled+transmitting | F(9) | none | cmds=["ToggleTxDriveMode"]
 rich/band/filtered | Char(' ') | none,shift | cmds=["RespondToCaller { callsign: \"G8KHF\", frequency: 1234, dx_parity: Some(Even), step: Report, snr: Some(-8.0) }"]; status_message: "Pancetta TUI Ready" -> "Replying report to G8KHF"
 rich/band/filtered | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Nothing to acknowledge"
 rich/band/filtered | Char(',') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Jumped to newest (realtime)"

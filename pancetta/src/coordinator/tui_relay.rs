@@ -952,6 +952,9 @@ struct TuiRelayLoop {
     input_silent_active: bool,
     readiness_publisher: super::readiness::ReadinessPublisher,
     readiness_sources: super::readiness::ReadinessSources,
+    /// PAN-635: the title-bar TX badge, from the worker's and the manual
+    /// toggle's edges, reconciled against the keyed level each health tick.
+    tx_indicator: super::tx_indicator::TxIndicator,
     qso_upload_statuses: super::qso_upload_status::SharedUploadStatusRegistry,
     /// PAN-569: the heard-by snapshot the PSKReporter query task publishes,
     /// and the revision this relay last sent (display only, I49).
@@ -1136,9 +1139,12 @@ impl RelayDriverHost for TuiRelayLoop {
             MessageType::TxStatus { active } => {
                 // Batch 93: TX worker brackets every transmission (PTT-on
                 // → PTT-off, including aborts) with these. Drives the
-                // title-bar " TX " badge.
-                let _ = tui_msg_tx_relay
-                    .send(pancetta_tui::tui_runner::TuiMessage::TxStatus { active });
+                // title-bar " TX " badge. PAN-635: the manual PTT toggle
+                // sends its own edge here too, and the health tick
+                // reconciles the badge against the keyed level, so a lost
+                // edge heals within one refresh.
+                let now = Instant::now();
+                self.tx_indicator.forward_edge(&self.tui_out, active, now);
             }
             MessageType::TxQueueStatus {
                 ref sending,
@@ -1671,6 +1677,11 @@ impl RelayDriverHost for TuiRelayLoop {
             return RelayFlow::Stop;
         }
 
+        // PAN-635: heal a lost or late TX edge, and light the badge for a
+        // key-down that sent none, from the keyed level.
+        let now = Instant::now();
+        self.tx_indicator.publish_tick(&self.tui_out, now);
+
         // Rig-connection badge — push only when it changes.
         let rig_u8 = rig_conn_state_relay.load(Ordering::Relaxed);
         if *last_rig_state != Some(rig_u8) {
@@ -1985,6 +1996,11 @@ impl super::ApplicationCoordinator {
         let heard_by_relay = self.heard_by.clone();
         // PAN-89: readiness-strip inputs, snapshotted on the same 2s tick.
         let readiness_sources = super::readiness::ReadinessSources::from_coordinator(self);
+        // PAN-635: the TX badge reads the same keyed level as `rig_is_keyed`.
+        let tx_indicator = super::tx_indicator::TxIndicator::new(
+            self.ptt_active.clone(),
+            self.message_bus.gain_tx_gate.clone(),
+        );
         // Clone our callsign before the tui-relay thread consumes the original
         // via move. The async command-handler task below needs its own copy.
         let cmd_our_callsign = our_callsign_for_relay.clone();
@@ -2058,6 +2074,7 @@ impl super::ApplicationCoordinator {
                     input_silent_active: false,
                     readiness_publisher: super::readiness::ReadinessPublisher::default(),
                     readiness_sources,
+                    tx_indicator,
                     qso_upload_statuses: qso_upload_statuses_relay,
                     heard_by: heard_by_relay,
                     heard_by_sent: None,
@@ -2118,7 +2135,8 @@ impl super::ApplicationCoordinator {
         // (CQ text is no longer generated in this task — the CallingCq QSO in
         // the QSO component owns it, rendered from the operator's configured
         // callsign/grid there.)
-        let cmd_ptt_state = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // PAN-635: the manual PTT toggle reads the keyed level, never a flag of its own.
+        let cmd_ptt_active = self.ptt_active.clone();
         let cmd_cq_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cmd_abort_current_tx = self.abort_current_tx.clone();
         let cmd_autonomous_enabled = self.autonomous_enabled_runtime.clone();
@@ -3830,42 +3848,47 @@ impl super::ApplicationCoordinator {
                             }
                         }
                         pancetta_tui::tui_runner::TuiCommand::TogglePtt => {
-                            let current = cmd_ptt_state.load(Ordering::Acquire);
-                            let new_state = !current;
-                            // TX-policy safety gate: a PTT key-UP (state=true)
-                            // is a transmission. Refuse it when the global
-                            // policy is Disabled (RX-only) — keying the rig
-                            // there would put a carrier on the air after the
-                            // operator hit Shift+Q / cycled to Disabled.
-                            // PTT-OFF (state=false) is ALWAYS allowed: it can
-                            // only ever stop TX, never start it.
-                            let outcome = if new_state {
-                                // PAN-19 round-12 review (Codex P1): route
-                                // through `ptt_on_refusal`, which itself
-                                // routes through the SAME shared gate the
-                                // TX worker uses (`tx::tx_hard_mute_reason`)
-                                // -- see both functions' doc comments for
-                                // why. This additionally checks
-                                // `hamlib_command_loop_ready`, closing the
-                                // coverage gap where a manual PTT toggle
-                                // during a slow-but-non-fatal Hamlib
-                                // startup could queue a key-up the loop
-                                // only consumed once it became ready,
-                                // unexpectedly keying the radio well after
-                                // the operator's actual keypress.
-                                //
-                                // PAN-118: frequency-aware sibling of the gate
-                                // above — a manual PTT key-up is a raw carrier on
-                                // the effective TX dial, so refuse it while that
-                                // dial sits outside the configured amateur band
-                                // plan. Same status channel as every other PTT
-                                // refusal; PTT-off remains always allowed below.
-                                //
-                                // PAN-287: both gates and the enqueue run under
-                                // `ptt_sync_gate` (see `manual_key_down`), so a
-                                // parked spot-call QSY cannot retune between
-                                // its keyed recheck and its `SetFrequency`.
-                                match manual_key_down(&cmd_message_bus, &cmd_ptt_sync_gate, || {
+                            // PAN-635: the direction comes from the keyed level,
+                            // read under `ptt_sync_gate` (see `manual_ptt_toggle`),
+                            // never from a remembered flag: keyed sends PTT-off
+                            // (and aborts a worker frame, as `h` does), not keyed
+                            // sends a gated PTT-on.
+                            //
+                            // TX-policy safety gate: a PTT key-down is a
+                            // transmission. Refuse it when the global policy is
+                            // Disabled (RX-only) — keying the rig there would put
+                            // a carrier on the air after the operator hit Shift+Q
+                            // / cycled to Disabled. PTT-off is ALWAYS allowed: it
+                            // can only ever stop TX, never start it.
+                            //
+                            // PAN-19 round-12 review (Codex P1): route through
+                            // `ptt_on_refusal`, which itself routes through the
+                            // SAME shared gate the TX worker uses
+                            // (`tx::tx_hard_mute_reason`) -- see both functions'
+                            // doc comments for why. This additionally checks
+                            // `hamlib_command_loop_ready`, closing the coverage
+                            // gap where a manual PTT toggle during a
+                            // slow-but-non-fatal Hamlib startup could queue a
+                            // key-down the loop only consumed once it became
+                            // ready, unexpectedly keying the radio well after the
+                            // operator's actual keypress.
+                            //
+                            // PAN-118: frequency-aware sibling of the gate above —
+                            // a manual PTT key-down is a raw carrier on the
+                            // effective TX dial, so refuse it while that dial sits
+                            // outside the configured amateur band plan. Same
+                            // status channel as every other PTT refusal.
+                            //
+                            // PAN-287: the level read, both gates and the enqueue
+                            // run under `ptt_sync_gate`, so a parked spot-call QSY
+                            // cannot retune between its keyed recheck and its
+                            // `SetFrequency`.
+                            let press = manual_ptt_toggle(
+                                &cmd_message_bus,
+                                &cmd_ptt_sync_gate,
+                                &cmd_ptt_active,
+                                &cmd_abort_current_tx,
+                                || {
                                     ptt_on_refusal(
                                         &cmd_tx_policy,
                                         &cmd_tx_restart_inhibit,
@@ -3885,38 +3908,33 @@ impl super::ApplicationCoordinator {
                                             &cmd_band_plan,
                                         )
                                     })
-                                })
-                                .await
-                                {
-                                    Ok(outcome) => outcome,
-                                    Err(status) => {
-                                        warn!(
-                                            target: "tx.policy",
-                                            "Refusing PTT key-up: {status}"
-                                        );
-                                        let _ = cmd_tui_msg_tx.send(
-                                            pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
-                                                component: "TX".to_string(),
-                                                status,
-
-                                                level: pancetta_core::DiagnosticLevel::Warn,
-                                            },
-                                        );
-                                        continue;
-                                    }
-                                }
-                            } else {
-                                super::tx::send_ptt_command(
-                                    &cmd_message_bus,
-                                    ComponentId::Tui,
-                                    false,
-                                    || true,
-                                )
-                            };
-                            cmd_ptt_state.store(new_state, Ordering::Release);
-                            info!("TUI TogglePtt: {} -> {}", current, new_state);
-                            if outcome != crate::message_bus::SendIfOutcome::Enqueued {
-                                warn!("Failed to toggle PTT: message dropped");
+                                },
+                            )
+                            .await;
+                            info!("TUI TogglePtt: {press:?}");
+                            let (edge, status) = manual_ptt_feedback(&press);
+                            if let Some(active) = edge {
+                                // The badge follows the press at once, through the
+                                // relay's `TxIndicator` like a worker edge; the
+                                // health tick heals it if this send is lost.
+                                let _ = cmd_message_bus
+                                    .send_message(ComponentMessage::new(
+                                        ComponentId::Tui,
+                                        ComponentId::Tui,
+                                        MessageType::TxStatus { active },
+                                        Instant::now(),
+                                    ))
+                                    .await;
+                            }
+                            if let Some(status) = status {
+                                warn!(target: "tx.policy", "Manual PTT: {status}");
+                                let _ = cmd_tui_msg_tx.send(
+                                    pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                        component: "TX".to_string(),
+                                        status,
+                                        level: pancetta_core::DiagnosticLevel::Warn,
+                                    },
+                                );
                             }
                         }
                         pancetta_tui::tui_runner::TuiCommand::SelectDevice {
@@ -5572,29 +5590,95 @@ fn ptt_band_plan_refusal(
     })
 }
 
-/// PAN-287 (Codex P1, PR #613): the TUI's manual key-down (Shift+T). Holds
-/// `ptt_sync_gate` across `refusal` (the last pre-PTT gates) and the PTT-on
-/// enqueue, so a spot-call QSY, whose final `spot_call::rig_is_keyed`
-/// recheck and `SetFrequency` enqueue run under the same gate, cannot
-/// interleave: Hamlib receives either this PTT-on first (the QSY sees the
-/// rig keyed and keeps waiting) or the retune first. The gate is taken
-/// before `refusal` runs, so nothing suspends between the last gate and the
-/// enqueue (PAN-202). `Err` carries `refusal`'s status line.
-async fn manual_key_down(
+/// PAN-635: what one press of the manual PTT key (`p`) did.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ManualPttPress {
+    /// The rig read as keyed; a PTT-off was offered to Hamlib.
+    KeyUp(crate::message_bus::SendIfOutcome),
+    /// The rig read as not keyed and every gate passed; a PTT-on was offered.
+    KeyDown(crate::message_bus::SendIfOutcome),
+    /// The rig read as not keyed and a gate refused the key-down; the status
+    /// line to show. Nothing was enqueued.
+    Refused(String),
+}
+
+/// The status line for a key-down rig control did not accept.
+pub(super) const MANUAL_KEY_DOWN_NOT_ACCEPTED: &str =
+    "Can't key PTT — rig control did not accept the key-down";
+
+/// The status line for a PTT-off that could not be queued.
+pub(super) const MANUAL_KEY_UP_NOT_DELIVERED: &str =
+    "PTT-off was not delivered to rig control; the safety watchdog unkeys the rig within 14 s of the key-down";
+
+/// PAN-635: the TUI's manual PTT toggle (`p`). Its direction comes from the
+/// keyed level (`spot_call::rig_is_keyed`), never from a remembered flag, so
+/// a key-down the safety watchdog forced off, or one rig control's queue
+/// refused or dropped at the enqueue, leaves nothing behind: the next press
+/// keys. A key-down the Hamlib loop accepted and later discarded (data mode,
+/// receive-gain transition, restart inhibit) leaves bit 1 of `gain_tx_gate`
+/// set, an over-report in the safe direction: the next press sends PTT-off.
+///
+/// - Keyed: sends PTT-off. When the TX worker's `ptt_active` is set (an
+///   autonomous frame or tune is on the air), it first stores
+///   `abort_current_tx`, the flag `h` sets, so the worker settles that frame
+///   unaired instead of playing the rest into a receiving rig and reporting
+///   it as sent. A manual key-down (bit 1 only) aborts nothing.
+/// - Not keyed: runs `refusal` (the last pre-PTT gates) and, if it passes,
+///   sends PTT-on.
+///
+/// PAN-287 (Codex P1, PR #613): holds `ptt_sync_gate` across the level read,
+/// `refusal` and the enqueue. A spot-call QSY, whose final
+/// `spot_call::rig_is_keyed` recheck and `SetFrequency` enqueue run under the
+/// same gate, cannot interleave: Hamlib receives either this PTT-on first
+/// (the QSY sees the rig keyed and keeps waiting) or the retune first. The
+/// level read is atomic with the worker's `ptt_active` store, which
+/// `PttGuard::new` makes under the same gate. The gate is taken before
+/// `refusal` runs, so nothing suspends between the last gate and the enqueue
+/// (PAN-202).
+pub(super) async fn manual_ptt_toggle(
     bus: &crate::message_bus::MessageBus,
     ptt_sync_gate: &tokio::sync::Mutex<()>,
+    ptt_active: &std::sync::atomic::AtomicBool,
+    abort_current_tx: &std::sync::atomic::AtomicBool,
     refusal: impl FnOnce() -> Option<String>,
-) -> Result<crate::message_bus::SendIfOutcome, String> {
+) -> ManualPttPress {
     let _ptt_sync = ptt_sync_gate.lock().await;
-    if let Some(status) = refusal() {
-        return Err(status);
+    if super::spot_call::rig_is_keyed(ptt_active, bus) {
+        if ptt_active.load(Ordering::Acquire) {
+            abort_current_tx.store(true, Ordering::Release);
+        }
+        return ManualPttPress::KeyUp(super::tx::send_ptt_command(
+            bus,
+            ComponentId::Tui,
+            false,
+            || true,
+        ));
     }
-    Ok(super::tx::send_ptt_command(
+    if let Some(status) = refusal() {
+        return ManualPttPress::Refused(status);
+    }
+    ManualPttPress::KeyDown(super::tx::send_ptt_command(
         bus,
         ComponentId::Tui,
         true,
         || true,
     ))
+}
+
+/// PAN-635: the TX badge edge and the status line one manual PTT press
+/// produces. An enqueued PTT-on or PTT-off gives the edge at once, so the
+/// badge follows the press without waiting for the relay's 2 s tick (and a
+/// person who sees no badge does not press again and unkey). An outcome that
+/// queued nothing gives no edge and a status line instead.
+pub(super) fn manual_ptt_feedback(press: &ManualPttPress) -> (Option<bool>, Option<String>) {
+    use crate::message_bus::SendIfOutcome;
+    match press {
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued) => (Some(true), None),
+        ManualPttPress::KeyUp(SendIfOutcome::Enqueued) => (Some(false), None),
+        ManualPttPress::KeyDown(_) => (None, Some(MANUAL_KEY_DOWN_NOT_ACCEPTED.to_string())),
+        ManualPttPress::KeyUp(_) => (None, Some(MANUAL_KEY_UP_NOT_DELIVERED.to_string())),
+        ManualPttPress::Refused(status) => (None, Some(status.clone())),
+    }
 }
 
 /// Upsert a bookmark into a list by name (PAN-61: save-as, overwrite if the
@@ -9273,7 +9357,16 @@ mod tui_relay_tests {
         let held = gate.clone().lock_owned().await;
         let task = {
             let (bus, gate) = (bus.clone(), gate.clone());
-            tokio::spawn(async move { manual_key_down(&bus, &gate, || None).await })
+            tokio::spawn(async move {
+                manual_ptt_toggle(
+                    &bus,
+                    &gate,
+                    &AtomicBool::new(false),
+                    &AtomicBool::new(false),
+                    || None,
+                )
+                .await
+            })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(
@@ -9293,7 +9386,10 @@ mod tui_relay_tests {
         .await
         .unwrap();
         drop(held);
-        assert_eq!(task.await.unwrap(), Ok(SendIfOutcome::Enqueued));
+        assert_eq!(
+            task.await.unwrap(),
+            ManualPttPress::KeyDown(SendIfOutcome::Enqueued)
+        );
         assert!(matches!(
             hamlib_rx.try_recv().unwrap().message_type,
             MessageType::RigControl(RigControlMessage::SetFrequency { .. })
@@ -9319,11 +9415,17 @@ mod tui_relay_tests {
         let task = {
             let (bus, gate, refuse) = (bus.clone(), gate.clone(), refuse.clone());
             tokio::spawn(async move {
-                manual_key_down(&bus, &gate, || {
-                    refuse
-                        .load(Ordering::Acquire)
-                        .then(|| "Can't key PTT — TX policy is Disabled".to_string())
-                })
+                manual_ptt_toggle(
+                    &bus,
+                    &gate,
+                    &AtomicBool::new(false),
+                    &AtomicBool::new(false),
+                    || {
+                        refuse
+                            .load(Ordering::Acquire)
+                            .then(|| "Can't key PTT — TX policy is Disabled".to_string())
+                    },
+                )
                 .await
             })
         };
@@ -9332,7 +9434,7 @@ mod tui_relay_tests {
         drop(held);
         assert_eq!(
             task.await.unwrap(),
-            Err("Can't key PTT — TX policy is Disabled".to_string())
+            ManualPttPress::Refused("Can't key PTT — TX policy is Disabled".to_string())
         );
         assert!(
             hamlib_rx.try_recv().is_err(),
@@ -10335,6 +10437,10 @@ mod external_decode_tests;
 #[cfg(test)]
 #[path = "tui_relay/tests/auto_drive_tests.rs"]
 mod auto_drive_tests;
+
+#[cfg(test)]
+#[path = "tui_relay/tests/manual_ptt_toggle_tests.rs"]
+mod manual_ptt_toggle_tests;
 
 #[cfg(test)]
 #[path = "tui_relay/tests/dx_hunter_config_tests.rs"]

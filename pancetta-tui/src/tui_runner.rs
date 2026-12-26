@@ -2218,13 +2218,15 @@ impl TuiRunner {
             }
             Action::TogglePtt => {
                 // TX-policy safety gate (mirror of the relay's authoritative
-                // check): refuse keying PTT while TX is Disabled. The relay
-                // can't tell a key-up from a key-down across the toggle, but
-                // the common operator intent for `p` after a Shift+Q is to
-                // key up — so we hard-refuse here for instant feedback and the
-                // relay enforces the real ON-transition gate. PTT-OFF is never
-                // blocked there.
-                if !app.tx_policy.allows_any_tx() {
+                // check): refuse keying PTT while TX is Disabled, for instant
+                // feedback. PAN-635: the relay toggles from the keyed level,
+                // and the TX badge (`is_transmitting`) now follows that level,
+                // so a lit badge means `p` unkeys: let it through so the
+                // person can unkey under Disabled. The relay stays the
+                // authority: a press it reads as not keyed runs
+                // `ptt_on_refusal`, which refuses under Disabled. PTT-OFF is
+                // never blocked there.
+                if !app.tx_policy.allows_any_tx() && !app.is_transmitting {
                     {
                         let text =
                             "Can't key PTT — TX is DISABLED (press g to re-enable)".to_string();
@@ -10163,3 +10165,7 @@ mod network_spots_key_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/heard_by_key_tests.rs"]
 mod heard_by_key_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/manual_ptt_key_tests.rs"]
+mod manual_ptt_key_tests;

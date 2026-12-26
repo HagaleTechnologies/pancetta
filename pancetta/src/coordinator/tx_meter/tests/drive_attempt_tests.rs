@@ -65,3 +65,19 @@ fn unconfirmed_or_unplayed_attempt_has_no_summary() {
     attempt.started();
     assert_eq!(attempt.summary(), Some(Vec::new()));
 }
+
+#[test]
+fn key_down_confirmed_reads_only_the_hamlib_confirmation() {
+    // PAN-643: the worker reads this flag at completion; only the Hamlib
+    // loop's `confirm()` (its `set_ptt(On)` returned `Ok`) may set it.
+    let attempt = TxDriveAttempt::new(false, None);
+    assert!(!attempt.key_down_confirmed());
+    attempt.started();
+    assert!(!attempt.key_down_confirmed());
+    attempt.confirm();
+    assert!(attempt.key_down_confirmed());
+    attempt.invalidate();
+    assert!(attempt.key_down_confirmed());
+    attempt.close_sampling();
+    assert!(attempt.key_down_confirmed());
+}

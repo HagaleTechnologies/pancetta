@@ -46,7 +46,7 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - The local gateway sends nothing before a `hello` with the matching `gatewayToken`, refuses unlisted browser Origins, and binds non-loopback only with `allow_network_exposure` (PAN-99). [I8](docs/invariants.md#i8)
 - Drop-stale-TX (PAN-117): the worker re-checks QSO liveness and `tx_late_max_ms` headroom at the last instant before PTT; an over-cap frame is dropped, never keyed. [I9](docs/invariants.md#i9)
 - Key-down never waits on the bus channel table: every PTT-on goes through the synchronous, lock-free `tx::send_ptt_command` (PAN-202). [I10](docs/invariants.md#i10)
-- A frame, bundle or tune whose PTT-on returns `Dropped` while Hamlib's route is registered is never played or reported as aired (PAN-278). [I11](docs/invariants.md#i11)
+- A frame, bundle or tune whose PTT-on returns `Dropped` while Hamlib's route is registered is never played or reported as aired (PAN-278); a played frame whose key-down Hamlib never confirmed reports as not sent (PAN-643). [I11](docs/invariants.md#i11)
 - Every TX-worker unkey after a key-down goes through `PttGuard::release`, which stands down only on `PttRelease::Delivered` (or `NoRig`) (PAN-273). [I12](docs/invariants.md#i12)
 - Shutdown unkeys through the Hamlib loop (PAN-277): an unkey-only drain discards key-downs, alongside a concurrent direct rigctld unkey. [I13](docs/invariants.md#i13)
 - The Hamlib loop clears the PTT watchdog only after the rig acknowledges PTT-off; a failed unkey latches `ptt_off_unconfirmed` and retries every tick (PAN-272). [I14](docs/invariants.md#i14)

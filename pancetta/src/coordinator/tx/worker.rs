@@ -4342,7 +4342,17 @@ impl super::super::ApplicationCoordinator {
                                         // enqueued at Step 7 — a `Dropped`/error delivery keyed no
                                         // samples, so the frame never aired and Step 10 reports it
                                         // through the PAN-75 not-sent path instead.
-                                        let success = audio_enqueued;
+                                        // PAN-643: with Hamlib's route registered it also needs the
+                                        // rig's confirmation of the key-down, which the Hamlib loop
+                                        // records only when `set_ptt(On)` returns `Ok`
+                                        // (`TxDriveAttempt::confirm`, hamlib.rs SetPtt arm). Audio
+                                        // played into an unconfirmed key-down never aired; the
+                                        // frame settles as not sent. No route (`--replay`) keeps
+                                        // the audio-only verdict.
+                                        let key_down_unconfirmed = audio_enqueued
+                                            && message_bus.has_rig_route()
+                                            && !drive_attempt.key_down_confirmed();
+                                        let success = audio_enqueued && !key_down_unconfirmed;
                                         let duration_ms = audio_duration_ms;
 
                                         // PAN-439: playback has ended, so close burst sampling now; a meter
@@ -4375,7 +4385,23 @@ impl super::super::ApplicationCoordinator {
                                             // pending_self_cq_qsos and, if `success` is false,
                                             // never roll back the streak) or fabricating a
                                             // failure for a CQ that may have transmitted fine.
-                                            if let Err(e) = report_played_transmit_complete(
+                                            if key_down_unconfirmed {
+                                                // PAN-643: clear the pivot tombstone so a retry
+                                                // is not eaten at Step 0-dup.
+                                                let pivot_replaced =
+                                                    pivoted_this_key.take().and_then(|key| {
+                                                        pivoted_once.remove(&key);
+                                                        pivoted_from.remove(&key)
+                                                    });
+                                                report_unconfirmed_frame(
+                                                    &message_bus,
+                                                    message_text.clone(),
+                                                    qso_id.clone(),
+                                                    attempt_id,
+                                                    pivot_replaced,
+                                                )
+                                                .await;
+                                            } else if let Err(e) = report_played_transmit_complete(
                                                 &message_bus,
                                                 success,
                                                 message_text.clone(),
@@ -4417,7 +4443,23 @@ impl super::super::ApplicationCoordinator {
                                         }
 
                                         // --- Step 10: Send TransmitComplete ---
-                                        if let Err(e) = report_played_transmit_complete(
+                                        if key_down_unconfirmed {
+                                            // PAN-643: settle as itself and roll back the frame
+                                            // a pivot replaced; clear the tombstone first.
+                                            let pivot_replaced =
+                                                pivoted_this_key.take().and_then(|key| {
+                                                    pivoted_once.remove(&key);
+                                                    pivoted_from.remove(&key)
+                                                });
+                                            report_unconfirmed_frame(
+                                                &message_bus,
+                                                message_text,
+                                                qso_id.clone(),
+                                                attempt_id,
+                                                pivot_replaced,
+                                            )
+                                            .await;
+                                        } else if let Err(e) = report_played_transmit_complete(
                                             &message_bus,
                                             success,
                                             message_text,
@@ -7106,7 +7148,13 @@ impl super::super::ApplicationCoordinator {
                                     // enqueued at Step 7 — a `Dropped`/error delivery keyed no
                                     // samples, so no item aired and Step 10 reports each through
                                     // the PAN-75 not-sent path instead.
-                                    let success = audio_enqueued;
+                                    // PAN-643: with Hamlib's route registered it also needs the
+                                    // rig's confirmation of the bundle's key-down (see the
+                                    // single-frame arm); otherwise every item settles as not sent.
+                                    let key_down_unconfirmed = audio_enqueued
+                                        && message_bus.has_rig_route()
+                                        && !drive_attempt.key_down_confirmed();
+                                    let success = audio_enqueued && !key_down_unconfirmed;
                                     let duration_ms = audio_duration_ms;
 
                                     // PAN-439: playback has ended, so close burst sampling now; a meter
@@ -7132,6 +7180,28 @@ impl super::super::ApplicationCoordinator {
                                         // real values now, per item, rather than skipping
                                         // TransmitComplete entirely (leaking every bundle
                                         // item's pending_self_cq_qsos entry).
+                                        if key_down_unconfirmed {
+                                            // PAN-643: every item settles as not sent.
+                                            let bundle_replaced = unwind_bundle_pivots(
+                                                &pivoted_this_bundle_keys,
+                                                &mut pivoted_once,
+                                                &mut pivoted_from,
+                                            );
+                                            report_unconfirmed_bundle(
+                                                &message_bus,
+                                                item_texts
+                                                    .into_iter()
+                                                    .zip(encoded_qso_ids_final)
+                                                    .zip(&items)
+                                                    .map(|((text, qso_id), item)| {
+                                                        (text, qso_id, item.attempt_id)
+                                                    })
+                                                    .collect(),
+                                                bundle_replaced,
+                                            )
+                                            .await;
+                                            continue;
+                                        }
                                         for ((text, qso_id), item) in item_texts
                                             .into_iter()
                                             .zip(encoded_qso_ids_final)
@@ -7180,6 +7250,29 @@ impl super::super::ApplicationCoordinator {
                                     }
 
                                     // --- Step 10: Send TransmitComplete for each item ---
+                                    if key_down_unconfirmed {
+                                        // PAN-643: one warning, then every item settles as
+                                        // itself and rolls back the frame its pivot replaced.
+                                        let bundle_replaced = unwind_bundle_pivots(
+                                            &pivoted_this_bundle_keys,
+                                            &mut pivoted_once,
+                                            &mut pivoted_from,
+                                        );
+                                        report_unconfirmed_bundle(
+                                            &message_bus,
+                                            item_texts
+                                                .into_iter()
+                                                .zip(encoded_qso_ids_final)
+                                                .zip(&items)
+                                                .map(|((text, qso_id), item)| {
+                                                    (text, qso_id, item.attempt_id)
+                                                })
+                                                .collect(),
+                                            bundle_replaced,
+                                        )
+                                        .await;
+                                        continue;
+                                    }
                                     for ((text, qso_id), item) in item_texts
                                         .into_iter()
                                         .zip(encoded_qso_ids_final)

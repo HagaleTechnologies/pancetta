@@ -427,9 +427,21 @@ test (`test_resampler_golden_vector_48k_to_12k`) whose baseline was captured aga
 rubato 3.0.0 code before migrating, then re-asserted unchanged against 4.0.0 — confirmed the
 migration is a pure call-site fix with zero numerical impact. Note for future migrations of this
 crate: neither `pancetta-research`'s eval harness nor `pancetta`'s `loopback_qso` test exercises
-`pancetta-dsp`'s resampler at all (`pancetta-research` doesn't depend on `pancetta-dsp`;
+`pancetta-dsp`'s resampler at all (`pancetta-research` uses only `pancetta-dsp`'s PAN-320 decimator, never this resampler;
 `loopback_qso` runs entirely at a fixed 12000 Hz), so a dedicated resampler-level regression test
 is the only thing that actually catches a resampling regression in this codebase today.
+
+## pancetta-dsp reduced to the receive decimator (2026-12-26, PAN-624)
+
+`pancetta-dsp` now holds only `decimation.rs` (the PAN-320 FIR decimator) and `VERSION`. The async
+`DspPipeline`, AGC, IIR and noise filters, ring buffer and the rubato resampler above had no
+production caller, and they cost real upgrade work (the rubato 3 to 4 migration). They were
+deleted, together with their golden-vector test, the `ft8_pipeline_demo` example, the
+`dsp_pipeline` and `audio_buffer` bench groups and every normal dependency of the crate. A golden
+hash test (`pancetta/src/coordinator/dsp/tests/fir31_golden_tests.rs`) pins the FIR's output on a
+recorded window, so the receive path is bit-identical. Deleting `filter.rs` also left
+`audio.processing.bandwidth.filter_type` without a runtime reference, so that never-read key joined
+`REMOVED_SETTINGS`.
 
 ## General auto-merge for trusted-author PRs (2026-07-18)
 
