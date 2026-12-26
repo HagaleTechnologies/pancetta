@@ -7,6 +7,25 @@ use crate::{ConfigError, ConfigResult, ConfigSection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// The `[audio] sample_rate` values the receiver can use, in Hz.
+///
+/// The receive path does not resample. It reaches FT8's 12000 Hz by dividing
+/// the capture rate by a whole number (4, 8 or 16), so the rate must be a whole
+/// multiple of 12000 Hz. `AudioConfig::validate_section` accepts exactly these
+/// rates, and every one of them passes the coordinator's
+/// `dsp_supports_input_rate` guard (PAN-619).
+pub const SUPPORTED_SAMPLE_RATES: [u32; 3] = [48_000, 96_000, 192_000];
+
+/// The one operator sentence for an `[audio] sample_rate` the receiver cannot
+/// use. Config validation, `pancetta doctor`, the receive worker and the
+/// `--replay` fail-fast all print it (PAN-619).
+pub fn unsupported_sample_rate_message(rate: u32) -> String {
+    format!(
+        "[audio] sample_rate = {rate} is not supported. The receiver needs a whole multiple \
+         of 12000 Hz: use 48000 (the default), 96000 or 192000."
+    )
+}
+
 /// Audio system configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // Container-level serde default: omitted fields in a partial [audio] section
@@ -20,7 +39,7 @@ pub struct AudioConfig {
     /// Output audio device name or ID
     pub output_device: String,
 
-    /// Sample rate in Hz (e.g., 44100, 48000)
+    /// Capture sample rate in Hz: one of [`SUPPORTED_SAMPLE_RATES`].
     pub sample_rate: u32,
 
     /// Buffer size in samples (affects latency)
@@ -534,16 +553,12 @@ impl ConfigSection for AudioConfig {
                 });
             }
         }
-        // Validate sample rate
-        if ![
-            8000, 11025, 16000, 22050, 44100, 48000, 88200, 96000, 176400, 192000,
-        ]
-        .contains(&self.sample_rate)
-        {
-            return Err(ConfigError::InvalidValue {
-                field: "sample_rate".to_string(),
-                value: self.sample_rate.to_string(),
-            });
+        // Validate sample rate: only rates the receiver can decimate to 12000 Hz
+        // by a whole number (PAN-619).
+        if !SUPPORTED_SAMPLE_RATES.contains(&self.sample_rate) {
+            return Err(ConfigError::Validation(unsupported_sample_rate_message(
+                self.sample_rate,
+            )));
         }
 
         // Validate buffer size (must be power of 2)
@@ -719,16 +734,41 @@ mod tests {
     fn test_sample_rate_validation() {
         let mut config = AudioConfig::default();
 
-        // Valid sample rates
-        config.sample_rate = 44100;
-        assert!(config.validate_section().is_ok());
+        // Accepted: exactly the rates the receiver can decimate to 12000 Hz.
+        for rate in [48_000, 96_000, 192_000] {
+            config.sample_rate = rate;
+            assert!(config.validate_section().is_ok(), "{rate} Hz must validate");
+        }
 
-        config.sample_rate = 48000;
-        assert!(config.validate_section().is_ok());
-
-        // Invalid sample rate
-        config.sample_rate = 12345;
-        assert!(config.validate_section().is_err());
+        // Rejected (PAN-619): every rate the old list accepted that is not a
+        // whole multiple of 12000 Hz, plus multiples outside the list and junk.
+        for rate in [
+            8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 44_100, 88_200, 176_400, 12_345,
+        ] {
+            config.sample_rate = rate;
+            let err = config
+                .validate_section()
+                .expect_err("an unusable sample rate must fail validation");
+            assert!(
+                matches!(&err, ConfigError::Validation(msg) if *msg == unsupported_sample_rate_message(rate)),
+                "{rate} Hz must fail with the shared sentence, got {err:?}"
+            );
+            let text = err.to_string();
+            assert_eq!(
+                text,
+                format!(
+                    "Validation error: {}",
+                    unsupported_sample_rate_message(rate)
+                )
+            );
+            for usable in ["48000", "96000", "192000"] {
+                assert!(text.contains(usable), "{text:?} must name {usable}");
+            }
+            assert!(
+                text.contains(&rate.to_string()),
+                "{text:?} must name {rate}"
+            );
+        }
     }
 
     #[test]

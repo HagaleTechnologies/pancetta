@@ -357,25 +357,23 @@ impl super::ApplicationCoordinator {
 
         // Fail fast on a rate the DSP stage cannot decimate.
         //
-        // `pancetta-config` accepts rates the DSP worker rejects (44100 and
-        // 22050 are both valid `[audio] sample_rate` values; see
-        // `AudioConfig::validate_section`). The feeder resamples its corpus to
-        // `[audio] sample_rate` so the DSP stage's channel-extraction and
-        // decimation see exactly what a real capture device would deliver --
-        // which means an incompatible rate is fed faithfully into a worker
-        // that returns `unsupported_input_rate_message` and exits immediately.
-        // The feeder then paces the whole corpus into a dead channel, waits
-        // out REPLAY_GRACE_PERIOD and exits 0, while the supervisor restarts
-        // the same doomed worker in the background: a "successful" replay with
-        // zero decodes and no clear reason why. Bail here, before the feed
-        // loop is spawned, so the operator gets the real cause.
+        // Config validation already rejects every `[audio] sample_rate`
+        // outside `pancetta_config::SUPPORTED_SAMPLE_RATES` at startup
+        // (PAN-619), so this is a second guard for a coordinator built without
+        // that check. The feeder resamples its corpus to `[audio] sample_rate`
+        // so the DSP stage's channel-extraction and decimation see exactly
+        // what a real capture device would deliver -- which means an
+        // incompatible rate would be fed faithfully into a worker that returns
+        // `unsupported_input_rate_message` and exits immediately. The feeder
+        // would then pace the whole corpus into a dead channel, wait out
+        // REPLAY_GRACE_PERIOD and exit 0: a "successful" replay with zero
+        // decodes. Bail here, before the feed loop is spawned, so the operator
+        // gets the real cause.
         if !super::dsp::dsp_supports_input_rate(sample_rate) {
             anyhow::bail!(
                 "--replay cannot run at the configured [audio] sample_rate. {} \
                  Replay resamples its corpus to the configured rate, so the DSP \
-                 stage would reject it and decode nothing. Of the rates \
-                 [audio] sample_rate itself accepts, use 48000 (the default), \
-                 96000, or 192000.",
+                 stage would reject it and decode nothing.",
                 super::dsp::unsupported_input_rate_message(sample_rate),
             );
         }
@@ -588,17 +586,19 @@ mod tests {
     fn replay_rejects_sample_rates_the_dsp_stage_cannot_decimate() {
         use super::super::dsp::dsp_supports_input_rate;
 
-        // Valid `[audio] sample_rate` values (per
-        // `AudioConfig::validate_section`) that the DSP decimation path cannot
-        // use -- these are the rates `--replay` must reject up front.
+        // Rates config validation accepted before PAN-619 that the DSP
+        // decimation path cannot use -- `--replay` must reject these up front
+        // even if one reaches it.
         for rate in [8000u32, 11025, 16000, 22050, 44100, 88200, 176400] {
             assert!(
                 !dsp_supports_input_rate(rate),
                 "{rate} Hz is not a whole multiple of 12000 Hz"
             );
         }
-        // ...and the config-accepted rates that do decimate cleanly.
-        for rate in [48000u32, 96000, 192000] {
+        // Every rate `AudioConfig::validate_section` accepts now must decimate
+        // cleanly (PAN-619): the config list is a subset of what the DSP stage
+        // can use.
+        for rate in pancetta_config::SUPPORTED_SAMPLE_RATES {
             assert!(dsp_supports_input_rate(rate), "{rate} Hz must be accepted");
         }
     }
