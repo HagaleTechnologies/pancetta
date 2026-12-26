@@ -154,35 +154,93 @@ impl FakeRigctld {
         let reader = std::io::BufReader::new(stream);
         for line in reader.lines() {
             let Ok(line) = line else { return };
-            let command = line.trim().to_string();
-            self.commands.lock().unwrap().push(command.clone());
-            let keyed = if self.keyed.load(Ordering::Acquire) {
-                "1"
-            } else {
-                "0"
-            };
-            let reply = match command.as_str() {
-                "f" if self.rig_off_first_f.swap(false, Ordering::AcqRel) => {
-                    "RPRT -5\n".to_string()
-                }
-                "f" | "i" => "14074000\n".to_string(),
-                "s" => "0\nVFOA\n".to_string(),
-                "m" | "\\get_mode" => "PKTUSB\n3000\n".to_string(),
-                "v" | "\\get_vfo" => "VFOA\n".to_string(),
-                "\\get_level STRENGTH" | "l STRENGTH" => "-20\n".to_string(),
-                "T 1" => {
-                    self.keyed.store(true, Ordering::Release);
-                    "RPRT 0\n".to_string()
-                }
-                "T 0" => {
-                    self.keyed.store(false, Ordering::Release);
-                    "RPRT 0\n".to_string()
-                }
-                c if c == "t" || c.starts_with("\\get_ptt") => format!("{keyed}\n"),
-                _ => "RPRT -11\n".to_string(),
-            };
+            let reply = self.reply(&line);
             if writer.write_all(reply.as_bytes()).is_err() {
                 return;
+            }
+        }
+    }
+
+    /// Records `line` as a command and returns the daemon's reply.
+    fn reply(&self, line: &str) -> String {
+        let command = line.trim().to_string();
+        self.commands.lock().unwrap().push(command.clone());
+        let keyed = if self.keyed.load(Ordering::Acquire) {
+            "1"
+        } else {
+            "0"
+        };
+        match command.as_str() {
+            "f" if self.rig_off_first_f.swap(false, Ordering::AcqRel) => "RPRT -5\n".to_string(),
+            "f" | "i" => "14074000\n".to_string(),
+            "s" => "0\nVFOA\n".to_string(),
+            "m" | "\\get_mode" => "PKTUSB\n3000\n".to_string(),
+            "v" | "\\get_vfo" => "VFOA\n".to_string(),
+            "\\get_level STRENGTH" | "l STRENGTH" => "-20\n".to_string(),
+            "T 1" => {
+                self.keyed.store(true, Ordering::Release);
+                "RPRT 0\n".to_string()
+            }
+            "T 0" => {
+                self.keyed.store(false, Ordering::Release);
+                "RPRT 0\n".to_string()
+            }
+            c if c == "t" || c.starts_with("\\get_ptt") => format!("{keyed}\n"),
+            _ => "RPRT -11\n".to_string(),
+        }
+    }
+
+    /// PAN-611: binds `port` once the stand-in has run, and serves until
+    /// the returned flag is set; then the listener and every connection
+    /// close, as when the real rigctld process dies.
+    fn after_spawn_until_stopped(args_file: PathBuf, port: u16) -> (Self, Arc<AtomicBool>) {
+        let fake = Self::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (server, stopped) = (fake.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !std::fs::read_to_string(&args_file).is_ok_and(|s| s.ends_with('\n')) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            while !stopped.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let (server, stopped) = (server.clone(), stopped.clone());
+                        std::thread::spawn(move || server.connection_until(stream, &stopped));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+        (fake, stop)
+    }
+
+    fn connection_until(&self, stream: std::net::TcpStream, stop: &AtomicBool) {
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let mut line = String::new();
+        while !stop.load(Ordering::Acquire) {
+            match reader.read_line(&mut line) {
+                Ok(0) => return,
+                Ok(_) if line.ends_with('\n') => {
+                    let reply = self.reply(&line);
+                    line.clear();
+                    if writer.write_all(reply.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => return,
             }
         }
     }
@@ -1055,4 +1113,373 @@ async fn managed_rigctld_that_binds_in_the_final_pause_is_found() {
         "the probe at the deadline found the listener, not an earlier one: waited {waited:?}"
     );
     assert!(child_kept, "a live child keeps its handle");
+}
+
+// PAN-611: a managed rigctld that exits mid-session is respawned by the
+// health tick's recovery check, through the supervised Hamlib restart.
+
+/// PAN-611 log strings (the plan's D7 contract).
+const RIGCTLD_EXIT_WARN: &str = "recovering rig control automatically";
+const RIGCTLD_RECOVERED_INFO: &str =
+    "Managed rigctld recovery complete — CAT restored, TX re-enabled";
+const RIGCTLD_BUDGET_FAILED: &str =
+    "restarted too many times — rig control failed, needs manual recovery";
+
+/// Formatted log output at INFO and above, captured on this thread while the
+/// returned guard lives.
+#[derive(Clone, Default)]
+struct LogCapture(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogCapture {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl LogCapture {
+    fn install() -> (Self, tracing::subscriber::DefaultGuard) {
+        let capture = Self::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (capture, tracing::subscriber::set_default(subscriber))
+    }
+
+    /// How many captured lines at `level` contain `needle`.
+    fn count(&self, level: &str, needle: &str) -> usize {
+        let bytes = self.0.lock().unwrap().clone();
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter(|line| line.contains(level) && line.contains(needle))
+            .count()
+    }
+}
+
+/// Kill and reap the managed child in place, as a crash would leave it.
+fn kill_managed_child(c: &ApplicationCoordinator) {
+    let mut child = c.rigctld_process.as_ref().unwrap().lock().unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+fn managed_child_running(c: &ApplicationCoordinator) -> bool {
+    c.rigctld_process
+        .as_deref()
+        .is_some_and(super::managed_rigctld_running)
+}
+
+fn tx_muted(c: &ApplicationCoordinator) -> bool {
+    crate::coordinator::tx::tx_hard_mute_reason(
+        &c.tx_policy,
+        &c.tx_restart_inhibit,
+        &c.hamlib_command_loop_ready,
+        &c.hamlib_pending_frequency,
+        &c.hamlib_pending_split,
+        &c.hamlib_command_in_flight,
+        &c.rig_conn_state,
+        &c.audio_output_alive,
+        &c.message_bus.receive_gain,
+        &c.message_bus.data_mode,
+    )
+    .is_some()
+}
+
+async fn wait_for_cat_connected(c: &ApplicationCoordinator) {
+    let connected = crate::coordinator::hamlib::RigConnState::Connected.as_u8();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while c.rig_conn_state.load(Ordering::Acquire) != connected {
+        assert!(
+            Instant::now() < deadline,
+            "CAT polling never resumed against the new rigctld"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Waits for the poll loop to declare the link lost (`PollingFailed`).
+async fn wait_for_cat_lost(c: &ApplicationCoordinator) {
+    let failed = crate::coordinator::hamlib::RigConnState::PollingFailed.as_u8();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while c.rig_conn_state.load(Ordering::Acquire) != failed {
+        assert!(Instant::now() < deadline, "the lost link was never noticed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A fake daemon that binds `port` only once the stand-in has run `spawns`
+/// times, so the start probe of that spawn finds nothing listening.
+fn fake_after_spawn_number(stand_in: &StandIn, spawns: usize) -> FakeRigctld {
+    let fake = FakeRigctld::default();
+    let server = fake.clone();
+    let args_file = stand_in.args_file.clone();
+    let port = stand_in.port;
+    std::thread::spawn(move || {
+        while std::fs::read_to_string(&args_file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+            < spawns
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        server.serve(listener);
+    });
+    fake
+}
+
+/// Error-level diagnostics the TUI channel has received so far.
+fn error_diagnostics(tui: &TuiRx) -> Vec<String> {
+    let mut texts = Vec::new();
+    while let Ok(message) = tui.try_recv() {
+        if let MessageType::DiagnosticEvent {
+            level: pancetta_core::DiagnosticLevel::Error,
+            text,
+            ..
+        } = message.message_type
+        {
+            texts.push(text);
+        }
+    }
+    texts
+}
+
+/// AC1-AC3: the managed child dies while idle; one recovery check spawns a
+/// new rigctld, CAT polling resumes against it, the TX mute clears and a
+/// key-down reaches the rig, with no operator input. One WARN names the
+/// exit, one INFO names the recovery.
+#[tokio::test]
+async fn dead_managed_rigctld_respawns_and_cat_polling_resumes_without_operator_input() {
+    if ran_in_child("dead_managed_rigctld_respawns_and_cat_polling_resumes_without_operator_input")
+    {
+        return;
+    }
+    let (logs, _log_guard) = LogCapture::install();
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let (_first, first_stop) =
+        FakeRigctld::after_spawn_until_stopped(stand_in.args_file.clone(), stand_in.port);
+    // Only the second child's daemon answers on the port again.
+    let fake = fake_after_spawn_number(&stand_in, 2);
+    let mut c = new_coordinator(
+        config_with(PttMethod::Cm108, Some("/dev/hidraw0")),
+        scratch.path(),
+    )
+    .await;
+    c.test_managed_rigctld_bind_wait = Some(Duration::from_millis(200));
+    start_hamlib(&mut c).await;
+    wait_for_cat_connected(&c).await;
+    assert_eq!(stand_in.spawns().len(), 1);
+
+    // The helper dies: its port closes and the link is lost.
+    first_stop.store(true, Ordering::Release);
+    kill_managed_child(&c);
+    wait_for_cat_lost(&c).await;
+    assert!(tx_muted(&c), "the lost link must inhibit TX");
+    assert!(c.managed_rigctld_recovery.is_none());
+    let recovered_at = Instant::now();
+    c.recover_dead_managed_rigctld().await;
+
+    assert_eq!(
+        stand_in.spawns(),
+        [
+            expected_argv(stand_in.port, "-P CM108 -p /dev/hidraw0"),
+            expected_argv(stand_in.port, "-P CM108 -p /dev/hidraw0"),
+        ]
+    );
+    assert!(managed_child_running(&c), "the new rigctld is tracked");
+    wait_for_cat_connected(&c).await;
+    assert!(
+        recovered_at.elapsed() < Duration::from_secs(60),
+        "recovery took {:?}",
+        recovered_at.elapsed()
+    );
+    assert!(c.managed_rigctld_recovery.is_none(), "recovery completed");
+    wait_until_tx_unmuted(&c).await;
+    manual_key_cycle(&c, &fake).await;
+
+    // Later ticks against the healthy child do nothing.
+    c.recover_dead_managed_rigctld().await;
+    assert_eq!(stand_in.spawns().len(), 2);
+    assert_eq!(logs.count("WARN", RIGCTLD_EXIT_WARN), 1);
+    assert_eq!(logs.count("INFO", RIGCTLD_RECOVERED_INFO), 1);
+    c.shutdown().await.unwrap();
+}
+
+/// D5: a respawn whose CAT confirm runs out (the new child binds late)
+/// leaks a TX inhibit; once the poll loop's redial reaches the new child,
+/// the next recovery check pays it back and logs the recovery.
+#[tokio::test]
+async fn slow_binding_respawn_clears_the_inhibit_once_cat_answers() {
+    if ran_in_child("slow_binding_respawn_clears_the_inhibit_once_cat_answers") {
+        return;
+    }
+    let (logs, _log_guard) = LogCapture::install();
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let mut c = new_coordinator(config_with(PttMethod::Cat, None), scratch.path()).await;
+    c.start_hamlib_component().await.unwrap();
+    assert_eq!(stand_in.spawns().len(), 1);
+
+    kill_managed_child(&c);
+    c.recover_dead_managed_rigctld().await;
+    assert_eq!(stand_in.spawns().len(), 2);
+    assert!(managed_child_running(&c));
+    assert!(c.managed_rigctld_recovery.is_some());
+    assert_eq!(c.hamlib_leaked_tx_inhibits, 1, "CAT was not up yet");
+
+    let _fake = FakeRigctld::listening_now(stand_in.port);
+    wait_for_cat_connected(&c).await;
+    assert!(
+        tx_muted(&c),
+        "the leaked inhibit holds until recovery completes"
+    );
+    c.recover_dead_managed_rigctld().await;
+    assert!(c.managed_rigctld_recovery.is_none());
+    assert_eq!(c.hamlib_leaked_tx_inhibits, 0);
+    wait_until_tx_unmuted(&c).await;
+    assert_eq!(
+        stand_in.spawns().len(),
+        2,
+        "a running child is never respawned"
+    );
+    assert_eq!(logs.count("WARN", RIGCTLD_EXIT_WARN), 1);
+    assert_eq!(logs.count("INFO", RIGCTLD_RECOVERED_INFO), 1);
+    c.shutdown().await.unwrap();
+}
+
+/// AC3-AC4: the helper exited while a serial PTT line was asserted and its
+/// release is unconfirmed. No rigctld starts and TX stays inhibited, over
+/// several ticks with one exit WARN; once the line is confirmed low the next
+/// check respawns.
+#[tokio::test]
+async fn no_respawn_while_the_previous_ptt_line_is_unconfirmed_then_recovers_when_low() {
+    if ran_in_child("no_respawn_while_the_previous_ptt_line_is_unconfirmed_then_recovers_when_low")
+    {
+        return;
+    }
+    let (logs, _log_guard) = LogCapture::install();
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let lines = FakeLines::default();
+    let mut c = new_coordinator(
+        config_with(PttMethod::SerialDtr, Some("/dev/ttyUSB1")),
+        scratch.path(),
+    )
+    .await;
+    c.test_managed_rigctld_bind_wait = Some(Duration::from_millis(200));
+    c.ptt_line = lines.line();
+    let (_first, first_stop) =
+        FakeRigctld::after_spawn_until_stopped(stand_in.args_file.clone(), stand_in.port);
+    start_hamlib(&mut c).await;
+    wait_for_cat_connected(&c).await;
+    assert_eq!(stand_in.spawns().len(), 1);
+
+    // A serial PTT line is asserted and lowering it fails.
+    c.ptt_line
+        .configure(Some("/dev/ttyUSB1".into()), CAT)
+        .await
+        .unwrap();
+    c.ptt_line.set(true).await.unwrap();
+    lines.fail_writes.store(1, Ordering::Release);
+    lines.fail_opens.store(1, Ordering::Release);
+    assert!(c.ptt_line.configure(None, CAT).await.is_err());
+    assert!(c.ptt_line.unreleased_device().is_some());
+    first_stop.store(true, Ordering::Release);
+    kill_managed_child(&c);
+    wait_for_cat_lost(&c).await;
+
+    for _ in 0..3 {
+        c.recover_dead_managed_rigctld().await;
+        assert_eq!(
+            stand_in.spawns().len(),
+            1,
+            "rigctld started before the line was low"
+        );
+        assert!(tx_muted(&c), "TX unmuted with the helper dead");
+    }
+    assert_eq!(logs.count("WARN", RIGCTLD_EXIT_WARN), 1);
+    assert!(c.managed_rigctld_recovery.is_some());
+
+    c.ptt_line.set(false).await.unwrap();
+    assert!(c.ptt_line.unreleased_device().is_none());
+    c.recover_dead_managed_rigctld().await;
+    assert_eq!(
+        stand_in.spawns(),
+        [
+            expected_argv(stand_in.port, "-P DTR -p /dev/ttyUSB1"),
+            expected_argv(stand_in.port, "-P DTR -p /dev/ttyUSB1"),
+        ]
+    );
+    assert!(managed_child_running(&c));
+    c.shutdown().await.unwrap();
+}
+
+/// AC5: with the shared Hamlib restart budget already spent (5 restarts in
+/// 10 minutes), the next exit starts no rigctld, keeps TX inhibited and
+/// reports rig control as failed; later ticks stay inert.
+#[tokio::test]
+async fn rigctld_death_recovery_stops_after_the_restart_budget_is_exhausted() {
+    if ran_in_child("rigctld_death_recovery_stops_after_the_restart_budget_is_exhausted") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let mut c = new_coordinator(
+        config_with(PttMethod::Cm108, Some("/dev/hidraw0")),
+        scratch.path(),
+    )
+    .await;
+    c.test_managed_rigctld_bind_wait = Some(Duration::from_millis(200));
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    let now = Instant::now();
+    for _ in 0..5 {
+        c.restart_budget
+            .record_attempt_and_backoff(ComponentId::Hamlib, now);
+    }
+    c.start_hamlib_component().await.unwrap();
+    assert_eq!(stand_in.spawns().len(), 1);
+    let _ = error_diagnostics(&tui);
+
+    kill_managed_child(&c);
+    c.recover_dead_managed_rigctld().await;
+
+    assert_eq!(stand_in.spawns().len(), 1, "respawned past the budget");
+    assert!(matches!(
+        c.component_status
+            .read()
+            .await
+            .get(&ComponentId::Hamlib)
+            .map(|s| &s.state),
+        Some(crate::coordinator::ComponentState::Failed(_))
+    ));
+    let inhibit = c.tx_restart_inhibit.load(Ordering::Acquire);
+    assert!(
+        inhibit > 0,
+        "TX must stay inhibited once the budget is spent"
+    );
+    assert!(tx_muted(&c));
+    let errors = error_diagnostics(&tui);
+    assert!(
+        errors.iter().any(|e| e.contains(RIGCTLD_BUDGET_FAILED)),
+        "{errors:?}"
+    );
+    assert!(c.managed_rigctld_recovery.is_some_and(|r| r.exhausted));
+
+    c.recover_dead_managed_rigctld().await;
+    assert_eq!(stand_in.spawns().len(), 1);
+    assert_eq!(c.tx_restart_inhibit.load(Ordering::Acquire), inhibit);
+    assert!(error_diagnostics(&tui).is_empty(), "failure reported once");
+    c.shutdown().await.unwrap();
 }

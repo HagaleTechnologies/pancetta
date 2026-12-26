@@ -47,8 +47,17 @@
   minutes. The cap covers only these output-watchdog reopens; input-stale and processing-error
   recovery keep their own cadence. TX stays muted until callbacks resume. At the limit the
   readiness strip shows `⚠ TX AUDIO AUTO-REOPEN LIMIT: press d` and the operator re-selects the
-  device with `d`. Covered by unit tests only; no physical stall has been qualified. A dead
-  managed rigctld is still only respawned by re-applying the rig (`i`) or a Hamlib restart.
+  device with `d`. Covered by unit tests only; no physical stall has been qualified.
+
+- **A dead managed rigctld is respawned automatically (PAN-611):** the coordinator's 5 s health
+  tick notices that the rigctld child pancetta started has exited and runs the supervised
+  Hamlib restart (TX inhibited across the window, PTT-off teardown, old child killed, new child
+  spawned and CAT confirmed), so CAT and TX come back without a re-apply (`i`) or a service
+  restart. It never respawns while PTT is active or while a previous PTT line is not yet
+  confirmed low. Each respawn spends the shared Hamlib restart budget (5 in a rolling ten
+  minutes); past it, rig control is reported failed and TX stays inhibited until re-applying
+  the rig (`i`) or a restart succeeds. An external rigctld is never respawned. Covered by unit
+  tests with a stand-in child; no physical rigctld crash has been qualified.
 
 - **cqdx `GET /api/v1/spots?live=true` response envelope key (`groups`) unverified against live API** — a gated live test exists: `CQDX_TOKEN=pat_xxx cargo test -p pancetta-cqdx test_live_spots_envelope -- --ignored --nocapture`.
 
