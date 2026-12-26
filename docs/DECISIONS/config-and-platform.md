@@ -2090,6 +2090,24 @@ Gate evidence, `python3 scripts/opt_gate.py run --base origin/main --budgets unl
 
 Delivered counts are medians over the three runs. No budgeted run lost a decode. Both runs were measured before the branch merged PAN-591 (#881), which changes FT4 budgeting only. Not measured here: the maintainer's 40-window off-air corpus, the FT4 corpus, the hard-200 scorecard, and a Raspberry Pi 5 or Apple Silicon host; those are the pre-merge checks in the PAN-584 plan.
 
+## The layered BP sweep inlines its atanh step (PAN-586, 2026-12-26)
+
+`LdpcDecoder::layered_bp_sweep` now selects the atanh variant in a wrapper and calls a const-generic sweep body. The choice happens once per sweep, outside its check and edge loops. The body calls the same atanh helper as before and keeps the floating-point operation order. It leaves the quadratic check-node product recompute in place. No `mul_add` was introduced. The exact branch's `logf` call remains. The bit-identity test compares the `total` and `c2v` bit patterns after every one of 100 sweeps for both atanh variants and MinSum. The x86-64 gate below checks delivered decodes too. A Raspberry Pi 5 and Apple Silicon still need the same check, since their default target may handle floating-point operations differently.
+
+A non-stripped release disassembly showed a 4,495-byte sweep with 7 indirect atanh calls before the change. After the change it showed a 10,003-byte sweep, 0 calls naming `fast_atanh` and 0 non-`logf` indirect calls. The flooding paths still use function pointers and keep the atanh symbols in the binary; the check inspects calls from the layered sweep.
+
+The in-container gate used the 13 repository fixture recordings, one rayon worker, production windows and five alternating runs per side. The unlimited-budget reference, native and delivered sets matched: 0 lost, 0 gained, and 0.00 dB SNR and 0.00 Hz frequency difference across 214 shared decodes. The gate reported `RESULT: PASS`. A same-build three-run control moved from 1069 to 1054 ms (−1.4 %), below the measured win.
+
+| Budget | CPU per window, base → head | Sweep trials done, base → head | Delivered, base → head |
+|---|---:|---:|---:|
+| Unlimited | 1284 → 1138 ms (−11.3 %) | 37,343 → 37,343 | 75 → 75 |
+| 1000 ms | 836 → 808 ms (−3.3 %) | 25,558 → 28,145 | 73 → 73 median |
+| 250 ms | 280 → 271 ms (−3.3 %) | 8,508 → 9,244 | 70 → 70 median |
+
+The product rewrite was measured and rejected. Prefix-continue preserved bits but cost 5-10 % more sweep time with runtime degree. With compile-time degree it saved 9.7 % whole-window CPU against the baseline, while the inlined recompute saved 18.5 % in that comparison. Prefix-times-suffix reassociated multiplication: every sweep differed and the gate failed when `CQ RT4S LO36` in `jtdx/190227_155815.wav` moved by -0.72 dB. Compile-time degree specialization preserved bits but its extra 1-3 percentage points on x86 were inside measurement noise. The ticket's fallback clause keeps the original recompute.
+
+The maintainer's 40-window off-air corpus, Raspberry Pi 5, FT4 corpus and Apple Silicon were unavailable here. On the Pi 5, run `python3 scripts/opt_gate.py run --base origin/main --budgets unlimited --window recorded --repeat 5 --corpus /Volumes/data/pancetta-corpus`. On Apple Silicon, run the same FT8 command. For FT4, add `--protocol ft4 --corpus /Volumes/data/pancetta-corpus/ft4`. Each run must show 0 lost decodes, 0.00 dB and 0.00 Hz on shared decodes, and at least 5 % less CPU per window. The atanh choice stays at the sweep wrapper rather than moving above the full BP iteration loop: the one predictable branch per sweep avoids duplicating the continuation, syndrome and trajectory logic.
+
 ## The full test suite runs on a Mac on demand (PAN-515, 2026-12-25)
 
 PAN-501 fixed the macOS build break and two macOS-only test failure classes,
@@ -2181,6 +2199,7 @@ run takes about 20 minutes to build and up to 120 minutes to test. Read the
 result without a login:
 `curl -s https://api.github.com/repos/HagaleTechnologies/pancetta/check-runs/<job_id>/annotations`.
 
+<<<<<<< HEAD
 ## LDPC attempts stop early when they will not converge (PAN-585, 2026-12-26)
 
 Every layered belief-propagation (BP) attempt could run `LDPC_MAX_ITERATIONS = 100` sweeps. On the 13 fixture recordings 99.9 % of BP iterations went to attempts that never converged (2,698,800 of about 2,701,000, the research phase's count, reproduced by this record's rule-off counters), and three quarters of those were fallback-sweep trials. PAN-585 ends a hopeless attempt early in `belief_propagation_with_features_capturing`'s layered loop (`pancetta-ft8/src/decoder.rs`).
@@ -2247,3 +2266,81 @@ The shipped rule's fixture run, verbatim key lines: `lost 0  gained 0  shared 21
 - Refit for any corpus whose gate fails: run the collector with `PANCETTA_BP_PROBE_OUT=<file> --bp-early-stop off` over it and pass the log to `scripts/bp_early_stop_refit.py` with the existing corpora, then ship the pooled `M_k + 1`.
 
 Synthetic signals are AWGN with ideal timing; real fading and interference shift the late-converger tail the thresholds depend on, which is why the off-air checks above gate the merge.
+=======
+## The TX-worker integration tests run in their own CI job (PAN-615, 2026-12-26)
+
+The required `CI` check finishes when its slowest lane does, and that lane was
+the serial `Workspace Check` job. On the 14 green pull_request and merge_group
+runs measured from 2026-12-18 to 2026-12-26 it took 23.3-28.3 min; on the
+ticket's runs 51705430377 and 51708943311 it took 28.7 and 29.9 min. Its two
+`--features test-harness` steps, "Real TX worker integration tests" and "Real
+TX worker integration clippy", took 11.3-13.4 min of that, mostly the wall
+time of `coord_sim`'s slot clock. The slowest `Workspace Tests (n/4)` partition
+took 18.7-22.3 min. Every PR push and every merge-queue entry waited for
+`Workspace Check`. The repository is public, so this is wall-clock and queue
+latency, not runner cost.
+
+- **A new job beside `workspace-check`.** `workspace-tx-integration`
+  (`Workspace TX Integration`) runs the two steps under their original names,
+  with byte-identical commands. It shares `workspace-check`'s `needs: [changes,
+  codex-clean]`, its `if:` (with `always()` and the PAN-367
+  `merge_group_verified != 'true'` term), `runs-on: ubuntu-24.04`, its `env`,
+  its first five steps (the explicit codex-clean failure step, checkout,
+  `Free disk space`, apt, the 1.98.0 toolchain) and its toolchain step. It has
+  its own rust-cache key, `workspace-tx-integration-ubuntu-24.04`, saved on
+  `main` only. It joins the `ci` aggregator's `needs`, so a failure in either
+  step fails the required `CI` check.
+- **Why a job this time.** PAN-516 chose "a step, not a job" because its steps
+  finished off the critical path. These two steps were 41-51% of the lane that
+  set the verdict. Without them, `Workspace Check` ended 3.8-9.3 min before the
+  slowest partition on the 13 ordinary runs measured (run 51877591098, which
+  waited 90 min on the Codex gate, is excluded). The projected new job also
+  ended before that partition in 13 of 13 runs, by 0.5-3.7 min. The projected
+  verdict moves from 23.8-30.7 min to about 19.2-24.1 min after the first job
+  starts.
+- **The PAN-367 proof needs the new job too.** A push to `main` skips the heavy
+  lanes only when its merge-group run has `Workspace Check` `success`, at least
+  one `Workspace Tests (n/4)` `success` and `Workspace TX Integration`
+  `success`. The proof matches the new job by exact display name. A merge group
+  whose TX integration job failed, was skipped or is absent leaves
+  `verified=false`, and the push runs the heavy lanes. There is no mixed-version
+  window: a push looks up the merge-group run of its own SHA, and that run
+  executed the same `ci.yml`.
+- **`Free disk space` stays in the new job.** A local build of the two targets
+  peaked at 4.4 GB of `target/`, far below the runner disk, so the step is a
+  margin rather than a need. Keeping it keeps the five-step lockstep with the
+  other heavy lanes. If the new job becomes the slowest lane, dropping this
+  step from it is the first lever; that change relaxes the TX lockstep in
+  `test-ci-nextest.sh` to steps 0, 1, 3 and 4.
+- **Cache budget.** The Actions cache held 10.34 GB in 22 caches, so GitHub
+  already evicts least-recently-used caches. One lockfile generation holds
+  about 1.7 GB on Linux; the new job adds one more cache per generation.
+  Eviction removes older generations first, and every PR restores the current
+  one, so it stays warm.
+- **The first runs are cold.** The PR's own run and its merge-group run build
+  the new job without a cache. The first push to `main` after merge writes the
+  cache, because `ci.yml` is a cache-key input and that push runs every heavy
+  lane.
+- **Post-merge check, not a merge condition.** On the next three green PR runs
+  after merge, the `CI` check completes within 24 min of the first job's start,
+  and `Workspace TX Integration` ends no later than the slowest partition. The
+  PAN-615 plan's AC8 script reads both from `gh api
+  repos/HagaleTechnologies/pancetta/actions/runs/<id>/jobs`. If the new job is
+  the slowest lane, drop `Free disk space` from it first. The merge condition is
+  narrower: in the PR's own run, `Workspace Check` finishes before the slowest
+  `Workspace Tests` partition.
+
+Offline coverage, run by `research-scan-tests`:
+`scripts/ci/test-ci-nextest.sh` pins the lockstep, the cache key, the two
+steps' names and commands after the cache step, the absence of
+`continue-on-error`, and the aggregator lane list.
+`scripts/ci/test-ci-cargo-coverage.sh` pins each command to exactly one run in
+the workflow, the cache-job set, the aggregator `needs` and the new job's
+`needs` and `if:`. `scripts/ci/test-ci-merge-group-scope.sh` evaluates the new
+job's `if:` across the 11-event truth table. `scripts/ci/test-ci-merge-group-verified.sh`
+adds the cases `tx-failed`, `tx-skipped` and `tx-missing`, each of which must
+leave `verified=false`.
+
+The PAN-516 section above says Linux compiles the two `test-harness` targets
+in `workspace-check`; since PAN-615 that is `workspace-tx-integration`.
+>>>>>>> 9e9e6918be8e1e0c011e9e2d4fad26d37fdc9d61

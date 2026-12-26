@@ -8,14 +8,24 @@ check = jobs.fetch('workspace-check')
 tests = jobs.fetch('workspace-tests')
 raise 'matrix' unless tests.fetch('strategy') == {'fail-fast' => false, 'matrix' => {'partition' => [1, 2, 3, 4]}}
 raise 'name' unless tests['name'] == 'Workspace Tests (${{ matrix.partition }}/4)'
-%w[needs if runs-on env].each { |key| raise key unless tests[key] == check[key] }
+# PAN-615: the test-harness TX-worker integration job is the third heavy lane.
+tx = jobs.fetch('workspace-tx-integration')
+raise 'tx name' unless tx['name'] == 'Workspace TX Integration'
+[tests, tx].each do |lane|
+  %w[needs if runs-on env].each { |key| raise "#{lane['name']} #{key}" unless lane[key] == check[key] }
+end
 raise 'always' unless tests.fetch('if').start_with?('always() &&')
 steps = tests.fetch('steps')
 check_steps = check.fetch('steps')
+tx_steps = tx.fetch('steps')
 # These steps must retain identical setup and explicit admission failure behavior.
-check_steps.take(5).each_with_index { |step, i| raise "setup #{i}" unless steps[i] == step }
+check_steps.take(5).each_with_index do |step, i|
+  raise "setup #{i}" unless steps[i] == step
+  raise "tx setup #{i}" unless tx_steps[i] == step
+end
 toolchain = ->(ss) { ss.find { |s| s['uses'].to_s.start_with?('dtolnay/rust-toolchain@') } }
 raise 'toolchain' unless toolchain.call(steps) == toolchain.call(check_steps)
+raise 'tx toolchain' unless toolchain.call(tx_steps) == toolchain.call(check_steps)
 cache = steps.find { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') }
 raise 'cache' unless cache.fetch('with').fetch('key') == 'workspace-tests-ubuntu-24.04'
 install = steps.find { |s| s['name'] == 'Install nextest' }.fetch('run')
@@ -32,10 +42,21 @@ commands = check_steps.map { |s| s['run'] }.compact
 [
   'cargo check -p pancetta-ft8 --no-default-features',
   'cargo build --workspace --exclude pancetta-research --examples',
-  'cargo test --doc --workspace --exclude pancetta-research --features transmit',
-  'cargo test -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration',
-  'cargo clippy -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration'
+  'cargo test --doc --workspace --exclude pancetta-research --features transmit'
 ].each { |cmd| raise cmd unless commands.include?(cmd) }
+# PAN-615: the two test-harness targets (skipped by --all-targets) run, by
+# their original step names, in the TX integration job, after its cache step.
+tx_cache = tx_steps.index { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') }
+raise 'tx cache' unless tx_steps[tx_cache].fetch('with').fetch('key') == 'workspace-tx-integration-ubuntu-24.04'
+{
+  'Real TX worker integration tests' => 'cargo test -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration',
+  'Real TX worker integration clippy' => 'cargo clippy -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration'
+}.each do |name, cmd|
+  i = tx_steps.index { |s| s['name'] == name && s['run'] == cmd }
+  raise "tx step: #{name}" unless i && i > tx_cache && !tx_steps[i].key?('if') && !tx_steps[i].key?('env')
+  raise "#{name} still in workspace-check" if commands.include?(cmd)
+end
+raise 'tx continue-on-error' if tx['continue-on-error'] || tx_steps.any? { |s| s['continue-on-error'] }
 # PAN-513: the default-feature FT8 lane runs through the same ci profile and
 # nextest pin as workspace-tests, so the overrides isolate its wall-clock
 # decode tests too; nextest runs no doctests, so they keep a cargo step.
@@ -71,12 +92,14 @@ conformance_paths = %w[
 ]
 conformance_paths.each { |path| raise "paths #{path}" unless code_paths.include?(path) }
 ci = jobs.fetch('ci')
-%w[workspace-check workspace-tests].each { |lane| raise lane unless ci['needs'].include?(lane) }
+%w[workspace-check workspace-tests workspace-tx-integration].each { |lane| raise lane unless ci['needs'].include?(lane) }
 raise 'aggregator always' unless ci['if'] == 'always()'
-failure = steps.first.fetch('run')
-%w[success skipped failure cancelled].each do |result|
-  _, _, status = Open3.capture3('bash', '-c', failure.gsub('${{ needs.codex-clean.result }}', result))
-  raise "admission #{result}" unless status.success? == %w[success skipped].include?(result)
+[steps, tx_steps].each do |lane_steps|
+  failure = lane_steps.first.fetch('run')
+  %w[success skipped failure cancelled].each do |result|
+    _, _, status = Open3.capture3('bash', '-c', failure.gsub('${{ needs.codex-clean.result }}', result))
+    raise "admission #{result}" unless status.success? == %w[success skipped].include?(result)
+  end
 end
 aggregate = ci.fetch('steps').first.fetch('run')
 [
