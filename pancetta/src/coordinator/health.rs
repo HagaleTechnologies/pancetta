@@ -511,9 +511,16 @@ impl super::ApplicationCoordinator {
                 _ = health_check_interval.tick() => {
                     self.check_task_handles().await;
                     self.start_deferred_rigctld().await;
+                    // PAN-611: respawn a managed rigctld that exited.
+                    self.recover_dead_managed_rigctld().await;
                 }
                 Some(req) = hamlib_reconnect_rx.recv() => {
                     self.handle_hamlib_reconnect_request(req).await;
+                    // PAN-611: only the operator's rig re-apply sends here.
+                    // One that did not bring CAT back takes over from the
+                    // automatic managed-rigctld recovery, so the health tick
+                    // does not keep restarting the operator's new rig config.
+                    self.managed_rigctld_recovery = None;
                 }
                 Some(outcome) = super::config_reload::recv_config_reload(&mut config_reload_rx) => {
                     self.handle_config_reload(outcome).await;
@@ -771,35 +778,8 @@ impl super::ApplicationCoordinator {
             }
             RestartPolicy::Restartable => {
                 // Budget exhausted -- degrade instead of restarting again.
-                warn!(
-                    "Component {} exceeded restart budget -- degrading",
-                    component_id
-                );
-                crate::coordinator::tx::emit_diagnostic(
-                    &self.message_bus,
-                    "supervisor",
-                    pancetta_core::DiagnosticLevel::Error,
-                    format!(
-                        "{} restarted too many times -- giving up, needs a manual restart",
-                        component_id
-                    ),
-                    None,
-                )
-                .await;
-                let mut status_map = self.component_status.write().await;
-                if let Some(status) = status_map.get_mut(&component_id) {
-                    status.state = ComponentState::Failed(degradation.to_string());
-                }
-                drop(status_map);
-                crate::coordinator::tx::emit_diagnostic(
-                    &self.message_bus,
-                    "supervisor",
-                    pancetta_core::DiagnosticLevel::Error,
-                    format!("{component_id} {degradation}"),
-                    None,
-                )
-                .await;
-                self.notify_tui_of_failure(component_id, degradation).await;
+                self.report_restart_budget_exhausted(component_id, degradation)
+                    .await;
                 // Terminal: budget exhausted, no further automatic restart
                 // will ever be attempted for this component.
                 leak_tx_inhibit = true;
@@ -895,6 +875,47 @@ impl super::ApplicationCoordinator {
             }
             _ => {}
         }
+    }
+
+    /// Report that `component_id`'s restart budget is exhausted: a WARN,
+    /// two Error diagnostics, `ComponentState::Failed(degradation)` and the
+    /// TUI failure notice. Shared by the supervisor's crash-restart arm and
+    /// PAN-611's managed-rigctld death recovery, which spend one budget.
+    /// The caller leaks its own `TxInhibitGuard`.
+    pub(crate) async fn report_restart_budget_exhausted(
+        &mut self,
+        component_id: ComponentId,
+        degradation: &str,
+    ) {
+        warn!(
+            "Component {} exceeded restart budget -- degrading",
+            component_id
+        );
+        crate::coordinator::tx::emit_diagnostic(
+            &self.message_bus,
+            "supervisor",
+            pancetta_core::DiagnosticLevel::Error,
+            format!(
+                "{} restarted too many times -- giving up, needs a manual restart",
+                component_id
+            ),
+            None,
+        )
+        .await;
+        let mut status_map = self.component_status.write().await;
+        if let Some(status) = status_map.get_mut(&component_id) {
+            status.state = ComponentState::Failed(degradation.to_string());
+        }
+        drop(status_map);
+        crate::coordinator::tx::emit_diagnostic(
+            &self.message_bus,
+            "supervisor",
+            pancetta_core::DiagnosticLevel::Error,
+            format!("{component_id} {degradation}"),
+            None,
+        )
+        .await;
+        self.notify_tui_of_failure(component_id, degradation).await;
     }
 
     /// Best-effort immediate TUI notification of a component transitioning
