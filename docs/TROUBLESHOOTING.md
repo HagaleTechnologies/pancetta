@@ -87,3 +87,29 @@ If `rigctld` itself works (`rigctld -m 1042 -r /dev/tty... -s 38400`)
 but Pancetta refuses to spawn it, check the log line that begins
 `Refusing to spawn rigctld with suspicious port path` — Pancetta now
 allow-lists `/dev/tty*`, `/dev/cu.*`, `COM<N>`, and `host:port` only.
+
+### `rigctld` died mid-session
+
+When the `rigctld` that Pancetta started exits while the station runs,
+Pancetta recovers it by itself (PAN-611), including under `--headless`:
+
+- The log gets one WARN, `Managed rigctld exited (<status>) — recovering
+  rig control automatically`. TX is inhibited while the link is down.
+- Within about a minute (the next 5 s health check plus the bind wait),
+  Pancetta stops the dead child, unkeys, and starts a new `rigctld`.
+- When CAT answers the new child, the log gets one INFO, `Managed rigctld
+  recovery complete — CAT restored, TX re-enabled`, and TX is allowed
+  again.
+
+Pancetta waits instead of respawning while PTT is active, and while a
+previous serial PTT line has not been confirmed low. It respawns as soon
+as that line is confirmed low.
+
+After five restarts in ten minutes Pancetta stops trying: the log and
+Diagnostics say `Hamlib restarted too many times — rig control failed,
+needs manual recovery`, and TX stays inhibited. Check the serial cable,
+the radio's power, and the `rigctld` lines in the log, then re-apply the
+rig with `i` in the TUI or restart the service.
+
+A `rigctld` you started yourself is never respawned by Pancetta; restart
+it, and Pancetta reconnects on its own.
