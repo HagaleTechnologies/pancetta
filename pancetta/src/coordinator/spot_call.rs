@@ -56,7 +56,7 @@ const SPOT_QSY_POLL: Duration = Duration::from_millis(100);
 /// `tx::send_ptt_command`, which sets bit 1 of `gain_tx_gate` once a key-down
 /// is enqueued; Hamlib clears it on a bus PTT-off the command loop saw
 /// acknowledged, or on an unkey the PTT safety watchdog forced and the rig
-/// acknowledged (PAN-635). Bits 2+ count key-downs mid-enqueue. Bit 0 is the
+/// acknowledged (PAN-634, PAN-635). Bits 2+ count key-downs mid-enqueue. Bit 0 is the
 /// receive-gain transition, which is not a key-down. Shared by the station
 /// agent's remote QSY refusal (PAN-252), the spot-call QSY (PAN-287), the
 /// TUI's TX badge and its manual PTT toggle (PAN-635).
