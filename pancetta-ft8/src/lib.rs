@@ -21,7 +21,7 @@
 //! - FCC Part 97 compliance (with the `transmit` feature)
 //!
 //! ## Data Flow
-//! `pancetta-dsp` (12kHz FT8 windows) -> **pancetta-ft8** -> coordinator (decoded messages)
+//! coordinator DSP worker (12kHz FT8 windows) -> **pancetta-ft8** -> coordinator (decoded messages)
 //!
 //! TX path: coordinator (message text) -> **pancetta-ft8** encoder/modulator -> `pancetta-audio` (baseband samples)
 //!
@@ -34,7 +34,7 @@
 //! - [`Ft8Modulator`] -- converts codeword to 8-GFSK audio samples
 //!
 //! ## Crate Relationships
-//! - Receives from: `pancetta-dsp` (processed audio windows)
+//! - Receives from: `pancetta` coordinator DSP worker (12 kHz audio windows)
 //! - Sends to: `pancetta` coordinator (decoded messages, TX audio)
 //!
 //! ## Decoding a full cycle

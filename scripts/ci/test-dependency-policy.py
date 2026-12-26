@@ -73,7 +73,7 @@ removed = {
     'pancetta-config': ['clap', 'validator'],
     'pancetta-core': ['thiserror'],
     'pancetta-hamlib': ['crossbeam-channel', 'num-traits', 'serde_json', 'tokio-util'],
-    'pancetta-dsp': ['num-traits', 'rustfft'],
+    'pancetta-dsp': ['num-traits', 'rustfft', 'rubato', 'biquad', 'realfft', 'num-complex', 'async-trait', 'crossbeam-channel', 'parking_lot', 'tokio', 'thiserror', 'tracing', 'tracing-subscriber', 'rand'],
     'pancetta-tui': ['thiserror', 'tokio-util'],
 }
 for member, names in removed.items():

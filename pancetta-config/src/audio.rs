@@ -86,9 +86,6 @@ pub struct BandwidthConfig {
     /// Enable bandwidth filtering
     pub enabled: bool,
 
-    /// Filter type (butterworth, chebyshev, etc.)
-    pub filter_type: String,
-
     /// Filter order
     pub order: u8,
 }
@@ -397,7 +394,6 @@ impl Default for BandwidthConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            filter_type: "butterworth".to_string(),
             order: 6,
         }
     }

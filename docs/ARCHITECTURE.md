@@ -15,7 +15,7 @@ Layer 0 — no internal deps (except the PAN-340 note below: config → hamlib's
          pure model resolver, itself core-only):
   pancetta-core    — shared types, error handling, offline DXCC entity resolver
   pancetta-audio   — real-time audio I/O (cpal + ringbuf)
-  pancetta-dsp     — DSP pipeline (FFT, filtering, resampling)
+  pancetta-dsp     — 48 kHz → 12 kHz anti-alias FIR decimator (PAN-320)
   pancetta-config  — configuration loading and validation; the file watch
                       live-applies selected autonomous policy, TX timing,
                       receive gain presets and remote-access consent and
@@ -95,8 +95,9 @@ This diagram is FT8-specific. The receive stage is the coordinator-owned
 `pancetta/src/coordinator/dsp.rs`: it downmixes capture frames to mono and
 subsamples every Nth sample to 12 kHz (4:1 at the default 48 kHz input; FT8
 sits well below the 6 kHz Nyquist, so the earlier FIR bandpass was removed).
-It does **not** use the reusable `pancetta-dsp::DspPipeline` or its bandpass
-filter; `pancetta-dsp` remains a separate FFT/filtering/resampling library.
+Its only use of `pancetta-dsp` is that crate's single component, the opt-in FIR
+decimator above (`decimation::DecimationFilter`); PAN-624 deleted the crate's
+unused pipeline, filters, AGC, ring buffer and resampler.
 
 Each FT8 slot is 15 seconds. The pipeline must decode and decide within the slot boundary.
 Multi-stream TX is supported: N simultaneous FT8 signals can be encoded into a single slot

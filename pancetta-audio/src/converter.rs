@@ -13,8 +13,8 @@ use std::collections::VecDeque;
 ///
 /// WARNING: This resampler performs NO anti-aliasing filtering. When
 /// downsampling (e.g. 48kHz -> 12kHz), it will produce aliased output.
-/// For FT8 audio decimation, use the DSP pipeline's FIR anti-alias
-/// filter (pancetta-dsp pipeline.rs) instead of this converter.
+/// For FT8 audio decimation, use the coordinator's decimation stage
+/// (`pancetta-dsp`'s FIR decimator) instead of this converter.
 /// This utility is only suitable for non-critical paths such as
 /// monitoring or UI-level metering.
 pub struct LinearResampler {

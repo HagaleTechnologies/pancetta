@@ -19,8 +19,8 @@
 //!
 //! ## Crate Relationships
 //! - Receives from: filesystem (TOML config files)
-//! - Sends to: all crates (`pancetta-audio`, `pancetta-ft8`, `pancetta-dsp`,
-//!   `pancetta-qso`, `pancetta-hamlib`, `pancetta-dx`, `pancetta-cqdx`, `pancetta`)
+//! - Sends to: all crates (`pancetta-audio`, `pancetta-ft8`, `pancetta-qso`,
+//!   `pancetta-hamlib`, `pancetta-dx`, `pancetta-cqdx`, `pancetta`)
 //!
 //! ## Features
 //!
