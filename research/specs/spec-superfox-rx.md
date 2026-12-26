@@ -83,11 +83,34 @@ GPL Reader pass (approved; see § Clean-room boundary):
   GPL files lived only in that session's ephemeral container.
 - Reader thread: clean-room extraction (prose only)
 
+Reader pass R2 (validation corrections, 2026-12-26):
+
+- [R2] A second reading of the same pinned commit, made to check findings
+  from the PAN-579 validation report.
+- Files (traceability only; NOT quoted), all already listed under R1:
+  `lib/superfox/sfox_demod.f90`, `lib/superfox/sfox_unpack.f90`,
+  `lib/superfox/qpc_decode2.f90` (the frequency shift before demodulation
+  only), `lib/superfox/twkfreq2.f90`, `lib/superfox/sfrx_sub.f90` (the
+  decode call and the reported frequency only), `lib/superfox/sfox_mod.f90`
+  (parameter definitions only).
+- [MSHV-NOTES] Also read: MSHV `README.txt`, the release-note section for
+  version 2.76.1 (2025-02-25), LZ2HV,
+  https://github.com/LZ2HV/MSHV/blob/main/README.txt. Prose release notes in
+  a GPL repository; paraphrased, NOT quoted. No MSHV source file was opened.
+- License: GPL-3.0 (WSJT-X); MSHV is GPL as well.
+- Reader date: 2026-12-26
+- Reader: the catalyst-agent session that ran the PAN-579 remediate phase on
+  2026-12-26 (model Claude Opus 5.5), also the editor of this spec's
+  corrections. Its copies of these files lived only in that session's
+  ephemeral container.
+- Reader thread: clean-room extraction (prose only)
+
 ## Sources and tags
 
 A sentence ending in a tag states a fact from that source. `[UG p.N]` and
-`[PERF p.N]` give the PDF page. `[R1: file]` names the WSJT-X file the Reader
-took the fact from, for traceability only; nothing from that file is quoted.
+`[PERF p.N]` give the PDF page. `[R1: file]` and `[R2: file]` name the WSJT-X
+file the Reader took the fact from, for traceability only; nothing from that
+file is quoted. `[MSHV-NOTES]` marks a paraphrase of MSHV's release notes.
 `[derived]` marks arithmetic on tagged facts, with the inputs named. A
 statement with no tag is this spec's own guidance or decision and says so.
 
@@ -114,10 +137,10 @@ statement with no tag is this spec's own guidance or decision and says so.
   SuperFox value tagged [R1] here comes from the Reader pass, not from public
   prose. Where to draw the line between a stated scalar and a withheld table
   is this spec's decision S1.
-- The decoder implementer must not open any file listed under [R1] above, any
-  other WSJT-X, JTDX or MSHV source, or the Reader's scratch material. They
-  may use: this spec; [UG], [PERF], [QEX], the RFCs and [LOOKUP3]; pancetta's
-  own MIT/Apache code; and recordings.
+- The decoder implementer must not open any file listed under [R1] or [R2]
+  above, any other WSJT-X, JTDX or MSHV source, or the Reader's scratch
+  material. They may use: this spec; [UG], [PERF], [QEX], the RFCs and
+  [LOOKUP3]; pancetta's own MIT/Apache code; and recordings.
 - Agent sessions share the name catalyst-agent, so the name alone cannot show
   that the implementer differs from the Reader. The decoder ticket's
   implementer must be a different person or a fresh agent session that never
@@ -308,12 +331,35 @@ Reader findings (R1, 2026-12-26):
   per symbol with no window, keeping the power in the 128 data-tone bins
   [R1: sfox_demod, qpc_decode2, twkfreq2]. Normalise all power values by
   their median [R1: sfox_demod].
-- Birdie suppression in the symbol spectra: find which bin holds the peak in
-  each symbol. A bin that is the peak in more than 12 symbols is treated as
-  interference and flattened to the median level in every symbol. The bin
-  for data value 0, next to the sync tone, is exempt. If the busiest run of
-  4 adjacent bins holds more than 20 peaks, a block of 8 bins starting one
-  bin below that run is flattened the same way [R1: sfox_demod].
+- Birdie suppression in the symbol spectra, as the pinned routine does it.
+  Number the 128 bins of a symbol spectrum by data value, 0 to 127, so bin v
+  holds tone v + 1 [R2: qpc_decode2, twkfreq2, sfox_demod]. The routine scans
+  152 spectrum columns: the 151 symbols, sync symbols included, plus an
+  all-zero column for the dropped codeword symbol 0. In each column it finds
+  the strongest bin among bins 1 to 127; bin 0, next to the sync tone, is
+  never searched. It then records each peak one bin low: a peak found in bin
+  k adds one to the counter of bin k - 1. The counter of bin 0, which
+  therefore holds the peaks found in bin 1, is cleared. Every bin whose
+  counter exceeds 12 is flattened to the median level (1 after the
+  normalisation above) in every column [R2: sfox_demod]. So an isolated
+  carrier in bin 6 that is the peak in 13 symbols flattens bin 5 and leaves
+  bin 6 untouched, and peaks found in bin 1 are never acted on [derived:
+  R2 indexing].
+- Wideband interference, from the same counters: total the counters over
+  every run of 4 adjacent counter positions h to h + 3 (h = 0 to 123), which
+  holds the peaks found in bins h + 1 to h + 4. If the largest total exceeds
+  20, flatten 8 bins the same way: bins h - 1 to h + 6 when h is 1 or more,
+  bins 0 to 7 when h is 0, and bins 120 to 127 when h - 1 would pass 120
+  [R2: sfox_demod]. Measured in the bins where the peaks were found, the
+  block reaches two bins below the run and two bins above it, except at the
+  two edges [derived: R2 indexing].
+- A pancetta receiver follows both rules exactly as written above, one-bin
+  offset included (this spec's decision S5). The offset leaves an isolated
+  interfering bin in place and is probably unintended, but it also means
+  peaks found in bin 1, two tones above the sync tone, are never treated as
+  interference, which may matter for strong signals whose sync tone leaks
+  into nearby bins [derived: R2 indexing]. U12 tests a same-bin variant
+  before any departure.
 - Then drop the 24 sync symbols, leaving a 127 x 128 power matrix, and
   normalise by its median again [R1: sfox_demod].
 - Optional frequency smoothing: each symbol's 128 powers may be smoothed
@@ -491,15 +537,22 @@ Display rules [R1: sfox_unpack]:
   type 0.1 frame such as `K1ABC RR73; W9XYZ <KH7Z> -08` (the example in
   pancetta's own `CHANGELOG.md:177`) shows as two lines, one per Hound
   [derived].
-- A Hound slot may hold a CQ token (c28 can encode CQ); the receiver shows
-  `CQ <Fox>` at most once.
-- If the More CQs bit is set and no slot held a CQ, the receiver adds a
-  `CQ <Fox>` line.
+- The two CQ rules below apply only to the layouts that have Hound slots,
+  types 0 and 2. Type 3 has no Hound slots: the receiver shows its own lines
+  and goes straight to the password step, skipping both rules
+  [R2: sfox_unpack].
+- In types 0 and 2, a Hound slot may hold a CQ token (c28 can encode CQ);
+  the receiver shows `CQ <Fox>` at most once.
+- In types 0 and 2, if the More CQs bit is set and no slot held a CQ, the
+  receiver adds a `CQ <Fox>` line. A type 3 frame never gets this extra
+  line, whatever its More CQs bit says, because it already shows its own CQ
+  with the grid [R2: sfox_unpack].
 - Type 3 shows `CQ <Fox> <grid>` and then the free text on its own line if
   it is not empty. Type 2 shows the free text line and the up to four Hound
   lines.
-- With OTP display on, the receiver adds `$VERIFY$ <Fox> <code>`, with the
-  code zero-padded to 6 digits (§ 5).
+- With OTP display on, the receiver adds `$VERIFY$ <Fox> <code>` for every
+  message type, type 3 included, with the code zero-padded to 6 digits (§ 5)
+  [R2: sfox_unpack].
 
 Version compatibility [R1: NEWS]: from 2.7.0-rc7 on, unused payload fields
 are filled with fixed nonzero values, and the release notes warn that rc6 and
@@ -512,7 +565,8 @@ Public sources:
 
 - Each transmission includes a one-time password (OTP) that receiving
   software can use to check that the SuperFox is legitimate, so pirate
-  transmissions can be recognised [UG p.1].
+  transmissions can be recognised [UG p.1]. What a server match actually
+  shows is narrower; see "What a match shows" below.
 - The decoder tests the OTP; if it was valid at the time of transmission,
   the SuperFox callsign is marked "verified" [UG p.2].
 - Automatic verification sends the received OTP to a dedicated server, by
@@ -558,11 +612,24 @@ One-time password:
 - When it is computed: the Fox computes the code when it builds each
   SuperFox transmission and puts it in payload bits 307 to 326 (§ 4)
   [R1: mainwindow.cpp, sfox_pack].
-- What it proves: a TOTP binds the secret and a 30-second window only. It does
-  not cover the message content. A correct code shows that the transmitting
-  station (or anyone repeating its frame within the window) holds the
-  DXpedition's key; it does not show that the Hound list is genuine
-  [derived: RFC6238 inputs against the R1 payload].
+- What a match shows: a TOTP code is computed from the secret and the
+  30-second time step only [RFC6238 § 4]; the message content is not an
+  input [R1: otpgenerator.cpp, sfox_pack]. A server answer of VERIFIED
+  therefore shows only that the received 6-digit code equals the code the
+  server expects for that Fox callsign and time [UG p.2] [derived]. It does
+  not show that the station sending the received audio holds the key. A
+  station that relays a genuine frame's audio live, in the same slot, passes
+  the check (U7). A frame or code replayed in a later slot passes only if
+  the server accepts neighbouring time steps (U6): each 30 s step holds one
+  even slot, and the code can be read only after that slot's frame has
+  ended, so a copied code cannot reach the air again within its own step
+  [derived: UG p.1 slot timing, § 1 frame length]. A guessed code matches
+  about once in a million tries, more often if the server accepts
+  neighbouring steps (U6). It does not authenticate the decoded message
+  either: the Hound list, reports and free text are not covered [derived:
+  RFC6238 inputs against the R1 payload]. A pancetta display should say
+  that the code matched, not that the station or the message is
+  authenticated (guidance for the follow-up ticket).
 - Receiver display: the code shows zero-padded to 6 digits as
   `$VERIFY$ <Fox> <code>` [R1: sfox_unpack]. A code of 000000 is never sent
   to the server [R1: mainwindow.cpp].
@@ -576,8 +643,9 @@ One-time password:
   code and suffix.
 - Key material at the receiver: none. WSJT-X holds no key for verifying;
   every Hound-side check is a server round trip [R1: FoxVerifier.cpp,
-  mainwindow.cpp]. This settles research unknown 6 for WSJT-X; U8 keeps the
-  MSHV discrepancy below.
+  mainwindow.cpp]. This settles research unknown 6 for WSJT-X. The MSHV note
+  below explains why the [MSHV] catalog's key claim does not reopen it, and
+  U8 checks MSHV's Super Fox frames on the air.
 - Old-style Fox: the same OTP system also covers ordinary FT8 Fox-and-Hound,
   where the Fox sends the code inside an FT8 message of the form
   `<call>.<6 digits>` [R1: NEWS, mainwindow.cpp]. That is outside this spec
@@ -591,11 +659,25 @@ signature over the message [R1: sfox_pack, otpgenerator.cpp]. The guide
 calls it a one-time password and names no signature algorithm [UG p.1 to
 p.2]. The follow-up is "OTP display and verification".
 
-Discrepancy with [MSHV]: the MSHV catalog entry describes "a 16-character key
-emitted on the second slot". In WSJT-X the 16-character string is the Fox's
-secret seed, which is never transmitted; what goes on the air is the 6-digit
-code in every frame [R1: mainwindow.cpp, sfox_pack]. Unknown U8 tests
-whether MSHV differs on the air.
+MSHV note: the [MSHV] catalog entry describes "a 16-character key emitted on
+the second slot". MSHV's own 2.76.1 release notes tie that extra-slot
+emission to the OTP option of MSHV's multistream DXpedition protocol (its
+old-style Fox, which sends several concurrent FT8 streams). With that option
+on, the number of transmit slots grows by one, and with a one-slot limit the
+OTP goes out in a second slot [MSHV-NOTES]. "Slot" there means one of the
+concurrent streams, not a time slot [derived: MSHV-NOTES wording]. Super Fox
+is a sub-mode reached from inside that same DXpedition protocol, with its
+own option: the operator enters a 16-character OTP key in the network
+settings and turns on OTP transmission for Super Fox. The notes say nothing
+about Super Fox sending anything in a second slot, and they do not say
+whether the multistream option still adds one while Super Fox is on
+[MSHV-NOTES]. The catalog entry merges the two options. For Super Fox, the
+16-character key matches WSJT-X's 16-character secret seed, which is never
+transmitted; WSJT-X puts the 6-digit code in every frame [R1: mainwindow.cpp,
+sfox_pack]. The multistream extra slot resembles WSJT-X's old-style Fox
+verification message above, which is outside this spec. Whether MSHV's Super
+Fox frames match this spec's layout, password field included, and whether
+the multistream option adds anything while Super Fox is on, is Unknown U8.
 
 ## 6. Hound-side QSO flow (what receive-only support must do)
 
@@ -671,7 +753,10 @@ public prose"). Their disposition after R1:
   HMAC-SHA1, 30 s, 6 digits); scope settled in § 5 (time window and key
   only). The server's acceptance rules remain open as U6 and U7.
 - Research 6, key material at receivers: settled in § 5 for WSJT-X (none;
-  server only). The MSHV discrepancy remains open as U8.
+  server only). The [MSHV] catalog's second-slot key comes from the OTP
+  option of MSHV's multistream mode (§ 5, MSHV note); U8 checks MSHV's Super
+  Fox frames on the air, including whether that option acts while Super Fox
+  is on.
 - Research 7, even-slot coexistence damage: still open as U9.
 
 Open items:
@@ -749,27 +834,54 @@ Open items:
   is needed.
 
 - U7. Replay: whether the server accepts the same OTP for the same callsign
-  and time more than once. If it does, a pirate who repeats a real frame
-  within its 30 s window would show as verified (§ 5).
+  and time more than once. If it does, a pirate who relays a real frame
+  live, in the same slot, would show as verified (§ 5).
   How to test: black-box OTP probing. Query the same recorded valid
   triple twice, minutes apart, and compare the answers.
 
-- U8. Whether other implementations behave differently on the air. [MSHV]
-  reports a 16-character key emitted on the second slot, which R1 does not
-  show for WSJT-X.
-  How to test: binary-distribution inspection and recording analysis. Record
-  an MSHV practice SuperFox transmission, decode it with WSJT-X, and look for
-  any extra transmission in the following slot. Inspect the data files of a
-  WSJT-X binary distribution (not its source) for key material; none is
-  expected.
+- U8. Whether MSHV's Super Fox transmissions match this spec on the air,
+  password field included, and whether MSHV sends anything else alongside
+  them. The [MSHV] catalog's second-slot key comes from the OTP option of
+  MSHV's multistream DXpedition protocol, not from Super Fox (§ 5, MSHV
+  note), so the only open part is whether that option also acts while Super
+  Fox is on.
+  How to test: recording analysis against labeled recordings. Set MSHV to
+  Super Fox with a known Fox callsign, a made-up 16-character base32 OTP key
+  and OTP transmission on. Send known Hound lists, reports, free text and
+  More CQs settings into an audio loopback, and log each slot's UTC start
+  time and message content as the label. For every frame, check that (a)
+  WSJT-X in SuperHound mode decodes it to the labeled content, (b) the
+  password field equals the RFC 6238 code computed independently from the
+  made-up key and the slot start time, and (c) once a receiver built from
+  this spec exists, it decodes the same fields. Record each run twice, with
+  the multistream OTP option off and on, over 200 to 5000 Hz, and note any
+  transmission other than the Super Fox frame in either slot. A frame that
+  fails any check, or any extra transmission, is an interoperability
+  difference to record here. Repeat (a) and (c) on off-air captures of a
+  DXpedition known to run MSHV.
 
 - U9. Even-slot coexistence damage: whether the 750 to 2262 Hz SuperFox
-  signal makes pancetta's FT8 decoder lose or corrupt decodes, or produce
+  signal makes pancetta's FT8 decoder miss or corrupt decodes, or produce
   false ones, in the even slots it covers.
-  How to test: off-air decode attribution. Record a band segment during a
-  live SuperFox operation (the ticket's external step), decode it with
-  pancetta at HEAD, and attribute losses and false decodes by slot parity
-  and by frequency inside and outside 750 to 2262 Hz.
+  How to test: a controlled mix with labeled frames. The labels are even-slot
+  FT8 audio whose messages are known: frames from an independent generator
+  (WSJT-X's own FT8 transmitter, per the PAN-259 fixture rule) at logged
+  frequencies, time offsets and SNRs spread over 200 to 3000 Hz, or recorded
+  even slots with no SuperFox present, labeled by the decodes pancetta and
+  jt9 agree on. The interferer must be clean: a SuperFox signal from WSJT-X's
+  practice transmitter into an audio loopback, with no band noise or other
+  stations in it. An off-air capture (the ticket's external step) brings its
+  own noise and FT8 signals, which would count as damage, so it serves only
+  as a later check of the levels to test. Decode each slot with pancetta at
+  HEAD twice, once as it is and once with the SuperFox signal added at
+  several levels, everything else identical. The clean
+  decode of the same input is the control, so a difference in band activity
+  between slots cannot pass for damage. For each level, and separately for
+  frequencies inside and outside 750 to 2262 Hz, count: missed (a label
+  decoded clean but not mixed), corrupted (a mixed decode at a label's
+  frequency and time with a different message) and false (a mixed decode
+  that matches no label and is absent from the clean decode). Labels the
+  clean decode already misses are reported as the baseline, not as damage.
 
 - U10. SNR calibration and sensitivity parity: whether a clean-room receiver
   reports the same SNR as WSJT-X and reaches the published sensitivity (above
@@ -784,6 +896,22 @@ Open items:
   the verifier changed after the R1 commit, appended to this file as a dated
   version note, and a recording from a current-release Fox is decoded with a
   receiver built from this spec.
+
+- U12. Birdie suppression offset: whether a same-bin variant decodes more
+  frames than the pinned rule (§ 3, decision S5). The variant counts each
+  peak in the bin where it was found, still ignores peaks found in bin 1,
+  flattens a found bin whose count exceeds 12, and flattens the 8 bins from
+  two below to two above the busiest run of 4 found bins (clipped to bins 0
+  to 127) when that run holds more than 20 peaks.
+  How to test: recording analysis with a labeled control. Record
+  practice-transmitter frames with logged content through an audio
+  loopback. Make three sets: the frames as they are; copies with a
+  steady carrier added on a data-tone frequency at several levels; and
+  strong copies (high SNR) with small frequency offsets of a fraction of a
+  tone and no carrier. Decode every copy with both variants and count, per
+  set and variant, the frames whose decoded content matches the label with
+  the check value passing. Adopt the variant only if it decodes at least as
+  many frames as the pinned rule in every set.
 
 ## Decisions recorded in this spec
 
@@ -801,9 +929,23 @@ Open items:
 - S3. OTP, not digital signature, in all follow-up work (§ 5).
 - S4. Receive only. Pancetta never transmits SuperFox (ticket out of scope).
   A test-only signal generator is allowed once U1 and U2 are settled.
+- S5. Birdie suppression follows the pinned rule of § 3, one-bin offset
+  included, until U12 shows that a same-bin variant decodes at least as many
+  frames. Reason: the pinned rule is the behaviour WSJT-X ships, so it keeps
+  decodes comparable with WSJT-X (U10), and its offset also keeps peaks found
+  in bin 1 from being treated as interference.
 
 ## Version notes
 
 - 2026-12-26: first version. Public prose ([UG], [PERF]) and Reader pass R1
   over WSJT-X master `b4f9a431bcf6449df8f37b56de79d48b665b044c`. Later
   readings are appended as dated notes; earlier text is not rewritten.
+- 2026-12-26, validation corrections (Reader pass R2), made before the first
+  version merged, so they replace the wrong text in place. § 3 birdie
+  suppression now states the pinned routine's one-bin offset; decision S5
+  keeps it and U12 tests a same-bin variant. § 4 display rules limit the CQ
+  rules to types 0 and 2. § 5 "What a match shows" no longer claims that a
+  matching code proves the sender holds the key. The MSHV note and U8
+  separate MSHV's multistream OTP option from Super Fox; R2 read MSHV's
+  release notes for this, not its source. U9 now measures damage against
+  labeled frames, a clean interferer and a clean control.
