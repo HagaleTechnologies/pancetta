@@ -19,8 +19,8 @@ links:
 Since PAN-612 the local gateway serves its router through its own accept loop
 (`serve::serve_gateway`), not `axum::serve`. It holds at most 16 sockets, closes
 a socket that has not sent a complete request head within 5 s, and drops an
-authenticated client whose write has been blocked for 30 s. Six traps sit in
-that small loop.
+authenticated client whose socket has accepted no bytes for 30 s. Seven traps
+sit in that small loop.
 
 ## Symptom
 
@@ -56,18 +56,34 @@ it breaks the upgrade.
 
 ## Gotcha: the send deadline needs full kernel buffers
 
-The 30 s deadline bounds a blocked write, not a quiet peer. A write blocks only
-after the peer's receive buffer and the gateway's send buffer are full, about
-11 MiB on Linux loopback. On the real feed (a few KB per second) a stalled LAN
-peer is dropped only after those buffers fill. There is no ping/pong keepalive
-by design.
+The 30 s deadline counts from the last byte the socket accepted, not from the
+start of a send, and not from a quiet peer's last read. `PermitIo` stamps
+`WriteProgress` on every write that moves bytes, and `send_bounded` reads it
+through a request extension. Progress stops only after the peer's receive
+buffer and the gateway's send buffer are full, about 11 MiB on Linux loopback.
+On the real feed (a few KB per second) a stalled LAN peer is dropped only
+after those buffers fill. A per-send `tokio::time::timeout` would give an
+already stalled client a fresh 30 s at its next event. `send_bounded` polls
+the send before the deadline, so an idle healthy client still takes its next
+event. Pongs that tungstenite queues while reading count as progress too.
+There is no ping/pong keepalive by design.
+
+## Gotcha: shutdown must wait for the HTTP phase
+
+`axum::serve`'s graceful shutdown waited for its connection tasks. Every
+pre-upgrade task holds a `watch::Receiver`; `serve_gateway` sends on the
+channel, then awaits `Sender::closed()`, which completes when the last of those
+tasks has ended. A half-sent request survives hyper's graceful shutdown until
+its header deadline, so returning straight after the signal leaves it open.
 
 ## Gotcha: the tests must be portable
 
 The macOS suite and the Windows lane run `connection_limits_tests`. Never read
 `/proc`. Count EOF or a reset as "closed". Bound every wait. The stalled-reader
 test pushes large events until the drop happens, within a bound, because kernel
-buffer sizes differ by OS.
+buffer sizes differ by OS. The tests that need full buffers before any event
+use a raw WebSocket with a small receive buffer that floods pings and never
+reads, so the gateway's pongs fill the buffers.
 
 ## Gotcha: accept errors must not reach the supervisor
 

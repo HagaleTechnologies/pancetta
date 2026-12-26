@@ -1,7 +1,7 @@
 //! PAN-612: the gateway holds a bounded number of connections. A silent or
 //! half-sent request is closed at the header deadline, a connection beyond
-//! the cap is dropped with no bytes, and a client that stops reading is
-//! dropped at the send deadline, freeing its slot.
+//! the cap is dropped with no bytes, and a client whose socket has accepted
+//! nothing for the send deadline is dropped, freeing its slot.
 //!
 //! Portable across the Linux, macOS and Windows lanes: no `/proc` reads, EOF
 //! or a reset both count as "closed", and every wait is bounded.
@@ -105,6 +105,74 @@ fn tx_status_event(frame: &ServerFrame) -> bool {
             event: ServerEvent::TxStatus { active: true }
         }
     )
+}
+
+/// Upgrade a raw TCP stream to a WebSocket by hand, so the test controls
+/// every byte read and written. Its receive buffer is small, so whatever the
+/// gateway writes and the test never reads fills the socket buffers quickly
+/// on every OS.
+async fn raw_websocket(addr: SocketAddr) -> TcpStream {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut stream = socket.connect(addr).await.unwrap();
+    stream
+        .write_all(
+            format!(
+                "GET /ws HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\n\
+                 Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    // One byte at a time, so nothing past the response head is consumed.
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+            .await
+            .expect("upgrade response deadline")
+            .unwrap();
+        assert_eq!(n, 1, "gateway closed during the upgrade");
+        head.push(byte[0]);
+    }
+    assert!(
+        head.starts_with(b"HTTP/1.1 101"),
+        "{}",
+        String::from_utf8_lossy(&head)
+    );
+    stream
+}
+
+/// A client frame (FIN set) masked with an all-zero key, so the payload goes
+/// on the wire unchanged.
+fn masked_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x80 | opcode];
+    match u8::try_from(payload.len()) {
+        Ok(len) if len <= 125 => frame.push(0x80 | len),
+        _ => {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
+        }
+    }
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+/// Ping the gateway without reading a byte back, until `total` bytes are
+/// written, a write fails or `until` passes. The gateway answers every ping
+/// with a pong, so its unread pongs fill the socket buffers.
+async fn flood_pings(stream: &mut TcpStream, total: usize, until: tokio::time::Instant) {
+    let batch = masked_frame(0x9, &[0; 125]).repeat(8192);
+    let mut written = 0;
+    while written < total {
+        match tokio::time::timeout_at(until, stream.write_all(&batch)).await {
+            Ok(Ok(())) => written += batch.len(),
+            Ok(Err(_)) | Err(_) => return,
+        }
+    }
 }
 
 /// Scenario 1: a connection that never sends a request is closed.
@@ -281,6 +349,106 @@ async fn stalled_reader_is_dropped_and_its_slot_freed() {
     let _newcomer = authenticated_client_when_slot_frees(addr, Duration::from_secs(10)).await;
 }
 
+/// Scenario 3, timed as the ticket states it: a client whose socket has
+/// accepted no data for the send deadline is dropped as soon as the next
+/// event is due, not a whole deadline after that event, while a healthy
+/// client that sat idle just as long keeps receiving.
+#[tokio::test]
+async fn already_stalled_reader_is_dropped_when_the_next_event_is_due() {
+    let send_timeout = Duration::from_secs(2);
+    let gateway_limits = GatewayLimits {
+        max_connections: 2,
+        header_read_timeout: Duration::from_secs(60),
+        send_timeout,
+    };
+    let (addr, evt_tx) = spawn(gateway_limits).await;
+
+    let mut healthy = authenticated_client(addr).await;
+    let mut stalled = raw_websocket(addr).await;
+    stalled
+        .write_all(&masked_frame(0x1, hello_text(Some(TEST_TOKEN)).as_bytes()))
+        .await
+        .unwrap();
+    let subscribed_by = tokio::time::Instant::now() + Duration::from_secs(5);
+    while evt_tx.receiver_count() < 2 {
+        assert!(
+            tokio::time::Instant::now() < subscribed_by,
+            "raw client never authenticated"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // It reads nothing back, the Welcome included, and its pings make the
+    // gateway write pongs until the socket buffers are full. No event is
+    // sent, so no send to it is in progress.
+    flood_pings(
+        &mut stalled,
+        16 << 20,
+        tokio::time::Instant::now() + Duration::from_secs(10),
+    )
+    .await;
+    // Idle past the send deadline: the stalled socket has now accepted
+    // nothing for longer than it, and the healthy one has had nothing to take.
+    tokio::time::sleep(send_timeout + Duration::from_millis(500)).await;
+    assert_eq!(
+        evt_tx.receiver_count(),
+        2,
+        "a client was dropped while no event was due"
+    );
+
+    evt_tx.send(ServerEvent::TxStatus { active: true }).unwrap();
+    let due = tokio::time::Instant::now();
+    assert!(
+        tx_status_event(&next_frame(&mut healthy).await),
+        "a healthy client idle past the send deadline must not be dropped"
+    );
+    while evt_tx.receiver_count() > 1 {
+        assert!(
+            due.elapsed() < send_timeout / 2,
+            "the already stalled client was not dropped when the event came due"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let _newcomer = authenticated_client_when_slot_frees(addr, Duration::from_secs(10)).await;
+    drop(stalled);
+}
+
+/// A refused hello's Close write gets only what is left of the hello
+/// deadline: an unauthenticated peer that stopped reading frees its slot by
+/// that deadline, not after the authenticated send deadline.
+#[tokio::test]
+async fn unauthenticated_peer_that_stopped_reading_is_gone_by_the_hello_deadline() {
+    let hello_timeout = Duration::from_secs(3);
+    let gateway_limits = GatewayLimits {
+        max_connections: 1,
+        header_read_timeout: Duration::from_secs(60),
+        // Far past this test's bounds: the refusal's Close must not get it.
+        send_timeout: Duration::from_secs(120),
+    };
+    let (addr, _evt_tx) = spawn_gateway_shared(
+        Arc::new(RwLock::new(empty_snapshot())),
+        &[],
+        hello_timeout,
+        gateway_limits,
+    )
+    .await;
+
+    let mut peer = raw_websocket(addr).await;
+    let upgraded = tokio::time::Instant::now();
+    // Pings but no hello, reading nothing back: the gateway's pongs fill the
+    // socket buffers, so the Close it owes at the hello deadline cannot be
+    // written.
+    flood_pings(&mut peer, 16 << 20, upgraded + hello_timeout).await;
+
+    let _client =
+        authenticated_client_when_slot_frees(addr, Duration::from_secs(3) + hello_timeout).await;
+    assert!(
+        upgraded.elapsed() < hello_timeout + Duration::from_secs(3),
+        "the unauthenticated peer held its slot past the hello deadline"
+    );
+    drop(peer);
+}
+
 /// The numbers `docs/CONFIG.md` states are the numbers production uses.
 #[test]
 fn production_limits_match_the_documented_values() {
@@ -320,6 +488,51 @@ async fn serve_gateway_returns_after_the_shutdown_flag_is_set() {
         .expect("serve_gateway did not return within 5 s of shutdown")
         .expect("serve_gateway task panicked");
     assert!(result.is_ok());
+}
+
+/// Graceful shutdown as `axum::serve` had it: the loop returns only once
+/// every connection still in its HTTP phase has closed, so no half-sent
+/// request is left open behind a server that reported itself stopped.
+#[tokio::test]
+async fn serve_gateway_waits_for_http_connections_before_returning() {
+    let gateway_limits = limits(MAX_CONNECTIONS, Duration::from_millis(1500));
+    let (state, _evt_tx) = test_state(
+        Arc::new(RwLock::new(empty_snapshot())),
+        &[],
+        Duration::from_secs(5),
+        gateway_limits,
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let server = tokio::spawn(serve::serve_gateway(
+        listener,
+        build_router(state),
+        gateway_limits,
+        shutdown.clone(),
+    ));
+
+    // A request head with no blank line: a graceful shutdown cannot close it
+    // early, only its header deadline can.
+    let mut partial = TcpStream::connect(addr).await.unwrap();
+    partial
+        .write_all(b"GET /ws HTTP/1.1\r\nHost: x\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    shutdown.store(true, Ordering::Release);
+    let result = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("serve_gateway did not return within 5 s of shutdown")
+        .expect("serve_gateway task panicked");
+    assert!(result.is_ok());
+    assert_closed_without_bytes(
+        &mut partial,
+        Duration::from_millis(100),
+        "half-sent request after the server returned",
+    )
+    .await;
 }
 
 /// axum's accept policy, which the loop copies: only connection-level errors

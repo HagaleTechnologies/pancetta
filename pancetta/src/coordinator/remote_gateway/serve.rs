@@ -14,14 +14,17 @@
 //! The whole HTTP phase is bounded by the same deadline: a connection that
 //! has not upgraded to a WebSocket within it is dropped, so no peer can hold a
 //! slot by repeating cheap requests on a keep-alive connection.
+//! The IO wrapper also stamps [`WriteProgress`] whenever the socket accepts
+//! bytes, so the WebSocket handler can drop a client whose socket has
+//! accepted nothing for the send deadline.
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::Router;
+use axum::{Extension, Router};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -44,10 +47,14 @@ const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(60);
 /// Serve `router` on `listener` until `shutdown` is set, holding at most
 /// `limits.max_connections` sockets at once.
 ///
-/// Returns `Ok(())` only once the shutdown flag is set. Accept errors are
-/// never returned: connection-level ones retry at once and anything else
-/// (a descriptor shortage included) is logged and retried after 1 s, so a
-/// shortage cannot become a supervisor restart that rebinds the port.
+/// Returns `Ok(())` only once the shutdown flag is set and every connection
+/// still in its HTTP phase has finished, as `axum::serve`'s graceful shutdown
+/// did; each of those is bounded by the header deadline (the coordinator's
+/// shutdown join may abort this task sooner, as it could `axum::serve`).
+/// Accept errors are never returned: connection-level ones retry at once and
+/// anything else (a descriptor shortage included) is logged and retried after
+/// 1 s, so a shortage cannot become a supervisor restart that rebinds the
+/// port.
 pub(crate) async fn serve_gateway(
     listener: TcpListener,
     router: Router,
@@ -56,9 +63,10 @@ pub(crate) async fn serve_gateway(
 ) -> anyhow::Result<()> {
     let permits = Arc::new(Semaphore::new(limits.max_connections));
     let mut refusals = RefusalLog::default();
-    // Dropping `stop_tx` on return asks every pre-upgrade connection to
-    // finish gracefully, as `with_graceful_shutdown` did. Upgraded WebSockets
-    // already live in their own tasks, exactly as under `axum::serve`.
+    // Every pre-upgrade connection task holds a `stop_rx` clone: a send asks
+    // it to finish gracefully, and the sender reports closed once all of them
+    // have ended. Upgraded WebSockets hold none and live on in their own
+    // tasks, exactly as under `axum::serve`.
     let (stop_tx, stop_rx) = watch::channel(());
     let shutdown_wait = wait_for_shutdown(shutdown);
     tokio::pin!(shutdown_wait);
@@ -91,19 +99,25 @@ pub(crate) async fn serve_gateway(
             }
             continue;
         };
+        let progress = WriteProgress::new();
         spawn_connection(
             PermitIo {
                 inner: stream,
                 _permit: permit,
+                progress: progress.clone(),
             },
-            router.clone(),
+            router.clone().layer(Extension(progress)),
             limits.header_read_timeout,
             stop_rx.clone(),
         );
     }
 
     drop(listener);
-    drop(stop_tx);
+    // Ask the pre-upgrade connections to finish, then wait for them, as
+    // `with_graceful_shutdown` did. Each ends by its upgrade deadline.
+    drop(stop_rx);
+    let _ = stop_tx.send(());
+    stop_tx.closed().await;
     Ok(())
 }
 
@@ -191,6 +205,37 @@ impl RefusalLog {
     }
 }
 
+/// When a connection's socket last accepted bytes from the gateway
+/// (PAN-612). [`PermitIo`] stamps it on every write that moves at least one
+/// byte; the WebSocket handler reads it, through a request extension, to
+/// drop a client whose socket has accepted nothing for the send deadline.
+#[derive(Clone)]
+pub(crate) struct WriteProgress {
+    origin: Instant,
+    /// Nanoseconds from `origin` to the last write that moved bytes.
+    last_nanos: Arc<AtomicU64>,
+}
+
+impl WriteProgress {
+    /// Starts as if the socket accepted bytes now (at accept).
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            last_nanos: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn note(&self) {
+        let nanos = u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.last_nanos.fetch_max(nanos, Ordering::Relaxed);
+    }
+
+    /// The last time the socket accepted bytes.
+    pub(crate) fn last(&self) -> Instant {
+        self.origin + Duration::from_nanos(self.last_nanos.load(Ordering::Relaxed))
+    }
+}
+
 /// A TCP stream that holds its connection-cap permit for as long as the
 /// stream itself lives. hyper's upgradeable connection future completes at a
 /// WebSocket upgrade and hands the IO to the upgraded socket, so a permit held
@@ -198,6 +243,18 @@ impl RefusalLog {
 struct PermitIo {
     inner: TcpStream,
     _permit: OwnedSemaphorePermit,
+    progress: WriteProgress,
+}
+
+impl PermitIo {
+    fn noted(&self, polled: Poll<io::Result<usize>>) -> Poll<io::Result<usize>> {
+        if let Poll::Ready(Ok(n)) = &polled {
+            if *n > 0 {
+                self.progress.note();
+            }
+        }
+        polled
+    }
 }
 
 impl AsyncRead for PermitIo {
@@ -216,7 +273,9 @@ impl AsyncWrite for PermitIo {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.inner).poll_write(cx, buf);
+        this.noted(polled)
     }
 
     fn poll_write_vectored(
@@ -224,7 +283,9 @@ impl AsyncWrite for PermitIo {
         cx: &mut Context<'_>,
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.inner).poll_write_vectored(cx, bufs);
+        this.noted(polled)
     }
 
     fn is_write_vectored(&self) -> bool {

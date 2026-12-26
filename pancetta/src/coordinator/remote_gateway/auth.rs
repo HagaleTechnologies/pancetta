@@ -16,8 +16,10 @@ pub(crate) const MAX_CONNECTIONS: usize = 16;
 /// within this is closed (also between keep-alive requests). Matches
 /// [`HELLO_TIMEOUT`], so an unauthenticated socket is gone within ~10 s.
 pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// PAN-612: an authenticated client whose socket write has been blocked this
-/// long (it stopped reading) is dropped without a Close frame.
+/// PAN-612: an authenticated client whose socket has accepted no bytes for
+/// this long (it stopped reading) is dropped without a Close frame once a
+/// write to it is due: at once if it was already stalled, otherwise when a
+/// blocked write reaches this deadline.
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Connection-level admission limits (PAN-612). Production always uses

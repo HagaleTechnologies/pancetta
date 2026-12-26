@@ -1520,8 +1520,11 @@ The gateway holds at most 16 concurrent TCP connections, authenticated or not.
 A further connection is accepted and closed immediately, with no bytes sent. A
 connection that has not sent a complete request head within 5 seconds is closed,
 and so is one that has not upgraded to a WebSocket within 5 seconds.
-An authenticated client whose socket stops accepting data is closed once a write
-to it has been blocked for 30 seconds. Both free the connection's slot. These
+A connection that fails authentication is closed by the end of the 5-second
+hello window; the 1008 Close is skipped if its socket cannot take it by then.
+An authenticated client whose socket has accepted no data for 30 seconds is
+closed when the next write to it is due, or when a write already blocked reaches
+that 30 seconds. All of these free the connection's slot. These
 limits are constants, not configuration keys; like the other gateway settings
 they take effect on restart.
 

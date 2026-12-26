@@ -3,7 +3,8 @@
 //! Authenticated clients receive the v1 snapshot and live deltas over ws://.
 //! Inbound commands remain ignored; TLS (wss) is deferred. Connections are
 //! bounded (PAN-612): at most 16 at once, a 5 s deadline for a complete
-//! request head, and a 30 s deadline on a blocked write to a client.
+//! request head, and a client whose socket has accepted no bytes for 30 s is
+//! dropped when a write to it is due.
 pub(crate) mod auth;
 pub(crate) mod serve;
 pub(crate) mod translate;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -104,6 +105,7 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
     State(state): State<GatewayState>,
+    progress: Option<Extension<serve::WriteProgress>>,
 ) -> Response {
     if !state.auth.origin_allowed(headers.get(header::ORIGIN)) {
         let origin = headers
@@ -115,14 +117,14 @@ async fn ws_handler(
     }
     ws.max_message_size(auth::MAX_INBOUND_BYTES)
         .max_frame_size(auth::MAX_INBOUND_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, state))
+        .on_upgrade(move |socket| handle_socket(socket, state, progress.map(|p| p.0)))
 }
 
 async fn await_authenticated_hello(
     socket: &mut WebSocket,
     auth: &auth::GatewayAuth,
+    deadline: tokio::time::Instant,
 ) -> Result<(), auth::AuthFailure> {
-    let deadline = tokio::time::Instant::now() + auth.hello_timeout;
     loop {
         match tokio::time::timeout_at(deadline, socket.recv()).await {
             Err(_) => return Err(auth::AuthFailure::NoHelloInTime),
@@ -139,23 +141,53 @@ async fn await_authenticated_hello(
 
 /// One send to an authenticated client, bounded by `send_timeout` (PAN-612).
 /// Returns `false` when the caller must drop the client: the send failed, or
-/// the write stayed blocked past the deadline because the client stopped
-/// reading. No Close frame follows a deadline: it would block on the same
-/// stalled socket. Dropping the socket frees its broadcast subscription and
-/// its connection slot.
-async fn send_bounded(socket: &mut WebSocket, text: String, send_timeout: Duration) -> bool {
-    match tokio::time::timeout(send_timeout, socket.send(Message::Text(text.into()))).await {
-        Ok(Ok(())) => true,
-        Ok(Err(_)) => false,
-        Err(_) => {
-            warn!("remote_gateway dropped a client that stopped reading (send deadline elapsed)");
-            false
+/// the socket has accepted no bytes for `send_timeout` because the client
+/// stopped reading. The deadline runs from the last time the socket accepted
+/// bytes (`progress`), not from the start of this send, so a client that was
+/// already stalled when this write came due is dropped at once, while a send
+/// the socket keeps accepting bytes for is never cut off. Without `progress`
+/// (a router served outside [`serve::serve_gateway`]) it runs from the start
+/// of the send. No Close frame follows a deadline: it would block on the
+/// same stalled socket. Dropping the socket frees its broadcast subscription
+/// and its connection slot.
+async fn send_bounded(
+    socket: &mut WebSocket,
+    text: String,
+    send_timeout: Duration,
+    progress: Option<&serve::WriteProgress>,
+) -> bool {
+    let started = tokio::time::Instant::now();
+    let last_progress = || progress.map_or(started, serve::WriteProgress::last);
+    let send = socket.send(Message::Text(text.into()));
+    tokio::pin!(send);
+    loop {
+        let deadline = last_progress() + send_timeout;
+        tokio::select! {
+            // The send goes first, so a socket with room takes the write even
+            // when the last progress is older than the deadline.
+            biased;
+            result = &mut send => return result.is_ok(),
+            () = tokio::time::sleep_until(deadline) => {
+                if last_progress() + send_timeout > tokio::time::Instant::now() {
+                    continue;
+                }
+                warn!("remote_gateway dropped a client that stopped reading (send deadline elapsed)");
+                return false;
+            }
         }
     }
 }
 
-async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
-    if let Err(why) = await_authenticated_hello(&mut socket, &state.auth).await {
+async fn handle_socket(
+    mut socket: WebSocket,
+    state: GatewayState,
+    progress: Option<serve::WriteProgress>,
+) {
+    // The admission deadline: the hello must arrive by it, and a refusal's
+    // Close write gets only what is left of it (PAN-612).
+    let admission_deadline = tokio::time::Instant::now() + state.auth.hello_timeout;
+    if let Err(why) = await_authenticated_hello(&mut socket, &state.auth, admission_deadline).await
+    {
         warn!(
             "remote_gateway closed a connection that did not authenticate ({})",
             why.as_str()
@@ -164,14 +196,16 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
         // errored (e.g. an oversized first frame) — the write would be
         // pointless or fail, and 1008 "authentication required" would
         // mislabel a size/protocol failure.
-        // The Close write is bounded like every other send (PAN-612): a peer
-        // that stopped reading must not hold its connection slot here.
+        // The Close write gets only what is left of the admission deadline
+        // (PAN-612), so an unauthenticated socket stays within the header
+        // plus hello window: past the deadline (no hello in time) it is
+        // attempted once and skipped if the socket cannot take it at once.
         if !matches!(
             why,
             auth::AuthFailure::ClosedBeforeHello | auth::AuthFailure::ConnectionErrorBeforeHello
         ) {
-            let _ = tokio::time::timeout(
-                state.limits.send_timeout,
+            let _ = tokio::time::timeout_at(
+                admission_deadline,
                 socket.send(Message::Close(Some(CloseFrame {
                     code: close_code::POLICY,
                     reason: "authentication required".into(),
@@ -198,7 +232,14 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
         Ok(txt) => {
             // axum 0.8: Message::Text wraps axum::extract::ws::Utf8Bytes;
             // String implements Into<Utf8Bytes>.
-            if !send_bounded(&mut socket, txt, state.limits.send_timeout).await {
+            if !send_bounded(
+                &mut socket,
+                txt,
+                state.limits.send_timeout,
+                progress.as_ref(),
+            )
+            .await
+            {
                 return;
             }
         }
@@ -213,7 +254,14 @@ async fn handle_socket(mut socket: WebSocket, state: GatewayState) {
             ev = rx.recv() => match ev {
                 Ok(event) => {
                     if let Ok(txt) = serde_json::to_string(&ServerFrame::event(event)) {
-                        if !send_bounded(&mut socket, txt, state.limits.send_timeout).await {
+                        if !send_bounded(
+                            &mut socket,
+                            txt,
+                            state.limits.send_timeout,
+                            progress.as_ref(),
+                        )
+                        .await
+                        {
                             break;
                         }
                     }
