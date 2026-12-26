@@ -2090,6 +2090,24 @@ Gate evidence, `python3 scripts/opt_gate.py run --base origin/main --budgets unl
 
 Delivered counts are medians over the three runs. No budgeted run lost a decode. Both runs were measured before the branch merged PAN-591 (#881), which changes FT4 budgeting only. Not measured here: the maintainer's 40-window off-air corpus, the FT4 corpus, the hard-200 scorecard, and a Raspberry Pi 5 or Apple Silicon host; those are the pre-merge checks in the PAN-584 plan.
 
+## The layered BP sweep inlines its atanh step (PAN-586, 2026-12-26)
+
+`LdpcDecoder::layered_bp_sweep` now selects the atanh variant in a wrapper and calls a const-generic sweep body. The choice happens once per sweep, outside its check and edge loops. The body calls the same atanh helper as before and keeps the floating-point operation order. It leaves the quadratic check-node product recompute in place. No `mul_add` was introduced. The exact branch's `logf` call remains. The bit-identity test compares the `total` and `c2v` bit patterns after every one of 100 sweeps for both atanh variants and MinSum. The x86-64 gate below checks delivered decodes too. A Raspberry Pi 5 and Apple Silicon still need the same check, since their default target may handle floating-point operations differently.
+
+A non-stripped release disassembly showed a 4,495-byte sweep with 7 indirect atanh calls before the change. After the change it showed a 10,003-byte sweep, 0 calls naming `fast_atanh` and 0 non-`logf` indirect calls. The flooding paths still use function pointers and keep the atanh symbols in the binary; the check inspects calls from the layered sweep.
+
+The in-container gate used the 13 repository fixture recordings, one rayon worker, production windows and five alternating runs per side. The unlimited-budget reference, native and delivered sets matched: 0 lost, 0 gained, and 0.00 dB SNR and 0.00 Hz frequency difference across 214 shared decodes. The gate reported `RESULT: PASS`. A same-build three-run control moved from 1069 to 1054 ms (−1.4 %), below the measured win.
+
+| Budget | CPU per window, base → head | Sweep trials done, base → head | Delivered, base → head |
+|---|---:|---:|---:|
+| Unlimited | 1284 → 1138 ms (−11.3 %) | 37,343 → 37,343 | 75 → 75 |
+| 1000 ms | 836 → 808 ms (−3.3 %) | 25,558 → 28,145 | 73 → 73 median |
+| 250 ms | 280 → 271 ms (−3.3 %) | 8,508 → 9,244 | 70 → 70 median |
+
+The product rewrite was measured and rejected. Prefix-continue preserved bits but cost 5-10 % more sweep time with runtime degree. With compile-time degree it saved 9.7 % whole-window CPU against the baseline, while the inlined recompute saved 18.5 % in that comparison. Prefix-times-suffix reassociated multiplication: every sweep differed and the gate failed when `CQ RT4S LO36` in `jtdx/190227_155815.wav` moved by -0.72 dB. Compile-time degree specialization preserved bits but its extra 1-3 percentage points on x86 were inside measurement noise. The ticket's fallback clause keeps the original recompute.
+
+The maintainer's 40-window off-air corpus, Raspberry Pi 5, FT4 corpus and Apple Silicon were unavailable here. On the Pi 5, run `python3 scripts/opt_gate.py run --base origin/main --budgets unlimited --window recorded --repeat 5 --corpus /Volumes/data/pancetta-corpus`. On Apple Silicon, run the same FT8 command. For FT4, add `--protocol ft4 --corpus /Volumes/data/pancetta-corpus/ft4`. Each run must show 0 lost decodes, 0.00 dB and 0.00 Hz on shared decodes, and at least 5 % less CPU per window. The atanh choice stays at the sweep wrapper rather than moving above the full BP iteration loop: the one predictable branch per sweep avoids duplicating the continuation, syndrome and trajectory logic.
+
 ## The full test suite runs on a Mac on demand (PAN-515, 2026-12-25)
 
 PAN-501 fixed the macOS build break and two macOS-only test failure classes,

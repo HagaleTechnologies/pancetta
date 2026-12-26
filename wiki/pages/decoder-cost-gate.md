@@ -54,3 +54,7 @@
   set stays the same, and only the gate's CPU and `fft-fallback` "done"
   figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
   pins 7 shared reuses per FT8 sweep.
+
+- PAN-586: The existing BP tests (`ldpc`, `bp_*`, `pade_atanh`, `belief`) pass even when the layered sweep changes the order of check-node products. `bp_sweep_identity_tests` guards the bits: it compares `total` and `c2v` after each sweep against a frozen copy of the old sweep.
+
+- PAN-586: Check the calls made by `layered_bp_sweep` when proving that atanh inlines. The flooding paths still use the `fast_atanh*` symbols, so their presence proves nothing about the layered sweep. Its disassembly must contain no calls naming `fast_atanh` and no indirect calls other than the inlined exact branch's `logf` call.
