@@ -403,3 +403,224 @@ async fn superseded_is_handed_back_unchanged() {
     assert!(world.station.drain().iter().all(Vec::is_empty));
     assert!(world.guard.armed);
 }
+
+/// PAN-642: register the Audio channel on `world`'s bus (only these tests
+/// do, so the four-channel `Station::drain` of the others is unchanged) and
+/// spawn a consumer that takes every `AudioFlush`, records its id and, when
+/// `ack` is set, completes its ack. Held acks stay alive until the consumer
+/// ends, so none is dropped (a drop would trigger a resend).
+async fn audio_consumer(
+    world: &World,
+    ack: bool,
+) -> (
+    Arc<std::sync::Mutex<Vec<u64>>>,
+    Arc<AtomicBool>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (_, rx) = world
+        .station
+        .bus
+        .create_channel(ComponentId::Audio)
+        .await
+        .unwrap();
+    let ids = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (ids2, stop2) = (ids.clone(), stop.clone());
+    let task = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while !stop2.load(Ordering::Acquire) {
+            while let Ok(message) = rx.try_recv() {
+                if let MessageType::AudioFlush { ack: flush_ack, .. } = message.message_type {
+                    ids2.lock().unwrap().push(message.id);
+                    if ack {
+                        flush_ack.complete(true);
+                    } else {
+                        held.push(flush_ack);
+                    }
+                }
+            }
+            sleep(Duration::from_millis(1)).await;
+        }
+        drop(held);
+    });
+    (ids, stop, task)
+}
+
+/// Every message on `rx` as `(id, Debug payload)`.
+fn drain_ids(rx: &crossbeam_channel::Receiver<ComponentMessage>) -> Vec<(u64, String)> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .map(|m| (m.id, format!("{:?}", m.message_type)))
+        .collect()
+}
+
+async fn operator_playback_abort_unkeys_then_flushes_then_reports(bundle: bool) {
+    let mut world = World::new().await;
+    let (flush_ids, stop, consumer) = audio_consumer(&world, true).await;
+    let items = vec![
+        item("K1ABC W9XYZ R-05", "qso-1", 9),
+        item("K2DEF W9XYZ RR73", "qso-2", 11),
+    ];
+    let mut pivoted_this_key = None;
+    let in_flight = if bundle {
+        SleepInFlight::Bundle {
+            items: &items,
+            pivoted_this_bundle_keys: &[],
+        }
+    } else {
+        SleepInFlight::Single {
+            message_text: "K1ABC W9XYZ R-05",
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1"),
+            attempt_id: Some(TxAttemptId(9)),
+            pivoted_this_key: &mut pivoted_this_key,
+        }
+    };
+    let flow = on_sleep_outcome(
+        SleepOutcome::AbortedByOperator,
+        SleepPhase::Playback {
+            playback_end: tokio::time::Instant::now() + Duration::from_secs(10),
+        },
+        in_flight,
+        world.ctx(),
+    )
+    .await;
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    assert!(
+        !world.guard.armed,
+        "a delivered PTT-off stands the guard down"
+    );
+    stop.store(true, Ordering::Release);
+    consumer.await.unwrap();
+    let flushes = flush_ids.lock().unwrap().clone();
+    assert_eq!(flushes.len(), 1, "exactly one AudioFlush: {flushes:?}");
+    let flush = flushes[0];
+    let hamlib = drain_ids(&world.station.rxs[0]);
+    let offs: Vec<u64> = hamlib
+        .iter()
+        .filter(|(_, p)| is_ptt_off(p))
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(offs.len(), 1, "exactly one SetPtt(false): {hamlib:?}");
+    assert!(
+        offs[0] < flush,
+        "PTT-off (id {}) precedes AudioFlush (id {flush})",
+        offs[0]
+    );
+    let autonomous = drain_ids(&world.station.rxs[2]);
+    let qso = drain_ids(&world.station.rxs[3]);
+    let completes: Vec<&(u64, String)> = autonomous
+        .iter()
+        .filter(|(_, p)| p.starts_with("TransmitComplete"))
+        .collect();
+    let not_sent: Vec<&(u64, String)> = qso
+        .iter()
+        .filter(|(_, p)| p.starts_with("QsoMessage(TxFrameNotSent"))
+        .collect();
+    let frames = if bundle { 2 } else { 1 };
+    assert_eq!(completes.len(), frames, "Autonomous got {autonomous:?}");
+    assert_eq!(not_sent.len(), frames, "Qso got {qso:?}");
+    for (id, payload) in completes.iter().chain(not_sent.iter()) {
+        assert!(
+            flush < *id,
+            "AudioFlush (id {flush}) precedes {payload} (id {id})"
+        );
+    }
+    let hamlib_rx = world.station.rxs[0].clone();
+    drop(world);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !drain_ids(&hamlib_rx).iter().any(|(_, p)| is_ptt_off(p)),
+        "the stood-down guard's Drop sends no second PTT-off"
+    );
+}
+
+/// PAN-642 (AC3): an F8 halt during a single frame's playback unkeys through
+/// the guard, then flushes, then reports, and the guard's `Drop` sends no
+/// second unkey.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_playback_abort_unkeys_then_flushes_then_reports_single() {
+    operator_playback_abort_unkeys_then_flushes_then_reports(false).await;
+}
+
+/// PAN-642 (AC3): the same for a two-item bundle; both reports follow the
+/// flush.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_playback_abort_unkeys_then_flushes_then_reports_bundle() {
+    operator_playback_abort_unkeys_then_flushes_then_reports(true).await;
+}
+
+/// PAN-642 (AC4): with no ack, the halt waits at most the 250 ms floor,
+/// never the 10 s left of the frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_playback_abort_without_an_ack_returns_within_a_second() {
+    let mut world = World::new().await;
+    let (flush_ids, stop, consumer) = audio_consumer(&world, false).await;
+    let mut pivoted_this_key = None;
+    let start = tokio::time::Instant::now();
+    let flow = on_sleep_outcome(
+        SleepOutcome::AbortedByOperator,
+        SleepPhase::Playback {
+            playback_end: start + Duration::from_secs(10),
+        },
+        SleepInFlight::Single {
+            message_text: "K1ABC W9XYZ R-05",
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1"),
+            attempt_id: Some(TxAttemptId(9)),
+            pivoted_this_key: &mut pivoted_this_key,
+        },
+        world.ctx(),
+    )
+    .await;
+    let elapsed = start.elapsed();
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    assert!(elapsed >= Duration::from_millis(250), "waited {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(1), "waited {elapsed:?}");
+    stop.store(true, Ordering::Release);
+    consumer.await.unwrap();
+    assert!(!flush_ids.lock().unwrap().is_empty(), "a flush was sent");
+}
+
+/// PAN-642 (AC7): a pre-slot F8 abort queued no audio, so it sends no flush
+/// and no unkey of its own; its unkey stays the guard's `Drop`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_preslot_abort_sends_no_flush() {
+    let mut world = World::new().await;
+    let (_, audio_rx) = world
+        .station
+        .bus
+        .create_channel(ComponentId::Audio)
+        .await
+        .unwrap();
+    let mut pivoted_this_key = None;
+    let flow = on_sleep_outcome(
+        SleepOutcome::AbortedByOperator,
+        SleepPhase::PreSlot,
+        SleepInFlight::Single {
+            message_text: "K1ABC W9XYZ R-05",
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1"),
+            attempt_id: Some(TxAttemptId(9)),
+            pivoted_this_key: &mut pivoted_this_key,
+        },
+        world.ctx(),
+    )
+    .await;
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    assert_eq!(audio_rx.len(), 0, "no Audio message on a pre-slot abort");
+    let hamlib = drain_ids(&world.station.rxs[0]);
+    assert!(
+        !hamlib.iter().any(|(_, p)| is_ptt_off(p)),
+        "no PTT-off before the guard drops: {hamlib:?}"
+    );
+    assert!(world.guard.armed, "the guard's Drop still unkeys");
+}

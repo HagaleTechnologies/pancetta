@@ -1,4 +1,4 @@
-use super::seed_active_compound_partners;
+use super::pin_active_partners as seed_active_compound_partners;
 use pancetta_ft8::{Ft8Config, Ft8Decoder};
 
 fn pair() -> (Ft8Decoder, Ft8Decoder) {

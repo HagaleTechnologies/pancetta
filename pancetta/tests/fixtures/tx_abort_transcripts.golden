@@ -108,6 +108,7 @@ pre tui TxFrameLogged
 post tui TxStatus
 post tui TxQueueStatus(sending=None, queued=[])
 pre audio AudioOutput(flush_first=false, nonempty=true)
+post audio AudioFlush
 
 [Single/Playback/Disarm]
 pre hamlib SetPtt(true)
@@ -273,6 +274,7 @@ pre tui TxFrameLogged
 post tui TxStatus
 post tui TxQueueStatus(sending=None, queued=[])
 pre audio AudioOutput(flush_first=true, nonempty=true)
+post audio AudioFlush
 
 [Bundle/Playback/Disarm]
 pre hamlib SetPtt(true)

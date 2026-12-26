@@ -1,6 +1,10 @@
 # pancetta wiki index
 
+<<<<<<< HEAD
 - [What will bite you about the TX indicator?](pages/tx-indicator.md) — PAN-635: bit 1 of `gain_tx_gate` clears only on an acknowledged or watchdog-forced unkey; the level lags a PTT-off enqueue by milliseconds, hence the 1.5 s grace; the relay's first tick sends `TxStatus { active: false }`; no harness builds `TuiRelayLoop`; a `TxStatus` bus message from any source reaches the badge.
+=======
+- The callsign hash table keeps only the 512 most recently heard callsigns plus pinned ones; a test that needs a hash to resolve after many learned callsigns must pin it or learn it recently (PAN-610).
+>>>>>>> e91d489d8b6696574bd26e59071e9a2c22b8723f
 - [What will bite you about station health alerts?](pages/station-health-alerts.md) — PAN-564: `--headless` never builds `ReadinessSources`; `--no-audio` and a clock step read Unknown, not healthy; `NotConnected` is not a fault; a zero hold is judged on the first tick; `HeldAlerts::body` used to strip every `type`; a second Autonomous start panics today; the dotted-key CONFIG.md table and its Notes-cell rule.
 - [What will bite you about waiting on a bus inbox?](pages/bus-inbox-wait.md) — PAN-583: a raw `Sender` raises no wake; handle in the `select!` arm body, never inside a future `select!` can drop; a stored `notify_one` permit causes one harmless spurious wake; the rig route's key-down now notifies (I10); paused tokio time still does not move the `SlotClock`.
 - [What will bite you about called-me and logged-contact alerts?](pages/called-and-logged-alerts.md) - PAN-563: the dedupe key needs the alert kind or a CQ alert hides a later call to us; `HeldAlerts::body` keeps `type` only for non-decode_alert entries; `qso_uuid` never leaves the process; the logged band comes from `completed_rf_frequency_hz`, never the audio-offset `frequency`; `complete_one_qso` puts 14.074 MHz in the offset field; the CONFIG.md Notes-cell identifier rule; the key-consumer test cannot see per-target use.
@@ -10,7 +14,7 @@
 - [What will bite you about the shared radio vocabulary?](pages/shared-radio-vocabulary.md) — PAN-330: grid shape versus validity (`ZZ99`), decoded versus packable CQ modifiers (`12` vs `ABCD`), the one band table with the ADIF case adapter, and callsign identity for directed decodes.
 - [pancetta — what is this and where do things live?](pages/overview.md) — pancetta is an autonomous FT8/FT4 ham-radio station in Rust: it decodes,
 - [How do operating modes (FT8/FT4/FT2, Hound) work?](pages/modes.md) — pancetta runs a single station-wide operating mode — FT8, FT4, or FT2 — chosen
-- [How does the QSO engine work and why is it shaped this way?](pages/qso-engine.md) — The QSO engine is the state machine in `pancetta-qso` that advances a contact
+- [How does the QSO engine work and why is it shaped this way?](pages/qso-engine.md) — The QSO engine is the state machine in `pancetta-qso` that advances a contact; also missed-RR73 re-send gotchas (PAN-630)
 - [How does remote operation work and why is it shaped this way?](pages/remote-operation.md) — Remote operation is two separate, default-OFF subsystems: a **read-only
 - [How does TX scheduling work and why is it shaped this way?](pages/tx-scheduling.md) — TX scheduling is WSJT-X-style and driven by *slot parity*: every decoded frame
 - [Why the config-merge guardrail, hardware tiers, and decoder budgets?](pages/config-and-platform.md) — This covers three platform decisions: hand-written `ConfigSection::merge_with`

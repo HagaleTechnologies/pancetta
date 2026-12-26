@@ -141,6 +141,7 @@ async fn faults_match_the_readiness_strip_keys() {
             decode_panic_count: 0,
             wdt_panic_count: 0,
             clock_skew_warning_s: c.clock_skew.warning(),
+            development_build: false,
         });
         let strip: Vec<ReadinessKey> = pancetta_tui::readiness::readiness_items(&app)
             .into_iter()

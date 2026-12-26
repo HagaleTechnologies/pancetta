@@ -216,6 +216,12 @@ lead that window is an 80 ms race. Send the frame 4 to 10 s into a slot, so it
 targets the next slot and waits the full lead, and act on the first
 `SetPtt(true)`. `pancetta/src/coordinator/tx/abort_transcripts.rs` does this.
 
+Testing gotcha (PAN-642): a worker test that halts a frame during playback or
+stops a tune now gets an `AudioFlush` after `SetPtt(false)`. Register
+`ComponentId::Audio` and complete each flush ack, or hold the acks to test the
+250 ms bound. With no Audio channel the worker spends about 250 ms in the flush
+retry before it settles the frame.
+
 ## Replaying playback and stall tests
 
 PAN-325 gives `QsoManager` and the TX worker an injected UTC source, with

@@ -544,7 +544,11 @@ fn assert_orders(recorded: &[Recorded]) {
                 );
             }
         }
-        if r.cell.phase == Phase::Playback && r.cell.reason == Reason::Disarm {
+        // PAN-91 order for every playback abort that flushes: the remote
+        // disarm (PAN-135) and the operator halt (PAN-642).
+        if r.cell.phase == Phase::Playback
+            && matches!(r.cell.reason, Reason::Disarm | Reason::Operator)
+        {
             let off = first_ptt_off.expect("keyed cell has a PTT-off");
             for e in post
                 .iter()
@@ -555,6 +559,30 @@ fn assert_orders(recorded: &[Recorded]) {
                     "{label}: PTT-off (id {off}) must precede AudioFlush (id {})",
                     e.id
                 );
+            }
+        }
+        // PAN-642: an operator halt during playback flushes before it reports
+        // any frame. Vacuous when the cell has no `AudioFlush` (the base
+        // commit's behaviour).
+        if r.cell.phase == Phase::Playback && r.cell.reason == Reason::Operator {
+            if let Some(flush) = post
+                .iter()
+                .filter(|e| e.channel == AUDIO && e.line == "AudioFlush")
+                .map(|e| e.id)
+                .min()
+            {
+                for e in post
+                    .iter()
+                    .filter(|e| e.channel == AUTONOMOUS || e.channel == QSO)
+                {
+                    assert!(
+                        flush < e.id,
+                        "{label}: AudioFlush (id {flush}) must precede {} {} (id {})",
+                        CHANNELS[e.channel],
+                        e.line,
+                        e.id
+                    );
+                }
             }
         }
     }

@@ -171,6 +171,8 @@ pub enum ReadinessKey {
     ClockSkewed,
     ClockUnverified,
     DecoderStub,
+    /// PAN-588: the station binary is a development build.
+    DevelopmentBuild,
     TxOutputDefault,
     RxFallback,
     InputSilent,
@@ -256,6 +258,16 @@ pub struct Alert {
     pub first_at: UtcTimestamp,
     pub acknowledged: bool,
 }
+
+/// PAN-588: strip chip for a development-profile station binary. It fits an
+/// 80-column strip beside the TX verdict.
+pub const DEVELOPMENT_BUILD_LABEL: &str =
+    "⚠ DEV BUILD: DECODE YIELD REDUCED — cargo build --release";
+
+/// PAN-588: the Shift+S line for a development build, and the station's
+/// startup `WARN` line, so the log and the TUI say the same thing.
+pub const DEVELOPMENT_BUILD_DETAIL: &str =
+    "Development build: decode yield is reduced. Run the release build: cargo build --release -p pancetta";
 
 /// PAN-114 clock-skew text for a signed SNTP offset (positive = local clock
 /// behind UTC = SLOW). Two decimals below 10 s, whole seconds from 10 s up
@@ -636,6 +648,26 @@ fn condition_items(
     }
 }
 
+/// PAN-588: the development-build Warning. It ranks after every other
+/// warning and alert, so its long chip never pushes one that needs action off
+/// the strip.
+fn development_build_item(app: &App) -> Option<ReadinessItem> {
+    let development = app
+        .pipeline_health
+        .as_ref()
+        .is_some_and(|h| h.development_build);
+    development.then(|| {
+        let mut warning = item(
+            ReadinessKey::DevelopmentBuild,
+            Severity::Warning,
+            DEVELOPMENT_BUILD_LABEL,
+            DEVELOPMENT_BUILD_DETAIL,
+        );
+        warning.acknowledged = app.acknowledged_readiness.contains(&warning.key);
+        warning
+    })
+}
+
 /// Sticky error alerts, oldest first.
 fn alert_items(app: &App) -> Vec<ReadinessItem> {
     app.alerts
@@ -660,7 +692,8 @@ fn alert_items(app: &App) -> Vec<ReadinessItem> {
 }
 
 /// Every readiness item, acknowledged ones included, in display order:
-/// Blockers, then Warnings, then alerts, then Notices.
+/// Blockers, then Warnings, then alerts, then the development-build Warning,
+/// then Notices.
 pub fn readiness_items(app: &App) -> Vec<ReadinessItem> {
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
@@ -672,6 +705,7 @@ pub fn readiness_items(app: &App) -> Vec<ReadinessItem> {
     let mut items = blockers;
     items.extend(warnings);
     items.extend(alert_items(app));
+    items.extend(development_build_item(app));
     items.extend(notices);
     items
 }
@@ -722,6 +756,7 @@ mod tests {
             decode_panic_count: 0,
             wdt_panic_count: 0,
             clock_skew_warning_s,
+            development_build: false,
         }
     }
 
@@ -1415,3 +1450,7 @@ mod tests {
 #[cfg(test)]
 #[path = "readiness/tests/output_reopen_limit_tests.rs"]
 mod output_reopen_limit_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/development_build_tests.rs"]
+mod development_build_tests;
