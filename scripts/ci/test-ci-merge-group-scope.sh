@@ -53,10 +53,10 @@ Dir.mktmpdir('pan172-scope-') do |dir|
     end
   end
 end
-lanes = %w[clippy fmt workspace-check workspace-tests deny cross-platform-check]
+lanes = %w[clippy fmt workspace-check workspace-tests workspace-tx-integration deny cross-platform-check]
 # PAN-367: `verified` is changes.outputs.merge_group_verified (push-only; empty
 # on every other event). Rows 1-6 reproduce the pre-PAN-367 behaviour; rows 7-11
-# pin the new one: only the two heavy lanes honour the verified output, and
+# pin the new one: only the heavy lanes (three since PAN-615) honour the verified output, and
 # schedule/workflow_dispatch ignore it entirely.
 [
   ['merge_group', '', 'true',  '',      false, false, false],
@@ -80,7 +80,7 @@ lanes = %w[clippy fmt workspace-check workspace-tests deny cross-platform-check]
     raise "unknown term: #{expr}" unless expr.gsub(/true|false|&&|\|\||[()!\s]/, '').empty?
     want = if lane == 'cross-platform-check'
              cross
-           elsif %w[workspace-check workspace-tests].include?(lane)
+           elsif %w[workspace-check workspace-tests workspace-tx-integration].include?(lane)
              heavy
            else
              cheap

@@ -24,6 +24,16 @@ transmit = 'cargo nextest run --profile ci --workspace --exclude pancetta-resear
 raise 'transmit suite must run once, in workspace-tests' unless all_commands.count(transmit) == 1 &&
   jobs.fetch('workspace-tests').fetch('steps').any? { |s| s['run'] == transmit }
 raise 'duplicate transmit test run' if all_commands.include?('cargo test --workspace --exclude pancetta-research --features transmit')
+# PAN-615: the test-harness TX-worker tests and their clippy pass run once,
+# in their own job beside workspace-check, under their original step names.
+tx_job = jobs.fetch('workspace-tx-integration')
+{
+  'Real TX worker integration tests' => 'cargo test -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration',
+  'Real TX worker integration clippy' => 'cargo clippy -p pancetta --features test-harness --test coord_sim --test tx_ptt_integration'
+}.each do |name, cmd|
+  raise "repeated or missing workflow command: #{cmd}" unless all_commands.count(cmd) == 1
+  raise "#{name} must run in workspace-tx-integration" unless tx_job.fetch('steps').any? { |s| s['name'] == name && s['run'] == cmd }
+end
 [
   'cargo check -p pancetta-ft8',
   'cargo check --features transmit -p pancetta-ft8',
@@ -37,7 +47,7 @@ raise 'standalone commands must precede examples and workspace doc tests' unless
   commands.index(standalone_doc) < commands.index(examples) &&
   commands.index(examples) < commands.index(doc)
 cache_jobs = jobs.select { |_, j| j.fetch('steps', []).any? { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') } }
-raise 'wrong cache jobs' unless cache_jobs.keys.sort == %w[clippy cross-platform-check research-check workspace-check workspace-tests]
+raise 'wrong cache jobs' unless cache_jobs.keys.sort == %w[clippy cross-platform-check research-check workspace-check workspace-tests workspace-tx-integration]
 cache_jobs.each do |name, job|
   caches = job['steps'].select { |s| s['uses'].to_s.start_with?('Swatinem/rust-cache@') }
   raise "#{name}: wrong cache count" unless caches.length == 1
@@ -59,12 +69,13 @@ platform = jobs.fetch('cross-platform-check').fetch('steps')
 }.each do |cmd, condition|
   raise "platform coverage changed: #{cmd}" unless platform.any? { |s| s['run'] == cmd && s['if'] == condition }
 end
-needs = %w[clippy fmt workspace-check workspace-tests cross-platform-check deny codex-clean scan-trailers research-scan-tests]
+needs = %w[clippy fmt workspace-check workspace-tests workspace-tx-integration cross-platform-check deny codex-clean scan-trailers research-scan-tests]
 raise 'aggregator dependencies changed' unless jobs.fetch('ci').fetch('needs').sort == needs.sort
 raise 'aggregator must always run' unless jobs['ci']['if'] == 'always()'
 raise 'aggregator no longer rejects failed/cancelled jobs' unless
   jobs['ci']['steps'].any? { |s| s['run'].to_s.include?('grep -q \'"failure"\\|"cancelled"\'') }
 raise 'workspace needs changed' unless workspace['needs'] == %w[changes codex-clean]
+raise 'tx integration needs changed' unless tx_job['needs'] == %w[changes codex-clean]
 # PAN-372: keep the research lane path-filtered, compile-only, and non-required.
 research = jobs.fetch('research-check')
 raise 'Research Check must never join the aggregator needs' if jobs.fetch('ci').fetch('needs').include?('research-check')
@@ -87,13 +98,16 @@ raise 'changes job lost the research output' unless jobs.fetch('changes').fetch(
 end
 expected_if = "always() && ((needs.changes.outputs.code == 'true' && needs.changes.outputs.merge_group_verified != 'true') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))"
 raise 'workspace event gate changed' unless workspace['if'] == expected_if
-failure = steps.first
-raise 'explicit failure step changed' unless failure['name'] == 'Fail explicitly (not silently skip) if codex-clean did not pass' && !failure.key?('if')
-script = failure.fetch('run')
-raise 'failure step must read codex-clean result' unless script.include?('${{ needs.codex-clean.result }}')
-%w[success skipped failure cancelled].each do |result|
-  out, err, status = Open3.capture3('bash', '-c', script.gsub('${{ needs.codex-clean.result }}', result))
-  raise "#{result}: wrong failure-step result: #{out} #{err}" unless status.success? == %w[success skipped].include?(result)
+raise 'tx integration event gate changed' unless tx_job['if'] == expected_if
+[steps, tx_job.fetch('steps')].each do |lane_steps|
+  failure = lane_steps.first
+  raise 'explicit failure step changed' unless failure['name'] == 'Fail explicitly (not silently skip) if codex-clean did not pass' && !failure.key?('if')
+  script = failure.fetch('run')
+  raise 'failure step must read codex-clean result' unless script.include?('${{ needs.codex-clean.result }}')
+  %w[success skipped failure cancelled].each do |result|
+    out, err, status = Open3.capture3('bash', '-c', script.gsub('${{ needs.codex-clean.result }}', result))
+    raise "#{result}: wrong failure-step result: #{out} #{err}" unless status.success? == %w[success skipped].include?(result)
+  end
 end
 puts 'PASS: CI Cargo coverage, caches and routing'
 RUBY

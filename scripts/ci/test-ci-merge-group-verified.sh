@@ -5,9 +5,12 @@
 #   - the `changes` job publishes merge_group_verified / merge_group_run from
 #     a push-only, continue-on-error step whose script fails CLOSED (verified
 #     stays false on every error path and the step still exits 0);
-#   - exactly the two heavy lanes (workspace-check, workspace-tests) gain the
+#   - exactly the three heavy lanes (workspace-check, workspace-tests and,
+#     since PAN-615, workspace-tx-integration) gain the
 #     `merge_group_verified != 'true'` term; clippy/fmt/deny/research-check
 #     keep their current literals;
+#   - a push is verified only when the merge group's Workspace Check, a
+#     Workspace Tests partition and Workspace TX Integration all succeeded;
 #   - the aggregator, workflow name, push trigger and main-alert.yml's
 #     workflow_run contract stay intact, and main-alert.yml's
 #     effective_success jq accepts a verified-skip push run's job list.
@@ -70,7 +73,7 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
     expect.call(step.fetch('env') == expected_env, "step env changed: #{step['env'].inspect}")
     expect.call(step.fetch('run') && !step['run'].include?('${{'), 'run must not interpolate expressions')
   end
-  %w[workspace-check workspace-tests].each do |lane|
+  %w[workspace-check workspace-tests workspace-tx-integration].each do |lane|
     check.call("structure/#{lane} gate") do
       expect.call(jobs.fetch(lane).fetch('if') == HEAVY_IF, "#{lane} must carry exactly the D7 gate (PAN-367)")
     end
@@ -86,8 +89,8 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
   check.call('structure/aggregator untouched') do
     ci = jobs.fetch('ci')
     expect.call(ci['if'] == 'always()', 'aggregator must keep if: always()')
-    expect.call(ci.fetch('needs').sort == %w[clippy fmt workspace-check workspace-tests cross-platform-check
-                                            deny codex-clean scan-trailers research-scan-tests].sort,
+    expect.call(ci.fetch('needs').sort == %w[clippy fmt workspace-check workspace-tests workspace-tx-integration
+                                            cross-platform-check deny codex-clean scan-trailers research-scan-tests].sort,
                 'aggregator needs changed (changes must not join it)')
     expect.call(!ci.fetch('needs').include?('changes'), 'changes joined the aggregator needs (D4 forbids)')
   end
@@ -155,9 +158,23 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
     { 'name' => 'Workspace Tests (4/4)', 'conclusion' => 'success' },
     # A skipped matrix job reports the literal template name; conclusion filters it.
     { 'name' => 'Workspace Tests (${{ matrix.partition }}/4)', 'conclusion' => 'skipped' },
+    { 'name' => 'Workspace TX Integration', 'conclusion' => 'success' },
     { 'name' => 'Clippy', 'conclusion' => 'success' },
     { 'name' => 'CI', 'conclusion' => 'success' }
   ]
+  # PAN-615: the TX integration job is the third heavy lane. A merge group whose
+  # Workspace Check and Workspace Tests passed but whose TX integration job
+  # failed, was skipped, or is absent (a run from before the job existed)
+  # proves nothing about it, so the push must run the heavy lanes.
+  with_tx = lambda do |conclusion|
+    verified_jobs.filter_map do |j|
+      next j unless j['name'] == 'Workspace TX Integration'
+      conclusion && j.merge('conclusion' => conclusion)
+    end
+  end
+  tx_failed_jobs = with_tx.call('failure')
+  tx_skipped_jobs = with_tx.call('skipped')
+  tx_missing_jobs = with_tx.call(nil)
   notes_only_jobs = [
     { 'name' => 'Detect Code Changes', 'conclusion' => 'success' },
     { 'name' => 'Workspace Check', 'conclusion' => 'skipped' },
@@ -165,6 +182,7 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
     { 'name' => 'Workspace Tests (2/4)', 'conclusion' => 'skipped' },
     { 'name' => 'Workspace Tests (3/4)', 'conclusion' => 'skipped' },
     { 'name' => 'Workspace Tests (4/4)', 'conclusion' => 'skipped' },
+    { 'name' => 'Workspace TX Integration', 'conclusion' => 'skipped' },
     { 'name' => 'CI', 'conclusion' => 'success' }
   ]
   runs_page = ->(runs) { { 'total_count' => runs.length, 'workflow_runs' => runs } }
@@ -213,6 +231,9 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
       'two-pages' => ['false', [runs_page.call(decoys), runs_page.call([good_run])],
                       [jobs_page.call(verified_jobs)], false, false],
       'notes-only-mg' => ['false', [runs_page.call([good_run])], [jobs_page.call(notes_only_jobs)], false, false],
+      'tx-failed' => ['false', [runs_page.call([good_run])], [jobs_page.call(tx_failed_jobs)], false, false],
+      'tx-skipped' => ['false', [runs_page.call([good_run])], [jobs_page.call(tx_skipped_jobs)], false, false],
+      'tx-missing' => ['false', [runs_page.call([good_run])], [jobs_page.call(tx_missing_jobs)], false, false],
       'no-run' => ['false', [runs_page.call(decoys)], [], false, false],
       'gh-fails' => ['false', [runs_page.call([good_run])], [jobs_page.call(verified_jobs)], true, false],
       'jobs-fails' => ['false', [runs_page.call([good_run])], [jobs_page.call(verified_jobs)], false, true],
@@ -231,11 +252,18 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
                       "summary line missing: #{summary.inspect}")
           expect.call(out.include?("::notice::already verified in merge group #{RUN_ID} (#{URL})"),
                       "notice missing from stdout: #{out.inspect}")
+          expect.call(summary.include?('-- Workspace Check, Workspace Tests and Workspace TX Integration skipped'),
+                      "skipped-lanes list missing: #{summary.inspect}")
         when 'notes-only-mg'
           expect.call(calls == [runs_call, jobs_call], "gh calls #{calls.inspect}")
           expect.call(outputs == { 'verified' => 'false' }, "outputs #{outputs.inspect}")
-          expect.call(summary.include?('did not succeed at the heavy lanes (Workspace Check=0, Workspace Tests=0)'),
+          expect.call(summary.include?('did not succeed at the heavy lanes (Workspace Check=0, Workspace Tests=0, Workspace TX Integration=0)'),
                       "heavy-lanes reason missing: #{summary.inspect}")
+        when 'tx-failed', 'tx-skipped', 'tx-missing'
+          expect.call(calls == [runs_call, jobs_call], "gh calls #{calls.inspect}")
+          expect.call(outputs == { 'verified' => 'false' }, "outputs #{outputs.inspect}")
+          expect.call(summary.include?('did not succeed at the heavy lanes (Workspace Check=1, Workspace Tests=4, Workspace TX Integration=0)'),
+                      "TX-lane reason missing: #{summary.inspect}")
         when 'no-run'
           expect.call(calls == [runs_call], "gh calls #{calls.inspect}")
           expect.call(outputs == { 'verified' => 'false' }, "outputs #{outputs.inspect}")
@@ -286,6 +314,7 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
         { 'name' => 'Workspace Tests (3/4)', 'conclusion' => 'skipped' },
         { 'name' => 'Workspace Tests (4/4)', 'conclusion' => 'skipped' },
         { 'name' => 'Workspace Check', 'conclusion' => 'skipped' },
+        { 'name' => 'Workspace TX Integration', 'conclusion' => 'skipped' },
         { 'name' => 'Cargo Deny', 'conclusion' => 'success' },
         { 'name' => 'Research Check', 'conclusion' => 'success' },
         { 'name' => 'Research scan automation tests', 'conclusion' => 'success' },
