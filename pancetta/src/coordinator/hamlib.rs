@@ -12240,6 +12240,9 @@ mod rigctld_stderr_tests {
 }
 
 #[cfg(test)]
+#[path = "hamlib/tests/key_down_confirmation_tests.rs"]
+mod key_down_confirmation_tests;
+#[cfg(test)]
 #[path = "hamlib/tests/mode_dial_tests.rs"]
 mod mode_dial_tests;
 

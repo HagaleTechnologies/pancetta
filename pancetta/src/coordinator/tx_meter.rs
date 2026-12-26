@@ -50,6 +50,13 @@ impl TxDriveAttempt {
         self.active
             .store(true, std::sync::atomic::Ordering::Release);
     }
+    /// Whether the Hamlib command loop confirmed this attempt's key-down:
+    /// true only after its `set_ptt(On)` returned `Ok` and it called
+    /// [`Self::confirm`]. Nothing else sets it, and `invalidate`,
+    /// `close_sampling` and `stop` never clear it (PAN-643).
+    pub(crate) fn key_down_confirmed(&self) -> bool {
+        self.confirmed.load(std::sync::atomic::Ordering::Acquire)
+    }
     pub(crate) fn started(&self) {
         self.started
             .store(true, std::sync::atomic::Ordering::Release);
