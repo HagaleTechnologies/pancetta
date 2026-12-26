@@ -2806,38 +2806,62 @@ impl Ft8Decoder {
         Self::with_message_handler(config, Box::new(NullMessageHandler))
     }
 
-    /// Seed a callsign into the decoder's i3=4 hash table (PAN-17 round 2,
-    /// Codex review #248 finding 2).
+    /// Learn a callsign into the decoder's hash table (PAN-17 round 2,
+    /// Codex review #248 finding 2) and mark it the most recently heard.
     ///
     /// An i3=4 (nonstandard-callsign) message represents one of its two
-    /// callsigns as a 12-bit hash — recoverable back to plain text ONLY if
+    /// callsigns as a 12-bit hash, recoverable back to plain text ONLY if
     /// this decoder has previously seen that callsign's plain-text form
-    /// (see `MessageParser::add_callsign`). A compound-call DX replying to
-    /// OUR station always puts OUR callsign in that lossy hash slot (our
-    /// callsign is the "standard" one in the exchange, so it never needs
-    /// the exact 58-bit field) — without seeding, every such reply resolves
-    /// to the unresolvable `"<...>"` placeholder instead of our own
-    /// callsign, so the QSO engine can never recognize the frame as
-    /// addressed to us at all.
+    /// (see `MessageParser::add_callsign`). The table keeps the
+    /// [`LEARNED_CALLSIGN_LIMIT`](crate::message::LEARNED_CALLSIGN_LIMIT)
+    /// most recently learned callsigns; above it the oldest is dropped
+    /// (PAN-610).
+    ///
+    /// The station's own callsign goes through [`Self::set_station_callsign`]
+    /// instead: a compound-call DX replying to OUR station always puts OUR
+    /// callsign in the lossy hash slot, and an unresolved own-call hash
+    /// means the QSO engine can never recognize the frame as addressed to
+    /// us at all, so the station callsign is pinned rather than learned.
     ///
     /// Every decode call path on this decoder (`self.message_parser` and
     /// the parallel/rayon decode contexts, which hold `&MessageParser`
     /// references into this SAME field, not independent copies) shares one
-    /// hash table, so seeding once here reaches all of them. Call this at
-    /// decoder construction (and again if the operator's configured
-    /// callsign changes) with the station's own callsign.
+    /// hash table, so seeding once here reaches all of them.
     pub fn seed_hash_callsign(&mut self, callsign: &str) {
         self.message_parser.add_callsign(callsign);
     }
 
-    /// Replace active Hound receive context before decoding a window.
+    /// Pin the station's own callsign (PAN-610): it wins its 12- and 22-bit
+    /// hash buckets over every learned callsign, so a compound-callsign
+    /// station's reply to us resolves to `<CALL>` however many other
+    /// callsigns have been heard. Also learns it. Call at decoder
+    /// construction and rebuild, and again if the configured callsign
+    /// changes; an empty callsign clears the pin.
+    pub fn set_station_callsign(&mut self, callsign: &str) {
+        self.message_parser.set_station_callsign(callsign);
+    }
+
+    /// Replace the pinned active QSO partners (PAN-610): each wins its 12-
+    /// and 22-bit buckets over learned callsigns, ranking below the station
+    /// callsign. Call once per window with the current partners; a partner
+    /// left out is unpinned. Also learns each partner.
+    pub fn set_active_partners(&mut self, partners: &[String]) {
+        self.message_parser.set_active_partners(partners);
+    }
+
+    /// Replace active Hound receive context before decoding a window. The
+    /// given Foxes replace the previously pinned ones and win their 10-bit
+    /// buckets over learned callsigns (PAN-610).
     pub fn set_hound_foxes(&mut self, foxes: &[String]) {
         self.message_parser.set_hound_foxes(foxes);
     }
 
-    /// All callsigns this decoder's i3=4 hash table has learned so far
-    /// (PAN-27 finding 2) — used to carry accumulated learning into a
-    /// freshly-rebuilt decoder rather than discarding it.
+    /// The callsigns this decoder's hash table has learned, oldest first,
+    /// at most [`LEARNED_CALLSIGN_LIMIT`](crate::message::LEARNED_CALLSIGN_LIMIT)
+    /// (PAN-27 finding 2, PAN-610). Replaying them in order through
+    /// [`Self::seed_hash_callsign`] on a new decoder reproduces the same
+    /// learned state; pins are not included and are re-supplied by the
+    /// caller.
     pub fn learned_callsigns(&self) -> Vec<String> {
         self.message_parser.learned_callsigns()
     }
