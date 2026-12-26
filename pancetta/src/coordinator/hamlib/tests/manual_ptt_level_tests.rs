@@ -255,13 +255,81 @@ fn forced_unkey_keeps_the_level_for_a_key_down_sent_meanwhile() {
     super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7);
     assert_eq!(gate.load(Ordering::Acquire) & 2, 2);
 
-    // A key-down still mid-enqueue (bits 2+): bit 1 is set for it.
-    gate.store(4, Ordering::Release);
+    // A key-down still mid-enqueue (bits 2+) keeps the level keyed through
+    // its count; the clear leaves the gate as it is (PR #895 review), and the
+    // enqueue sets bit 1 itself if Hamlib accepts it.
+    gate.store(4 | 2, Ordering::Release);
     super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
     assert_eq!(gate.load(Ordering::Acquire), 4 | 2);
+    gate.store(4, Ordering::Release);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
+    assert_eq!(gate.load(Ordering::Acquire), 4);
 
     // A receive-gain transition (bit 0) is left alone.
     gate.store(1 | 2, Ordering::Release);
     super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
     assert_eq!(gate.load(Ordering::Acquire), 1);
+}
+
+/// PR #895 review (Codex P1): the watchdog clears the keyed level inline,
+/// before it releases the tracker lock, without waiting on `ptt_sync_gate`. A
+/// mode retune holds that gate while it waits on the tracker lock, so a clear
+/// that waited for the gate would leave the retune reading "keyed" on a rig
+/// already in receive.
+#[tokio::test]
+async fn watchdog_clears_the_keyed_level_while_a_recheck_holds_ptt_sync_gate() {
+    let s = start().await;
+    let c = &s.coordinator;
+    assert_eq!(ptt(c, true), SendIfOutcome::Enqueued);
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    let held = c.ptt_sync_gate.lock().await;
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(25)).await,
+        "the 14 s watchdog must force the rig off"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "a holder of ptt_sync_gate must read the watchdog's clear"
+    );
+    drop(held);
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+/// PR #895 review (Codex P1): with a key-down enqueued during the forced
+/// unkey (the epoch moved), the clear must not drop bit 1 even for an
+/// instant, or a spot-call recheck reading then would enqueue a retune behind
+/// the queued key-down. A second thread watches the bit while the clear runs.
+#[test]
+fn forced_unkey_never_drops_the_level_for_a_key_down_sent_meanwhile() {
+    use std::sync::atomic::AtomicU64;
+    let gate = Arc::new(AtomicU64::new(2));
+    let epoch = Arc::new(AtomicU64::new(8));
+    let started = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let (gate, started, stop) = (gate.clone(), started.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut saw_clear = false;
+            started.store(true, Ordering::Release);
+            while !stop.load(Ordering::Acquire) {
+                if gate.load(Ordering::Acquire) & 2 == 0 {
+                    saw_clear = true;
+                }
+            }
+            saw_clear
+        })
+    };
+    while !started.load(Ordering::Acquire) {
+        std::hint::spin_loop();
+    }
+    for _ in 0..500_000 {
+        super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7);
+    }
+    stop.store(true, Ordering::Release);
+    assert!(
+        !watcher.join().expect("watcher thread"),
+        "bit 1 read clear while a key-down sent during the unkey was pending"
+    );
+    assert_eq!(gate.load(Ordering::Acquire), 2);
 }

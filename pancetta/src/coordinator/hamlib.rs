@@ -3036,6 +3036,7 @@ impl super::ApplicationCoordinator {
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
                 let gain_tx_gate_watchdog = message_bus_for_connect.gain_tx_gate.clone();
                 let gain_tx_epoch_watchdog = message_bus_for_connect.gain_tx_epoch.clone();
+                let ptt_sync_gate_watchdog = overload_gate.clone();
                 let shutdown_for_watchdog = shutdown.clone();
                 let ptt_active_watchdog = ptt_active.clone();
                 let ptt_off_unconfirmed_watchdog = ptt_off_unconfirmed.clone();
@@ -3150,6 +3151,17 @@ impl super::ApplicationCoordinator {
                                         // A key-down enqueued while `set_ptt` was in
                                         // flight keeps the bit (it waits on this lock in
                                         // the command loop before re-asserting it).
+                                        // PR #895 review (Codex P1): the clear never drops
+                                        // bit 1 for a key-down enqueued meanwhile, even for
+                                        // an instant. It runs here, before the tracker lock
+                                        // is released, so a recheck waiting on that lock or
+                                        // on `ptt_sync_gate` reads the cleared level. The
+                                        // gate is only tried, never awaited: the watchdog
+                                        // holds the tracker lock, and `retune_for_mode`
+                                        // takes the gate and then the tracker. When free,
+                                        // holding it keeps gated key-downs and rechecks out
+                                        // of the clear.
+                                        let _ptt_sync = ptt_sync_gate_watchdog.try_lock();
                                         clear_keyed_level_after_forced_unkey(
                                             &gain_tx_gate_watchdog,
                                             &gain_tx_epoch_watchdog,
@@ -4928,21 +4940,36 @@ pub(crate) fn confirm_ptt_off(
 /// `gain_tx_gate`, unless a key-down may still be pending. `epoch_before` is
 /// `gain_tx_epoch` read before the watchdog's `set_ptt(Off)`. A key-down
 /// enqueued since then bumped the epoch, and one still mid-enqueue holds a
-/// count in bits 2+; either keeps bit 1 set, so the level never reads "not
-/// keyed" while a key-down sent during the unkey sits in Hamlib's queue. The
-/// bit is cleared first and re-set after the checks, so an enqueue on either
-/// side of the clear is seen. Keeping it set is the safe direction: the
-/// command loop re-asserts it on admission anyway, and a later acknowledged
-/// PTT-off clears it.
+/// count in bits 2+; in either case the bit is left untouched (PR #895 review,
+/// Codex P1): an earlier version cleared it first and re-set it after the
+/// checks, so a spot-call recheck could read "not keyed" in between and
+/// enqueue a retune behind the queued key-down. The checks run inside the
+/// compare-and-swap, so an enqueue that starts before the swap fails it. The
+/// one gap left is an enqueue that runs from start to finish between the
+/// epoch read and the swap; the epoch is read again after the swap and the bit
+/// re-set, so the level reads "not keyed" only for that instant. The watchdog
+/// holds `ptt_sync_gate` here when it is free, which keeps gated key-downs out
+/// of that gap. Keeping the bit set is the safe direction: the command loop
+/// re-asserts it on admission anyway, and a later acknowledged PTT-off clears
+/// it.
 pub(crate) fn clear_keyed_level_after_forced_unkey(
     gain_tx_gate: &std::sync::atomic::AtomicU64,
     gain_tx_epoch: &std::sync::atomic::AtomicU64,
     epoch_before: u64,
 ) {
-    gain_tx_gate.fetch_and(!2, Ordering::AcqRel);
-    if gain_tx_epoch.load(Ordering::Acquire) != epoch_before
-        || gain_tx_gate.load(Ordering::Acquire) & !3 != 0
-    {
+    let cleared = gain_tx_gate
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            if value & 2 == 0
+                || value & !3 != 0
+                || gain_tx_epoch.load(Ordering::Acquire) != epoch_before
+            {
+                None
+            } else {
+                Some(value & !2)
+            }
+        })
+        .is_ok();
+    if cleared && gain_tx_epoch.load(Ordering::Acquire) != epoch_before {
         gain_tx_gate.fetch_or(2, Ordering::AcqRel);
     }
 }

@@ -20,7 +20,14 @@ Do not add a clear without the rig's acknowledgement. The watchdog's clear
 (`hamlib::clear_keyed_level_after_forced_unkey`) runs concurrently with
 key-down enqueues, so it keeps bit 1 when `gain_tx_epoch` moved during its
 `set_ptt(Off)` or a key-down is mid-enqueue; a bare `fetch_and(!2)` there
-would read "not keyed" with a key-down in Hamlib's queue.
+would read "not keyed" with a key-down in Hamlib's queue. It must not clear
+first and re-set after: a spot-call recheck reading in between passes and
+enqueues a retune behind the queued key-down (PR #895 review). The checks run
+inside its compare-and-swap. Keep the clear inline in the watchdog, before the
+tracker lock is released: a mode retune holds `ptt_sync_gate` while it waits on
+that lock, so a clear deferred to a task waiting on the gate makes the retune
+read "keyed" and refuse. The watchdog only `try_lock`s the gate: it holds the
+tracker lock, and `retune_for_mode` takes the gate and then the tracker.
 
 ## The level lags a PTT-off enqueue
 
