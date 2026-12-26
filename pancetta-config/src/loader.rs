@@ -14,7 +14,7 @@ const REMOVED_SECTIONS: &[&str] = &[
     "ui.accessibility.sound_feedback",
 ];
 
-// PAN-410 and PAN-524: settings that were serialized but never consumed. Keep
+// PAN-410, PAN-524 and PAN-624: settings that were serialized but never consumed. Keep
 // this list in sync with the removed schema so old files receive one actionable
 // warning.
 const REMOVED_SETTINGS: &[&str] = &[
@@ -29,6 +29,7 @@ const REMOVED_SETTINGS: &[&str] = &[
     "audio.noise_reduction.wiener_filter",
     "audio.processing.bandwidth.bandwidth_hz",
     "audio.processing.bandwidth.center_frequency",
+    "audio.processing.bandwidth.filter_type",
     "audio.processing.compression.attack_ms",
     "audio.processing.compression.knee_width_db",
     "audio.processing.compression.makeup_gain_db",

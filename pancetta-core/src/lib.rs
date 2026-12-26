@@ -19,9 +19,9 @@
 //!
 //! ## Crate Relationships
 //! - Receives from: nothing (foundational layer)
-//! - Sends to: all crates (`pancetta-audio`, `pancetta-ft8`, `pancetta-dsp`,
-//!   `pancetta-config`, `pancetta-qso`, `pancetta-hamlib`, `pancetta-dx`,
-//!   `pancetta-cqdx`, `pancetta-tui`, `pancetta`)
+//! - Sends to: all crates (`pancetta-audio`, `pancetta-ft8`, `pancetta-config`,
+//!   `pancetta-qso`, `pancetta-hamlib`, `pancetta-dx`, `pancetta-cqdx`,
+//!   `pancetta-tui`, `pancetta`)
 
 #![warn(missing_docs)]
 

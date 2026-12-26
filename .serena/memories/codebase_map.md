@@ -10,7 +10,7 @@ happens on Mac. Tickets are `PAN-<n>`.
 
 - **pancetta-core** — shared types, error handling. Stable.
 - **pancetta-audio** — real-time audio I/O (cpal + ringbuf).
-- **pancetta-dsp** — DSP pipeline (FFT, filtering, resampling).
+- **pancetta-dsp** — 48 kHz → 12 kHz anti-alias FIR decimator (PAN-320).
 - **pancetta-config** — configuration with hot-reload. Production-ready.
 - **pancetta-agent** — remote-TX security: arm gating, session binding.
 

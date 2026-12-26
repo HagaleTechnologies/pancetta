@@ -2936,6 +2936,10 @@ mod decode_window_clock_tests;
 mod wav_recorder_atomic_publish_tests;
 
 #[cfg(test)]
+#[path = "dsp/tests/fir31_golden_tests.rs"]
+mod fir31_golden_tests;
+
+#[cfg(test)]
 mod wav_recorder_tests {
     use super::*;
 
