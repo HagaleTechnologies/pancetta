@@ -370,6 +370,11 @@ pub(crate) fn check_audio_device() -> DoctorCheck {
             let Some(cfg) = &ctx.config else {
                 return not_configured();
             };
+            // PAN-619: a rate the receiver cannot decimate fails this row on
+            // every host, before any device is enumerated.
+            if let Some(outcome) = sample_rate_outcome(cfg.audio.sample_rate) {
+                return outcome;
+            }
             let wanted = &cfg.audio.input_device;
             let inputs = pancetta_audio::device::list_input_devices();
             if inputs.is_empty() {
@@ -578,6 +583,20 @@ fn hamlib_install_hint() -> &'static str {
 /// model resolves; `Some(outcome)` is the failure to report, using the
 /// same resolver message and numeric-ID guidance config validation shows
 /// instead of directing operators only to the small supported-rigs page.
+/// `Fail` for an `[audio] sample_rate` the receiver cannot use, with the same
+/// sentence config validation prints; `None` for the usable rates in
+/// `pancetta_config::SUPPORTED_SAMPLE_RATES` (PAN-619).
+pub(crate) fn sample_rate_outcome(rate: u32) -> Option<CheckOutcome> {
+    if pancetta_config::SUPPORTED_SAMPLE_RATES.contains(&rate) {
+        return None;
+    }
+    Some(CheckOutcome {
+        status: CheckStatus::Fail,
+        detail: pancetta_config::unsupported_sample_rate_message(rate),
+        fix: Some("set [audio] sample_rate = 48000 in the config file".to_string()),
+    })
+}
+
 pub(crate) fn rig_model_outcome(model: &str) -> Option<CheckOutcome> {
     match pancetta_hamlib::resolve_model(model) {
         Ok(_) => None,
@@ -1344,6 +1363,10 @@ fn check_wavelog() -> DoctorCheck {
 #[cfg(test)]
 #[path = "doctor/tests/wavelog_check_tests.rs"]
 mod wavelog_check_tests;
+
+#[cfg(test)]
+#[path = "doctor/tests/sample_rate_check_tests.rs"]
+mod sample_rate_check_tests;
 
 #[cfg(test)]
 mod tests {

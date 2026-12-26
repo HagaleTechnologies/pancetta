@@ -55,31 +55,23 @@ pub(crate) const NOISE_FLOOR_DB_SCALE: f32 = 12.0;
 /// Whether `rate` can drive the DSP decimation path in
 /// [`start_dsp_pipeline`].
 ///
-/// `pancetta-config` accepts a wider set of rates than the DSP stage can
-/// decimate (44100/22050/... are all valid `[audio] sample_rate` values), so
-/// this predicate is the narrower, DSP-specific constraint. It is shared with
-/// the `--replay` feeder (`coordinator/replay.rs`), which resamples its corpus
-/// to `[audio] sample_rate` and would otherwise hand the DSP worker an input it
-/// rejects — the worker would exit and the run would "succeed" with zero
-/// decodes.
+/// Config validation accepts only `pancetta_config::SUPPORTED_SAMPLE_RATES`
+/// for `[audio] sample_rate` (PAN-619), and every one of those passes this
+/// predicate (a test pins the subset). The predicate stays as the worker's own
+/// guard, and the `--replay` feeder (`coordinator/replay.rs`) shares it: replay
+/// resamples its corpus to `[audio] sample_rate`, so a rate the worker rejects
+/// would otherwise let the run "succeed" with zero decodes.
 pub(crate) fn dsp_supports_input_rate(rate: u32) -> bool {
     rate >= DSP_TARGET_SAMPLE_RATE_HZ && rate.is_multiple_of(DSP_TARGET_SAMPLE_RATE_HZ)
 }
 
 /// The operator-facing explanation for a rate [`dsp_supports_input_rate`]
-/// rejects. Shared so the DSP worker's error and `--replay`'s fail-fast bail
-/// name the same constraint and the same supported rates.
-///
-/// The rate list here is the intersection of what `AudioConfig::validate_section`
-/// accepts for `[audio] sample_rate` and what's a whole multiple of
-/// `DSP_TARGET_SAMPLE_RATE_HZ` -- naming a rate here that config validation
-/// would itself reject (e.g. 12000, 24000) would just trade one error for
-/// another.
+/// rejects. It returns `pancetta_config::unsupported_sample_rate_message`, the
+/// one sentence config validation and `pancetta doctor` also print, so the DSP
+/// worker's error and `--replay`'s fail-fast bail name the same constraint and
+/// the same usable rates (`pancetta_config::SUPPORTED_SAMPLE_RATES`, PAN-619).
 pub(crate) fn unsupported_input_rate_message(rate: u32) -> String {
-    format!(
-        "Audio sample rate {rate} Hz is not evenly divisible by {DSP_TARGET_SAMPLE_RATE_HZ} Hz. \
-         Of the [audio] sample_rate values pancetta accepts, use 48000 (the default), 96000, or 192000."
-    )
+    pancetta_config::unsupported_sample_rate_message(rate)
 }
 
 /// The worker-owned 48 kHz→12 kHz decimation stage (PAN-320).

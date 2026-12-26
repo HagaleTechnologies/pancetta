@@ -138,6 +138,8 @@ Extract a tar archive with `tar xzf <archive.tar.gz>`, or use Windows Extract Al
 
 Validate with the new binary before starting the station. Stop on validation errors. On startup, read migration messages and compare the old and new logbook, including known callsigns, dates and contact details. A migration warning means stop and follow recovery. Avoid transmitting until station settings and logbook checks pass.
 
+`[audio] sample_rate` must now be 48000, 96000 or 192000 (PAN-619). Earlier releases also accepted 8000, 11025, 16000, 22050, 44100, 88200 and 176400, but the receiver never decoded at those rates: it stopped at startup. A config that sets one of them now fails validation. Set `sample_rate = 48000`, the default.
+
 Keep a private recovery checklist:
 
 - Old/new versions and installation paths.

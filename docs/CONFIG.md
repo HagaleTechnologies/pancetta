@@ -115,7 +115,7 @@ additionally needs `[autonomous] enabled = true` (see below).
 |---|---|---|---|
 | `input_device` | string | `"default"` | Exact cpal device name. Run `pancetta test-audio --list` to enumerate. |
 | `output_device` | string | `"default"` | Same. Most ham USB CODECs present input and output under the same name. |
-| `sample_rate` | integer | `48000` | Pancetta resamples internally to 12 kHz; 48 kHz is the recommended capture rate. |
+| `sample_rate` | integer | `48000` | Capture rate in Hz: 48000, 96000 or 192000. Pancetta does not resample received audio. It divides the capture rate down to FT8's 12 kHz by a whole number (4, 8 or 16), so the rate must be a whole multiple of 12000 Hz. Any other value, such as 44100 or 22050, fails `pancetta config --validate`, startup and `pancetta doctor`. `decimation_antialias_filter` applies only at 48000, and raw 48 kHz capture needs 48000. |
 | `buffer_size` | integer | `512` | cpal frame size. 512 trades latency for stability. |
 | `input_channels` | integer | `2` | Most CODECs are 2-channel; Pancetta downmixes to mono. |
 | `output_channels` | integer | `2` | TX path will write mono into both channels. |
