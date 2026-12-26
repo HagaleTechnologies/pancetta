@@ -16,7 +16,7 @@
 
 use crate::{Ft8Error, Ft8Result};
 use bitvec::prelude::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
@@ -1074,7 +1074,7 @@ impl Ft8Message {
 /// TX path against being triggered by arbitrary free text) but was moved
 /// here — PAN-27 round 5 (Codex round-2 review of PR #305, finding 2) needs
 /// the DECODER's type-4 hash-seeding loop (`Ft8Decoder`'s
-/// `all_learned`/`add_callsign` step in decoder.rs) to apply this exact
+/// `add_callsign` learning step in decoder.rs) to apply this exact
 /// same strict shape check before learning a type-4 exact field into the
 /// callsign hash table — `looks_like_nonstandard_callsign` above is
 /// deliberately looser (any alphanumeric run with a digit and a letter) and
@@ -1528,157 +1528,257 @@ impl fmt::Display for DecodedMessage {
     }
 }
 
-/// Hash table for worked stations (10/12/22-bit hashes)
+/// Most learned callsigns the decoder's hash table keeps, by most recent
+/// decode (PAN-610). Pinned callsigns (the station callsign, active QSO
+/// partners and engaged Foxes) resolve regardless of this bound. See
+/// `docs/DECISIONS/2026-12-25-hashed-callsign-retention.md`.
+pub const LEARNED_CALLSIGN_LIMIT: usize = 512;
+
+/// The three callsign-hash widths FT8 carries (PAN-610).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HashWidth {
+    /// 10-bit DXpedition Fox signature (n22 >> 12).
+    Bits10,
+    /// 12-bit i3=4 hashed callsign (n22 >> 10).
+    Bits12,
+    /// 22-bit hashed callsign in standard fields (n22).
+    Bits22,
+}
+
+impl HashWidth {
+    const ALL: [HashWidth; 3] = [HashWidth::Bits10, HashWidth::Bits12, HashWidth::Bits22];
+
+    fn of_n22(self, n22: u32) -> u32 {
+        match self {
+            HashWidth::Bits10 => n22 >> 12,
+            HashWidth::Bits12 => n22 >> 10,
+            HashWidth::Bits22 => n22,
+        }
+    }
+}
+
+/// Callsign hash table for 10/12/22-bit hashed callsigns (PAN-610).
+///
+/// Learned callsigns are bounded to the [`LEARNED_CALLSIGN_LIMIT`] most
+/// recently learned ones; the oldest is dropped when a new one would exceed
+/// the bound, which frees its buckets. A bucket resolves from learned
+/// callsigns only when exactly one retained callsign hashes to it: two
+/// retained callsigns in one bucket stay ambiguous (`None`, rendered
+/// `<...>`), so a bucket is never relabelled by whichever was learned last
+/// (PAN-26 finding 1), but an ambiguity ends once one of them ages out.
+///
+/// Pinned callsigns win their bucket over learned ones. In the 12- and
+/// 22-bit tables the station callsign ranks first and active QSO partners
+/// second; in the 10-bit table (read only for Fox signatures) only engaged
+/// Foxes are pinned. Two different callsigns of the same rank in one bucket
+/// stay ambiguous and do not fall through to the learned callsigns.
 struct HashTable {
-    /// 10-bit hash lookup (1024 entries)
-    hash_10bit: HashMap<u32, String>,
-    /// 12-bit hash lookup (4096 entries)
-    hash_12bit: HashMap<u32, String>,
-    /// 22-bit hash lookup for special operations (4M entries)
-    hash_22bit: HashMap<u32, String>,
-    /// Buckets known to have collided between two DIFFERENT callsigns in
-    /// each table (e.g. `K0AAA`/`K0BAP` both hash to 1699 under the 12-bit
-    /// table) — PAN-26 finding 1. Once a bucket collides, seeding no longer
-    /// overwrites it (the ambiguity would just flip to whichever callsign
-    /// was learned last), and lookups stay unresolved (`None`) for it.
-    collided_10bit: std::collections::HashSet<u32>,
-    collided_12bit: std::collections::HashSet<u32>,
-    collided_22bit: std::collections::HashSet<u32>,
-    /// EVERY distinct (canonical) callsign ever passed to [`Self::add_callsign`],
-    /// independent of whether it ended up resolvable in any of the three
-    /// maps above — PAN-22 finding 3 (Codex round-1 review of PR #305).
-    ///
-    /// `learned_callsigns()` used to union just the three maps' VALUES, so
-    /// a callsign that lost a collision (evicted from all three maps into
-    /// `collided_*`) was silently dropped from that export — not just its
-    /// resolution, but the very fact that it had ever been heard. Carrying
-    /// that (incomplete) export into a rebuilt decoder therefore lost all
-    /// collision knowledge: if the OTHER, still-real colliding station was
-    /// then re-learned in the rebuilt decoder, its hash bucket would
-    /// resolve unambiguously to just that one callsign, silently
-    /// mislabeling any subsequent frame actually from the dropped station.
-    ///
-    /// Replaying this full set (in any order) through `add_callsign` on a
-    /// fresh table deterministically reconstructs the identical
-    /// resolved/collided state: a bucket ends up in `collided_*` iff two OR
-    /// MORE distinct callsigns from the replayed set ever hash to it, which
-    /// depends only on set membership, not insertion order.
-    all_learned: std::collections::HashSet<String>,
+    /// Learned (canonical) callsign -> its recency stamp.
+    learned: HashMap<String, u64>,
+    /// Recency stamp -> learned callsign, oldest first.
+    recency: BTreeMap<u64, String>,
+    /// Next recency stamp; only increases (a logical clock, no wall time).
+    next_stamp: u64,
+    /// Retained learned callsigns per 10-bit bucket.
+    learned_10bit: HashMap<u32, Vec<String>>,
+    /// Retained learned callsigns per 12-bit bucket.
+    learned_12bit: HashMap<u32, Vec<String>>,
+    /// Retained learned callsigns per 22-bit bucket.
+    learned_22bit: HashMap<u32, Vec<String>>,
+    /// Pinned station callsign (12/22-bit, rank 0).
+    station: Option<String>,
+    /// Pinned active QSO partners (12/22-bit, rank 1), sorted and deduplicated.
+    partners: Vec<String>,
+    /// Pinned engaged Foxes (10-bit only), sorted and deduplicated.
+    foxes: Vec<String>,
 }
 
 impl HashTable {
     pub fn new() -> Self {
         Self {
-            hash_10bit: HashMap::new(),
-            hash_12bit: HashMap::new(),
-            hash_22bit: HashMap::new(),
-            collided_10bit: std::collections::HashSet::new(),
-            collided_12bit: std::collections::HashSet::new(),
-            collided_22bit: std::collections::HashSet::new(),
-            all_learned: std::collections::HashSet::new(),
+            learned: HashMap::new(),
+            recency: BTreeMap::new(),
+            next_stamp: 0,
+            learned_10bit: HashMap::new(),
+            learned_12bit: HashMap::new(),
+            learned_22bit: HashMap::new(),
+            station: None,
+            partners: Vec::new(),
+            foxes: Vec::new(),
         }
     }
 
-    /// Seed one hash bucket, preserving collision ambiguity (PAN-26,
-    /// finding 1) instead of letting a later callsign silently overwrite an
-    /// earlier, different one at the same hash.
-    fn seed(
-        table: &mut HashMap<u32, String>,
-        collided: &mut std::collections::HashSet<u32>,
-        hash: u32,
-        callsign: &str,
-    ) {
-        if collided.contains(&hash) {
-            return; // already known-ambiguous; don't pretend to resolve it
-        }
-        match table.get(&hash) {
-            Some(existing) if existing != callsign => {
-                table.remove(&hash);
-                collided.insert(hash);
-            }
-            _ => {
-                table.insert(hash, callsign.to_string());
-            }
+    fn buckets(&self, width: HashWidth) -> &HashMap<u32, Vec<String>> {
+        match width {
+            HashWidth::Bits10 => &self.learned_10bit,
+            HashWidth::Bits12 => &self.learned_12bit,
+            HashWidth::Bits22 => &self.learned_22bit,
         }
     }
 
-    /// Add callsign to hash tables.
+    fn buckets_mut(&mut self, width: HashWidth) -> &mut HashMap<u32, Vec<String>> {
+        match width {
+            HashWidth::Bits10 => &mut self.learned_10bit,
+            HashWidth::Bits12 => &mut self.learned_12bit,
+            HashWidth::Bits22 => &mut self.learned_22bit,
+        }
+    }
+
+    /// Learn a callsign and mark it the most recently heard (PAN-610).
     ///
     /// PAN-22 finding 2 (Codex round-1 review of PR #305): canonicalize to
-    /// uppercase FIRST, before either hashing or storing. `calculate_n22`
-    /// already uppercases internally, so the hash BUCKET was always
-    /// case-insensitive — but the STRING stored in the table (and compared
-    /// against in `seed()`) was whatever case the caller passed. A station
-    /// configured with a lowercase callsign (`StationConfig` accepts either
-    /// case) got seeded here as lowercase; a later standard decode of the
-    /// SAME station learns the uppercase spelling at the SAME hash bucket,
-    /// and `seed()`'s raw string comparison (`existing != callsign`) then
-    /// treated the two spellings of one real station as a genuine collision
-    /// between two DIFFERENT stations — evicting both from every table and
-    /// making all future i3=4 replies to that station resolve as `<...>`
-    /// forever. Canonicalizing here means every caller (config-seeded or
-    /// decode-learned) converges on the same stored spelling, so the same
-    /// station never collides with itself.
+    /// uppercase FIRST, before either hashing or storing, so a station
+    /// configured with a lowercase callsign and later decoded in uppercase is
+    /// one learned callsign, never a false self-collision.
+    ///
+    /// When learning a new callsign takes the table above
+    /// [`LEARNED_CALLSIGN_LIMIT`], the least recently learned callsign is
+    /// dropped from every bucket it occupied.
     pub fn add_callsign(&mut self, callsign: &str) {
         let callsign = callsign.to_ascii_uppercase();
-        let callsign = callsign.as_str();
-        self.all_learned.insert(callsign.to_string());
-        let hash_10 = self.calculate_hash_10bit(callsign);
-        let hash_12 = self.calculate_hash_12bit(callsign);
-        let hash_22 = self.calculate_hash_22bit(callsign);
+        let stamp = self.next_stamp;
+        self.next_stamp += 1;
+        if let Some(previous) = self.learned.insert(callsign.clone(), stamp) {
+            self.recency.remove(&previous);
+        } else {
+            let n22 = Self::calculate_n22(&callsign);
+            for width in HashWidth::ALL {
+                self.buckets_mut(width)
+                    .entry(width.of_n22(n22))
+                    .or_default()
+                    .push(callsign.clone());
+            }
+        }
+        self.recency.insert(stamp, callsign);
+        while self.learned.len() > LEARNED_CALLSIGN_LIMIT {
+            let Some((_, oldest)) = self.recency.pop_first() else {
+                break;
+            };
+            self.learned.remove(&oldest);
+            let n22 = Self::calculate_n22(&oldest);
+            for width in HashWidth::ALL {
+                let hash = width.of_n22(n22);
+                let buckets = self.buckets_mut(width);
+                if let Some(bucket) = buckets.get_mut(&hash) {
+                    bucket.retain(|c| c != &oldest);
+                    if bucket.is_empty() {
+                        buckets.remove(&hash);
+                    }
+                }
+            }
+        }
+    }
 
-        Self::seed(
-            &mut self.hash_10bit,
-            &mut self.collided_10bit,
-            hash_10,
-            callsign,
-        );
-        Self::seed(
-            &mut self.hash_12bit,
-            &mut self.collided_12bit,
-            hash_12,
-            callsign,
-        );
-        Self::seed(
-            &mut self.hash_22bit,
-            &mut self.collided_22bit,
-            hash_22,
-            callsign,
-        );
+    /// Uppercase, trim, drop empty, sort and dedupe a pin list.
+    fn canonical_pins(callsigns: &[String]) -> Vec<String> {
+        let mut pins: Vec<String> = callsigns
+            .iter()
+            .map(|c| c.trim().to_ascii_uppercase())
+            .filter(|c| !c.is_empty())
+            .collect();
+        pins.sort();
+        pins.dedup();
+        pins
+    }
+
+    /// Pin the station callsign (12/22-bit rank 0), replacing any earlier
+    /// one, and learn it. An empty or whitespace callsign clears the pin.
+    pub fn set_station_callsign(&mut self, callsign: &str) {
+        let callsign = callsign.trim().to_ascii_uppercase();
+        if callsign.is_empty() {
+            self.station = None;
+            return;
+        }
+        self.add_callsign(&callsign);
+        self.station = Some(callsign);
+    }
+
+    /// Replace the pinned active QSO partners (12/22-bit rank 1) and learn each.
+    pub fn set_partners(&mut self, partners: &[String]) {
+        let partners = Self::canonical_pins(partners);
+        for partner in &partners {
+            self.add_callsign(partner);
+        }
+        self.partners = partners;
+    }
+
+    /// Replace the pinned engaged Foxes (10-bit only) and learn each.
+    pub fn set_foxes(&mut self, foxes: &[String]) {
+        let foxes = Self::canonical_pins(foxes);
+        for fox in &foxes {
+            self.add_callsign(fox);
+        }
+        self.foxes = foxes;
+    }
+
+    /// The pinned callsign of one rank at `hash`: `Ok(Some)` when exactly one
+    /// pin matches, `Err(())` when two or more do (ambiguous, stop), and
+    /// `Ok(None)` when none does (fall through to the next rank).
+    fn resolve_pins<'a>(
+        pins: impl Iterator<Item = &'a String>,
+        width: HashWidth,
+        hash: u32,
+    ) -> Result<Option<String>, ()> {
+        let mut found: Option<&String> = None;
+        for pin in pins {
+            if width.of_n22(Self::calculate_n22(pin)) != hash {
+                continue;
+            }
+            match found {
+                Some(existing) if existing != pin => return Err(()),
+                _ => found = Some(pin),
+            }
+        }
+        Ok(found.cloned())
+    }
+
+    /// Resolve `hash` in one table width: pins by rank, then the learned
+    /// bucket only when it holds exactly one retained callsign.
+    fn resolve(&self, width: HashWidth, hash: u32) -> Option<String> {
+        let ranks: [&[String]; 2] = match width {
+            HashWidth::Bits10 => [self.foxes.as_slice(), &[]],
+            HashWidth::Bits12 | HashWidth::Bits22 => {
+                [self.station.as_slice(), self.partners.as_slice()]
+            }
+        };
+        for pins in ranks {
+            match Self::resolve_pins(pins.iter(), width, hash) {
+                Ok(Some(call)) => return Some(call),
+                Ok(None) => {}
+                Err(()) => return None,
+            }
+        }
+        match self.buckets(width).get(&hash).map(Vec::as_slice) {
+            Some([only]) => Some(only.clone()),
+            _ => None,
+        }
     }
 
     /// Lookup 10-bit hash
     pub fn lookup_10bit_hash(&self, hash: u32) -> Option<String> {
-        self.hash_10bit.get(&hash).cloned()
+        self.resolve(HashWidth::Bits10, hash)
     }
 
     /// Lookup 12-bit hash
     pub fn lookup_12bit_hash(&self, hash: u32) -> Option<String> {
-        self.hash_12bit.get(&hash).cloned()
+        self.resolve(HashWidth::Bits12, hash)
     }
 
     /// Lookup 22-bit hash
     pub fn lookup_22bit_hash(&self, hash: u32) -> Option<String> {
-        self.hash_22bit.get(&hash).cloned()
+        self.resolve(HashWidth::Bits22, hash)
     }
 
-    /// All distinct (canonical) callsigns ever learned — used to reseed a
-    /// freshly-rebuilt decoder's table (PAN-27 finding 2) instead of
-    /// restarting empty.
+    /// The retained learned callsigns, oldest first, at most
+    /// [`LEARNED_CALLSIGN_LIMIT`] (PAN-610).
     ///
-    /// PAN-22 finding 3 (Codex round-1 review of PR #305): this must return
-    /// EVERY callsign ever seen, including ones that lost a hash collision
-    /// and were evicted from all three resolvable maps into `collided_*`.
-    /// Reading `all_learned` directly (rather than unioning the three maps'
-    /// current values, as before) is what makes that possible — replaying
-    /// this full set through `add_callsign` on a freshly-rebuilt decoder's
-    /// (empty) table deterministically re-derives the same collision state,
-    /// so two real, distinct stations that share a hash bucket stay
-    /// correctly ambiguous (rendering `<...>`) across a rebuild, instead of
-    /// one of them silently winning the bucket outright the next time it's
-    /// heard again.
+    /// Replaying this list in order through [`Self::add_callsign`] on a fresh
+    /// table reproduces the same learned set, the same recency order and the
+    /// same learned-bucket resolution, including which buckets are ambiguous
+    /// (PAN-22 finding 3, PAN-27 finding 2). Pins are not part of the export;
+    /// their sources re-supply them on the new table.
     pub fn learned_callsigns(&self) -> Vec<String> {
-        self.all_learned.iter().cloned().collect()
+        self.recency.values().cloned().collect()
     }
 
     /// Calculate the 22-bit hash for a callsign, matching ft8_lib's `save_callsign()`.
@@ -1794,13 +1894,29 @@ impl MessageParser {
         }
     }
 
-    /// Replace the per-window Hound policy and seed selected Fox identities.
-    /// Hash learning remains collision-safe and is retained when Hound mode ends.
+    /// Replace the per-window Hound policy and the pinned engaged Foxes
+    /// (PAN-610). Each Fox is also learned. An engaged Fox wins its 10-bit
+    /// bucket over learned callsigns; two engaged Foxes sharing a 10-bit hash
+    /// stay ambiguous. The call replaces the previous Fox set, so a Fox no
+    /// longer engaged is unpinned (its learned entry ages out normally).
     pub fn set_hound_foxes(&mut self, foxes: &[String]) {
         self.active_hound = !foxes.is_empty();
-        for fox in foxes {
-            self.add_callsign(fox);
-        }
+        self.hash_table.set_foxes(foxes);
+    }
+
+    /// Pin the station's own callsign so it wins its 12- and 22-bit buckets
+    /// over any learned callsign (PAN-610), and learn it. Replaces the
+    /// previous station pin; an empty callsign clears it.
+    pub fn set_station_callsign(&mut self, callsign: &str) {
+        self.hash_table.set_station_callsign(callsign);
+    }
+
+    /// Replace the pinned active QSO partners (PAN-610). A partner wins its
+    /// 12- and 22-bit buckets over learned callsigns, ranks below the station
+    /// callsign, and two partners sharing a bucket stay ambiguous. Each
+    /// partner is also learned.
+    pub fn set_active_partners(&mut self, partners: &[String]) {
+        self.hash_table.set_partners(partners);
     }
 
     /// Shared acceptance policy for every native decoder path.
@@ -1820,13 +1936,17 @@ impl MessageParser {
             })
     }
 
-    /// Add callsign to hash table
+    /// Learn a callsign into the hash table and mark it the most recently
+    /// heard. Above [`LEARNED_CALLSIGN_LIMIT`] the least recently learned
+    /// callsign is dropped (PAN-610).
     pub fn add_callsign(&mut self, callsign: &str) {
         self.hash_table.add_callsign(callsign);
     }
 
-    /// All distinct callsigns learned so far — see
-    /// `HashTable::learned_callsigns` (PAN-27 finding 2).
+    /// The retained learned callsigns, oldest first, at most
+    /// [`LEARNED_CALLSIGN_LIMIT`]. Replaying them in order through
+    /// [`Self::add_callsign`] reproduces the learned state; pins are not
+    /// included (PAN-27 finding 2, PAN-610).
     pub fn learned_callsigns(&self) -> Vec<String> {
         self.hash_table.learned_callsigns()
     }
@@ -2798,6 +2918,10 @@ pub fn verify_crc14(message_bits: &BitSlice) -> bool {
 #[cfg(test)]
 #[path = "message/tests/compound_hash22_tests.rs"]
 mod compound_hash22_tests;
+
+#[cfg(test)]
+#[path = "message/tests/hash_retention_tests.rs"]
+mod hash_retention_tests;
 
 #[cfg(test)]
 mod tests {

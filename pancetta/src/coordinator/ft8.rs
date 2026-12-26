@@ -465,8 +465,17 @@ fn over_deadline_ms(budget: &pancetta_ft8::DecodeBudget, at: Instant) -> u64 {
 }
 
 /// PAN-318: rebuild the native and reference decoders as a PAIR from one
-/// `Ft8Config` publish, seeding both with the station callsign and the
-/// union of both instances' learned callsigns.
+/// `Ft8Config` publish, seeding both with both instances' learned callsigns
+/// and pinning the station callsign on both.
+///
+/// PAN-610: the learned tables are bounded to
+/// [`LEARNED_CALLSIGN_LIMIT`](pancetta_ft8::message::LEARNED_CALLSIGN_LIMIT).
+/// The replay puts the reference-only callsigns first and the native list
+/// (oldest first) after them, so when the union exceeds the limit the
+/// native decoder's most recent callsigns win; the native decoder is the one
+/// that learns from decodes. The station callsign is pinned last, so a
+/// learned collider never hides it. Partner and Fox pins are re-supplied by
+/// the per-window refresh that runs after this in the same window.
 ///
 /// Both replacement decoders are constructed and seeded as locals; the
 /// caller's pair is only overwritten after BOTH constructions succeed, so
@@ -481,17 +490,20 @@ fn rebuild_decoder_pair(
 ) -> Result<(), pancetta_ft8::Ft8Error> {
     let mut new_native = Ft8Decoder::new(cfg.clone())?;
     let mut new_reference = Ft8Decoder::new(cfg.clone())?;
-    let mut learned: Vec<String> = native.learned_callsigns();
-    for call in reference.learned_callsigns() {
-        if !learned.contains(&call) {
-            learned.push(call);
-        }
-    }
+    let native_learned = native.learned_callsigns();
+    let native_set: std::collections::HashSet<&str> =
+        native_learned.iter().map(String::as_str).collect();
+    let mut learned: Vec<String> = reference
+        .learned_callsigns()
+        .into_iter()
+        .filter(|call| !native_set.contains(call.as_str()))
+        .collect();
+    learned.extend(native_learned.iter().cloned());
     for decoder in [&mut new_native, &mut new_reference] {
-        decoder.seed_hash_callsign(station_callsign);
         for call in &learned {
             decoder.seed_hash_callsign(call);
         }
+        decoder.set_station_callsign(station_callsign);
     }
     *native = new_native;
     *reference = new_reference;
@@ -507,6 +519,10 @@ fn rebuild_decoder_pair(
 /// preceding scoped call. The overlapped reference pass runs on its own
 /// decoder, so its parser must be re-seeded from the native snapshot
 /// every window to keep resolving exactly the same set.
+///
+/// PAN-610: the native table is bounded, so this copies at most
+/// [`LEARNED_CALLSIGN_LIMIT`](pancetta_ft8::message::LEARNED_CALLSIGN_LIMIT)
+/// callsigns, oldest first, and the reference stays within the same bound.
 fn sync_reference_parser_seeds(native: &Ft8Decoder, reference: &mut Ft8Decoder) {
     for call in native.learned_callsigns() {
         reference.seed_hash_callsign(&call);
@@ -813,33 +829,42 @@ async fn refresh_hound_receive_context(
     !foxes.is_empty()
 }
 
-/// Admit only active QSO partners as external hash identities. This also
-/// refreshes a rebuilt decoder before its first receive window.
-async fn seed_active_compound_partners(
+/// PAN-610: pin every active QSO partner on both decoders, replacing the
+/// previous window's set, so a partner's 12- and 22-bit hash resolves even
+/// when a learned callsign shares its bucket. This also refreshes a rebuilt
+/// decoder before its first receive window. With no QSO manager published
+/// the partner pins are cleared.
+///
+/// The partner is the metadata callsign when it cannot be packed as a
+/// standard callsign (a compound call the state machine may only know by
+/// its base), else the state machine's partner, else the metadata
+/// callsign. Ordinary callsigns are pinned too: a compound-callsign
+/// operator receives an ordinary partner's callsign hashed.
+async fn pin_active_partners(
     native: &mut Ft8Decoder,
     reference: &mut Ft8Decoder,
     managers: &tokio::sync::watch::Receiver<Option<pancetta_qso::QsoManager>>,
 ) {
     let manager = managers.borrow().clone();
+    let mut partners: Vec<String> = Vec::new();
     if let Some(manager) = manager {
         for (_, progress) in manager.get_active_qsos().await {
-            let partner = progress
-                .metadata
-                .their_callsign
-                .as_deref()
+            let metadata_call = progress.metadata.their_callsign.as_deref();
+            let partner = metadata_call
                 .filter(|call| pancetta_ft8::encoder::pack28(call).is_err())
-                .or_else(|| progress.state.their_callsign());
+                .or_else(|| progress.state.their_callsign())
+                .or(metadata_call);
             if let Some(call) = partner {
-                if pancetta_ft8::encoder::pack28(call).is_err()
-                    && call.len() <= 11
-                    && pancetta_core::callsign::is_callsign_token(call)
-                {
-                    native.seed_hash_callsign(call);
-                    reference.seed_hash_callsign(call);
+                if call.len() <= 11 && pancetta_core::callsign::is_callsign_token(call) {
+                    partners.push(call.to_string());
                 }
             }
         }
     }
+    partners.sort();
+    partners.dedup();
+    native.set_active_partners(&partners);
+    reference.set_active_partners(&partners);
 }
 
 impl super::ApplicationCoordinator {
@@ -933,18 +958,18 @@ impl super::ApplicationCoordinator {
                 },
             )
         };
-        // PAN-17 round 2 (Codex review #248, finding 2): seed our own
-        // callsign into this decoder's i3=4 hash table so a compound-call
-        // DX replying to us resolves our callsign back to plain text
-        // instead of the unresolvable "<...>" placeholder — see
-        // `Ft8Decoder::seed_hash_callsign`'s doc for why this is required
-        // (not just polish) for a compound-callsign QSO to ever advance
-        // past our opening call.
-        decoder.seed_hash_callsign(&station_callsign);
+        // PAN-17 round 2 (Codex review #248, finding 2), PAN-610: pin our
+        // own callsign in this decoder's hash table so a compound-call DX
+        // replying to us resolves our callsign back to plain text instead
+        // of the unresolvable "<...>" placeholder, however many other
+        // callsigns share its hash — see `Ft8Decoder::set_station_callsign`
+        // for why this is required (not just polish) for a
+        // compound-callsign QSO to ever advance past our opening call.
+        decoder.set_station_callsign(&station_callsign);
         // PAN-318: the reference decoder gets the same station-callsign
-        // seed so its parser (used by the ft8_lib pass for i3=4 hash
+        // pin so its parser (used by the ft8_lib pass for i3=4 hash
         // resolution) starts identical to the native one.
-        reference_decoder.seed_hash_callsign(&station_callsign);
+        reference_decoder.set_station_callsign(&station_callsign);
         // Same Arc<CachedStationLookup> the QSO component's active-QSO
         // ranking and the TUI's display scorer read — an in-memory
         // RwLock-backed snapshot the decoder thread reads via its own
@@ -1185,7 +1210,7 @@ impl super::ApplicationCoordinator {
                                 e
                             );
                         }
-                        rt.block_on(seed_active_compound_partners(
+                        rt.block_on(pin_active_partners(
                             &mut decoder,
                             &mut reference_decoder,
                             &qso_manager_rx,
@@ -1647,7 +1672,7 @@ impl super::ApplicationCoordinator {
                                             )
                                             .expect("Ft8Config::default constructs")
                                         });
-                                fresh.seed_hash_callsign(&station_callsign);
+                                fresh.set_station_callsign(&station_callsign);
                                 reference_decoder = fresh;
                                 // No capture survived the panic: the
                                 // waterfall falls back to the legacy
@@ -3784,3 +3809,7 @@ mod decode_history_tap_tests;
 #[cfg(test)]
 #[path = "ft8/tests/compound_partner_seed_tests.rs"]
 mod compound_partner_seed_tests;
+
+#[cfg(test)]
+#[path = "ft8/tests/hash_retention_tests.rs"]
+mod hash_retention_tests;

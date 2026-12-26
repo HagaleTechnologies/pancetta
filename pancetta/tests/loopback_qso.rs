@@ -1222,22 +1222,44 @@ fn test_six_char_grid_encodes_standard_callgrid() {
 /// then exchanges a report and logs only after the closing transmission airs.
 #[tokio::test]
 async fn test_loopback_compound_callsign_qso_advances_state_machine() {
-    compound_qso_exchange("9310020503a751524520", "0c11e27010286d9fa908", -15).await;
+    compound_qso_exchange("9310020503a751524520", "0c11e27010286d9fa908", -15, None).await;
 }
 
 #[tokio::test]
 async fn test_loopback_compound_qso_accepts_hashed_sender_rr73() {
-    compound_qso_exchange("0c11e27010286d9fa4c8", "0c11e27010286d9fa908", -15).await;
-    compound_qso_exchange("0c11e27010286d9f9d48", "0c11e27010286d9fa908", -15).await;
+    compound_qso_exchange("0c11e27010286d9fa4c8", "0c11e27010286d9fa908", -15, None).await;
+    compound_qso_exchange("0c11e27010286d9f9d48", "0c11e27010286d9fa908", -15, None).await;
 }
 
-async fn compound_qso_exchange(close_payload: &str, report_payload: &str, their_report: i8) {
+/// PAN-610 AC2: our decoder pins W5AU and hears K0ATH (same 12-bit hash)
+/// before the DX's close; the close still decodes as `<W5AU> VP2V/WE9G RR73`
+/// and completes the QSO, while a decoder without the pin shows `<...>`.
+#[tokio::test]
+async fn test_loopback_compound_close_resolves_own_call_after_hash_collision() {
+    compound_qso_exchange(
+        "9310020503a751524520",
+        "0c11e27010286d9fa908",
+        -15,
+        Some("K0ATH"),
+    )
+    .await;
+}
+
+async fn compound_qso_exchange(
+    close_payload: &str,
+    report_payload: &str,
+    their_report: i8,
+    collider: Option<&str>,
+) {
     use pancetta_qso::{utils, QsoManager};
 
     let freq = 500.0;
 
     let mut dx_codec = Station::new("VP2V/WE9G", "EM10");
     let mut us_codec = Station::new("W5AU", "EM10");
+    if collider.is_some() {
+        us_codec.decoder.set_station_callsign("W5AU");
+    }
     dx_codec.decoder.seed_hash_callsign("VP2V/WE9G");
     assert!(!dx_codec
         .decoder
@@ -1425,6 +1447,28 @@ async fn compound_qso_exchange(close_payload: &str, report_payload: &str, their_
     assert_eq!(manager_us.active_qso_count().await, 1);
 
     let close_audio = reference_audio(close_payload, freq);
+    if let Some(c) = collider {
+        let cq_audio = Station::new(c, "EM10").encode_and_modulate(&format!("CQ {c} EM10"), freq);
+        us_codec.decode(&cq_audio);
+        assert!(us_codec
+            .decoder
+            .learned_callsigns()
+            .contains(&c.to_string()));
+        // Control: without the station pin the collision hides our call.
+        let mut control = Ft8Decoder::new(Ft8Config::default()).unwrap();
+        control.seed_hash_callsign("W5AU");
+        control.decode_window(&cq_audio).unwrap();
+        let control_close = control.decode_window(&close_audio).unwrap();
+        let control_close = control_close
+            .iter()
+            .find(|m| m.text.contains("RR73"))
+            .expect("the control decoder decodes the close");
+        assert!(
+            control_close.text.starts_with("<...>"),
+            "control close: {}",
+            control_close.text
+        );
+    }
     let closes = us_codec.decode(&close_audio);
     let close = closes
         .iter()

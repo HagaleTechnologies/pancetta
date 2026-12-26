@@ -911,7 +911,8 @@ fn refuse_without_control_capability(
 async fn remote_qsy_refusal(ctx: &ArmContext, bus: &MessageBus) -> Option<&'static str> {
     // `ptt_active` is the TX worker's flag. Manual PTT and tune key through
     // `tx::send_ptt_command`, which sets bit 1 of `gain_tx_gate` once a key-down
-    // is enqueued; Hamlib clears it on an acknowledged bus PTT-off. Bits 2+
+    // is enqueued; Hamlib clears it when the rig acknowledges a PTT-off from
+    // the bus or one forced by the PTT safety watchdog (PAN-634). Bits 2+
     // count key-downs mid-enqueue. Bit 0 is the receive-gain transition.
     if crate::coordinator::spot_call::rig_is_keyed(&ctx.station_activity.ptt_active, bus) {
         return Some("the rig is transmitting");

@@ -104,6 +104,9 @@ impl WorkerHarness {
             .hamlib_command_loop_ready
             .store(true, Ordering::Release);
         let bus = coordinator.message_bus.clone();
+        // PAN-643: the test owns Hamlib's receiver and never executes a
+        // key-down, so stand in for a rig that confirms them.
+        bus.test_confirm_key_downs.store(true, Ordering::Release);
         let hamlib = bus
             .get_or_create_channel(ComponentId::Hamlib)
             .await
@@ -154,6 +157,15 @@ impl WorkerHarness {
             autonomous,
             tui,
         }
+    }
+
+    /// PAN-643: whether the bus stands in for a rig that confirms each
+    /// enqueued key-down (`MessageBus::test_confirm_key_downs`). On by
+    /// default; clear it to test a key-down the rig never confirmed.
+    pub fn set_confirm_key_downs(&self, confirm: bool) {
+        self.bus
+            .test_confirm_key_downs
+            .store(confirm, Ordering::Release);
     }
 
     pub fn wire_manager(&self, manager: &mut pancetta_qso::QsoManager) {
