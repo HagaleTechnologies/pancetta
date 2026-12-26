@@ -1187,14 +1187,16 @@ does not block an unkeyed QSY. Autonomous enabled but idle does not block it.
 Keyed means the TX worker's `ptt_active` is set, or the bus `gain_tx_gate`
 holds a key-down reservation. `tx::send_ptt_command` sets that reservation for
 every PTT-on path, including manual PTT and tune with no QSO, as soon as the
-key-down is enqueued. Hamlib clears it when it acknowledges a bus PTT-off, and
-a receive-gain restore clears it after reading PTT off. The bounds:
+key-down is enqueued. Hamlib clears it when the rig acknowledges a bus PTT-off
+or a PTT watchdog forced-off (PAN-634), and a receive-gain restore clears it
+after reading PTT off. The bounds:
 
 - An acknowledged unkey also clears the reservation of a key-down queued behind
   it. Until Hamlib takes that key-down, the check does not see it.
-- A PTT-off that fails, or an unkey forced outside the bus (the PTT watchdog,
-  Hamlib teardown), leaves the reservation set. Remote QSY stays refused until
-  the next acknowledged bus PTT-off.
+- A PTT-off that fails holds the reservation until the PTT watchdog's retry
+  succeeds (PAN-634). Only an unkey forced by Hamlib teardown or a new
+  generation's startup PTT-off still leaves it set. Remote QSY then stays
+  refused until the next acknowledged PTT-off.
 - PTT keyed outside pancetta (front-panel MOX, a foot switch, VOX, another CAT
   client) is not detected.
 
