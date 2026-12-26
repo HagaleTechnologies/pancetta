@@ -1908,10 +1908,12 @@ impl super::ApplicationCoordinator {
             available: initial_drive.available,
         });
 
-        // Set up station coordinates for distance/bearing calculation
+        // Set up station coordinates for distance/bearing calculation. The
+        // shipped placeholder grid `AA00aa` counts as unset, so distances
+        // and headings from it are never shown (PAN-577).
         let station_coords = {
             let config = self.config.read().await;
-            pancetta_core::gridsquare::grid_to_coordinates(&config.station.grid_square).ok()
+            relay_station_coords(&config.station.grid_square)
         };
         // Our callsign — used to flag "calling me" decodes (to_callsign
         // matches us). Cached at thread spawn so we don't take the config
@@ -5302,6 +5304,13 @@ struct RelayDecodeCtx<'a> {
     scorer: &'a pancetta_qso::PriorityScorer,
     our_callsign: &'a str,
     protocol_mode: u8,
+}
+
+/// Our position for distance and heading: `[station] grid_square`, or
+/// `None` for the shipped placeholder `AA00aa` (treated as unknown, as
+/// the heard-by view does) or a grid that does not parse (PAN-577).
+fn relay_station_coords(grid: &str) -> Option<(f64, f64)> {
+    super::heard_by::home_grid(grid).and_then(|g| g.to_coordinates().ok())
 }
 
 /// Convert one decoded FT8 frame into the `DecodedMessageView` the relay
@@ -10445,3 +10454,7 @@ mod manual_ptt_toggle_tests;
 #[cfg(test)]
 #[path = "tui_relay/tests/dx_hunter_config_tests.rs"]
 mod dx_hunter_config_tests;
+
+#[cfg(test)]
+#[path = "tui_relay/tests/heading_tests.rs"]
+mod heading_tests;
