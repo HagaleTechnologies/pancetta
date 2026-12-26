@@ -1382,6 +1382,11 @@ transmission ended normally.
   after which `execute_band_hop` 20 m to 15 m moves (and waits with `rig is keyed` before), a
   rejected unkey the watchdog retries, a gate that keeps bit 0 and one counter unit across the
   clear, and a manual key-down racing the retry that keeps its reservation.
+- **Updated by PAN-635.** `hamlib::clear_keyed_level_after_forced_unkey` replaced the
+  `fetch_and(!2)`; the epoch and generation guards stay. It also leaves the gate alone while a
+  key-down is mid-enqueue (bits 2 and up), because that enqueue sets bit 1 before it bumps the
+  epoch. The counter test now expects bit 1 to stay until the next acknowledged PTT-off. See
+  `tui.md`, "The TX badge follows the keyed level".
 - **Not changed.** Hamlib teardown's fallback PTT-off, a new generation's startup PTT-off and
   key-downs the command loop discards still leave bit 1 set until the next acknowledged
   PTT-off. They over-report "keyed", the safe direction.
