@@ -53,9 +53,11 @@ Drop-stale-TX: the worker re-checks QSO liveness and slot-timing headroom (`tx_l
 Key-down never waits on the bus channel table: every PTT-on (single TX, bundle, tune, manual PTT) goes through `tx::send_ptt_command` → `MessageBus::send_rig_command_if`, which is synchronous and lock-free on the route `create_channel(Hamlib)` publishes, so nothing can suspend between the last pre-PTT gate and the enqueue (PAN-202).
 
 <a id="i11"></a>
-### I11. Dropped PTT-on never airs (PAN-278)
+### I11. Dropped or unconfirmed PTT-on never reports as aired (PAN-278, PAN-643)
 
 A TX-worker frame, bundle or tune whose PTT-on `send_ptt_command` returns `Dropped` while Hamlib's route is registered is never played or reported as aired. It unwinds like a pre-PTT refusal; a frame or bundle item reports through `report_unaired_frame`, and a tune is abandoned (PAN-278).
+
+A TX-worker frame or bundle whose audio played while Hamlib's route is registered, but whose `TxDriveAttempt` the Hamlib command loop never confirmed (its `set_ptt(On)` did not return `Ok`), settles every frame as not sent through `report_unconfirmed_frame` or `report_unconfirmed_bundle` and raises one `tx.ptt` warning. Its PTT-off still goes through Step 9's `PttGuard::release` (PAN-643).
 
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)

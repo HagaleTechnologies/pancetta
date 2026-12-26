@@ -176,6 +176,10 @@ async fn build_worker_harness_in_home(
         .hamlib_command_loop_ready
         .store(true, Ordering::Release);
     let bus = coordinator.message_bus.clone();
+    // PAN-643: nothing executes the key-downs this fixture hands to the
+    // test, so stand in for a rig that confirms them. Tests that want an
+    // unconfirmed key-down clear `test_confirm_key_downs`.
+    bus.test_confirm_key_downs.store(true, Ordering::Release);
     let hamlib_rx = if register_rig {
         bus.get_or_create_channel(ComponentId::Hamlib)
             .await
@@ -1127,6 +1131,110 @@ async fn pan185_pivot_refused_self_cq_settles_once_when_the_queued_request_is_re
             .any(|d| d.contains("TX blocked (rig is disconnected)")),
         "the queued request must be refused by the hard mute, got {diagnostics:?}"
     );
+}
+
+/// PAN-643: a single frame pivots at Step 4c from 1500 Hz to a fresher
+/// queued 1550 Hz intent, keys without the rig confirming, and plays. By
+/// completion the playback sleep has dropped the producing request as a
+/// pivot duplicate, so the frame settles as itself (one failed outcome) and
+/// rolls back the frame it replaced. The tombstone is cleared, so a later
+/// request with the pivoted text and offset keys and completes.
+#[tokio::test]
+async fn pan643_unconfirmed_pivoted_frame_settles_once_and_clears_its_tombstone() {
+    let h = worker_harness().await;
+    h.coordinator
+        .message_bus
+        .test_confirm_key_downs
+        .store(false, Ordering::Release);
+    let (_manager, id) = relocation_manager(&h).await;
+    let id_text = id.to_string();
+    mirror_intent(&h, &id_text, "CQ W5AU FN20", 1550.0);
+    let held = h.coordinator.ptt_sync_gate.lock().await;
+    request_qso(&h, &id_text, 1500.0).await;
+    wait_for_ptt_gate(&h).await;
+    request_qso(&h, &id_text, 1550.0).await;
+    drop(held);
+
+    let mut completions = Vec::new();
+    let mut not_sent = Vec::new();
+    let mut sent = 0usize;
+    let mut diagnostics = Vec::new();
+    let drain = |completions: &mut Vec<bool>,
+                 not_sent: &mut Vec<Option<f64>>,
+                 sent: &mut usize,
+                 diagnostics: &mut Vec<String>| {
+        while h.hamlib_rx.try_recv().is_ok() {}
+        for msg in h.tui_rx.try_iter() {
+            if let MessageType::DiagnosticEvent { target, text, .. } = msg.message_type {
+                diagnostics.push(format!("{target}: {text}"));
+            }
+        }
+        for msg in h.autonomous_rx.try_iter() {
+            if let MessageType::TransmitComplete {
+                success,
+                qso_id: Some(qso_id),
+                ..
+            } = msg.message_type
+            {
+                if qso_id == id_text {
+                    completions.push(success);
+                }
+            }
+        }
+        for msg in h.qso_rx.try_iter() {
+            match msg.message_type {
+                MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
+                    ref qso_id,
+                    ref replaced,
+                    ..
+                }) if *qso_id == id_text => {
+                    not_sent.push(replaced.as_ref().map(|p| p.frequency_hz));
+                }
+                MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameSent {
+                    ref qso_id,
+                    ..
+                }) if *qso_id == id_text => *sent += 1,
+                _ => {}
+            }
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline && completions.is_empty() {
+        drain(&mut completions, &mut not_sent, &mut sent, &mut diagnostics);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drain(&mut completions, &mut not_sent, &mut sent, &mut diagnostics);
+
+    assert_eq!(
+        completions,
+        vec![false],
+        "Autonomous hears exactly one outcome for the QSO, a failure"
+    );
+    assert_eq!(sent, 0, "no TxFrameSent for a frame the rig never keyed");
+    assert_eq!(
+        not_sent,
+        vec![None, Some(1500.0)],
+        "the pivoted frame settles as itself, then the replaced 1500 Hz frame rolls back"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.starts_with("tx.ptt: rig never confirmed transmit")),
+        "one tx.ptt warning names the frame: {diagnostics:?}"
+    );
+
+    // The tombstone is gone: a retry with the pivoted text and offset is not
+    // dropped as "already sent via pivot".
+    h.coordinator
+        .message_bus
+        .test_confirm_key_downs
+        .store(true, Ordering::Release);
+    mirror_intent(&h, &id_text, "CQ W5AU FN20", 1550.0);
+    request_qso(&h, &id_text, 1550.0).await;
+    let (retry, ptt_on) = qso_completions(&h, &[&id_text], 1, Duration::from_secs(60)).await;
+    assert!(ptt_on, "the retry must key");
+    assert_eq!(retry, vec![vec![true]]);
 }
 
 #[tokio::test]

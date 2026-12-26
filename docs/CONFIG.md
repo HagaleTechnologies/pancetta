@@ -1998,7 +1998,7 @@ ports. Pancetta does not check those.
 
 | File | Role | Safe to delete? |
 |---|---|---|
-| `~/.pancetta/tx-log.jsonl` | One JSON line per transmitted frame, appended (and fsynced) as the frame's audio starts. Written headless and with the TUI. | Yes — an operating record only; not used by pancetta at runtime. |
+| `~/.pancetta/tx-log.jsonl` | One JSON line per transmitted frame, appended (and fsynced) as the frame's audio starts. Written headless and with the TUI. A frame whose key-down the rig never confirmed keeps its line; a `tx.ptt` warning in the log marks it (PAN-643). | Yes — an operating record only; not used by pancetta at runtime. |
 | `~/.pancetta/tx-log.jsonl.1` … `.7` | Rotated archives, `.1` newest. Rotation happens before an append that would push the active file past 8 MiB; a bundle is never split across files. At most 64 MiB in total. | Yes — an operating record only; not used by pancetta at runtime. |
 | `~/.pancetta/tx-log.jsonl.rotating` | The active file mid-rotation; normally absent. A rotation that fails (for example another program holds the file open on Windows) puts it back and pancetta keeps appending to the active file without shifting or dropping archives; one left by a crash holds records and is moved to `.1` by the next rotation. | Yes, but it holds the most recent records before the archives. |
 
