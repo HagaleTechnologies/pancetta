@@ -255,13 +255,13 @@ fn replay_mode_rejects_corpus_with_no_samples() {
         .stderr(predicates::str::contains("no audio samples"));
 }
 
-/// 44100 Hz is a valid `[audio] sample_rate` (`AudioConfig::validate_section`
-/// accepts it) that the DSP stage cannot decimate to 12 kHz. Replay resamples
-/// its corpus to the configured rate, so the DSP worker would reject the input
-/// and exit while the feeder paced the whole corpus into a dead channel and
-/// then exited 0 -- a run that reports success having decoded nothing, with the
-/// supervisor restarting the same doomed worker in the background. It must fail
-/// fast with the reason instead.
+/// 44100 Hz is an `[audio] sample_rate` the DSP stage cannot decimate to
+/// 12 kHz. Replay resamples its corpus to the configured rate, so the DSP
+/// worker would reject the input and exit while the feeder paced the whole
+/// corpus into a dead channel and then exited 0 -- a run that reports success
+/// having decoded nothing. Since PAN-619, startup config validation rejects
+/// the rate before replay starts (the replay feeder's own bail stays as a
+/// second guard), and the run must fail fast with the reason.
 #[test]
 fn replay_mode_rejects_dsp_incompatible_sample_rate() {
     let station = ScratchStation::new("[audio]\nsample_rate = 44100\n");
