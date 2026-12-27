@@ -55,7 +55,6 @@
   figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
   pins 7 shared reuses per FT8 sweep.
 
-<<<<<<< HEAD
 - PAN-585: a global LDPC iteration cap fails the gate on SNR before it
   fails on decodes. A cut late convergence lets another candidate or
   sweep position win the same text, and its SNR estimate moves by whole
@@ -72,11 +71,18 @@
   counters' `failed iterations:` line (`bp_failed_iterations`), which sums
   what each failed attempt actually ran.
 - PAN-585: `opt_gate.py run --base <rev>` copies the head's collector into
-  the base worktree, so a collector that names a new `Ft8Config` field
-  (PAN-585's `--bp-early-stop`) cannot build against an older base. Run
-  the base's own collector by hand and compare decode sets, or use
-  `--same-build` with the kill switch as the baseline.
-=======
+  the base worktree, so a collector that names a new library item cannot
+  build against an older base. PAN-585's items (`Ft8Config::bp_early_stop`,
+  the BP probe, `bp_failed_iterations`) sit behind
+  `cfg(opt_profile_pre_pan585)`, which the gate passes through
+  `cargo rustc` when the base has none of them; a base with only part
+  (an unmerged PAN-585 commit) is refused. A later
+  collector that names a new library item needs the same: a marker the
+  gate checks and a cfg that leaves the item out.
+- PAN-585: a BP probe file is complete only when it ends with
+  `end,<runs>`. A failed write leaves a prefix whose last row can still
+  parse; the collector exits 1 and the refit refuses the file.
+
 - PAN-587: a successful fallback sweep decodes at about five of its 21
   positions (13-15 % at exactly one), and the decode it delivers comes
   from the earliest in sweep order, the early edge of that block. A
@@ -99,4 +105,3 @@
 - PAN-586: The existing BP tests (`ldpc`, `bp_*`, `pade_atanh`, `belief`) pass even when the layered sweep changes the order of check-node products. `bp_sweep_identity_tests` guards the bits: it compares `total` and `c2v` after each sweep against a frozen copy of the old sweep.
 
 - PAN-586: Check the calls made by `layered_bp_sweep` when proving that atanh inlines. The flooding paths still use the `fast_atanh*` symbols, so their presence proves nothing about the layered sweep. Its disassembly must contain no calls naming `fast_atanh` and no indirect calls other than the inlined exact branch's `logf` call.
->>>>>>> 9e9e6918be8e1e0c011e9e2d4fad26d37fdc9d61

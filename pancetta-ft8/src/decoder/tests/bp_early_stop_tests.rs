@@ -357,3 +357,44 @@ fn bp_early_stop_failed_run_features_report_the_full_cap() {
     );
     assert_eq!(decoder.reported_bp_iterations(false, used), used);
 }
+
+#[cfg(feature = "decode-counters")]
+#[test]
+fn bp_failed_continuation_counts_only_its_own_sweeps() {
+    // PAN-585: a 25-sweep floor run hands its state to a 75-sweep
+    // continuation that also fails. The decoder ran 100 sweeps, so the
+    // failed-iteration counter must grow by 25 + 75, never by
+    // 25 + (25 + 75). The global total is shared with concurrent tests, so
+    // this reads the thread's own share (BP runs on the calling thread).
+    use super::BpContinuation;
+    use crate::decode_counters::thread_failed_iterations;
+    const FLOOR: usize = 25;
+    const MORE: usize = 75;
+    let floor = LdpcDecoder::new(FLOOR).expect("decoder").with_layered(true);
+    let deep = layered(None);
+    let noise = noise_llrs(7);
+    let before = thread_failed_iterations();
+    let (_, _, (floor_iters, _), state) = floor
+        .belief_propagation_with_features_capturing(&noise, true, FLOOR)
+        .expect("bp floor");
+    assert_eq!(usize::from(floor_iters), FLOOR);
+    let state = state.expect("continuation state");
+    let mut cont = BpContinuation {
+        c2v: state.c2v,
+        total: state.total,
+        parity_errors: 0,
+        channel_llrs: [0.0; 174],
+        floor_iters_done: FLOOR,
+    };
+    let (_, _, (total_iters, _)) = deep.belief_propagation_continue(&mut cont, MORE);
+    assert_eq!(
+        usize::from(total_iters),
+        FLOOR + MORE,
+        "noise never converges"
+    );
+    assert_eq!(
+        thread_failed_iterations() - before,
+        (FLOOR + MORE) as u64,
+        "floor {FLOOR} + continuation {MORE}"
+    );
+}

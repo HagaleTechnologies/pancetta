@@ -53,7 +53,10 @@ RUN_F = (0, counts(100, 18, {15: 12}))
 RUN_G = (0, counts(30, 3))
 RUN_H = (0, counts(100, 1))
 FIXTURE_RUNS = [RUN_A, RUN_B, RUN_C, RUN_D, RUN_E, RUN_F, RUN_G, RUN_H]
-FIXTURE = "\n".join([refit.HEADER] + [row(c, v) for c, v in FIXTURE_RUNS]) + "\n"
+FIXTURE = (
+    "\n".join([refit.HEADER] + [row(c, v) for c, v in FIXTURE_RUNS] + [f"{refit.END},8"])
+    + "\n"
+)
 
 EXPECTED_MK = {
     10: (20, 3),  # B 5, C 9, D 20
@@ -98,6 +101,32 @@ class ParseProbeTests(unittest.TestCase):
     def test_rejects_garbage(self):
         with self.assertRaises(ValueError):
             refit.parse_probe(["converged,x"])
+
+    def test_complete_capture_parses_under_require_complete(self):
+        runs = refit.parse_probe(FIXTURE.splitlines(), require_complete=True)
+        self.assertEqual(runs, FIXTURE_RUNS)
+
+    def test_rejects_capture_without_end_line(self):
+        # PAN-585: a probe whose writes failed ends mid-file with no end
+        # line; its last row may even parse. It is a prefix, not data.
+        truncated = [refit.HEADER, "1", "0,5,4,3", "0,12,1"]
+        self.assertEqual(len(refit.parse_probe(truncated)), 3)
+        with self.assertRaisesRegex(ValueError, "no end line"):
+            refit.parse_probe(truncated, require_complete=True)
+
+    def test_rejects_end_line_with_wrong_count(self):
+        with self.assertRaisesRegex(ValueError, "counts 3 runs"):
+            refit.parse_probe([refit.HEADER, "1", "0,5", f"{refit.END},3"])
+
+    def test_rejects_header_before_previous_end(self):
+        lines = [refit.HEADER, "1", refit.HEADER, "1", f"{refit.END},1"]
+        with self.assertRaisesRegex(ValueError, "previous capture is incomplete"):
+            refit.parse_probe(lines, require_complete=True)
+
+    def test_rejects_run_line_outside_capture(self):
+        lines = [refit.HEADER, "1", f"{refit.END},1", "0,5"]
+        with self.assertRaisesRegex(ValueError, "outside a capture"):
+            refit.parse_probe(lines, require_complete=True)
 
 
 class FitTests(unittest.TestCase):
@@ -194,6 +223,15 @@ class MainTests(unittest.TestCase):
         code, out = self.run_main("--table", "[(10, 10)]")
         self.assertEqual(code, 1)
         self.assertIn("converged runs cut: 1", out)
+
+    def test_main_rejects_an_incomplete_probe(self):
+        with open(self.path, "w", encoding="utf-8") as fh:
+            fh.write(FIXTURE.rsplit(f"{refit.END},", 1)[0])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            self.run_main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("no end line", err.getvalue())
 
     def test_concatenated_logs_with_repeated_headers(self):
         with open(self.path, "a", encoding="utf-8") as fh:

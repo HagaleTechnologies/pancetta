@@ -1049,6 +1049,56 @@ def manifest_declares_feature(text: str, feature: str) -> bool:
     return False
 
 
+# PAN-585: the collector names library items PAN-585 added (the early-stop
+# switch, the BP probe and its end line, bp_failed_iterations). A base whose
+# library lacks them builds the copied collector with this cfg, which leaves
+# those items out; the sources, and so the collector id, are unchanged.
+PRE_PAN585_CFG = "opt_profile_pre_pan585"
+PAN585_API_FILE = "pancetta-ft8/src/decode_counters.rs"
+# The first PAN-585 item, and the last one the collector names (the probe's
+# end line, which changed `disable_probe`'s return type).
+PAN585_FIRST_MARKER = "bp_failed_iterations"
+PAN585_API_MARKER = "pub const PROBE_END"
+
+
+def pan585_api(repo: Path, rev: str) -> str:
+    """How much of the PAN-585 library API `rev` carries: "full" (every item
+    the collector names), "none" (predates PAN-585: build with the cfg), or
+    "partial" (an unmerged PAN-585 commit the collector cannot build
+    against either way)."""
+    out = subprocess.run(
+        ["git", "show", f"{rev}:{PAN585_API_FILE}"], cwd=repo, capture_output=True, text=True
+    )
+    text = out.stdout if out.returncode == 0 else ""
+    if PAN585_API_MARKER in text:
+        return "full"
+    if PAN585_FIRST_MARKER in text:
+        return "partial"
+    return "none"
+
+
+def build_command(features: list, cfgs: list) -> list:
+    """The collector build: `cargo build`, or `cargo rustc` passing `--cfg`
+    to the collector alone when `cfgs` is non-empty."""
+    cmd = [
+        "cargo",
+        "rustc" if cfgs else "build",
+        "--release",
+        "--locked",
+        "-p",
+        "pancetta-ft8",
+        "--example",
+        "opt_profile",
+    ]
+    if features:
+        cmd += ["--features"] + features
+    if cfgs:
+        cmd.append("--")
+        for cfg in cfgs:
+            cmd += ["--cfg", cfg]
+    return cmd
+
+
 def collector_sources(repo: Path, rev: str, working_tree: bool) -> list:
     """(relative path, contents) of the head's collector example."""
     prefix = "pancetta-ft8/examples/opt_profile/"
@@ -1169,9 +1219,20 @@ def plan_run(repo: Path, opts: dict) -> dict:
             base_text if side == "base" else head_text, "decode-counters"
         ):
             features = ["decode-counters"]
-        build_cmd = "cargo build --release --locked -p pancetta-ft8 --example opt_profile"
-        if features:
-            build_cmd += " --features decode-counters"
+        # The base builds the head's collector; against a pre-PAN-585
+        # library it leaves out the PAN-585 items (PRE_PAN585_CFG).
+        cfgs = []
+        if side == "base":
+            api = pan585_api(repo, opts["base"])
+            if api == "partial":
+                raise UsageError(
+                    f"base {opts['base']} carries part of the PAN-585 collector API "
+                    "(bp_failed_iterations without the probe end line); the collector "
+                    "builds only against a base with all of it or none of it"
+                )
+            if api == "none":
+                cfgs = [PRE_PAN585_CFG]
+        build_cmd = " ".join(build_command(features, cfgs))
         env = f"CARGO_TARGET_DIR={work_dir}/target-{side}"
         if side == "head" and head_working_tree:
             cwd = str(repo)
@@ -1185,6 +1246,7 @@ def plan_run(repo: Path, opts: dict) -> dict:
                 "cwd": cwd,
                 "env": env,
                 "features": features,
+                "cfgs": cfgs,
                 "command": build_cmd,
             }
         )
@@ -1297,18 +1359,14 @@ def execute_plan(repo: Path, plan: dict, opts: dict) -> tuple:
         elif kind == "build":
             env = dict(os.environ)
             env["CARGO_TARGET_DIR"] = str(work_dir / f"target-{step['side']}")
-            cmd = [
-                "cargo",
-                "build",
-                "--release",
-                "--locked",
-                "-p",
-                "pancetta-ft8",
-                "--example",
-                "opt_profile",
-            ]
-            if step.get("features"):
-                cmd += ["--features"] + step["features"]
+            cmd = build_command(step.get("features") or [], step.get("cfgs") or [])
+            if step.get("cfgs"):
+                print(
+                    f"opt_gate: the {step['side']} library predates the PAN-585 collector "
+                    f"API; building the same collector sources with "
+                    f"{' '.join('--cfg ' + c for c in step['cfgs'])}",
+                    file=sys.stderr,
+                )
             cwd = step["cwd"]
             if cwd == str(repo):
                 # The working-tree build uses the default target directory.

@@ -32,7 +32,7 @@ pub fn snapshot_json() -> serde_json::Value {
         "bp_converged_at": snap.bp_converged_at,
         "bp_not_converged": snap.bp_not_converged,
         "bp_continuations": snap.bp_continuations,
-        "bp_failed_iterations": snap.bp_failed_iterations,
+        "bp_failed_iterations": failed_iterations(&snap),
         "sweeps_started": snap.sweeps_started,
         "sweep_success": snap.sweep_success,
         "sweep_success_trial": snap.sweep_success_trial,
@@ -41,6 +41,18 @@ pub fn snapshot_json() -> serde_json::Value {
 
 #[cfg(not(feature = "decode-counters"))]
 pub fn snapshot_json() -> serde_json::Value {
+    serde_json::Value::Null
+}
+
+/// PAN-585's measured failed-attempt iterations; `null` against a library
+/// that predates the counter (`--cfg opt_profile_pre_pan585`).
+#[cfg(all(feature = "decode-counters", not(opt_profile_pre_pan585)))]
+fn failed_iterations(snap: &pancetta_ft8::decode_counters::Snapshot) -> serde_json::Value {
+    serde_json::json!(snap.bp_failed_iterations)
+}
+
+#[cfg(all(feature = "decode-counters", opt_profile_pre_pan585))]
+fn failed_iterations(_snap: &pancetta_ft8::decode_counters::Snapshot) -> serde_json::Value {
     serde_json::Value::Null
 }
 
@@ -59,7 +71,7 @@ fn probe_path_from_env() -> Option<std::path::PathBuf> {
 /// Open the BP probe when `PANCETTA_BP_PROBE_OUT` is set: `Ok(Some(path))`
 /// once the probe is writing there, `Ok(None)` when the variable is unset
 /// or empty, `Err` when the file cannot be opened.
-#[cfg(feature = "decode-counters")]
+#[cfg(all(feature = "decode-counters", not(opt_profile_pre_pan585)))]
 pub fn enable_probe_from_env() -> Result<Option<std::path::PathBuf>, String> {
     let Some(path) = probe_path_from_env() else {
         return Ok(None);
@@ -86,12 +98,28 @@ rebuild with --features decode-counters"
     }
 }
 
-/// Close the BP probe opened by [`enable_probe_from_env`], flushing its
-/// file. Called once at the end of a successful run.
-#[cfg(feature = "decode-counters")]
-pub fn disable_probe() {
-    pancetta_ft8::decode_counters::disable_probe();
+/// A library that predates PAN-585 has no probe either.
+#[cfg(all(feature = "decode-counters", opt_profile_pre_pan585))]
+pub fn enable_probe_from_env() -> Result<Option<std::path::PathBuf>, String> {
+    match probe_path_from_env() {
+        None => Ok(None),
+        Some(_) => Err(format!(
+            "{BP_PROBE_ENV} is set but this library predates the PAN-585 BP probe"
+        )),
+    }
 }
 
-#[cfg(not(feature = "decode-counters"))]
-pub fn disable_probe() {}
+/// Close the BP probe opened by [`enable_probe_from_env`], ending its file
+/// with the `end,<runs>` line. Called once at the end of a successful run.
+/// `Err` when a probe write failed: the file then holds only a prefix of
+/// the runs and must not be refit.
+#[cfg(all(feature = "decode-counters", not(opt_profile_pre_pan585)))]
+pub fn disable_probe() -> Result<u64, String> {
+    pancetta_ft8::decode_counters::disable_probe()
+        .map_err(|e| format!("{BP_PROBE_ENV}: the BP probe is incomplete: {e}"))
+}
+
+#[cfg(any(not(feature = "decode-counters"), opt_profile_pre_pan585))]
+pub fn disable_probe() -> Result<u64, String> {
+    Ok(0)
+}

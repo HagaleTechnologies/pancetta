@@ -5,8 +5,8 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use super::{
-    disable_probe, enable_probe, probe_enabled, probe_line, record_bp, record_sweep_start,
-    record_sweep_success, reset, snapshot, PROBE_HEADER,
+    disable_probe, enable_probe, enable_probe_writer, probe_enabled, probe_line, probe_record_run,
+    record_bp, record_sweep_start, record_sweep_success, reset, snapshot, PROBE_END, PROBE_HEADER,
 };
 
 static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -201,11 +201,17 @@ fn probe_writes_header_then_one_line_per_run() {
     let _ = decoder
         .decode_window_budgeted(&samples, crate::DecodeBudget::unlimited())
         .expect("decode");
-    disable_probe();
+    let written = disable_probe().expect("a complete probe capture");
     assert!(!probe_enabled());
     let text = std::fs::read_to_string(&path).expect("read probe");
     let _ = std::fs::remove_file(&path);
-    let mut lines = text.lines();
+    let mut lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines.pop(),
+        Some(format!("{PROBE_END},{written}").as_str()),
+        "a complete capture ends with its run count"
+    );
+    let mut lines = lines.into_iter();
     assert_eq!(lines.next(), Some(PROBE_HEADER));
     let mut runs = 0usize;
     let mut converged = 0usize;
@@ -231,7 +237,92 @@ fn probe_writes_header_then_one_line_per_run() {
         }
         runs += 1;
     }
+    assert_eq!(runs as u64, written, "the end line counts every run line");
     assert!(runs >= 1, "the fixture decode must write probe lines");
     assert!(converged >= 1, "the fixture has a converging run");
     assert!(failed + converged == runs);
+}
+
+/// A probe writer shared with the test so it can read what was written.
+#[derive(Clone, Default)]
+struct SharedBuf(std::sync::Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A probe writer that accepts `budget` bytes, then fails every write,
+/// like a file that hits its size limit or a full disk.
+struct FailAfter {
+    budget: usize,
+}
+
+impl std::io::Write for FailAfter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.budget {
+            return Err(std::io::Error::other("file size limit"));
+        }
+        self.budget -= buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn probe_write_failure_is_reported_and_leaves_no_end_line() {
+    // PAN-585: a probe whose file stops accepting writes mid-run must not
+    // pass for a complete capture. The header fits, the first run line
+    // does not: closing the probe reports the failure.
+    let _guard = locked();
+    let writer = FailAfter {
+        budget: PROBE_HEADER.len() + 1,
+    };
+    enable_probe_writer(Box::new(writer)).expect("the header fits");
+    probe_record_run(0, &[40, 38, 37]);
+    assert!(!probe_enabled(), "a failed write closes the probe");
+    probe_record_run(3, &[9, 7]);
+    let err = disable_probe().expect_err("an incomplete capture is an error");
+    assert!(
+        err.to_string().contains("incomplete"),
+        "unexpected error: {err}"
+    );
+    // The failure belongs to that capture only: the next one starts clean.
+    let buf = SharedBuf::default();
+    enable_probe_writer(Box::new(buf.clone())).expect("open probe");
+    let written = disable_probe().expect("an empty capture is complete");
+    let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    assert!(text.starts_with(PROBE_HEADER));
+    assert!(text.ends_with(&format!("{PROBE_END},{written}\n")));
+}
+
+#[test]
+fn probe_complete_capture_ends_with_its_run_count() {
+    let _guard = locked();
+    let buf = SharedBuf::default();
+    enable_probe_writer(Box::new(buf.clone())).expect("open probe");
+    probe_record_run(0, &[40, 38, 37]);
+    probe_record_run(3, &[9, 7]);
+    let written = disable_probe().expect("complete capture");
+    // Other tests' decoders may add lines while the probe is open; the end
+    // line still counts exactly the run lines in the capture.
+    assert!(written >= 2);
+    let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.first(), Some(&PROBE_HEADER));
+    assert_eq!(
+        lines.last(),
+        Some(&format!("{PROBE_END},{written}").as_str())
+    );
+    assert_eq!((lines.len() - 2) as u64, written);
+    assert!(lines.contains(&"0,40,38,37") && lines.contains(&"3,9,7"));
+    // Closing again with nothing open is a no-op.
+    assert_eq!(disable_probe().expect("no probe open"), 0);
 }

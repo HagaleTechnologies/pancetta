@@ -19,8 +19,16 @@
 //! native decoder only, recorded in the run's config identity) and the
 //! `PANCETTA_BP_PROBE_OUT` environment variable, which opens the
 //! `decode-counters` BP trajectory probe at that path for the whole run.
+//! Built with `--cfg opt_profile_pre_pan585` (as `opt_gate.py run --base`
+//! does for a base whose library predates PAN-585), the collector leaves
+//! out every PAN-585 library item: the switch is ignored and recorded as
+//! `null`, the probe is refused and `bp_failed_iterations` is `null`.
 //!
 //! Internal tooling only: local runs, never in required CI.
+
+// `opt_profile_pre_pan585` is set only by `opt_gate.py run --base` (see
+// above); no manifest declares it, because a base's manifest cannot.
+#![allow(unexpected_cfgs)]
 
 mod args;
 mod candidates;
@@ -65,9 +73,16 @@ fn main() {
         Cli::Flags(a) => run_collector(a),
         Cli::Legacy(l) => run_legacy(l),
     }
-    // Close the probe explicitly on the success path.
+    // Close the probe explicitly on the success path. A probe write that
+    // failed during the run fails the run: the probe file is incomplete.
     if probe_open {
-        counters::disable_probe();
+        match counters::disable_probe() {
+            Ok(runs) => eprintln!("opt_profile: BP probe complete, {runs} runs"),
+            Err(e) => {
+                eprintln!("opt_profile: {e}");
+                std::process::exit(1);
+            }
+        }
     }
 }
 
@@ -131,7 +146,7 @@ fn run_collector(a: Args) {
         preset.as_ref(),
         a.protocol,
         Ft8Config::default().ldpc_iterations,
-        Ft8Config::default().bp_early_stop,
+        presets::default_bp_early_stop(),
     );
     let host = host_json(&a, &instructions);
 
@@ -231,7 +246,8 @@ fn run_collector(a: Args) {
     );
     // PAN-585: the early-stop switch is part of the config identity, next
     // to ldpc_iterations (opt_gate.py lets it differ only between sides).
-    run["config"]["bp_early_stop"] = json!(a.bp_early_stop);
+    // `null` when the library predates PAN-585 and has no rule.
+    run["config"]["bp_early_stop"] = json!(presets::library_bp_early_stop(a.bp_early_stop));
 
     let text =
         serde_json::to_string_pretty(&run).unwrap_or_else(|e| die2(format!("serialize: {e}")));
@@ -326,7 +342,7 @@ fn run_legacy(l: args::LegacyArgs) {
             None,
             Protocol::Ft8,
             Ft8Config::default().ldpc_iterations,
-            Ft8Config::default().bp_early_stop,
+            presets::default_bp_early_stop(),
         );
         let mut native = build_native_decoder(&legacy_config);
         let instructions = cost::InstructionsState::Unavailable {

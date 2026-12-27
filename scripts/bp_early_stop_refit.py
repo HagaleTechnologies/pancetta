@@ -12,12 +12,18 @@ enabled with `PANCETTA_BP_PROBE_OUT=<file>` in the `opt_profile` example):
 
     converged_at,unsat_by_iteration
     <converged_at>,<c1>,<c2>,...
+    end,<runs>
 
 `converged_at` is the 1-based iteration at which the run converged (0 = never
 converged); `c_i` is the unsatisfied-check count after sweep i, listed only
 for non-converged iterations, so a run converged at N lists N-1 counts and a
-failed run lists one count per iteration it ran. Logs may be concatenated;
-repeated header lines and blank lines are skipped.
+failed run lists one count per iteration it ran. `end,<runs>` closes a
+complete capture with its number of run lines; the collector writes it only
+when every probe write succeeded. Logs may be concatenated; repeated header
+lines and blank lines are skipped. `--corpus` files must be complete: a
+capture with no end line (a failed write or an unfinished run leaves only a
+prefix), with a count that does not match, or with run lines outside a
+header/end pair is a usage error (exit 2).
 
 Fit, per corpus and per pool, at checkpoints K = (10, 15, 20, 25, 30, 40, 50,
 60, 75), counting only at checkpoint iterations as the decoder does:
@@ -49,7 +55,8 @@ the fitted one: `--table '[(10, 13), (15, 11)]'` applies to every pool,
 `--table FT4='[(10, 13)]'` to one pool. Repeating `--corpus` with the same
 name concatenates the logs. Without `--pool`, all corpora form one pool `ALL`.
 
-Exit status: 0, or 1 when any pool cuts a converged run; 2 on usage errors.
+Exit status: 0, or 1 when any pool cuts a converged run; 2 on usage errors,
+including an incomplete probe file.
 
 Usage:
     python3 scripts/bp_early_stop_refit.py --corpus fixture=/tmp/p585/fixture.probe \\
@@ -65,24 +72,55 @@ import sys
 
 CHECKPOINTS = (10, 15, 20, 25, 30, 40, 50, 60, 75)
 HEADER = "converged_at,unsat_by_iteration"
+END = "end"
 DEFAULT_SWEEP_CEILING = 50
 MAX_CUT_EXAMPLES = 5
 
 
-def parse_probe(lines):
+def parse_probe(lines, require_complete=False):
     """Parse probe lines into a list of (converged_at, counts) tuples.
 
     Header lines (anywhere) and blank lines are skipped. Raises ValueError on
-    a malformed line or a converged run whose count list is not N-1 long.
+    a malformed line, a converged run whose count list is not N-1 long, or an
+    `end,<runs>` line whose count differs from the run lines since its
+    header. With `require_complete`, also raises when a capture has no end
+    line (at end of input or before the next header) or a run line falls
+    outside a header/end pair: such a file holds only a prefix of the runs.
     """
     runs = []
+    in_capture = False
+    capture_runs = 0
     for lineno, raw in enumerate(lines, 1):
         line = raw.strip()
-        if not line or line == HEADER:
+        if not line:
+            continue
+        if line == HEADER:
+            if require_complete and in_capture:
+                raise ValueError(
+                    f"line {lineno}: a capture starts before the previous one's "
+                    "end line: the previous capture is incomplete"
+                )
+            in_capture = True
+            capture_runs = 0
             continue
         fields = [f.strip() for f in line.split(",")]
         while fields and fields[-1] == "":
             fields.pop()
+        if fields and fields[0] == END:
+            if len(fields) != 2 or not fields[1].isdigit():
+                raise ValueError(f"line {lineno}: not an end line: {line!r}")
+            if not in_capture:
+                raise ValueError(f"line {lineno}: end line without a header: {line!r}")
+            if int(fields[1]) != capture_runs:
+                raise ValueError(
+                    f"line {lineno}: end line counts {fields[1]} runs, "
+                    f"the capture has {capture_runs}"
+                )
+            in_capture = False
+            continue
+        if require_complete and not in_capture:
+            raise ValueError(f"line {lineno}: run line outside a capture: {line!r}")
+        capture_runs += 1
         try:
             values = [int(f) for f in fields]
         except ValueError:
@@ -96,6 +134,11 @@ def parse_probe(lines):
                 f"{converged_at - 1} counts, found {len(counts)}"
             )
         runs.append((converged_at, counts))
+    if require_complete and in_capture:
+        raise ValueError(
+            "the capture has no end line: it is incomplete "
+            "(a probe write failed or the collector did not finish)"
+        )
     return runs
 
 
@@ -255,7 +298,7 @@ def main(argv=None):
         try:
             name, path = _split_assignment(item, "--corpus")
             with open(path, encoding="utf-8") as fh:
-                runs = parse_probe(fh)
+                runs = parse_probe(fh, require_complete=True)
         except (argparse.ArgumentTypeError, OSError, ValueError) as exc:
             parser.error(f"--corpus {item}: {exc}")
         corpora.setdefault(name, []).extend(runs)

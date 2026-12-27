@@ -981,6 +981,62 @@ class Runner(unittest.TestCase):
             if s["kind"] == "build":
                 self.assertNotIn("--features", s["command"])
 
+    def test_run_dry_run_pre_pan585_base_builds_collector_with_cfg(self):
+        # PAN-585: the copied collector names library items a pre-PAN-585
+        # base lacks, so that base builds it with the gate's cfg (through
+        # `cargo rustc`, the collector alone); the head builds plainly.
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        builds = {s["side"]: s for s in self.steps(out) if s["kind"] == "build"}
+        self.assertEqual(builds["base"]["cfgs"], [opt_gate.PRE_PAN585_CFG])
+        self.assertTrue(builds["base"]["command"].startswith("cargo rustc "))
+        self.assertTrue(
+            builds["base"]["command"].endswith(
+                "--features decode-counters -- --cfg opt_profile_pre_pan585"
+            ),
+            builds["base"]["command"],
+        )
+        self.assertEqual(builds["head"]["cfgs"], [])
+        self.assertTrue(builds["head"]["command"].startswith("cargo build "))
+        # Once the base's library carries the PAN-585 API, no cfg.
+        api = os.path.join(self.root, opt_gate.PAN585_API_FILE)
+        os.makedirs(os.path.dirname(api), exist_ok=True)
+        with open(api, "w") as f:
+            f.write(f'{opt_gate.PAN585_API_MARKER}: &str = "end";\n')
+        for args in (["add", "-A"], ["commit", "-q", "-m", "api"]):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        builds = {s["side"]: s for s in self.steps(out) if s["kind"] == "build"}
+        self.assertEqual(builds["base"]["cfgs"], [])
+        self.assertTrue(builds["base"]["command"].startswith("cargo build "))
+
+    def test_run_refuses_a_base_with_part_of_the_pan585_api(self):
+        # An unmerged PAN-585 commit has the counter but not the probe end
+        # line: neither build path fits it, so the gate refuses it rather
+        # than drop the early-stop switch it does have.
+        api = os.path.join(self.root, opt_gate.PAN585_API_FILE)
+        os.makedirs(os.path.dirname(api), exist_ok=True)
+        with open(api, "w") as f:
+            f.write(f"pub {opt_gate.PAN585_FIRST_MARKER}: u64,\n")
+        for args in (["add", "-A"], ["commit", "-q", "-m", "partial"]):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 2, out.stderr + out.stdout)
+        self.assertIn("part of the PAN-585 collector API", out.stderr + out.stdout)
+
+    def test_build_command_passes_cfg_to_the_collector_only(self):
+        self.assertEqual(
+            opt_gate.build_command(["decode-counters"], ["x"]),
+            ["cargo", "rustc", "--release", "--locked", "-p", "pancetta-ft8",
+             "--example", "opt_profile", "--features", "decode-counters", "--", "--cfg", "x"],
+        )
+        self.assertEqual(
+            opt_gate.build_command([], []),
+            ["cargo", "build", "--release", "--locked", "-p", "pancetta-ft8",
+             "--example", "opt_profile"],
+        )
+
     def test_run_dry_run_alternates_base_and_head(self):
         out = self.dry_run()
         sides = [s["side"] for s in self.steps(out) if s["kind"] == "run"]

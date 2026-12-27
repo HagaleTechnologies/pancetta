@@ -18145,7 +18145,6 @@ impl LdpcDecoder {
             // immediately, so later checks in the same sweep see fresher
             // beliefs (~2x convergence vs flooding). `v2c` is unused here.
             let mut total = output_llrs;
-<<<<<<< HEAD
             // PAN-585: the early-stop ladder. Never on a continuation-
             // capturing run: the escalation ladder resumes that state at
             // `floor_iters`, which an early exit would break (escalation is
@@ -18164,11 +18163,7 @@ impl LdpcDecoder {
             let mut probe_counts: Option<Vec<usize>> =
                 crate::decode_counters::probe_enabled().then(Vec::new);
             for iteration in 0..iters_budget {
-                self.layered_bp_sweep(&mut total, &mut c2v, atanh_fn);
-=======
-            for iteration in 0..self.max_iterations {
                 self.layered_bp_sweep(&mut total, &mut c2v);
->>>>>>> 9e9e6918be8e1e0c011e9e2d4fad26d37fdc9d61
                 output_llrs = total;
 
                 // Check convergence BEFORE recording the trajectory row:
@@ -18446,10 +18441,12 @@ impl LdpcDecoder {
         cont.c2v = c2v;
         let global_final = floor_done + additional_iters;
         // PAN-582 (decode-counters): continuation run exhausted its
-        // iterations without converging. Behaviour-neutral in default
+        // iterations without converging. PAN-585: it adds only its own
+        // sweeps to the failed-iteration total; the floor run already
+        // recorded the `floor_done` it ran. Behaviour-neutral in default
         // builds.
         #[cfg(feature = "decode-counters")]
-        crate::decode_counters::record_bp(global_final, false, true);
+        crate::decode_counters::record_bp(additional_iters, false, true);
         // Mirrors the flat run's tail-fill loop: any trajectory rows
         // this continuation wrote but that remain "in progress" (i.e.
         // below TRAJECTORY_DEPTH but past the last write) get the final
@@ -32692,10 +32689,9 @@ mod ft4_sweep_budget_tests;
 mod sweep_tones_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "decoder/tests/bp_early_stop_tests.rs"]
 mod bp_early_stop_tests;
-=======
+
+#[cfg(test)]
 #[path = "decoder/tests/bp_sweep_identity_tests.rs"]
 mod bp_sweep_identity_tests;
->>>>>>> 9e9e6918be8e1e0c011e9e2d4fad26d37fdc9d61
