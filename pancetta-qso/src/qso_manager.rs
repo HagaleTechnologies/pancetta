@@ -2753,6 +2753,23 @@ impl QsoManager {
     /// already supplied a fixed preference (`Some(Even)`/`Some(Odd)`, e.g. a
     /// station configured for a specific side) is untouched — this only
     /// resolves the previously-ambiguous `None` case.
+    /// PAN-573 (D4): a CQ modifier must pass the shared packable policy
+    /// ([`pancetta_core::ft8_tokens::is_packable_cq_modifier`]) before a CQ
+    /// opens with it. `None` (a plain CQ) always passes.
+    fn check_cq_modifier(cq_modifier: Option<&str>) -> Result<(), QsoManagerError> {
+        match cq_modifier {
+            Some(modifier) if !pancetta_core::ft8_tokens::is_packable_cq_modifier(modifier) => {
+                Err(QsoManagerError::Configuration {
+                    message: format!(
+                        "CQ modifier '{modifier}' refused: {}",
+                        pancetta_core::ft8_tokens::CQ_MODIFIER_RULE
+                    ),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn latch_cq_parity_if_none(
         tx_parity: Option<pancetta_core::slot::SlotParity>,
         now: UtcTimestamp,
@@ -2792,6 +2809,7 @@ impl QsoManager {
             tx_parity,
             remote_origin,
             remote_client_key_id,
+            None,
         )
         .await
     }
@@ -2813,6 +2831,7 @@ impl QsoManager {
         tx_parity: Option<pancetta_core::slot::SlotParity>,
         remote_origin: bool,
         remote_client_key_id: Option<String>,
+        cq_modifier: Option<String>,
     ) -> Result<QsoId, QsoManagerError> {
         if self.config.our_callsign == "NOCALL" || self.config.our_callsign == "N0CALL" {
             return Err(QsoManagerError::Configuration {
@@ -2822,6 +2841,9 @@ impl QsoManager {
                 ),
             });
         }
+        // PAN-573 (D4): the same cheap packable-modifier check as the manual
+        // opening.
+        Self::check_cq_modifier(cq_modifier.as_deref())?;
         let now = self.now_utc();
         // BUG 1 fix (docs/archive/qso-engine-bugs.md): latch a concrete parity ONCE at
         // QSO creation when the caller has no fixed preference (`None`, the
@@ -2835,6 +2857,7 @@ impl QsoManager {
         };
 
         let metadata = QsoMetadata {
+            cq_modifier: cq_modifier.clone(),
             qso_id,
             our_callsign: self.config.our_callsign.clone(),
             their_callsign: None,
@@ -2893,6 +2916,7 @@ impl QsoManager {
         let message = MessageType::Cq {
             callsign: self.config.our_callsign.clone(),
             grid: self.config.our_grid.clone(),
+            modifier: cq_modifier,
         };
 
         self.emit_event(QsoEvent::MessageToSend {
@@ -3312,6 +3336,7 @@ impl QsoManager {
         };
 
         let mut metadata = QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: self.config.our_callsign.clone(),
             their_callsign: Some(target_callsign.clone()),
@@ -5470,3 +5495,7 @@ mod busy_hold_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/rr73_repeat_resend_tests.rs"]
 mod rr73_repeat_resend_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/cq_modifier_tests.rs"]
+mod cq_modifier_tests;

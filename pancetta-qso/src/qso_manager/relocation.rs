@@ -715,6 +715,8 @@ impl QsoManager {
                 QsoState::CallingCq { .. } => Some(MessageType::Cq {
                     callsign: self.config.our_callsign.clone(),
                     grid: self.config.our_grid.clone(),
+                    // PAN-573: a nudge retransmit keeps the CQ's modifier.
+                    modifier: progress.metadata.cq_modifier.clone(),
                 }),
                 // Reuse EXACTLY the same construction
                 // `rearm_manual_calls_at`'s own

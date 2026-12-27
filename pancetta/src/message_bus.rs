@@ -953,6 +953,11 @@ pub enum QsoMessage {
         remote_origin: bool,
         /// See `QsoMessage::StartQso::remote_client_key_id`.
         remote_client_key_id: Option<String>,
+        /// PAN-573: the operator's session-only CQ modifier from the local
+        /// TUI (`CQ POTA <call> <grid>`), or `None` for a plain CQ. The
+        /// station agent always sends `None`: remote clients keep sending a
+        /// plain CQ.
+        cq_modifier: Option<String>,
     },
     /// Stop the manual CQ: cancel any active `CallingCq` QSO that has not yet
     /// been answered (operator `s`). A `CallingCq` QSO that already advanced
@@ -1020,6 +1025,10 @@ pub enum QsoMessage {
         /// streak/offset mutations. Always `None` for a pounce (no CQ-streak
         /// state to roll back).
         cq_attempt_id: Option<u64>,
+        /// PAN-573: for a self-CQ only, the live `autonomous.cq_direction`
+        /// after the shared validator (`Some("DX")` airs `CQ DX <call>
+        /// <grid>`). `None` for a plain CQ and always for a pounce.
+        cq_modifier: Option<String>,
     },
     /// PAN-38: `QsoManager::start_cq` failed for a dispatched self-CQ
     /// (`StartAutonomousQso { callsign: None, .. }`) — a downstream

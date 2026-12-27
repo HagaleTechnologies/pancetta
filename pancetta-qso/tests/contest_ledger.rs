@@ -286,7 +286,7 @@ async fn configured_manual_attempts_enroll_but_autonomous_and_outside_attempts_d
         ..Default::default()
     });
     let id = sc_manager
-        .start_cq_manual(1200.0, None, false, None)
+        .start_cq_manual(1200.0, None, false, None, None)
         .await
         .unwrap();
     let row = sc_manager.get_qso(id).await.unwrap();

@@ -2637,6 +2637,19 @@ fn tx_kind_start_cq_maps_to_remote_cq() {
     }
 }
 
+/// PAN-573: remote clients keep sending a plain CQ — the station agent maps
+/// `startCq` with no modifier, whatever the local TUI has set.
+#[test]
+fn remote_start_cq_maps_to_no_modifier() {
+    let msg = tx_kind_to_qso_message(TxKind::StartCq { offset_hz: 800.0 }, CLIENT_KEY_ID);
+    match msg {
+        crate::message_bus::QsoMessage::StartCq { cq_modifier, .. } => {
+            assert_eq!(cq_modifier, None, "a remote CQ must stay plain");
+        }
+        other => panic!("expected StartCq, got {other:?}"),
+    }
+}
+
 // ========================================================================
 // Task 5: one-controller-at-a-time (scoped grab, exclusivity, controlState).
 // ========================================================================

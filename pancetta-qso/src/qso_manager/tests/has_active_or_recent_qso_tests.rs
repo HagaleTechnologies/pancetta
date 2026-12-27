@@ -26,6 +26,7 @@ fn manager() -> QsoManager {
 fn meta(their_callsign: &str) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: Uuid::new_v4(),
         our_callsign: "W1ABC".into(),
         their_callsign: Some(their_callsign.into()),
