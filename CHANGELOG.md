@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-641: internal only. CodeQL no longer runs on merge-queue entries. It still analyses every pull request and, after merge, the commit on `main`. The queue run repeated that analysis on the same commit and uploaded it for the temporary queue ref, which nothing read.
+
 - PAN-574: `pancetta stats` reports QSOs, distinct calls, DXCC entities, four-character grids and US states by band and in total. `--since` filters by UTC QSO date, and `--json` emits machine-readable counts. Confirmation means QSL or LoTW Y/V; an empty log reports `no contacts logged`. Removed the unused `StatisticsCalculator`, `QsoSystem::get_statistics` and `QsoError::Statistics` from the internal QSO crate. Tested with scratch logbooks only; not yet run against a live station's log.
 
 - PAN-576: contacts Pancetta started itself now carry `<APP_PANCETTA_AUTO:4>true` in `qsos.adi`, so operators can tell automatic contacts from manual ones when they report to awards and contests. A contact is marked when autonomous mode called CQ or called the station, or when Pancetta answered a station that called it directly; a contact you started has no field. The field is kept when `qso.db` is rebuilt from the log and written by `pancetta export`. It is not sent to ClubLog, QRZ Logbook, eQSL, LoTW, Wavelog or cqdx.io, and it is not in the WSJT-X `LoggedADIF` packet or the N1MM contactinfo datagram, so those records are unchanged. A record without it means manual or unknown; records already in the log are not changed. See `docs/INTEROP.md`. Verified by automated tests only.
