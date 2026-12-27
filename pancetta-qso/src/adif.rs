@@ -810,6 +810,7 @@ impl AdifProcessor {
         let qso_id = Uuid::new_v4();
 
         QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: adif_qso.station_callsign.clone(),
             their_callsign: if adif_qso.call.is_empty() {
@@ -1989,6 +1990,7 @@ ADIF Export for Test Program
         use uuid::Uuid;
 
         crate::states::QsoMetadata {
+            cq_modifier: None,
             qso_id: Uuid::new_v4(),
             our_callsign: "K5ARH".into(),
             their_callsign: Some("D2UY".into()),

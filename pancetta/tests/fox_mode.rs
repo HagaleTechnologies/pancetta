@@ -57,7 +57,7 @@ async fn fox_engage_creates_calling_cq_qso() {
     // Fox engage in FT8 uses the lowest free Fox slot (300 Hz, PAN-386); these
     // assertions do not depend on the offset.
     let qso_id = manager
-        .start_cq_manual(1500.0, None, false, None)
+        .start_cq_manual(1500.0, None, false, None, None)
         .await
         .expect("start_cq_manual should succeed for Fox CQ");
 
@@ -88,7 +88,7 @@ async fn fox_disengage_cancels_calling_cq_qso() {
 
     // Engage: create the CallingCq QSO.
     let qso_id = manager
-        .start_cq_manual(1500.0, None, false, None)
+        .start_cq_manual(1500.0, None, false, None, None)
         .await
         .expect("start_cq_manual");
 
@@ -324,7 +324,7 @@ async fn active_caller_qso_count_excludes_calling_cq() {
 
     // Open the Fox's own CQ (CallingCq state).
     let _cq_id = manager
-        .start_cq_manual(1500.0, None, false, None)
+        .start_cq_manual(1500.0, None, false, None, None)
         .await
         .expect("start_cq_manual");
 
@@ -374,7 +374,7 @@ async fn fox_cap_with_cq_active_admits_max_streams_answers() {
 
     // Start the Fox CQ — this must NOT count against the Hound-answer cap.
     let _cq_id = manager
-        .start_cq_manual(1500.0, None, false, None)
+        .start_cq_manual(1500.0, None, false, None, None)
         .await
         .expect("start_cq_manual (Fox CQ)");
 

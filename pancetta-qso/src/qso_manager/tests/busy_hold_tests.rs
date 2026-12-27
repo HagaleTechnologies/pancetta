@@ -92,6 +92,7 @@ fn message_for(raw: &str) -> MessageType {
         return MessageType::Cq {
             callsign: parts[parts.len() - 2].to_string(),
             grid: Some(parts[parts.len() - 1].to_string()),
+            modifier: None,
         };
     }
     let (to, from, payload) = (parts[0].to_string(), parts[1].to_string(), parts[2]);

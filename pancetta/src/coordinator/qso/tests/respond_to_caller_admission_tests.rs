@@ -784,6 +784,7 @@ async fn pan238_dispatch_cq(coordinator: &ApplicationCoordinator, attempt: u64, 
                 frequency,
                 parity: Some(SlotParity::Even),
                 cq_attempt_id: Some(attempt),
+                cq_modifier: None
             }),
             Instant::now(),
         ))
@@ -1051,6 +1052,7 @@ async fn pan238_accepted_opening_keeps_outcome_ownership_when_resend_is_rejected
             pancetta_qso::MessageType::Cq {
                 callsign: "W1ABC".into(),
                 grid: Some("FN42".into()),
+                modifier: None,
             },
             1500.0,
         )
@@ -2087,7 +2089,7 @@ async fn an_applied_offset_switch_recenters_the_decoder_on_an_unanswered_cq() {
     const CQ_HZ: f64 = 1500.0;
     const NEW_HZ: f64 = 1900.0;
     let qso_id = manager
-        .start_cq_manual(CQ_HZ, None, false, None)
+        .start_cq_manual(CQ_HZ, None, false, None, None)
         .await
         .expect("seeding an unanswered CQ");
 

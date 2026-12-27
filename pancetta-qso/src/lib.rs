@@ -657,7 +657,7 @@ mod tests {
     fn test_message_parsing() {
         let message_type = utils::parse_ft8_message("CQ W1ABC FN42", "W1ABC").unwrap();
 
-        if let MessageType::Cq { callsign, grid } = message_type {
+        if let MessageType::Cq { callsign, grid, .. } = message_type {
             assert_eq!(callsign, "W1ABC");
             assert_eq!(grid, Some("FN42".to_string()));
         } else {
@@ -670,6 +670,7 @@ mod tests {
         let message_type = MessageType::Cq {
             callsign: "W1ABC".to_string(),
             grid: Some("FN42".to_string()),
+            modifier: None,
         };
 
         let generated = utils::generate_ft8_message(&message_type, "W1ABC").unwrap();

@@ -2263,6 +2263,7 @@ mod tests {
             let start_time = now - SignedDuration::from_hours(24 * i as i64);
 
             let metadata = QsoMetadata {
+                cq_modifier: None,
                 qso_id,
                 our_callsign: "W1ABC".to_string(),
                 their_callsign: Some(format!("K1DE{}", i)),

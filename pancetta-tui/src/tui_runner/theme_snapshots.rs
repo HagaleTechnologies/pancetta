@@ -117,6 +117,7 @@ surfaces! {
     panel_band_activity_filtered => Panel,
     panel_band_activity_filter_prompt => Panel,
     panel_qso_status => Panel,
+    panel_qso_status_cq_modifier_prompt => Panel,
     panel_callers => Panel,
     panel_dx_hunter => Panel,
     panel_tx_placement => Panel,
@@ -695,7 +696,9 @@ fn draw_panel(app: &App, surface: Surface) -> Buffer {
                 | Surface::panel_band_activity_filter_prompt => {
                     crate::ui::band_activity::render_band_activity(f, area, app)
                 }
-                Surface::panel_qso_status => crate::ui::qso_status::render_qso_status(f, area, app),
+                Surface::panel_qso_status | Surface::panel_qso_status_cq_modifier_prompt => {
+                    crate::ui::qso_status::render_qso_status(f, area, app)
+                }
                 Surface::panel_callers => crate::ui::callers::render_callers(f, area, app),
                 Surface::panel_dx_hunter => crate::ui::dx_hunter::render_dx_hunter(f, area, app),
                 Surface::panel_tx_placement => {
@@ -804,7 +807,9 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
                 Surface::panel_band_activity
                 | Surface::panel_band_activity_filtered
                 | Surface::panel_band_activity_filter_prompt => ActivePanel::BandActivity,
-                Surface::panel_qso_status => ActivePanel::QsoStatus,
+                Surface::panel_qso_status | Surface::panel_qso_status_cq_modifier_prompt => {
+                    ActivePanel::QsoStatus
+                }
                 Surface::panel_callers => ActivePanel::Callers,
                 Surface::panel_dx_hunter => ActivePanel::DxHunter,
                 Surface::panel_tx_placement | Surface::panel_tx_placement_zoom => {
@@ -821,6 +826,15 @@ fn render_with(app: &mut App, surface: Surface) -> Snapshot {
                 app.band_filter_prompt.visible =
                     surface == Surface::panel_band_activity_filter_prompt;
                 app.clamp_band_activity_selection();
+            }
+            // PAN-573: a stored CQ modifier in the title and the open
+            // `Shift+J` prompt on the bottom border.
+            if surface == Surface::panel_qso_status_cq_modifier_prompt {
+                app.cq_modifier = Some("POTA".to_string());
+                app.cq_modifier_prompt = crate::cq_modifier::CqModifierPrompt {
+                    visible: true,
+                    text: "DX".to_string(),
+                };
             }
             if surface == Surface::panel_qso_status {
                 // Three active QSOs select the multi-QSO list, with the hound

@@ -275,7 +275,14 @@ async fn cq_sends_start_cq_at_the_tx_offset() {
     fe.app_mut().tx_frequency_offset = 1234.0;
     type_line(&mut fe, "cq");
     match rx.try_recv() {
-        Ok(TuiCommand::StartCq { frequency_offset }) => assert_eq!(frequency_offset, 1234.0),
+        Ok(TuiCommand::StartCq {
+            frequency_offset,
+            modifier,
+        }) => {
+            assert_eq!(frequency_offset, 1234.0);
+            // PAN-573: no plain command sets a modifier, so it is always None.
+            assert_eq!(modifier, None);
+        }
         other => panic!("expected StartCq, got {other:?}"),
     }
 }

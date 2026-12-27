@@ -5459,6 +5459,7 @@ async fn manual_cqer_emits_report_then_rr73() {
         state_history: vec![],
         messages: vec![],
         metadata: QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: "W1ABC".to_string(),
             their_callsign: None,
@@ -5575,7 +5576,7 @@ async fn start_cq_manual_creates_active_calling_cq_qso() {
     let mut events = manager.subscribe();
 
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
 
@@ -5627,7 +5628,7 @@ async fn start_cq_manual_caller_answer_completes_and_logs() {
     let manager = QsoManager::new(test_config()); // our call = W1ABC
     let freq = 14074000.0;
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
     let mut events = manager.subscribe();
@@ -5717,7 +5718,7 @@ async fn manual_cq_rearm_re_emits_one_cq_per_slot() {
     let manager = QsoManager::new(test_config());
     let freq = 14074000.0;
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
     let mut events = manager.subscribe();
@@ -5769,7 +5770,7 @@ async fn manual_cq_with_no_parity_preference_latches_one_parity_for_life_of_qso(
     let manager = QsoManager::new(test_config());
     let freq = 14074000.0;
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
 
@@ -5825,6 +5826,7 @@ async fn manual_cq_with_explicit_parity_preference_is_not_overridden() {
             Some(pancetta_core::slot::SlotParity::Odd),
             false,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -5846,7 +5848,7 @@ async fn manual_cq_watchdog_retires_after_max_calls() {
     let manager = QsoManager::new(config);
     let freq = 14074000.0;
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
 
@@ -5877,7 +5879,7 @@ async fn manual_cq_cancel_stops_calling() {
     let manager = QsoManager::new(test_config());
     let freq = 14074000.0;
     let qso_id = manager
-        .start_cq_manual(freq, None, false, None)
+        .start_cq_manual(freq, None, false, None, None)
         .await
         .unwrap();
     assert_eq!(manager.get_active_qsos().await.len(), 1);

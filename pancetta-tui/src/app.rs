@@ -1786,6 +1786,12 @@ pub struct App {
     pub band_filter: crate::band_filter::BandFilter,
     /// PAN-566: the open filter-text prompt and what its Esc restores.
     pub band_filter_prompt: crate::band_filter::BandFilterPrompt,
+    /// PAN-573: the CQ modifier the CQ key sends (`CQ POTA <call> <grid>`),
+    /// already normalised by the shared validator. Session only: no config
+    /// key, nothing written to disk, `None` in a fresh App.
+    pub cq_modifier: Option<String>,
+    /// PAN-573: the open `Shift+J` CQ modifier prompt.
+    pub cq_modifier_prompt: crate::cq_modifier::CqModifierPrompt,
     /// PAN-590: whether DX Hunter lists rows for stations only the network
     /// (cqdx.io or the DX cluster) reported, which neither pancetta nor its
     /// same-host WSJT-X heard. Seeded from `[ui.dx_hunter]
@@ -2190,6 +2196,8 @@ impl App {
             band_activity_pinned_call: None,
             band_filter: crate::band_filter::BandFilter::default(),
             band_filter_prompt: crate::band_filter::BandFilterPrompt::default(),
+            cq_modifier: None,
+            cq_modifier_prompt: crate::cq_modifier::CqModifierPrompt::default(),
             show_network_spots: config.ui.dx_hunter.show_network_spots,
             dx_hunter_scroll: 0,
             dx_hunter_pinned_call: None,
@@ -4955,6 +4963,60 @@ impl App {
             }
         }
         self.clamp_band_activity_selection();
+    }
+
+    /// `Shift+J`: open the CQ modifier prompt empty (PAN-573). The prompt is
+    /// drawn on the QSO Status panel's border, so it opens only while that
+    /// panel is on screen: a hidden prompt would swallow every typed key,
+    /// `s` and `k` included, with nothing on screen to explain why.
+    pub fn open_cq_modifier_prompt(&mut self) {
+        let qso_status_drawn = if self.zoomed {
+            self.active_panel == ActivePanel::QsoStatus
+        } else {
+            ActivePanel::tab_order(self.active_view).contains(&ActivePanel::QsoStatus)
+        };
+        if !qso_status_drawn {
+            self.set_local_status(
+                "CQ modifier: show the QSO Status panel first (Operate, Hunt or Run view, not zoomed on another panel)"
+                    .to_string(),
+                pancetta_core::DiagnosticLevel::Warn,
+            );
+            return;
+        }
+        self.cq_modifier_prompt = crate::cq_modifier::CqModifierPrompt::opened();
+        self.set_local_status(
+            "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels".to_string(),
+            pancetta_core::DiagnosticLevel::Info,
+        );
+    }
+
+    /// Enter on the CQ modifier prompt (PAN-573): a valid value is stored and
+    /// the prompt closes; a blank one clears the modifier and closes; an
+    /// invalid one leaves the stored modifier and the typed text alone, keeps
+    /// the prompt open, and puts the rule on the status line.
+    pub fn submit_cq_modifier_prompt(&mut self) {
+        use crate::cq_modifier::CqModifierSubmit;
+        use pancetta_core::DiagnosticLevel;
+        match self.cq_modifier_prompt.submit() {
+            CqModifierSubmit::Set(modifier) => {
+                self.cq_modifier_prompt = Default::default();
+                self.set_local_status(format!("CQ modifier: {modifier}"), DiagnosticLevel::Info);
+                self.cq_modifier = Some(modifier);
+            }
+            CqModifierSubmit::Cleared => {
+                self.cq_modifier_prompt = Default::default();
+                self.cq_modifier = None;
+                self.set_local_status("CQ modifier cleared".to_string(), DiagnosticLevel::Info);
+            }
+            CqModifierSubmit::Invalid(err) => {
+                self.set_local_status(err.to_string(), DiagnosticLevel::Warn);
+            }
+        }
+    }
+
+    /// Esc on the CQ modifier prompt: close it, stored modifier unchanged.
+    pub fn cancel_cq_modifier_prompt(&mut self) {
+        self.cq_modifier_prompt = Default::default();
     }
 
     /// DX stations in display order — the single source of truth for both

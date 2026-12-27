@@ -124,9 +124,101 @@ pub fn cq_modifier(text: &str) -> Option<&str> {
     is_decoded_cq_modifier(modifier).then_some(modifier)
 }
 
+/// The rule a CQ modifier must meet, as the operator reads it (PAN-573).
+pub const CQ_MODIFIER_RULE: &str =
+    "A CQ modifier is 1 to 4 letters (DX, POTA) or exactly 3 digits (123)";
+
+/// A CQ modifier the encoder cannot pack (PAN-573). `Display` states the
+/// rule from [`CQ_MODIFIER_RULE`], so the TUI prompt, the coordinator and the
+/// autonomous `cq_direction` path all explain a refusal the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CqModifierError {
+    /// The normalised (trimmed, uppercased) text that was refused.
+    pub input: String,
+}
+
+impl std::fmt::Display for CqModifierError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(CQ_MODIFIER_RULE)
+    }
+}
+
+impl std::error::Error for CqModifierError {}
+
+/// The one validator for a CQ modifier we *send* (PAN-573): trims, ASCII
+/// uppercases, maps empty to `Ok(None)` (no modifier, a plain CQ), and
+/// otherwise accepts only what [`is_packable_cq_modifier`] accepts.
+pub fn normalize_cq_modifier(raw: &str) -> Result<Option<String>, CqModifierError> {
+    let normalized = raw.trim().to_ascii_uppercase();
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    if is_packable_cq_modifier(&normalized) {
+        Ok(Some(normalized))
+    } else {
+        Err(CqModifierError { input: normalized })
+    }
+}
+
+/// The one builder for the text of our own CQ (PAN-573):
+/// `CQ [<modifier> ]<callsign>[ <grid>]`. The grid is cut to its four-character
+/// field and uppercased (as the exchange renderer always has), and the
+/// no-grid form carries no trailing space. A plain CQ (`modifier: None`)
+/// renders byte-identically to the text before PAN-573.
+pub fn cq_text(modifier: Option<&str>, callsign: &str, grid: Option<&str>) -> String {
+    let mut text = String::from("CQ ");
+    if let Some(modifier) = modifier.map(str::trim).filter(|m| !m.is_empty()) {
+        text.push_str(modifier);
+        text.push(' ');
+    }
+    text.push_str(callsign);
+    if let Some(grid) = grid.map(str::trim).filter(|g| !g.is_empty()) {
+        text.push(' ');
+        text.push_str(&grid.chars().take(4).collect::<String>().to_uppercase());
+    }
+    text.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_cq_modifier_table() {
+        for ok in ["DX", "POTA", "123", "QRP"] {
+            assert_eq!(normalize_cq_modifier(ok), Ok(Some(ok.to_string())), "{ok}");
+        }
+        assert_eq!(
+            normalize_cq_modifier(" pota "),
+            Ok(Some("POTA".to_string()))
+        );
+        assert_eq!(normalize_cq_modifier(""), Ok(None));
+        assert_eq!(normalize_cq_modifier("   "), Ok(None));
+        for bad in ["TOOLONG", "12", "9X"] {
+            assert!(normalize_cq_modifier(bad).is_err(), "{bad} must be refused");
+        }
+    }
+
+    #[test]
+    fn cq_text_renders_all_shapes() {
+        assert_eq!(
+            cq_text(Some("POTA"), "K5ARH", Some("EM10")),
+            "CQ POTA K5ARH EM10"
+        );
+        assert_eq!(cq_text(Some("DX"), "K5ARH", None), "CQ DX K5ARH");
+        assert_eq!(cq_text(None, "K5ARH", Some("EM10")), "CQ K5ARH EM10");
+        assert_eq!(cq_text(None, "K5ARH", None), "CQ K5ARH");
+        assert_eq!(cq_text(None, "K5ARH", Some("em10aa")), "CQ K5ARH EM10");
+    }
+
+    #[test]
+    fn cq_modifier_error_display_states_the_rule() {
+        let err = normalize_cq_modifier("TOOLONG").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "A CQ modifier is 1 to 4 letters (DX, POTA) or exactly 3 digits (123)"
+        );
+    }
 
     #[test]
     fn cq_modifier_extraction_table() {
