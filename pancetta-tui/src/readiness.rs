@@ -123,6 +123,32 @@ pub enum NeedListHealth {
     LocalLogbook { error: String, retrying: bool },
 }
 
+/// Display-only timing estimate: positive means received signals arrive late.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeClockHint {
+    pub offset_ds: i16,
+    pub stations: u16,
+}
+
+pub fn decode_clock_hint_label(hint: &DecodeClockHint) -> String {
+    let magnitude = format!("{:.1}", hint.offset_ds.unsigned_abs() as f64 / 10.0);
+    if hint.offset_ds >= 0 {
+        format!("⚠ CLOCK FAST OR AUDIO DELAY ~{magnitude}s")
+    } else {
+        format!("⚠ CLOCK SLOW ~{magnitude}s")
+    }
+}
+
+pub fn decode_clock_hint_detail(hint: &DecodeClockHint) -> String {
+    let magnitude = format!("{:.1}", hint.offset_ds.unsigned_abs() as f64 / 10.0);
+    let explanation = if hint.offset_ds >= 0 {
+        format!("signals from {} stations arrive {magnitude} s late, so this computer's clock looks fast or the audio input is delayed", hint.stations)
+    } else {
+        format!("signals from {} stations arrive {magnitude} s early, so this computer's clock looks slow. An audio delay cannot make signals early", hint.stations)
+    };
+    format!("Decodes suggest the clock is off by about {magnitude} s — {explanation}. This is only a hint, and pancetta does not change the clock or TX timing.")
+}
+
 /// Coordinator → TUI readiness snapshot (relay, 2 s tick, pushed on change).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StationReadiness {
@@ -138,6 +164,8 @@ pub struct StationReadiness {
     /// only when the rig accepts a later PTT-off.
     pub ptt_off_unconfirmed: bool,
     pub clock: ClockState,
+    /// PAN-578: display-only, already gated by SNTP precedence.
+    pub decode_clock_hint: Option<DecodeClockHint>,
     /// Supervisor degraded-components summary, `None` when nothing failed.
     pub degraded: Option<String>,
     pub rf_no_decode: bool,
@@ -170,6 +198,7 @@ pub enum ReadinessKey {
     RxAudioDead,
     ClockSkewed,
     ClockUnverified,
+    DecodeClockHint,
     DecoderStub,
     /// PAN-588: the station binary is a development build.
     DevelopmentBuild,
@@ -569,6 +598,15 @@ fn condition_items(
             "⚠ CLOCK UNVERIFIED",
             "Clock unverified — pool.ntp.org unreachable; FT8 needs the clock within 0.3 s.",
         ));
+    }
+    if let Some(hint) = readiness.and_then(|r| r.decode_clock_hint) {
+        warnings.push(ReadinessItem {
+            key: ReadinessKey::DecodeClockHint,
+            severity: Severity::Warning,
+            label: decode_clock_hint_label(&hint),
+            detail: decode_clock_hint_detail(&hint),
+            acknowledged: false,
+        });
     }
     if app
         .pipeline_health
@@ -1454,3 +1492,7 @@ mod output_reopen_limit_tests;
 #[cfg(test)]
 #[path = "readiness/tests/development_build_tests.rs"]
 mod development_build_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/decode_clock_hint_tests.rs"]
+mod decode_clock_hint_tests;

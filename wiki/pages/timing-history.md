@@ -5,6 +5,7 @@ kind: gotcha
 status: current
 maintainer: agent
 sources:
+  - pancetta/src/coordinator/decode_clock_hint.rs
   - pancetta-ft8/src/dt_history.rs
   - pancetta-ft8/src/decoder.rs
   - pancetta-research/src/chrono_replay.rs
@@ -34,3 +35,5 @@ The PAN-160 preflight checks all original inputs before either arm can run.
 The production coordinator does not attach this research timing history to
 its native decoder. Native research results therefore do not establish
 on-air station improvement. Both timing-history switches remain off by default.
+
+Pancetta corrected decode DT is zero at the slot boundary, while WSJT-X zero is 0.5 s later. ft8_lib adds one 0.16 s symbol. Convert with `decode_clock_hint::wsjtx_scale_dt_s` before comparing against an operator's or jt9's DT.

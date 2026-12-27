@@ -887,3 +887,43 @@ The title-bar ` TX ` badge (`App::is_transmitting`, also the `--plain` `transmit
 - **Over-report cases left as they are.** The teardown fallback PTT-off, a new generation's startup PTT-off and a key-down the command loop discards after its enqueue (data mode not ready, receive-gain transition, restart inhibit) confirm an unkey or drop a key-down without clearing bit 1. Each over-reports "keyed", the safe direction: the badge shows it and the next `p` sends a PTT-off that clears it.
 - **No gain-sweep work (D7), no new invariant (D8).** The sweep never keys the rig; the rules relied on are I15, I34 and I38.
 - **Tests.** `pancetta/src/coordinator/tx_indicator/tests/tx_indicator_tests.rs` (reconcile, grace, pass-through, one definition of keyed), `pancetta/src/coordinator/tui_relay/tests/manual_ptt_toggle_tests.rs` (the toggle and its feedback), `pancetta/src/coordinator/hamlib/tests/manual_ptt_level_tests.rs` (real Hamlib loop and 14 s watchdog with a mock rig), `pancetta-tui/src/tui_runner/tests/manual_ptt_key_tests.rs`. No harness builds `TuiRelayLoop`, so the logic sits in `TxIndicator` and `manual_ptt_toggle`, tested directly.
+
+## PAN-578 decode clock hint
+
+Live FT8 decodes feed a bounded, five-minute station-median table after the false-positive filter. The decode DT is converted to WSJT-X scale by subtracting the FT8 start offset, plus one symbol for ft8_lib. A warning appears only when SNTP is unavailable and at least eight station medians agree beyond 0.6 s. The clock-fast label includes audio input delay as another cause; early signals say clock slow. Band, mode, audio-device and slot-clock epoch changes clear the table. The hint has no transmit effect. See `pancetta/src/coordinator/decode_clock_hint/tests/` and `pancetta-tui/src/readiness/tests/decode_clock_hint_tests.rs`.
+
+## Station card heading (PAN-577, 2026-12)
+
+The station card's grid line gains a short-path beam heading so an operator
+can point an antenna before calling: `JO31 8301 km 39° · CQ DL1ABC JO31
+(-7) 0s`. The relay already computed a WGS84 bearing beside every decode's
+distance; only the rendering was missing.
+
+- **One geodesic for distance and heading (D1).** The card renders the
+  relay's `DecodedMessageView.bearing`, computed by the same
+  `geographiclib` inverse call as the distance printed beside it.
+  `pancetta_core::gridsquare::grid_bearing` stays as tested public API
+  without a production caller; the two Earth models agree at whole degrees
+  (largest measured gap 0.12°).
+- **A bare `N°` after the distance, only with a bearing (D2).** A station
+  whose newest decode carries no bearing shows nothing, not `---`. The
+  heading rides line 2's existing `app.theme.text` span, so no colour or
+  style run changes (I37 re-bless only).
+- **Round halves away and show 360 as 0 (D3).** `format_heading` rounds to
+  the nearest degree with `f64::round` and wraps 360 to `0°`, so
+  `EM10mm -> EN10` (359.8163°) shows `0°`, never `360°`. `format_bearing`
+  delegates to it, so the two formatters can never disagree. A non-finite
+  bearing shows nothing.
+- **The placeholder grid counts as unknown (D4).** `relay_station_coords`
+  reads `[station] grid_square` through `heard_by::home_grid`, so the
+  shipped default `AA00aa` (2.3 km from the South Pole) gives no distance
+  and no heading, matching the heard-by view. Distance and heading both
+  disappear for such a station, in the card, Band Activity and DX Hunter.
+- **Tests.** `pancetta-core/src/gridsquare/tests/bearing_edge_tests.rs`
+  (core `grid_bearing` at 0/360 and across the date line),
+  `pancetta-tui/src/ui/tests/heading_format_tests.rs`,
+  `pancetta-tui/src/ui/station_card/tests/heading_tests.rs` (card level,
+  80-column full frames), `pancetta/src/coordinator/tui_relay/tests/heading_tests.rs`
+  (relay end to end, placeholder grid). Theme snapshots: the fixture's
+  focused W1AW decode carries `FN31`/2472 km/53.8°, re-blessed with
+  `PANCETTA_BLESS_THEME_SNAPSHOTS=1` (18 goldens, text rows only).

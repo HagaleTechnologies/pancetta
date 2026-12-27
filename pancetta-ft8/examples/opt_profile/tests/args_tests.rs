@@ -102,6 +102,7 @@ fn flag_defaults() {
             assert_eq!(a.mode, Mode::Prod);
             assert_eq!(a.threads, 1);
             assert!(a.ldpc_iterations.is_none());
+            assert!(a.bp_early_stop);
             assert_eq!(a.label, "probe");
             assert!(a.corpus.is_none());
             assert!(a.json.is_none());
@@ -162,4 +163,23 @@ fn station_preset_rejects_ft4_and_unknown_names() {
     assert!(err.0.contains("eco"), "{}", err.0);
     let err = parse(&sv(&["--protocol", "ft4", "--candidates"])).expect_err("ft4 refused");
     assert!(err.0.contains("FT8 only"), "{}", err.0);
+}
+
+#[test]
+fn bp_early_stop_parses_on_and_off() {
+    for (text, want) in [("on", true), ("off", false)] {
+        let cli = parse(&sv(&["--bp-early-stop", text])).expect("parse");
+        match cli {
+            Cli::Flags(a) => assert_eq!(a.bp_early_stop, want, "--bp-early-stop {text}"),
+            Cli::Legacy(_) => panic!("flag form"),
+        }
+    }
+    let err = parse(&sv(&["--bp-early-stop", "maybe"])).expect_err("usage error");
+    assert!(
+        err.0.contains("--bp-early-stop must be on or off"),
+        "{}",
+        err.0
+    );
+    let err = parse(&sv(&["--bp-early-stop"])).expect_err("needs a value");
+    assert!(err.0.contains("needs a value"), "{}", err.0);
 }

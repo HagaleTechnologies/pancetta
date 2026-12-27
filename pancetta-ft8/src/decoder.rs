@@ -67,6 +67,126 @@ const MAX_DECODE_CANDIDATES: usize = 100;
 /// extra recall is kept safe by the production false-positive filter.
 const LDPC_MAX_ITERATIONS: usize = 100;
 
+/// PAN-585: FT8 early-stop ladder, `(iteration, threshold)` pairs. At each
+/// listed 1-based iteration the layered BP loop counts the unsatisfied
+/// parity checks, keeps the fewest seen at any checkpoint so far, and stops
+/// the run when that best-so-far count exceeds the threshold. Late
+/// convergers have always already dipped low by then; hopeless runs have
+/// not. Each threshold is the refit's `M_k + 1` (the largest best-so-far
+/// count among runs that converged after `k`, plus one count of margin)
+/// under exactly this checkpoint-only counting scheme. Refit recipe and
+/// measured tables: `docs/DECISIONS/config-and-platform.md` (PAN-585).
+const BP_EARLY_STOP_LADDER_FT8: &[(usize, usize)] = &[
+    (10, 29),
+    (15, 20),
+    (20, 15),
+    (25, 14),
+    (30, 13),
+    (40, 12),
+    (50, 12),
+    (60, 12),
+    (75, 10),
+];
+
+/// PAN-585: the early-stop rule an [`LdpcDecoder`] applies to its layered
+/// BP runs. `ladder` is the checkpoint table (see
+/// [`BP_EARLY_STOP_LADDER_FT8`]); `sweep_iteration_ceiling` caps the
+/// iterations of a fallback-sweep trial (`None` = the decoder's own cap,
+/// which the shipped FT8 rule uses: every ceiling of 50 measured so far
+/// moved or lost a decode on FT8 or FT4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BpEarlyStopRule {
+    ladder: &'static [(usize, usize)],
+    sweep_iteration_ceiling: Option<usize>,
+}
+
+impl BpEarlyStopRule {
+    /// Iteration budget for one fallback-sweep trial on a decoder whose own
+    /// cap is `max_iterations`.
+    fn sweep_budget(&self, max_iterations: usize) -> usize {
+        self.sweep_iteration_ceiling
+            .map_or(max_iterations, |ceiling| ceiling.min(max_iterations))
+    }
+}
+
+// No sweep ceiling: a 50-iteration ceiling on fallback-sweep
+// trials moved `CQ N9JEA LP77` (synthetic set B, slot 36) by 1.25 dB, a
+// late sweep convergence handing the decode to another grid position, and
+// failed the gate; the ladder alone keeps that decode where it was. The
+// `sweep_iteration_ceiling` seam and `decode_soft_sweep` stay for a ceiling
+// a future measurement can justify.
+static BP_EARLY_STOP_FT8: BpEarlyStopRule = BpEarlyStopRule {
+    ladder: BP_EARLY_STOP_LADDER_FT8,
+    sweep_iteration_ceiling: None,
+};
+
+/// PAN-585: the early-stop rule for `protocol`, or `None` where every
+/// attempt runs to its full budget. FT4 has none because its first table,
+/// fitted on synthetic signals only, lost a native decode on off-air FT4;
+/// PAN-658 refits it. FT2 has no measurement.
+fn bp_early_stop_rule_for(protocol: Protocol) -> Option<BpEarlyStopRule> {
+    match protocol {
+        Protocol::Ft8 => Some(BP_EARLY_STOP_FT8),
+        Protocol::Ft4 => None,
+        #[cfg(feature = "ft2")]
+        Protocol::Ft2 => None,
+    }
+}
+
+/// PAN-585: the rule `config` asks for: the protocol's rule when
+/// `Ft8Config::bp_early_stop` is on, none when it is off.
+fn bp_early_stop_rule_for_config(enabled: bool, protocol: Protocol) -> Option<BpEarlyStopRule> {
+    if enabled {
+        bp_early_stop_rule_for(protocol)
+    } else {
+        None
+    }
+}
+
+/// PAN-585: per-run state of the early-stop ladder: the next checkpoint and
+/// the fewest unsatisfied checks counted at any checkpoint so far.
+#[derive(Debug, Clone)]
+struct BpLadder {
+    ladder: &'static [(usize, usize)],
+    next: usize,
+    best: usize,
+}
+
+impl BpLadder {
+    fn new(ladder: &'static [(usize, usize)]) -> Self {
+        Self {
+            ladder,
+            next: 0,
+            best: usize::MAX,
+        }
+    }
+
+    /// Whether `iteration` (1-based) is the next checkpoint, so the caller
+    /// knows to count unsatisfied checks. False before the first and after
+    /// the last checkpoint.
+    fn is_checkpoint(&self, iteration: usize) -> bool {
+        self.ladder
+            .get(self.next)
+            .is_some_and(|&(at, _)| at == iteration)
+    }
+
+    /// Record the unsatisfied-check count at the current checkpoint and
+    /// decide: `true` stops the run (the best-so-far count exceeds this
+    /// checkpoint's threshold). Call only when [`Self::is_checkpoint`] is
+    /// true; otherwise it returns `false` and changes nothing.
+    fn observe(&mut self, iteration: usize, unsatisfied: usize) -> bool {
+        let Some(&(at, threshold)) = self.ladder.get(self.next) else {
+            return false;
+        };
+        if at != iteration {
+            return false;
+        }
+        self.next += 1;
+        self.best = self.best.min(unsatisfied);
+        self.best > threshold
+    }
+}
+
 /// FT8 Costas synchronization array
 const COSTAS: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
 
@@ -235,6 +355,17 @@ pub struct Ft8Config {
 
     /// LDPC decoder iterations
     pub ldpc_iterations: usize,
+
+    /// PAN-585: stop a layered belief-propagation attempt early when it
+    /// will not converge. At fixed checkpoints (iterations 10 to 75) the
+    /// decoder counts unsatisfied parity checks and ends a run whose fewest
+    /// unsatisfied checks so far exceed the FT8 threshold. FT4 and FT2 have
+    /// no rule and are unaffected (FT4's refit is PAN-658). Default `true`; `false` restores
+    /// the run-to-`ldpc_iterations` behaviour (the gate's A/B baseline).
+    /// Tables, corpora and gate results: `docs/DECISIONS/config-and-platform.md`
+    /// (PAN-585).
+    #[cfg_attr(feature = "serde", serde(default = "default_bp_early_stop"))]
+    pub bp_early_stop: bool,
 
     /// Maximum number of successive decoding passes. Default 1 (no
     /// subtract-and-redecode). The dB-domain `subtract_with_sidelobes`
@@ -1957,6 +2088,13 @@ pub struct Ft8Config {
     pub max_ap_qsos: usize,
 }
 
+/// PAN-585: serde default for [`Ft8Config::bp_early_stop`], so a config
+/// serialized before the field existed loads with the rule on.
+#[cfg(feature = "serde")]
+fn default_bp_early_stop() -> bool {
+    true
+}
+
 impl Default for Ft8Config {
     fn default() -> Self {
         Self {
@@ -1964,6 +2102,7 @@ impl Default for Ft8Config {
             protocol: Protocol::Ft8,
             max_candidates: MAX_DECODE_CANDIDATES,
             ldpc_iterations: LDPC_MAX_ITERATIONS,
+            bp_early_stop: true,
             max_decode_passes: 1,
             // Batch 73 (2026-06-11): dropped from Some(2) to Some(0).
             // OSD depth sweep on raw_530_full (2066 slots, ft8_lib truth)
@@ -2900,6 +3039,10 @@ impl Ft8Decoder {
         .with_bp_offset_subtract(config.bp_offset_subtract)
         .with_osd_input(config.osd_input)
         .with_layered(config.layered_bp)
+        .with_bp_early_stop(bp_early_stop_rule_for_config(
+            config.bp_early_stop,
+            config.protocol,
+        ))
         .with_pade_atanh(config.pade_atanh)
         .with_feedback_refinement(
             config.ldpc_feedback_refinement_enabled,
@@ -4262,6 +4405,7 @@ impl Ft8Decoder {
                 bp_offset_subtract: self.config.bp_offset_subtract,
                 osd_input: self.config.osd_input,
                 layered_bp: self.config.layered_bp,
+                bp_early_stop: self.config.bp_early_stop,
                 pade_atanh: self.config.pade_atanh,
                 ldpc_feedback_refinement_enabled: self.config.ldpc_feedback_refinement_enabled,
                 ldpc_feedback_boost_factor: self.config.ldpc_feedback_boost_factor,
@@ -4394,6 +4538,10 @@ impl Ft8Decoder {
                         .with_bp_offset_subtract(ctx.bp_offset_subtract)
                         .with_osd_input(ctx.osd_input)
                         .with_layered(ctx.layered_bp)
+                        .with_bp_early_stop(bp_early_stop_rule_for_config(
+                            ctx.bp_early_stop,
+                            ctx.protocol_params.protocol,
+                        ))
                         .with_pade_atanh(ctx.pade_atanh)
                         .with_feedback_refinement(
                             ctx.ldpc_feedback_refinement_enabled,
@@ -11083,6 +11231,9 @@ struct DecodeContext<'a> {
     osd_input: OsdInput,
     /// Layered (row-sequential) BP schedule.
     layered_bp: bool,
+    /// PAN-585: `Ft8Config::bp_early_stop`, read by `ldpc_init` to attach
+    /// the protocol's early-stop rule to the per-worker decoders.
+    bp_early_stop: bool,
     /// Padé `atanh` approximant in the BP check-node update (F1 [A/B]).
     pade_atanh: bool,
     /// JS8Call-Improved-style LDPC feedback refinement: master switch.
@@ -12127,7 +12278,7 @@ fn par_decode_candidate_part(
             );
             normalize_llrs(&mut llrs, ctx.llr_target_variance);
 
-            let corrected_bits = match ldpc.decode_soft(&llrs) {
+            let corrected_bits = match ldpc.decode_soft_sweep(&llrs) {
                 Ok(bits) => bits,
                 Err(_) => continue,
             };
@@ -16817,6 +16968,12 @@ struct LdpcDecoder {
     /// [`Self::with_budget`] (every test, and any production call site
     /// that predates this field).
     budget: DecodeBudget,
+    /// PAN-585: early-stop rule for layered BP runs. `None` (the
+    /// [`Self::new`] default) runs every attempt to `max_iterations`
+    /// exactly as before; the production construction sites attach the
+    /// protocol's rule via [`Self::with_bp_early_stop`] when
+    /// `Ft8Config::bp_early_stop` is on.
+    bp_early_stop: Option<BpEarlyStopRule>,
 }
 
 /// Internal layered-BP loop state at an iteration boundary: the running
@@ -17066,6 +17223,7 @@ impl LdpcDecoder {
             pade_atanh: false,
             feedback_refinement: FeedbackRefinementConfig::default(),
             budget: DecodeBudget::unlimited(),
+            bp_early_stop: None,
         })
     }
 
@@ -17150,6 +17308,26 @@ impl LdpcDecoder {
         self
     }
 
+    /// PAN-585: the `bp_iterations_used` a BP run reports in its confidence
+    /// features. A converged run reports the iteration it converged at; a
+    /// failed one (`failed`, it carries a trajectory) reports the decoder's
+    /// full cap whatever iteration the early-stop ladder or the sweep
+    /// ceiling ended it at, which is what every failed run reported before.
+    fn reported_bp_iterations(&self, failed: bool, iters_used: u8) -> u8 {
+        if failed {
+            clamp_u8(self.max_iterations)
+        } else {
+            iters_used
+        }
+    }
+
+    /// PAN-585: attach (or clear, with `None`) the early-stop rule for
+    /// layered BP runs. See [`BpEarlyStopRule`].
+    fn with_bp_early_stop(mut self, rule: Option<BpEarlyStopRule>) -> Self {
+        self.bp_early_stop = rule;
+        self
+    }
+
     /// Enable / disable the Padé `atanh` approximant in the sum-product
     /// check-node update. See `Ft8Config::pade_atanh`.
     fn with_pade_atanh(mut self, on: bool) -> Self {
@@ -17214,6 +17392,18 @@ impl LdpcDecoder {
         Ok(bits)
     }
 
+    /// PAN-585: [`Self::decode_soft`] for one fallback-sweep trial. Identical
+    /// except that BP runs at most the attached rule's sweep ceiling
+    /// ([`BpEarlyStopRule::sweep_budget`]); with no rule, or a rule without
+    /// a ceiling, it is exactly `decode_soft`.
+    fn decode_soft_sweep(&self, llrs: &[f32]) -> Ft8Result<BitVec> {
+        let iters_budget = self.bp_early_stop.map_or(self.max_iterations, |rule| {
+            rule.sweep_budget(self.max_iterations)
+        });
+        let (bits, _features) = self.decode_soft_with_features_iters(llrs, iters_budget)?;
+        Ok(bits)
+    }
+
     /// Soft-decision decode that returns BP convergence
     /// features alongside the decoded codeword. The features struct's
     /// `bp_iterations_used` and `min_llr_magnitude` are populated from
@@ -17223,6 +17413,17 @@ impl LdpcDecoder {
     pub fn decode_soft_with_features(
         &self,
         llrs: &[f32],
+    ) -> Ft8Result<(BitVec, crate::message::ConfidenceFeatures)> {
+        self.decode_soft_with_features_iters(llrs, self.max_iterations)
+    }
+
+    /// [`Self::decode_soft_with_features`] with an explicit BP iteration
+    /// budget (`self.max_iterations` everywhere except a PAN-585 sweep
+    /// trial).
+    fn decode_soft_with_features_iters(
+        &self,
+        llrs: &[f32],
+        iters_budget: usize,
     ) -> Ft8Result<(BitVec, crate::message::ConfidenceFeatures)> {
         if llrs.len() != 174 {
             return Err(Ft8Error::InvalidDataSize {
@@ -17234,8 +17435,16 @@ impl LdpcDecoder {
         // Use feature-collecting BP. The features are captured up-front
         // and reused on every return path so callers see the BP-side of
         // the confidence telemetry even when OSD takes over the codeword.
-        let (decoded_llrs, trajectory, (iters_used, min_llr)) =
-            self.belief_propagation_with_features(llrs)?;
+        let (decoded_llrs, trajectory, (iters_used, min_llr), _state) =
+            self.belief_propagation_with_features_capturing(llrs, false, iters_budget)?;
+        // PAN-585: a run that did not converge (it carries a trajectory)
+        // reports the decoder's full cap, exactly as before the early-stop
+        // rule and the sweep ceiling existed. Downstream confidence scores
+        // (`pancetta-qso` `fdr`, `content_score`) penalise BP iterations, so
+        // reporting the stop iteration would make an OSD-rescued failure
+        // look like a fast BP convergence. Without a rule this is the value
+        // the run already returned.
+        let iters_used = self.reported_bp_iterations(trajectory.is_some(), iters_used);
         let features_bp_only = crate::message::ConfidenceFeatures {
             bp_iterations_used: Some(iters_used),
             osd_depth_used: None,
@@ -17736,8 +17945,11 @@ impl LdpcDecoder {
         &self,
         channel_llrs: &[f32],
     ) -> Ft8Result<([f32; 174], Option<Box<[[f32; 174]; 25]>>, (u8, f32))> {
-        let (out, traj, features, _state) =
-            self.belief_propagation_with_features_capturing(channel_llrs, false)?;
+        let (out, traj, features, _state) = self.belief_propagation_with_features_capturing(
+            channel_llrs,
+            false,
+            self.max_iterations,
+        )?;
         Ok((out, traj, features))
     }
 
@@ -17752,11 +17964,19 @@ impl LdpcDecoder {
     /// IDENTICAL per-iteration transition a flat run would — the
     /// mathematical basis of the continuation-equivalence guarantee
     /// (`bp_continuation_equals_flat_run`).
-    fn layered_bp_sweep(
+    fn layered_bp_sweep(&self, total: &mut [f32; 174], c2v: &mut [[f32; 7]; 83]) {
+        if self.pade_atanh {
+            self.layered_bp_sweep_with::<true>(total, c2v);
+        } else {
+            self.layered_bp_sweep_with::<false>(total, c2v);
+        }
+    }
+
+    #[inline(always)]
+    fn layered_bp_sweep_with<const PADE: bool>(
         &self,
         total: &mut [f32; 174],
         c2v: &mut [[f32; 7]; 83],
-        atanh_fn: fn(f32) -> f32,
     ) {
         let num_checks = self.parity_check_matrix.num_checks;
         for check_idx in 0..num_checks {
@@ -17783,7 +18003,12 @@ impl LdpcDecoder {
                                 product *= th;
                             }
                         }
-                        let new_msg = 2.0 * atanh_fn(product);
+                        let atanh = if PADE {
+                            fast_atanh_pade_piecewise(product)
+                        } else {
+                            fast_atanh(product)
+                        };
+                        let new_msg = 2.0 * atanh;
                         let var_idx = connected_vars[target_pos];
                         total[var_idx] += new_msg - c2v[check_idx][target_pos];
                         c2v[check_idx][target_pos] = new_msg;
@@ -17841,10 +18066,19 @@ impl LdpcDecoder {
     // telemetry + continuation contract documented above; a type alias would
     // obscure the dimensions.
     #[allow(clippy::type_complexity)]
+    ///
+    /// PAN-585: `iters_budget` is this run's iteration ceiling
+    /// (`self.max_iterations` except for a fallback-sweep trial, see
+    /// [`Self::decode_soft_sweep`]). When a [`BpEarlyStopRule`] is attached
+    /// and the run is not capturing continuation state, the layered loop
+    /// counts unsatisfied checks at the rule's checkpoints and ends a run
+    /// whose best-so-far count exceeds the threshold; the early exit
+    /// reports exactly like an exhausted run, at the iteration it stopped.
     fn belief_propagation_with_features_capturing(
         &self,
         channel_llrs: &[f32],
         want_continuation: bool,
+        iters_budget: usize,
     ) -> Ft8Result<(
         [f32; 174],
         Option<Box<[[f32; 174]; 25]>>,
@@ -17889,8 +18123,25 @@ impl LdpcDecoder {
             // immediately, so later checks in the same sweep see fresher
             // beliefs (~2x convergence vs flooding). `v2c` is unused here.
             let mut total = output_llrs;
-            for iteration in 0..self.max_iterations {
-                self.layered_bp_sweep(&mut total, &mut c2v, atanh_fn);
+            // PAN-585: the early-stop ladder. Never on a continuation-
+            // capturing run: the escalation ladder resumes that state at
+            // `floor_iters`, which an early exit would break (escalation is
+            // off in production, and the combination is unmeasured).
+            let mut ladder = if want_continuation {
+                None
+            } else {
+                self.bp_early_stop.map(|rule| BpLadder::new(rule.ladder))
+            };
+            // Iterations actually run when the loop ends without
+            // converging: the budget, or the ladder's stop iteration.
+            let mut iters_run = iters_budget;
+            // PAN-585 (decode-counters): the probe's per-iteration
+            // unsatisfied counts. Only counted when a probe is open.
+            #[cfg(feature = "decode-counters")]
+            let mut probe_counts: Option<Vec<usize>> =
+                crate::decode_counters::probe_enabled().then(Vec::new);
+            for iteration in 0..iters_budget {
+                self.layered_bp_sweep(&mut total, &mut c2v);
                 output_llrs = total;
 
                 // Check convergence BEFORE recording the trajectory row:
@@ -17904,7 +18155,12 @@ impl LdpcDecoder {
                     // PAN-582 (decode-counters): layered run converged.
                     // Behaviour-neutral in default builds.
                     #[cfg(feature = "decode-counters")]
-                    crate::decode_counters::record_bp(iteration + 1, true, false);
+                    {
+                        crate::decode_counters::record_bp(iteration + 1, true, false);
+                        if let Some(counts) = probe_counts.as_ref() {
+                            crate::decode_counters::probe_record_run(iteration + 1, counts);
+                        }
+                    }
                     let iters_used = clamp_u8(iteration + 1);
                     let min_llr = min_abs_llr(&output_llrs);
                     return Ok((output_llrs, None, (iters_used, min_llr), None));
@@ -17912,6 +18168,25 @@ impl LdpcDecoder {
                 if iteration < max_iters {
                     trajectory.get_or_insert_with(|| Box::new([[0.0f32; 174]; 25]))[iteration] =
                         output_llrs;
+                }
+                #[cfg(feature = "decode-counters")]
+                let probe_count = probe_counts.as_mut().map(|counts| {
+                    let unsatisfied = self.count_parity_errors(&output_llrs);
+                    counts.push(unsatisfied);
+                    unsatisfied
+                });
+                if let Some(ladder) = ladder.as_mut() {
+                    if ladder.is_checkpoint(iteration + 1) {
+                        #[cfg(feature = "decode-counters")]
+                        let unsatisfied =
+                            probe_count.unwrap_or_else(|| self.count_parity_errors(&output_llrs));
+                        #[cfg(not(feature = "decode-counters"))]
+                        let unsatisfied = self.count_parity_errors(&output_llrs);
+                        if ladder.observe(iteration + 1, unsatisfied) {
+                            iters_run = iteration + 1;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -17925,17 +18200,29 @@ impl LdpcDecoder {
             let mut trajectory = trajectory
                 .take()
                 .unwrap_or_else(|| Box::new([output_llrs; 25]));
-            for slot in trajectory.iter_mut().take(25).skip(max_iters) {
+            // Rows past the last iteration run hold the final LLRs. For an
+            // exhausted run `iters_run.min(25) == max_iters` whenever the
+            // budget is at least 25, so this is the pre-PAN-585 fill.
+            for slot in trajectory
+                .iter_mut()
+                .take(25)
+                .skip(iters_run.min(max_iters))
+            {
                 *slot = output_llrs;
             }
-            // PAN-582 (decode-counters): layered run exhausted
-            // max_iterations without converging (a floor run that hands
-            // off to a continuation counts as its own not-converged run;
-            // the continuation counts again). Behaviour-neutral in
-            // default builds.
+            // PAN-582 (decode-counters): layered run ended without
+            // converging (a floor run that hands off to a continuation
+            // counts as its own not-converged run; the continuation counts
+            // again). PAN-585: records the iterations actually run.
+            // Behaviour-neutral in default builds.
             #[cfg(feature = "decode-counters")]
-            crate::decode_counters::record_bp(self.max_iterations, false, false);
-            let iters_used = clamp_u8(self.max_iterations);
+            {
+                crate::decode_counters::record_bp(iters_run, false, false);
+                if let Some(counts) = probe_counts.as_ref() {
+                    crate::decode_counters::probe_record_run(0, counts);
+                }
+            }
+            let iters_used = clamp_u8(iters_run);
             let min_llr = min_abs_llr(&output_llrs);
             return Ok((output_llrs, Some(trajectory), (iters_used, min_llr), state));
         }
@@ -18100,12 +18387,6 @@ impl LdpcDecoder {
         cont: &mut BpContinuation,
         additional_iters: usize,
     ) -> ([f32; 174], Option<Box<[[f32; 174]; 25]>>, (u8, f32)) {
-        let atanh_fn: fn(f32) -> f32 = if self.pade_atanh {
-            fast_atanh_pade_piecewise
-        } else {
-            fast_atanh
-        };
-
         let mut total = cont.total;
         let mut c2v = cont.c2v;
         let floor_done = cont.floor_iters_done;
@@ -18113,7 +18394,7 @@ impl LdpcDecoder {
         let mut trajectory: Option<Box<[[f32; 174]; 25]>> = None;
 
         for local_iter in 0..additional_iters {
-            self.layered_bp_sweep(&mut total, &mut c2v, atanh_fn);
+            self.layered_bp_sweep(&mut total, &mut c2v);
             let global_iter = floor_done + local_iter; // 0-indexed, matches a flat run's `iteration`
 
             if self.check_syndrome_fast(&total) {
@@ -18138,10 +18419,12 @@ impl LdpcDecoder {
         cont.c2v = c2v;
         let global_final = floor_done + additional_iters;
         // PAN-582 (decode-counters): continuation run exhausted its
-        // iterations without converging. Behaviour-neutral in default
+        // iterations without converging. PAN-585: it adds only its own
+        // sweeps to the failed-iteration total; the floor run already
+        // recorded the `floor_done` it ran. Behaviour-neutral in default
         // builds.
         #[cfg(feature = "decode-counters")]
-        crate::decode_counters::record_bp(global_final, false, true);
+        crate::decode_counters::record_bp(additional_iters, false, true);
         // Mirrors the flat run's tail-fill loop: any trajectory rows
         // this continuation wrote but that remain "in progress" (i.e.
         // below TRAJECTORY_DEPTH but past the last write) get the final
@@ -18179,7 +18462,7 @@ impl LdpcDecoder {
         expected_llrs: &[f32; 174],
     ) -> BpContinuation {
         let (out, _traj, _feat, state) = self
-            .belief_propagation_with_features_capturing(channel_llrs, true)
+            .belief_propagation_with_features_capturing(channel_llrs, true, self.max_iterations)
             .expect("belief_propagation_with_features_capturing failed");
         assert_eq!(
             &out, expected_llrs,
@@ -18235,7 +18518,7 @@ impl LdpcDecoder {
         }
 
         let (decoded_llrs, trajectory, (iters_used, min_llr), maybe_state) =
-            self.belief_propagation_with_features_capturing(llrs, true)?;
+            self.belief_propagation_with_features_capturing(llrs, true, self.max_iterations)?;
         let features_bp_only = crate::message::ConfidenceFeatures {
             bp_iterations_used: Some(iters_used),
             osd_depth_used: None,
@@ -28288,6 +28571,7 @@ mod w2_5_acceptance_gating_tests {
             bp_offset_subtract: decoder.config.bp_offset_subtract,
             osd_input: decoder.config.osd_input,
             layered_bp: decoder.config.layered_bp,
+            bp_early_stop: decoder.config.bp_early_stop,
             pade_atanh: decoder.config.pade_atanh,
             ldpc_feedback_refinement_enabled: decoder.config.ldpc_feedback_refinement_enabled,
             ldpc_feedback_boost_factor: decoder.config.ldpc_feedback_boost_factor,
@@ -28575,6 +28859,7 @@ mod w26_ap_coverage_tests {
             bp_offset_subtract: decoder.config.bp_offset_subtract,
             osd_input: decoder.config.osd_input,
             layered_bp: decoder.config.layered_bp,
+            bp_early_stop: decoder.config.bp_early_stop,
             pade_atanh: decoder.config.pade_atanh,
             ldpc_feedback_refinement_enabled: decoder.config.ldpc_feedback_refinement_enabled,
             ldpc_feedback_boost_factor: decoder.config.ldpc_feedback_boost_factor,
@@ -28997,6 +29282,7 @@ mod ap5_hot_path_rescue_tests {
             bp_offset_subtract: decoder.config.bp_offset_subtract,
             osd_input: decoder.config.osd_input,
             layered_bp: decoder.config.layered_bp,
+            bp_early_stop: decoder.config.bp_early_stop,
             pade_atanh: decoder.config.pade_atanh,
             ldpc_feedback_refinement_enabled: decoder.config.ldpc_feedback_refinement_enabled,
             ldpc_feedback_boost_factor: decoder.config.ldpc_feedback_boost_factor,
@@ -32379,3 +32665,11 @@ mod ft4_sweep_budget_tests;
 #[cfg(test)]
 #[path = "decoder/tests/sweep_tones_tests.rs"]
 mod sweep_tones_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/bp_early_stop_tests.rs"]
+mod bp_early_stop_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/bp_sweep_identity_tests.rs"]
+mod bp_sweep_identity_tests;

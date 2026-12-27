@@ -29,6 +29,7 @@ fn deep_config() -> Ft8Config {
         Some(&deep),
         Protocol::Ft8,
         Ft8Config::default().ldpc_iterations,
+        Ft8Config::default().bp_early_stop,
     )
 }
 

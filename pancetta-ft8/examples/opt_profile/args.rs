@@ -57,6 +57,9 @@ pub struct Args {
     pub mode: Mode,
     pub threads: usize,
     pub ldpc_iterations: Option<usize>,
+    /// PAN-585: the LDPC early-stop rule (`Ft8Config::bp_early_stop`) for
+    /// the native decoder; `--bp-early-stop off` is the kill switch.
+    pub bp_early_stop: bool,
     pub label: String,
     pub revision: Option<String>,
     pub collector_id: Option<String>,
@@ -78,6 +81,7 @@ impl Default for Args {
             mode: Mode::Prod,
             threads: 1,
             ldpc_iterations: None,
+            bp_early_stop: true,
             label: "adhoc".to_string(),
             revision: None,
             collector_id: None,
@@ -192,7 +196,7 @@ pub fn parse(argv: &[String]) -> Result<Cli, UsageError> {
 fn usage_text() -> String {
     "opt_profile [--corpus DIR] [--protocol ft8|ft4] [--window recorded|production|N] \
 [--budgets unlimited,1000,250] [--mode prod|native|ref] [--threads N] \
-[--ldpc-iterations N] [--label base|head] [--revision SHA] [--collector-id ID] [--json PATH] \
+[--ldpc-iterations N] [--bp-early-stop on|off] [--label base|head] [--revision SHA] [--collector-id ID] [--json PATH] \
 [--station-preset eco|standard|deep] [--candidates]\
 \nlegacy: opt_profile <wav-dir> <prod|native|ref> <budget-ms> <repeat> [out.tsv]"
         .to_string()
@@ -296,6 +300,18 @@ fn parse_flags(argv: &[String]) -> Result<Cli, UsageError> {
                 args.ldpc_iterations = Some(v.parse::<usize>().map_err(|_| {
                     UsageError(format!("--ldpc-iterations must be an integer, got {v:?}"))
                 })?);
+            }
+            "--bp-early-stop" => {
+                let v = value!();
+                args.bp_early_stop = match v.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(UsageError(format!(
+                            "--bp-early-stop must be on or off, got {other:?}"
+                        )))
+                    }
+                };
             }
             "--label" => args.label = value!(),
             "--revision" => args.revision = Some(value!()),
