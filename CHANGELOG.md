@@ -7,13 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-568: `pancetta support-bundle --output FILE` writes one owner-only (0600 on Unix) `.tar.gz` for a bug report: an offline `doctor --json` report, the effective config with every secret replaced by `<redacted>`, version details, the `pancetta.log` files changed in the last 24 h (at most 20 MiB in all) and a manifest listing each file and every omission. Redaction runs in two passes, by field and by value (raw and JSON- and TOML-escaped, plus the home directory path and name); the webhook URL and the ntfy topic are secrets now, and `Debug` of the alert configs hides them too. A config that cannot be parsed leaves its text and the logs out, the manifest says so, and the command exits 0. It never replaces an existing file, never uploads anything, and opens no network socket, audio device, rig connection or instance lock. Adds `pancetta_core::error_redaction::redact_all` (whole-text redaction without the display trim and clip).
-=======
+
 - PAN-574: `pancetta stats` reports QSOs, distinct calls, DXCC entities, four-character grids and US states by band and in total. `--since` filters by UTC QSO date, and `--json` emits machine-readable counts. Confirmation means QSL or LoTW Y/V; an empty log reports `no contacts logged`. Removed the unused `StatisticsCalculator`, `QsoSystem::get_statistics` and `QsoError::Statistics` from the internal QSO crate. Tested with scratch logbooks only; not yet run against a live station's log.
 
 - PAN-576: contacts Pancetta started itself now carry `<APP_PANCETTA_AUTO:4>true` in `qsos.adi`, so operators can tell automatic contacts from manual ones when they report to awards and contests. A contact is marked when autonomous mode called CQ or called the station, or when Pancetta answered a station that called it directly; a contact you started has no field. The field is kept when `qso.db` is rebuilt from the log and written by `pancetta export`. It is not sent to ClubLog, QRZ Logbook, eQSL, LoTW, Wavelog or cqdx.io, and it is not in the WSJT-X `LoggedADIF` packet or the N1MM contactinfo datagram, so those records are unchanged. A record without it means manual or unknown; records already in the log are not changed. See `docs/INTEROP.md`. Verified by automated tests only.
->>>>>>> 200bf8cf848ea4752161992554fed9a46dd79319
 
 - PAN-578: Offline FT8 decode timing now warns `CLOCK FAST OR AUDIO DELAY` or `CLOCK SLOW` in the readiness strip, with detail in Shift+S. At least 8 stations in 5 minutes must have a median offset beyond 0.6 s; a shown hint clears at 0.5 s. SNTP takes precedence. Band, mode, audio-device and clock-step changes reset the history. Tested with synthetic signals and unit tests; not yet observed on air.
 

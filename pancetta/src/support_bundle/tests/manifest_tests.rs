@@ -34,7 +34,7 @@ fn manifest_lists_every_other_member_with_its_size() {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("pancetta.toml");
     std::fs::write(&config_path, "[station]\ncallsign = \"K1ABC\"\n").unwrap();
-    let effective = Config::load_from_file_with_report(&config_path).map_err(|e| e);
+    let effective = Config::load_from_file_with_report(&config_path);
     let bundle = collect(&request_with(dir.path(), effective));
 
     let manifest = manifest_of(&bundle);
@@ -77,6 +77,53 @@ fn manifest_lists_every_other_member_with_its_size() {
             .expect("member listed");
         assert_eq!(entry.1, member.contents.len(), "size of {}", member.name);
     }
+}
+
+#[test]
+fn structured_members_parse_after_redacting_scalar_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("pancetta.toml");
+    std::fs::write(
+        &config,
+        r#"[rig.interface]
+enabled = false
+[network.clublog]
+password = "1"
+api_key = "3"
+[network.custom_services.test]
+name = "test"
+url = "https://example.test"
+service_type = "rest"
+enabled = false
+headers = {}
+[network.custom_services.test.parameters]
+flag = false
+"#,
+    )
+    .unwrap();
+    let effective = Config::load_from_file_with_report(&config).unwrap();
+    let mut request = request_with(dir.path(), Ok(effective));
+    request.config_override = Some(config);
+    let bundle = collect(&request);
+    let contents = |name| {
+        &bundle
+            .members
+            .iter()
+            .find(|member| member.name == name)
+            .unwrap()
+            .contents
+    };
+
+    let doctor: serde_json::Value = serde_json::from_str(contents("doctor.json")).unwrap();
+    assert_eq!(doctor["exit_code"], "<redacted>");
+    let manifest = manifest_of(&bundle);
+    assert_eq!(manifest["format"], "<redacted>");
+    assert_eq!(manifest["doctor"]["rigctld_contacted"], "<redacted>");
+    let config: toml::Table = toml::from_str(contents("config.toml")).unwrap();
+    assert_eq!(
+        config["rig"]["interface"]["enabled"].as_str(),
+        Some("<redacted>")
+    );
 }
 
 #[test]

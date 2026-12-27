@@ -94,6 +94,28 @@ fn logs_are_capped_newest_first_at_line_boundaries() {
 }
 
 #[test]
+fn log_size_limit_discards_partial_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("logs");
+    std::fs::create_dir(&logs).unwrap();
+    let log = logs.join("pancetta.log");
+    let request = request_for(dir.path(), MAX_TOTAL_BYTES, MAX_LOG_AGE);
+    let scrubber = Scrubber::from_values(vec!["hunter2-test".into(), "xy".into()], None, None);
+
+    // The budget starts inside the password on the last line.
+    std::fs::write(&log, "older line\npassword: hunter2-test").unwrap();
+    let mut omitted = Vec::new();
+    assert!(collect_logs(&request, 6, &scrubber, &mut omitted).is_empty());
+    assert_eq!(omitted[0].reason, "size limit");
+
+    // The raw line fits, but the replacement marker makes it too long.
+    std::fs::write(&log, "value: xy").unwrap();
+    omitted.clear();
+    assert!(collect_logs(&request, 9, &scrubber, &mut omitted).is_empty());
+    assert_eq!(omitted[0].reason, "size limit");
+}
+
+#[test]
 fn only_recent_regular_pancetta_logs_are_collected() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path();
