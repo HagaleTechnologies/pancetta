@@ -178,6 +178,16 @@ pub(super) const SCENARIOS: &[Scenario] = &[
             a.band_filter_prompt.visible = true;
         },
     },
+    // PAN-573: the open CQ modifier prompt (a text-entry scope).
+    Scenario {
+        name: "rich/cq-modifier-prompt",
+        rich: true,
+        setup: |a| {
+            a.cq_modifier = Some("DX".to_string());
+            a.cq_modifier_prompt.visible = true;
+            a.cq_modifier_prompt.text = "POTA".to_string();
+        },
+    },
     Scenario {
         name: "rich/out-of-band-ack",
         rich: true,
@@ -647,6 +657,11 @@ fn snapshot(app: &App) -> Vec<(&'static str, String)> {
         (
             "band_filter_prompt",
             format!("{:?}", app.band_filter_prompt),
+        ),
+        ("cq_modifier", format!("{:?}", app.cq_modifier)),
+        (
+            "cq_modifier_prompt",
+            format!("{:?}", app.cq_modifier_prompt),
         ),
         ("callers_scroll", format!("{:?}", app.callers_scroll)),
         ("dx_hunter_scroll", format!("{:?}", app.dx_hunter_scroll)),

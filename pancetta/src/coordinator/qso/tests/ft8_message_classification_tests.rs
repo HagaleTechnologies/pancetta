@@ -169,6 +169,7 @@ fn cq_maps_to_cq() {
         pancetta_qso::states::MessageType::Cq {
             callsign: "W1ABC".to_string(),
             grid: Some("FN42".to_string()),
+            modifier: None
         }
     );
 }
@@ -391,6 +392,7 @@ fn nonstd_call_cq_classifies_as_cq_not_non_standard() {
         pancetta_qso::states::MessageType::Cq {
             callsign: "YS/WE9G".to_string(),
             grid: None,
+            modifier: None
         }
     );
 }

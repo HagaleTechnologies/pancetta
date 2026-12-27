@@ -255,6 +255,11 @@ pub enum MessageType {
     Cq {
         callsign: String,
         grid: Option<GridSquare>,
+        /// The directed-CQ modifier of our own CQ (`DX`, `POTA`, `123`), or
+        /// `None` for a plain CQ (PAN-573). Left out of the stored JSON when
+        /// absent so a plain CQ is byte-identical to before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<String>,
     },
 
     /// Response to CQ: "W1ABC K1DEF FN31"
@@ -484,6 +489,13 @@ pub struct QsoMetadata {
     /// None until answered, and for QSOs created with a known partner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_answer_at: Option<UtcTimestamp>,
+
+    /// The directed-CQ modifier our CQ carries (`DX`, `POTA`, `123`), set
+    /// once when a CQ opens and read back by every repeat and nudge rebuild
+    /// so each re-emitted CQ keeps it (PAN-573). `None` for a plain CQ and
+    /// for every non-CQ QSO; left out of the stored JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cq_modifier: Option<String>,
 
     /// QSO end time (if completed)
     pub end_time: Option<UtcTimestamp>,
@@ -1332,6 +1344,7 @@ mod tests {
     /// A minimal, fully-populated `QsoMetadata` for serde round-trip tests.
     fn test_metadata(their_callsign: &str) -> QsoMetadata {
         QsoMetadata {
+            cq_modifier: None,
             qso_id: Uuid::new_v4(),
             our_callsign: "K5ARH".to_string(),
             their_callsign: Some(their_callsign.to_string()),

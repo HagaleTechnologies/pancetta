@@ -55,7 +55,7 @@ fn sends(events: &[QsoEvent]) -> Vec<MessageType> {
 /// value latched on that transition.
 async fn manual_cq_to_waiting_for_report(manager: &QsoManager, snr: f32) -> (QsoId, i8) {
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     manager

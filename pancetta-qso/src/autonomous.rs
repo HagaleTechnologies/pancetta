@@ -3512,22 +3512,19 @@ impl AutonomousOperator {
                             self.cq_no_response_streak =
                                 self.cq_no_response_streak.saturating_add(1);
 
-                            let cq_text = if self.config.cq_direction.is_empty() {
-                                format!(
-                                    "CQ {} {}",
-                                    self.our_callsign,
-                                    self.our_grid.as_deref().unwrap_or("")
-                                )
-                            } else {
-                                format!(
-                                    "CQ {} {} {}",
-                                    self.config.cq_direction,
-                                    self.our_callsign,
-                                    self.our_grid.as_deref().unwrap_or("")
-                                )
-                            }
-                            .trim()
-                            .to_string();
+                            // PAN-573: the one CQ builder and validator, so the
+                            // operator's text matches what the QSO engine airs;
+                            // an invalid direction renders a plain CQ.
+                            let cq_modifier = pancetta_core::ft8_tokens::normalize_cq_modifier(
+                                &self.config.cq_direction,
+                            )
+                            .ok()
+                            .flatten();
+                            let cq_text = pancetta_core::ft8_tokens::cq_text(
+                                cq_modifier.as_deref(),
+                                &self.our_callsign,
+                                self.our_grid.as_deref(),
+                            );
 
                             actions.push(OperatorAction::Transmit {
                                 message_text: cq_text,

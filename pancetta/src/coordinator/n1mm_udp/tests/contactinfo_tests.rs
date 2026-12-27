@@ -61,6 +61,7 @@ pub(super) fn metadata() -> QsoMetadata {
     let start = UtcTimestamp::from_ymd_hms(2020, 10, 30, 12, 34, 40).unwrap();
     let end = UtcTimestamp::from_ymd_hms(2020, 10, 30, 12, 34, 56).unwrap();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: pancetta_qso::QsoId::new_v4(),
         our_callsign: "K5ARH".to_string(),
         their_callsign: Some("K1ABC".to_string()),

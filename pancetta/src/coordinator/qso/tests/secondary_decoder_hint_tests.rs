@@ -19,6 +19,7 @@ fn calling_cq_progress(pre_switch_offset: Option<PreSwitchOffset>) -> QsoProgres
         state_history: Vec::new(),
         messages: Vec::new(),
         metadata: QsoMetadata {
+            cq_modifier: None,
             qso_id: pancetta_qso::QsoId::new_v4(),
             our_callsign: "K5ARH".to_string(),
             their_callsign: None,

@@ -38,7 +38,7 @@ async fn manual_completion_survives_real_writers_and_adif_index_rebuild() {
     .await;
     let db = db.expect("ready history");
     let id = manager
-        .start_cq_manual(14_074_000.0, None, false, None)
+        .start_cq_manual(14_074_000.0, None, false, None, None)
         .await
         .unwrap();
     use pancetta_qso::MessageType as M;
