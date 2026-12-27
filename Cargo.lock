@@ -3290,6 +3290,7 @@ dependencies = [
  "jiff",
  "pancetta-config",
  "pancetta-core",
+ "pancetta-dx",
  "pancetta-qso",
  "ratatui",
  "serde",

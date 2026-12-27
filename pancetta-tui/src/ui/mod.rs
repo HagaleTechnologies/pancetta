@@ -4796,6 +4796,10 @@ mod footer_tests;
 #[path = "tests/busy_hold_row_tests.rs"]
 mod busy_hold_row_tests;
 
+#[cfg(test)]
+#[path = "tests/lotw_marker_tests.rs"]
+mod lotw_marker_tests;
+
 /// Task 19: pure geometry tests for `view_rects`/`hit_test` — the shared
 /// rect map that makes mouse clicking reliable. No terminal/Frame involved;
 /// these test the `Layout::split` math directly, the same math

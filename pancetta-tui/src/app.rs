@@ -5,6 +5,7 @@ use pancetta_core::time::UtcTimestamp;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, info};
 
@@ -1648,6 +1649,11 @@ pub struct QrzStationInfo {
     pub state: Option<String>,
 }
 
+/// PAN-575: answers "did this callsign upload to LoTW recently" for one
+/// row render. Built by the coordinator over its shared activity table;
+/// the App calls it per visible row and never stores its answer.
+pub type LotwRecentLookup = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct App {
     pub config: Config,
     pub should_quit: bool,
@@ -1695,6 +1701,11 @@ pub struct App {
     /// PAN-569: the last heard-by snapshot the coordinator relayed. `None`
     /// while heard-by is off (no snapshot is ever sent then). Display only.
     pub heard_by: Option<crate::heard_by::HeardBySnapshot>,
+    /// PAN-575: read-only LoTW recent-upload verdict for one callsign,
+    /// cloned from the coordinator's shared activity table. `None` while
+    /// the feature is off, so no marker renders. Display only: it never
+    /// changes a score, a gate or a stored field.
+    pub lotw_lookup: Option<LotwRecentLookup>,
     /// PAN-569: heard-by overlay visibility.
     pub show_heard_by: bool,
     /// PAN-569: scroll cursor into the heard-by rows while the overlay is open.
@@ -2169,6 +2180,7 @@ impl App {
             heard_by: None,
             show_heard_by: false,
             heard_by_scroll: 0,
+            lotw_lookup: None,
             qso_uploads: Vec::new(),
             completion_toast: None,
             session_completed: 0,
@@ -3389,6 +3401,13 @@ impl App {
             Some(listed) => (listed, atno && listed),
             None => (needed, atno),
         }
+    }
+
+    /// PAN-575: whether `call`'s most recent LoTW upload is recent enough
+    /// to mark. `false` while the feature is off or the table is loading;
+    /// the verdict is display only and never stored.
+    pub fn lotw_marked(&self, call: &str) -> bool {
+        self.lotw_lookup.as_ref().is_some_and(|lookup| lookup(call))
     }
 
     /// Called when the radio reports its actual frequency (via hamlib/rigctld).

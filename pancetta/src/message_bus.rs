@@ -69,6 +69,8 @@ pub enum ComponentId {
     /// Display-only PSKReporter heard-by query: who reports our signal
     /// (PAN-569, I49).
     PskReporterHeardBy,
+    /// Display-only LoTW user-activity refresh and marker data (PAN-575).
+    LotwActivity,
 }
 
 impl std::fmt::Display for ComponentId {
@@ -91,6 +93,7 @@ impl std::fmt::Display for ComponentId {
             ComponentId::WsjtxUdp => write!(f, "WsjtxUdp"),
             ComponentId::WsjtxDecodeListener => write!(f, "WsjtxDecodeListener"),
             ComponentId::PskReporterHeardBy => write!(f, "PSKReporterHeardBy"),
+            ComponentId::LotwActivity => write!(f, "LotwActivity"),
         }
     }
 }

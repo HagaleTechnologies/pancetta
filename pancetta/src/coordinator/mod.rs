@@ -37,6 +37,7 @@ mod hamlib;
 pub use hamlib::apply_receive_gain_preset;
 mod health;
 mod heard_by;
+mod lotw_activity;
 pub(crate) mod mode_dial;
 mod n1mm_udp;
 mod pipeline;
@@ -1844,6 +1845,12 @@ pub struct ApplicationCoordinator {
     /// PAN-569: the display-only PSKReporter heard-by snapshot, written by
     /// the heard-by task and read by the TUI relay (I49).
     pub(crate) heard_by: heard_by::SharedHeardBy,
+    /// PAN-575: the LoTW activity task's published table (display only).
+    pub(crate) lotw_shared: lotw_activity::SharedLotwTable,
+    /// PAN-575: the read-only marker lookup the full-screen TUI gets.
+    pub(crate) lotw_lookup: Option<lotw_activity::LotwRecentLookup>,
+    /// PAN-575: where the LoTW activity cache lives (I42).
+    pub(crate) lotw_data_dir: std::path::PathBuf,
     /// PAN-569: wakes the heard-by task when the operator opens the view.
     pub(crate) heard_by_refresh: Arc<tokio::sync::Notify>,
     qso_logged: qso_logged::QsoLoggedRelay,
@@ -2221,6 +2228,10 @@ pub(crate) fn component_restart_policy(id: ComponentId) -> RestartPolicy {
         // build a fresh client that has forgotten its five-minute floor, so
         // it degrades and is reported instead.
         ComponentId::PskReporterHeardBy => RestartPolicy::DegradeOnly,
+        // Display-only LoTW activity refresh (PAN-575). A restart reads the
+        // same mtimes, so the weekly floor survives; it degrades and is
+        // reported instead.
+        ComponentId::LotwActivity => RestartPolicy::DegradeOnly,
     }
 }
 
@@ -2268,7 +2279,8 @@ pub(crate) fn qso_drop_for(
         | ComponentId::Autonomous
         | ComponentId::WsjtxUdp
         | ComponentId::WsjtxDecodeListener
-        | ComponentId::PskReporterHeardBy => None,
+        | ComponentId::PskReporterHeardBy
+        | ComponentId::LotwActivity => None,
     }
 }
 
@@ -2293,6 +2305,9 @@ fn degradation_message(id: ComponentId) -> &'static str {
         }
         ComponentId::PskReporterHeardBy => {
             "PSKReporter heard-by stopped -- heard-by view not updating until restart"
+        }
+        ComponentId::LotwActivity => {
+            "LoTW activity stopped -- recent-upload markers not updating until restart"
         }
         _ => "Component failed",
     }
@@ -2790,6 +2805,9 @@ impl ApplicationCoordinator {
             upload_outbox_task: None,
             qso_upload_statuses: qso_upload_status::UploadStatusRegistry::shared(),
             heard_by: heard_by::new_shared(),
+            lotw_shared: lotw_activity::new_shared(),
+            lotw_lookup: None,
+            lotw_data_dir: pancetta_core::data_dir::current(),
             heard_by_refresh: Arc::new(tokio::sync::Notify::new()),
             qso_logged: qso_logged::QsoLoggedRelay::new(message_bus.clone(), display_feed_enabled),
             adif_subscribers: qso::AdifSubscribers::new(),
@@ -2887,6 +2905,13 @@ impl ApplicationCoordinator {
         let _slot_clock_driver_guard =
             slot_clock_driver::AbortDriverOnDrop::new(&slot_clock_driver);
         self.slot_clock_driver_handle = Some(slot_clock_driver);
+
+        // PAN-575: opt-in, display-only LoTW activity marker (off, replay,
+        // plain and headless start nothing; the --wav short circuit above
+        // already returned before this registration). Starts before the
+        // pipeline so the full-screen TUI is constructed with the lookup
+        // already in place.
+        self.start_lotw_activity_component().await?;
 
         // Start all components in dependency order using point-to-point channels
         self.start_pipeline().await?;
@@ -5686,6 +5711,10 @@ mod tests {
             component_restart_policy(ComponentId::PskReporterHeardBy),
             DegradeOnly
         );
+        assert_eq!(
+            component_restart_policy(ComponentId::LotwActivity),
+            DegradeOnly
+        );
     }
 
     #[test]
@@ -5712,6 +5741,7 @@ mod tests {
             ComponentId::WsjtxUdp,
             ComponentId::WsjtxDecodeListener,
             ComponentId::PskReporterHeardBy,
+            ComponentId::LotwActivity,
         ] {
             assert!(qso_drop_for(id).is_none(), "{id}");
         }
@@ -5730,6 +5760,7 @@ mod tests {
             ComponentId::Audio,
             ComponentId::WsjtxDecodeListener,
             ComponentId::PskReporterHeardBy,
+            ComponentId::LotwActivity,
         ] {
             assert_ne!(degradation_message(id), "Component failed", "{id}");
         }

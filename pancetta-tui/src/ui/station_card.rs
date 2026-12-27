@@ -108,7 +108,9 @@ pub fn render_station_card(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<(
     // doc for the DxActivityMap divergence).
     let last_decode = newest_decode_for(app, &call);
 
-    let line1 = render_line1(app, &call, last_decode);
+    // PAN-575: the card badges a recent LoTW uploader on its first line,
+    // only when the whole line plus the badge fits the inner width.
+    let line1 = render_line1(app, &call, last_decode, inner.width);
     let line2 = render_line2(app, last_decode);
     let line3 = render_line3(app, &call, last_decode);
 
@@ -173,9 +175,16 @@ fn newest_decode_for<'a>(app: &'a App, call: &str) -> Option<&'a DecodedMessageV
     })
 }
 
-/// Line 1: `"{call} — {entity|'---'} {ATNO★|needed|confirmed|worked-unconfirmed|worked|new}"`.
+/// Line 1: `"{call} — {entity|'---'} {ATNO★|needed|confirmed|worked-unconfirmed|worked|new}"`,
+/// plus ` LoTW` (PAN-575) when the station recently uploaded and the whole
+/// line fits `width`.
 /// `confirmed` / `worked-unconfirmed` come from the local logbook (PAN-347).
-fn render_line1<'a>(app: &App, call: &str, last_decode: Option<&DecodedMessageView>) -> Line<'a> {
+fn render_line1<'a>(
+    app: &App,
+    call: &str,
+    last_decode: Option<&DecodedMessageView>,
+    width: u16,
+) -> Line<'a> {
     // PAN-85: append the station's US state/territory when known, matching
     // DX Hunter. Deliberately no offline `pancetta_core::dxcc` fallback
     // (`DxStation::offline_entity`) here — out of scope (see D10).
@@ -222,7 +231,7 @@ fn render_line1<'a>(app: &App, call: &str, last_decode: Option<&DecodedMessageVi
         })
         .unwrap_or("new");
 
-    Line::from(vec![
+    let mut line = Line::from(vec![
         Span::styled(
             call.to_string(),
             app.theme.callable.add_modifier(Modifier::BOLD),
@@ -231,7 +240,12 @@ fn render_line1<'a>(app: &App, call: &str, last_decode: Option<&DecodedMessageVi
         Span::styled(entity, app.theme.text),
         Span::raw(" "),
         Span::styled(status_flag, app.theme.info),
-    ])
+    ]);
+    // Keep the complete badge or omit it; never clip it to a stray ` Lo`.
+    if app.lotw_marked(call) && line.width() + " LoTW".len() <= width as usize {
+        line.spans.push(Span::styled(" LoTW", app.theme.info));
+    }
+    line
 }
 
 /// Third content line: `"{grid} {dist}km · {last-msg-text} ({snr:+}) {age}"`.
