@@ -88,31 +88,12 @@ const BP_EARLY_STOP_LADDER_FT8: &[(usize, usize)] = &[
     (75, 10),
 ];
 
-/// PAN-585: FT4 early-stop ladder. FT4 late convergers sit at higher
-/// unsatisfied counts than FT8's (the FT8 table moves a true FT4 decode by
-/// 10 dB), so FT4 carries its own refit table (higher than FT8's at
-/// checkpoints 20-30, lower at 10-15).
-const BP_EARLY_STOP_LADDER_FT4: &[(usize, usize)] = &[
-    (10, 20),
-    (15, 16),
-    (20, 16),
-    (25, 16),
-    (30, 16),
-    (40, 11),
-    (50, 11),
-    (60, 10),
-    // The refit's M_75 + 1 is 5, from a single run; the research's
-    // every-iteration fit gave 9, and the plan keeps the safer value when
-    // the refit is more than 2 counts below it.
-    (75, 9),
-];
-
 /// PAN-585: the early-stop rule an [`LdpcDecoder`] applies to its layered
 /// BP runs. `ladder` is the checkpoint table (see
 /// [`BP_EARLY_STOP_LADDER_FT8`]); `sweep_iteration_ceiling` caps the
 /// iterations of a fallback-sweep trial (`None` = the decoder's own cap,
-/// which both shipped rules use: every ceiling of 50 measured so far moved
-/// or lost a decode on FT8 or FT4).
+/// which the shipped FT8 rule uses: every ceiling of 50 measured so far
+/// moved or lost a decode on FT8 or FT4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BpEarlyStopRule {
     ladder: &'static [(usize, usize)],
@@ -128,7 +109,7 @@ impl BpEarlyStopRule {
     }
 }
 
-// No sweep ceiling for FT8 either: a 50-iteration ceiling on fallback-sweep
+// No sweep ceiling: a 50-iteration ceiling on fallback-sweep
 // trials moved `CQ N9JEA LP77` (synthetic set B, slot 36) by 1.25 dB, a
 // late sweep convergence handing the decode to another grid position, and
 // failed the gate; the ladder alone keeps that decode where it was. The
@@ -139,17 +120,14 @@ static BP_EARLY_STOP_FT8: BpEarlyStopRule = BpEarlyStopRule {
     sweep_iteration_ceiling: None,
 };
 
-static BP_EARLY_STOP_FT4: BpEarlyStopRule = BpEarlyStopRule {
-    ladder: BP_EARLY_STOP_LADDER_FT4,
-    sweep_iteration_ceiling: None,
-};
-
-/// PAN-585: the measured early-stop rule for `protocol`, or `None` where no
-/// measurement exists (FT2 keeps today's decoder exactly).
+/// PAN-585: the early-stop rule for `protocol`, or `None` where every
+/// attempt runs to its full budget. FT4 has none because its first table,
+/// fitted on synthetic signals only, lost a native decode on off-air FT4;
+/// PAN-658 refits it. FT2 has no measurement.
 fn bp_early_stop_rule_for(protocol: Protocol) -> Option<BpEarlyStopRule> {
     match protocol {
         Protocol::Ft8 => Some(BP_EARLY_STOP_FT8),
-        Protocol::Ft4 => Some(BP_EARLY_STOP_FT4),
+        Protocol::Ft4 => None,
         #[cfg(feature = "ft2")]
         Protocol::Ft2 => None,
     }
@@ -381,8 +359,8 @@ pub struct Ft8Config {
     /// PAN-585: stop a layered belief-propagation attempt early when it
     /// will not converge. At fixed checkpoints (iterations 10 to 75) the
     /// decoder counts unsatisfied parity checks and ends a run whose fewest
-    /// unsatisfied checks so far exceed the protocol's refit threshold. FT2
-    /// has no measured rule and is unaffected. Default `true`; `false` restores
+    /// unsatisfied checks so far exceed the FT8 threshold. FT4 and FT2 have
+    /// no rule and are unaffected (FT4's refit is PAN-658). Default `true`; `false` restores
     /// the run-to-`ldpc_iterations` behaviour (the gate's A/B baseline).
     /// Tables, corpora and gate results: `docs/DECISIONS/config-and-platform.md`
     /// (PAN-585).

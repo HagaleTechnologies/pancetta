@@ -5,7 +5,7 @@
 
 use super::{
     bp_early_stop_rule_for, bp_early_stop_rule_for_config, BitVec, BpEarlyStopRule, BpLadder,
-    LdpcDecoder, Protocol, BP_EARLY_STOP_LADDER_FT4, BP_EARLY_STOP_LADDER_FT8,
+    LdpcDecoder, Protocol, BP_EARLY_STOP_LADDER_FT8,
 };
 use crate::ldpc::LdpcEncoder;
 use crate::message::{calculate_crc14, CRC_BITS, PAYLOAD_BITS};
@@ -118,10 +118,6 @@ fn bp_early_stop_stops_at_first_breach() {
     // A hopeless run (high everywhere) stops at the first checkpoint.
     let hopeless = trajectory(100, 60, &[]);
     assert_eq!(stop_iteration(ladder, &hopeless), Some(k0));
-    assert_eq!(
-        stop_iteration(BP_EARLY_STOP_LADDER_FT4, &hopeless),
-        Some(k0)
-    );
 }
 
 #[test]
@@ -179,7 +175,7 @@ fn bp_early_stop_keeps_a_high_wandering_late_converger() {
     // checkpoint and then clear at iteration 64. The trajectory as passed
     // holds only the 63 non-converged iterations.
     let mut counts: Vec<usize> = (1..=63).map(|i| 14 + i % 7).collect();
-    counts[9] = 20; // iteration 10: within both tables' first threshold
+    counts[9] = 20; // iteration 10: within the table's first threshold
     counts[14] = 8; // iteration 15: the dip
     counts[19] = 19;
     counts[24] = 17;
@@ -188,18 +184,10 @@ fn bp_early_stop_keeps_a_high_wandering_late_converger() {
     counts[49] = 16;
     counts[59] = 14;
     assert_eq!(stop_iteration(BP_EARLY_STOP_LADDER_FT8, &counts), None);
-    assert_eq!(stop_iteration(BP_EARLY_STOP_LADDER_FT4, &counts), None);
     // Without the dip the same run looks hopeless and is stopped: the
     // best-so-far, not the latest count, is what keeps it.
     counts[14] = 18;
     assert!(stop_iteration(BP_EARLY_STOP_LADDER_FT8, &counts).is_some());
-    // Both tables share their checkpoint iterations.
-    for (ft8, ft4) in BP_EARLY_STOP_LADDER_FT8
-        .iter()
-        .zip(BP_EARLY_STOP_LADDER_FT4.iter())
-    {
-        assert_eq!(ft8.0, ft4.0);
-    }
 }
 
 #[test]
@@ -215,10 +203,10 @@ fn bp_early_stop_rule_selection() {
     };
     assert_eq!(capped.sweep_budget(100), 50);
     assert_eq!(capped.sweep_budget(30), 30);
-    let ft4 = bp_early_stop_rule_for(Protocol::Ft4).expect("FT4 rule");
-    assert_eq!(ft4.ladder, BP_EARLY_STOP_LADDER_FT4);
-    assert_eq!(ft4.sweep_iteration_ceiling, None);
-    assert_eq!(ft4.sweep_budget(100), 100);
+    // FT4 has no rule, even with the switch on: its first table lost an
+    // off-air decode, so FT4 runs every attempt to its full budget.
+    assert_eq!(bp_early_stop_rule_for(Protocol::Ft4), None);
+    assert_eq!(bp_early_stop_rule_for_config(true, Protocol::Ft4), None);
     #[cfg(feature = "ft2")]
     assert_eq!(bp_early_stop_rule_for(Protocol::Ft2), None);
     assert_eq!(bp_early_stop_rule_for_config(false, Protocol::Ft8), None);
@@ -227,9 +215,7 @@ fn bp_early_stop_rule_selection() {
         Some(ft8)
     );
     // Checkpoints strictly increase, so `is_checkpoint` walks them in order.
-    for ladder in [BP_EARLY_STOP_LADDER_FT8, BP_EARLY_STOP_LADDER_FT4] {
-        assert!(ladder.windows(2).all(|w| w[0].0 < w[1].0));
-    }
+    assert!(BP_EARLY_STOP_LADDER_FT8.windows(2).all(|w| w[0].0 < w[1].0));
     assert!(crate::Ft8Config::default().bp_early_stop);
 }
 

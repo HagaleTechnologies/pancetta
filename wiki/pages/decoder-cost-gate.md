@@ -65,7 +65,10 @@
   by counting unsatisfied checks every iteration cuts dozens of converged
   attempts when the decoder only counts at checkpoints. Refit with
   `PANCETTA_BP_PROBE_OUT=<file> opt_profile --bp-early-stop off ...` and
-  `scripts/bp_early_stop_refit.py`, never by hand.
+  `scripts/bp_early_stop_refit.py`, never by hand. Fit on off-air
+  attempts too: the FT4 table fitted on synthetic signals passed every
+  synthetic gate, then lost a native decode off air, so FT4 has no rule
+  (PAN-658 refits it).
 - PAN-585: `bp_not_converged x 100` was never a measured iteration count
   (the PAN-585 ticket's 5,431,100 is exactly that product). Use the
   counters' `failed iterations:` line (`bp_failed_iterations`), which sums
