@@ -1028,6 +1028,7 @@ mod tests {
     fn test_metadata(qso_id: QsoId, their_callsign: &str) -> QsoMetadata {
         let now = UtcTimestamp::now();
         QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: "W1ABC".to_string(),
             their_callsign: Some(their_callsign.to_string()),
@@ -1086,6 +1087,7 @@ mod tests {
             message_type: MessageType::Cq {
                 callsign: "W1ABC".to_string(),
                 grid: Some("FN42".to_string()),
+                modifier: None,
             },
             raw_text: "CQ W1ABC FN42".to_string(),
             signal_strength: None,

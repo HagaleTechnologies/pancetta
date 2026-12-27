@@ -1819,6 +1819,9 @@ fn tx_kind_to_qso_message(kind: TxKind, peer: &str) -> crate::message_bus::QsoMe
             tx_parity: None,
             remote_origin: true,
             remote_client_key_id: Some(peer.to_string()),
+            // PAN-573: remote clients keep sending a plain CQ; the wire
+            // frame carries no modifier.
+            cq_modifier: None,
         },
     }
 }

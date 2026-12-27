@@ -384,6 +384,7 @@ async fn start_cq_refused_at_capacity() {
         tx_parity: None,
         remote_origin: false,
         remote_client_key_id: None,
+        cq_modifier: None,
     })
     .await;
     let expected = refused_status("calling CQ");
@@ -452,6 +453,7 @@ async fn pan302_queued_open_rechecks_permission_after_admission_wait() {
         frequency: 1800.0,
         parity: Some(SlotParity::Even),
         cq_attempt_id: None,
+        cq_modifier: None,
     })
     .await;
     // On this current-thread runtime, taking the opening runs the task
@@ -489,6 +491,7 @@ async fn autonomous_open_is_rechecked_against_the_cap() {
         frequency: 1800.0,
         parity: Some(SlotParity::Even),
         cq_attempt_id: None,
+        cq_modifier: None,
     })
     .await;
     let tx = collect_quiet(&h.tx, 500).await;

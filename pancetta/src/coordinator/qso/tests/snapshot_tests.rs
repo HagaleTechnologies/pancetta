@@ -47,6 +47,7 @@ fn fixture_progress() -> QsoProgress {
         state_history: Vec::new(),
         messages,
         metadata: QsoMetadata {
+            cq_modifier: None,
             qso_id: pancetta_qso::QsoId::new_v4(),
             our_callsign: "K5ARH".to_string(),
             their_callsign: Some(their_call),
@@ -344,5 +345,26 @@ fn recent_qso_outcome_failed_timeout_carries_reason() {
     assert_eq!(
         outcome.brief_timeline.last().map(String::as_str),
         Some("Failed: watchdog timeout")
+    );
+}
+
+/// PAN-573: an active directed CQ names its modifier on the now-line.
+#[test]
+fn now_line_appends_the_cq_modifier() {
+    let mut progress = fixture_progress();
+    progress.state = QsoState::CallingCq {
+        frequency: 1500.0,
+        started_at: UtcTimestamp::now(),
+        call_count: 1,
+    };
+    progress.metadata.cq_modifier = Some("POTA".to_string());
+    let item = snap(&progress).expect("item");
+    assert_eq!(item.now_line, "calling CQ POTA");
+
+    progress.metadata.cq_modifier = None;
+    let item = snap(&progress).expect("item");
+    assert_eq!(
+        item.now_line, "calling CQ",
+        "a plain CQ's now-line is unchanged"
     );
 }

@@ -1825,6 +1825,7 @@ pub fn ft8_message_to_qso_type(
         Some(StandardMessageType::Cq) => Mt::Cq {
             callsign: from(),
             grid: grid(),
+            modifier: None,
         },
         Some(StandardMessageType::Reply) => Mt::CqResponse {
             calling_station: to(),
@@ -5533,6 +5534,7 @@ impl super::ApplicationCoordinator {
                                             frequency,
                                             parity,
                                             cq_attempt_id,
+                                            cq_modifier,
                                         } => {
                                             // Recheck a queued opening after any reload while it waited.
                                             if !autonomous_config_enabled.load(Ordering::Acquire) {
@@ -5720,6 +5722,33 @@ impl super::ApplicationCoordinator {
                                                     )
                                                     .await
                                                     {
+                                                        // PAN-573 (D5): the same gate as a manual
+                                                        // directed CQ, but autonomous mode never
+                                                        // blocks on it: a refusal warns once and
+                                                        // calls a plain CQ. It runs before the
+                                                        // enabled recheck below, so its status
+                                                        // await cannot widen the window between
+                                                        // that recheck and `start_cq_with_id`.
+                                                        let cq_modifier = match admit_directed_cq(
+                                                            cq_modifier.as_deref(),
+                                                            &qso_manager.config().our_callsign,
+                                                            qso_manager.config().our_grid.as_deref(),
+                                                        ) {
+                                                            Ok(modifier) => modifier,
+                                                            Err(refusal) => {
+                                                                warn!(
+                                                                    "Autonomous directed CQ refused, calling plain CQ: {}",
+                                                                    refusal
+                                                                );
+                                                                emit_status(
+                                                                    &message_bus,
+                                                                    format!("{refusal} (calling plain CQ)"),
+                                                                    pancetta_core::DiagnosticLevel::Warn,
+                                                                )
+                                                                .await;
+                                                                None
+                                                            }
+                                                        };
                                             if !autonomous_config_enabled.load(Ordering::Acquire) {
                                                 notify_autonomous_cq_dispatch_failed_if_self_cq(
                                                     &message_bus, &callsign, cq_attempt_id,
@@ -5740,6 +5769,7 @@ impl super::ApplicationCoordinator {
                                                                 parity,
                                                                 false,
                                                                 None,
+                                                                cq_modifier,
                                                             )
                                                             .await;
                                                         if started.is_err() {
@@ -6515,6 +6545,7 @@ impl super::ApplicationCoordinator {
                                             tx_parity,
                                             remote_origin,
                                             remote_client_key_id,
+                                            cq_modifier,
                                         } => {
                                             // PAN-78: capacity/parity checks and the open run
                                             // under the admission lock.
@@ -6542,12 +6573,34 @@ impl super::ApplicationCoordinator {
                                                 .await;
                                                 continue;
                                             }
+                                            // PAN-573 (D3): a directed CQ must encode as
+                                            // itself. Refuse before queueing, opening no
+                                            // QSO; a plain CQ never passes through here.
+                                            let cq_modifier = match admit_directed_cq(
+                                                cq_modifier.as_deref(),
+                                                &qso_manager.config().our_callsign,
+                                                qso_manager.config().our_grid.as_deref(),
+                                            ) {
+                                                Ok(modifier) => modifier,
+                                                Err(refusal) => {
+                                                    warn!("Manual directed CQ refused: {}", refusal);
+                                                    emit_status(
+                                                        &message_bus,
+                                                        refusal,
+                                                        pancetta_core::DiagnosticLevel::Warn,
+                                                    )
+                                                    .await;
+                                                    continue;
+                                                }
+                                            };
+                                            let cq_label = cq_label(cq_modifier.as_deref());
                                             match qso_manager
                                                 .start_cq_manual(
                                                     frequency as f64,
                                                     tx_parity,
                                                     remote_origin,
                                                     remote_client_key_id,
+                                                    cq_modifier,
                                                 )
                                                 .await
                                             {
@@ -6560,8 +6613,8 @@ impl super::ApplicationCoordinator {
                                                     emit_status(
                                                         &message_bus,
                                                         format!(
-                                                            "Calling CQ — TX queued ({} Hz)",
-                                                            frequency
+                                                            "Calling {} — TX queued ({} Hz)",
+                                                            cq_label, frequency
                                                         ), pancetta_core::DiagnosticLevel::Info)
                                                     .await;
                                                 }
@@ -6718,7 +6771,7 @@ impl super::ApplicationCoordinator {
                                                     };
                                                     let started = match cq_offset {
                                                         Ok(cq_offset) => qso_manager
-                                                            .start_cq_manual(cq_offset, None, false, None)
+                                                            .start_cq_manual(cq_offset, None, false, None, None)
                                                             .await
                                                             .map(|qso_id| (qso_id, cq_offset))
                                                             .map_err(|e| e.to_string()),
@@ -7162,6 +7215,52 @@ fn with_busy_hold_label(
     }
 }
 
+/// PAN-573 (D3): the coordinator gate for a directed CQ. `None` (a plain CQ)
+/// passes untouched, so today's behaviour — including the type 4 fallback
+/// for a call that only packs as nonstandard — is unchanged. A modifier is
+/// re-normalised through the shared validator, and the CQ is admitted only
+/// when our callsign packs as a standard call and the real encoder packs
+/// the final `CQ <modifier> <call> <grid>` text; otherwise the `Err` is the
+/// operator-facing refusal for the status line.
+pub(crate) fn admit_directed_cq(
+    modifier: Option<&str>,
+    our_callsign: &str,
+    our_grid: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(raw) = modifier else {
+        return Ok(None);
+    };
+    let modifier = match pancetta_core::ft8_tokens::normalize_cq_modifier(raw) {
+        Ok(Some(modifier)) => modifier,
+        Ok(None) => return Ok(None),
+        Err(err) => return Err(err.to_string()),
+    };
+    let text = pancetta_core::ft8_tokens::cq_text(Some(&modifier), our_callsign, our_grid);
+    let standard_call =
+        pancetta_ft8::encoder::pack28(&our_callsign.trim().to_ascii_uppercase()).is_ok();
+    if standard_call
+        && pancetta_ft8::Ft8Encoder::new()
+            .encode_message(&text, None)
+            .is_ok()
+    {
+        Ok(Some(modifier))
+    } else {
+        Err(format!(
+            "CQ {modifier} needs a standard callsign: {our_callsign} cannot carry one. \
+             Clear the modifier (Shift+J, blank, Enter) to send a plain CQ."
+        ))
+    }
+}
+
+/// `CQ` or `CQ <modifier>`, for the status line and the snapshot now-line
+/// (PAN-573).
+pub(crate) fn cq_label(modifier: Option<&str>) -> String {
+    match modifier {
+        Some(modifier) => format!("CQ {modifier}"),
+        None => "CQ".to_string(),
+    }
+}
+
 /// Flatten one `QsoProgress` into the bus snapshot item. Pure read of
 /// state the QSO engine already tracks — no behavioral change to the
 /// engine. Returns `None` when the contra callsign is unknown (nothing
@@ -7239,6 +7338,14 @@ fn snapshot_item_from_progress(
             v.next,
         ),
         None => (Vec::new(), Vec::new(), 0, String::new(), String::new()),
+    };
+    // PAN-573: a directed CQ names its modifier on the now-line
+    // ("calling CQ POTA"). Display text only; the wire schema is unchanged.
+    let now_line = match (&progress.state, progress.metadata.cq_modifier.as_deref()) {
+        (QsoState::CallingCq { .. }, Some(modifier)) => {
+            format!("calling {}", cq_label(Some(modifier)))
+        }
+        _ => now_line,
     };
 
     // Manual keep-calling watchdog visibility (Batch 2 #1). Only meaningful
@@ -8564,6 +8671,10 @@ mod fox_admitted_tracking_tests;
 #[cfg(test)]
 #[path = "qso/tests/manual_capacity_admission_tests.rs"]
 mod manual_capacity_admission_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/cq_modifier_admission_tests.rs"]
+mod cq_modifier_admission_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/remote_controller_change_tests.rs"]

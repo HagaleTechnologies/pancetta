@@ -10,6 +10,7 @@ use uuid::Uuid;
 fn make_metadata() -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: Uuid::new_v4(),
         our_callsign: "K5ARH".into(),
         their_callsign: Some("KH8/K5ARH".into()),
