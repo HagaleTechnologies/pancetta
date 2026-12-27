@@ -29,8 +29,17 @@
 // index is load-bearing for the protocol bit layout.
 #![allow(clippy::needless_range_loop)]
 
-/// High-confidence LLR magnitude for known AP bits.
-const AP_LLR_MAGNITUDE: f32 = 15.0;
+/// High-confidence LLR magnitude for known AP bits: the default for
+/// `Ft8Config::ap_llr_magnitude`, which the live AP path passes to the
+/// `*_with_magnitude` injection helpers through `DecodeContext` (PAN-636).
+/// The public `inject_*` helpers below always use this value.
+pub(crate) const AP_LLR_MAGNITUDE: f32 = 15.0;
+
+/// Default decode-confidence floor for an AP-assisted decode: the default
+/// for `Ft8Config::min_ap_decode_confidence`, which the four live
+/// `par_try_ldpc_with_*` attempt functions read through `DecodeContext`
+/// (PAN-636).
+pub(crate) const DEFAULT_MIN_AP_DECODE_CONFIDENCE: f32 = 0.55;
 
 // ---------------------------------------------------------------------------
 // Ap5 attempt instrumentation (Task 7 eval-harness follow-up)
@@ -38,8 +47,8 @@ const AP_LLR_MAGNITUDE: f32 = 15.0;
 
 /// Process-global count of Ap5 (content-hypothesis) decode attempts
 /// actually entered — one increment per content hypothesis passed to
-/// `try_ldpc_with_ap`/`par_try_ldpc_with_ap` with `ApLevel::Ap5(_)` in
-/// `decoder.rs`'s two Ap5 "last resort" blocks. Exists so the Task 7 eval
+/// `par_try_ldpc_with_ap` with `ApLevel::Ap5(_)` in the Ap5 "last resort"
+/// block of `decoder.rs`'s `par_try_ap_decode_hypotheses`. Exists so the Task 7 eval
 /// harness (`pancetta-research/examples/ap5_content_recall_fp_sweep.rs`)
 /// can prove Ap5 was actually reached during a measurement instead of
 /// inferring it from the sync/decode-rate gradient. `Relaxed` ordering is
@@ -100,8 +109,9 @@ pub fn u16_to_bits_15(value: u16) -> [bool; 15] {
 /// bit array), so this enum can no longer be bitwise-duplicated implicitly.
 /// Every call site that used to rely on an implicit copy now clones
 /// explicitly — cheap for the unit variants (Ap0-Ap4, Cq), and only
-/// meaningfully allocates for Ap5, which isn't wired into any decode-loop
-/// hot path yet (see Ap5's doc comment).
+/// meaningfully allocates for Ap5, which only the content-AP loop in
+/// `decoder.rs`'s `par_try_ap_decode_hypotheses` builds, and only when
+/// `Ft8Config::content_ap_enabled` is set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApLevel {
     /// No AP injection.
@@ -121,7 +131,7 @@ pub enum ApLevel {
     Ap4,
     /// Ap3 (own call at 0-27, partner at 29-56) + inject one specific
     /// enumerated content hypothesis's bits 58-76 (report/token + type).
-    /// Soft injection, same ±AP_LLR_MAGNITUDE convention as every other
+    /// Soft injection, same ±`ap_llr_magnitude` convention as every other
     /// level -- LDPC/CRC can still override a wrong hypothesis, which is
     /// exactly what makes the survival check (`ap_injection_survived`'s
     /// `Ap5` arm) meaningful. Unlike Ap0-Ap4 and `Cq`, which are unit
@@ -522,14 +532,12 @@ pub struct ApContext {
 
 /// Inject a single bit into the LLR array at the given position.
 /// `true` bits → negative LLR (bit = 1), `false` → positive LLR (bit = 0).
+/// `magnitude` is the absolute LLR written (`Ft8Config::ap_llr_magnitude`
+/// on the live path, [`AP_LLR_MAGNITUDE`] through the public helpers).
 #[inline]
-fn inject_bit(llrs: &mut [f32], pos: usize, bit: bool) {
+fn inject_bit(llrs: &mut [f32], pos: usize, bit: bool, magnitude: f32) {
     if pos < llrs.len() {
-        llrs[pos] = if bit {
-            -AP_LLR_MAGNITUDE
-        } else {
-            AP_LLR_MAGNITUDE
-        };
+        llrs[pos] = if bit { -magnitude } else { magnitude };
     }
 }
 
@@ -570,10 +578,11 @@ fn inject_28_bits(
     offset: usize,
     bits: &[bool; 28],
     xor_sequence: Option<&[u8; 10]>,
+    magnitude: f32,
 ) {
     for (i, &b) in bits.iter().enumerate() {
         let pos = offset + i;
-        inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos));
+        inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos), magnitude);
     }
 }
 
@@ -595,6 +604,19 @@ pub fn inject_ap_llrs(
     context: &ApContext,
     xor_sequence: Option<&[u8; 10]>,
 ) {
+    inject_ap_llrs_with_magnitude(llrs, level, context, xor_sequence, AP_LLR_MAGNITUDE);
+}
+
+/// [`inject_ap_llrs`] writing `±magnitude` instead of `±AP_LLR_MAGNITUDE`.
+/// The live AP path calls this with `Ft8Config::ap_llr_magnitude`
+/// (PAN-636).
+pub(crate) fn inject_ap_llrs_with_magnitude(
+    llrs: &mut [f32],
+    level: ApLevel,
+    context: &ApContext,
+    xor_sequence: Option<&[u8; 10]>,
+    magnitude: f32,
+) {
     match level {
         ApLevel::Ap0 => { /* no injection */ }
 
@@ -602,7 +624,7 @@ pub fn inject_ap_llrs(
             // Inject own callsign at bits 0-27 (to_callsign / called
             // station — we are always the addressee).
             if let Some(ref my_call) = context.my_call {
-                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence);
+                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence, magnitude);
             }
         }
 
@@ -615,22 +637,22 @@ pub fn inject_ap_llrs(
         ApLevel::Ap3 => {
             // Inject own callsign at bits 0-27 (to_callsign / called station)
             if let Some(ref my_call) = context.my_call {
-                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence);
+                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence, magnitude);
             }
             // Inject active QSO partner at bits 29-56 (from_callsign /
             // calling station)
             if let Some(ref qso) = context.active_qso {
-                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence);
+                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence, magnitude);
             }
         }
 
         ApLevel::Ap4 => {
             // Same as AP3 …
             if let Some(ref my_call) = context.my_call {
-                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence);
+                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence, magnitude);
             }
             if let Some(ref qso) = context.active_qso {
-                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence);
+                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence, magnitude);
             }
             // … plus i3 type bits at 74-76 = false, false, true (i3=1,
             // the "standard message" family RR73/RRR/73 actually use —
@@ -642,9 +664,9 @@ pub fn inject_ap_llrs(
             // class it exists to help decode. Whitened for FT4 like the
             // callsign fields above — the i3 field is part of the same
             // 77-bit payload the XOR scrambles.
-            inject_bit(llrs, 74, false ^ xor_bit_at(xor_sequence, 74));
-            inject_bit(llrs, 75, false ^ xor_bit_at(xor_sequence, 75));
-            inject_bit(llrs, 76, true ^ xor_bit_at(xor_sequence, 76));
+            inject_bit(llrs, 74, false ^ xor_bit_at(xor_sequence, 74), magnitude);
+            inject_bit(llrs, 75, false ^ xor_bit_at(xor_sequence, 75), magnitude);
+            inject_bit(llrs, 76, true ^ xor_bit_at(xor_sequence, 76), magnitude);
         }
 
         ApLevel::Ap5(hyp) => {
@@ -652,17 +674,17 @@ pub fn inject_ap_llrs(
             // (to_callsign), active QSO partner at bits 29-56
             // (from_callsign).
             if let Some(ref my_call) = context.my_call {
-                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence);
+                inject_28_bits(llrs, 0, &my_call.bits, xor_sequence, magnitude);
             }
             if let Some(ref qso) = context.active_qso {
-                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence);
+                inject_28_bits(llrs, 29, &qso.their_bits, xor_sequence, magnitude);
             }
             // Plus the enumerated content hypothesis's bits at payload
             // positions 58-76 (`ir` + `igrid4` + `i3`) -- the specific
             // completion content this attempt assumes.
             for (i, &b) in hyp.content_bits.iter().enumerate() {
                 let pos = CONTENT_FIELD_START_BIT + i;
-                inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos));
+                inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos), magnitude);
             }
         }
 
@@ -671,18 +693,23 @@ pub fn inject_ap_llrs(
             // callsign, so `context` is intentionally unused here.
             if let Ok((cq_packed, cq_ip)) = crate::encoder::pack28("CQ") {
                 let cq_bits = u32_to_bits_28(cq_packed);
-                inject_28_bits(llrs, 0, &cq_bits, xor_sequence);
+                inject_28_bits(llrs, 0, &cq_bits, xor_sequence, magnitude);
                 // Bit 28: to_callsign suffix flag. pack28("CQ") always
                 // returns ip=0 (no /P or /R on a bare "CQ" token).
-                inject_bit(llrs, 28, (cq_ip != 0) ^ xor_bit_at(xor_sequence, 28));
+                inject_bit(
+                    llrs,
+                    28,
+                    (cq_ip != 0) ^ xor_bit_at(xor_sequence, 28),
+                    magnitude,
+                );
             }
             // i3=1 ("standard message" family) — same assumption AP4
             // makes, and the only i3 value this project's own encoder
             // ever emits for standard-message text (see
             // `pancetta-ft8/tests/ap_i3_tests.rs`).
-            inject_bit(llrs, 74, false ^ xor_bit_at(xor_sequence, 74));
-            inject_bit(llrs, 75, false ^ xor_bit_at(xor_sequence, 75));
-            inject_bit(llrs, 76, true ^ xor_bit_at(xor_sequence, 76));
+            inject_bit(llrs, 74, false ^ xor_bit_at(xor_sequence, 74), magnitude);
+            inject_bit(llrs, 75, false ^ xor_bit_at(xor_sequence, 75), magnitude);
+            inject_bit(llrs, 76, true ^ xor_bit_at(xor_sequence, 76), magnitude);
         }
     }
 }
@@ -702,11 +729,23 @@ pub fn inject_confirmation_token_bits(
     token: ConfirmationToken,
     xor_sequence: Option<&[u8; 10]>,
 ) {
-    inject_bit(llrs, 58, false ^ xor_bit_at(xor_sequence, 58));
+    inject_confirmation_token_bits_with_magnitude(llrs, token, xor_sequence, AP_LLR_MAGNITUDE);
+}
+
+/// [`inject_confirmation_token_bits`] writing `±magnitude` instead of
+/// `±AP_LLR_MAGNITUDE`. The live AP path calls this with
+/// `Ft8Config::ap_llr_magnitude` (PAN-636).
+pub(crate) fn inject_confirmation_token_bits_with_magnitude(
+    llrs: &mut [f32],
+    token: ConfirmationToken,
+    xor_sequence: Option<&[u8; 10]>,
+    magnitude: f32,
+) {
+    inject_bit(llrs, 58, false ^ xor_bit_at(xor_sequence, 58), magnitude);
     let bits15 = u16_to_bits_15(token.igrid4_value());
     for (i, &b) in bits15.iter().enumerate() {
         let pos = 59 + i;
-        inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos));
+        inject_bit(llrs, pos, b ^ xor_bit_at(xor_sequence, pos), magnitude);
     }
 }
 
@@ -716,7 +755,19 @@ pub fn inject_confirmation_token_bits(
 /// This is called externally for each candidate caller when attempting AP2
 /// decoding passes. `xor_sequence`: see [`inject_ap_llrs`].
 pub fn inject_ap2_caller(llrs: &mut [f32], caller: &RecentCallAp, xor_sequence: Option<&[u8; 10]>) {
-    inject_28_bits(llrs, 29, &caller.bits, xor_sequence);
+    inject_ap2_caller_with_magnitude(llrs, caller, xor_sequence, AP_LLR_MAGNITUDE);
+}
+
+/// [`inject_ap2_caller`] writing `±magnitude` instead of
+/// `±AP_LLR_MAGNITUDE`. The live AP path calls this with
+/// `Ft8Config::ap_llr_magnitude` (PAN-636).
+pub(crate) fn inject_ap2_caller_with_magnitude(
+    llrs: &mut [f32],
+    caller: &RecentCallAp,
+    xor_sequence: Option<&[u8; 10]>,
+    magnitude: f32,
+) {
+    inject_28_bits(llrs, 29, &caller.bits, xor_sequence, magnitude);
 }
 
 /// Inject a specific recent callsign at bits 0-27 (called station /
@@ -732,7 +783,19 @@ pub fn inject_recent_call_at_called(
     call: &RecentCallAp,
     xor_sequence: Option<&[u8; 10]>,
 ) {
-    inject_28_bits(llrs, 0, &call.bits, xor_sequence);
+    inject_recent_call_at_called_with_magnitude(llrs, call, xor_sequence, AP_LLR_MAGNITUDE);
+}
+
+/// [`inject_recent_call_at_called`] writing `±magnitude` instead of
+/// `±AP_LLR_MAGNITUDE`. The live AP path calls this with
+/// `Ft8Config::ap_llr_magnitude` (PAN-636).
+pub(crate) fn inject_recent_call_at_called_with_magnitude(
+    llrs: &mut [f32],
+    call: &RecentCallAp,
+    xor_sequence: Option<&[u8; 10]>,
+    magnitude: f32,
+) {
+    inject_28_bits(llrs, 0, &call.bits, xor_sequence, magnitude);
 }
 
 // ===========================================================================

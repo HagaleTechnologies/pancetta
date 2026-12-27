@@ -1498,8 +1498,8 @@ pub struct Ft8Config {
     /// suspicion-score check skipped. The intent is to surface the
     /// QSO partner's expected next message earlier / at weaker SNR
     /// than the legacy AP3/AP4 path (which gates at
-    /// `MIN_AP_DECODE_CONFIDENCE = 0.55` and applies the suspicion
-    /// check).
+    /// `min_ap_decode_confidence`, default 0.55, and applies the
+    /// suspicion check).
     ///
     /// The relaxation is gated by template-match: when the decoded
     /// text is NOT in the enumerated list, the standard AP floor
@@ -1760,7 +1760,8 @@ pub struct Ft8Config {
 
     /// Decoder-TP-sensitivity Task W2.5 [A/B]: replace the blunt post-CRC
     /// confidence floors (`MIN_DECODE_CONFIDENCE = 0.41` in the non-AP/AP0
-    /// path, `MIN_AP_CONFIDENCE = 0.55` in the AP1-4 / recent-only path)
+    /// path, `min_ap_decode_confidence`, default 0.55, in the AP1-4 /
+    /// recent-only path)
     /// with the W2.1 signal-domain acceptance metric for decodes that
     /// cleanly pass it (`AcceptanceScore::soft_distance <= 0.0976` AND
     /// `hard_errors <= 37` — W2.1's FDR<=1% calibration; see
@@ -2049,42 +2050,51 @@ pub struct Ft8Config {
     /// `false`.
     pub full_scale_subtraction_enabled: bool,
 
-    /// AP content-decoding plan §3.5 (Task 4 — config surface only; the
-    /// decode loop doesn't call Ap5 yet, that's Task 6). Master switch for
-    /// content-AP (Ap5) injection. Default `false` — graduated only after
-    /// the Task 7 eval harness supports flipping it, per
-    /// `docs/ap-decoding-design.md`'s ship gate. This field alone flipping
-    /// to `true` has no effect yet, since nothing reads it until Task 6
-    /// wires a caller.
+    /// AP content-decoding plan §3.5: master switch for content-AP (Ap5)
+    /// injection. Read by `par_try_ap_decode_hypotheses`, which tries the
+    /// Ap5 content-hypothesis loop only when this is `true` (and `my_call`
+    /// is known). Default `false`: graduating it is gated on the Task 7
+    /// eval harness per `docs/ap-decoding-design.md`'s ship gate.
     pub content_ap_enabled: bool,
 
-    /// Soft-LLR injection magnitude for all AP levels (Ap1-Ap5). Promoted
-    /// from the hardcoded `AP_LLR_MAGNITUDE = 15.0` const in `ap.rs`;
-    /// default unchanged, so promoting it to config doesn't alter today's
-    /// behavior. `ap.rs`'s injection helpers still read the const directly
-    /// (not this field) until a later task wires it through — see this
-    /// plan's Task 4 scope note.
+    /// Soft-LLR injection magnitude: the `±` value written at every
+    /// AP-injected bit (Ap1-Ap5, CQ, AP4 full-mask, recent-only). Carried
+    /// by `DecodeContext` into the four `par_try_ldpc_with_*` attempt
+    /// functions, which pass it to the `ap::*_with_magnitude` injection
+    /// helpers (PAN-636). Applied before LLR normalization unless
+    /// `ap_injection_post_normalization` is set. Default
+    /// `ap::AP_LLR_MAGNITUDE` (15.0). Should be finite and positive: 0
+    /// removes the prior and a negative value inverts it.
     pub ap_llr_magnitude: f32,
 
-    /// Confidence floor for Ap1-Ap4 decodes. Promoted from the hardcoded
-    /// `MIN_AP_DECODE_CONFIDENCE = 0.55` local const in
-    /// `try_ldpc_with_ap`; default unchanged. That function still uses its
-    /// own local const (not this field) until a later task wires it
-    /// through — see this plan's Task 4 scope note.
+    /// Decode-confidence floor for an AP-assisted decode, read through
+    /// `DecodeContext` by the four `par_try_ldpc_with_*` attempt functions
+    /// (`par_try_ldpc_with_ap`, `par_try_ldpc_with_cq`,
+    /// `par_try_ldpc_with_ap4_full`, `par_try_ldpc_with_recent_only`;
+    /// PAN-636). An a8 template match or a passing acceptance score drops
+    /// a decode to the fixed 0.41 AP0 floor instead. Ap5 decodes must also
+    /// clear `min_content_ap_confidence`. Default
+    /// `ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE` (0.55). A NaN floor rejects
+    /// nothing.
     pub min_ap_decode_confidence: f32,
 
     /// Stricter confidence floor for Ap5 (content-AP) decodes specifically
-    /// — content injection is higher-risk than callsign-only AP. New knob;
-    /// unused until Task 6 wires Ap5 into the decode loop.
+    /// — content injection is higher-risk than callsign-only AP. Read by
+    /// `par_try_ap_decode_hypotheses`, which rejects an Ap5 decode below
+    /// it and tries the next hypothesis.
     pub min_content_ap_confidence: f32,
 
-    /// Max content hypotheses tried per QSO in the Ap5 loop (Task 6),
-    /// SNR-seeded ordering (nearest-to-measured-SNR first). New knob;
-    /// unused until Task 6.
+    /// Max content hypotheses tried per QSO in the Ap5 loop, SNR-seeded
+    /// ordering (nearest-to-measured-SNR first): the cap
+    /// `par_try_ap_decode_hypotheses` passes to
+    /// `order_and_cap_content_hypotheses`.
     pub max_ap_hypotheses: usize,
 
     /// Max concurrent QSOs represented in `ApContext::active_qsos`,
-    /// priority-ranked (Task 5). New knob; unused until Task 5/6 read it.
+    /// priority-ranked. Caps the QSOs the Ap5 loop in
+    /// `par_try_ap_decode_hypotheses` takes from `active_qsos`, and the
+    /// coordinator (`pancetta/src/coordinator/qso.rs`, the
+    /// `rank_active_qsos_for_ap` call) reads it to size the ranked list.
     pub max_ap_qsos: usize,
 }
 
@@ -2527,22 +2537,22 @@ impl Default for Ft8Config {
             // above, default OFF — see the field doc for the noise-
             // sensitivity tradeoff this needs its own A/B for.
             full_scale_subtraction_enabled: false,
-            // AP content-decoding plan Task 4: config surface only.
-            // MUST stay false — Ap5 isn't wired into the decode loop yet
-            // (Task 6), and graduating this is gated on the Task 7 eval
-            // harness per docs/ap-decoding-design.md's ship gate.
+            // Read by par_try_ap_decode_hypotheses. Stays false:
+            // graduating Ap5 is gated on the Task 7 eval harness per
+            // docs/ap-decoding-design.md's ship gate.
             content_ap_enabled: false,
-            // Was the hardcoded AP_LLR_MAGNITUDE const in ap.rs (15.0);
-            // default unchanged.
-            ap_llr_magnitude: 15.0,
-            // Was the hardcoded MIN_AP_DECODE_CONFIDENCE local const in
-            // try_ldpc_with_ap (0.55); default unchanged.
-            min_ap_decode_confidence: 0.55,
-            // New knob, inert until Task 6 wires Ap5 into the decode loop.
+            // PAN-636: read by the four par_try_ldpc_with_* functions via
+            // DecodeContext; the default is the former hardcoded 15.0.
+            ap_llr_magnitude: crate::ap::AP_LLR_MAGNITUDE,
+            // PAN-636: read by the four par_try_ldpc_with_* functions via
+            // DecodeContext; the default is the former hardcoded 0.55.
+            min_ap_decode_confidence: crate::ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE,
+            // Ap5 floor, read by par_try_ap_decode_hypotheses.
             min_content_ap_confidence: 0.60,
-            // New knob, inert until Task 6.
+            // Ap5 hypotheses per QSO, read by par_try_ap_decode_hypotheses.
             max_ap_hypotheses: 8,
-            // New knob, inert until Task 5/6.
+            // Ap5 QSO cap, read by par_try_ap_decode_hypotheses and the
+            // coordinator's AP ranking.
             max_ap_qsos: 4,
         }
     }
@@ -4495,6 +4505,10 @@ impl Ft8Decoder {
                 max_ap_hypotheses: self.config.max_ap_hypotheses,
                 max_ap_qsos: self.config.max_ap_qsos,
                 min_content_ap_confidence: self.config.min_content_ap_confidence,
+                // PAN-636: AP prior magnitude and AP confidence floor.
+                // Defaults equal the former constants (15.0, 0.55).
+                ap_llr_magnitude: self.config.ap_llr_magnitude,
+                min_ap_decode_confidence: self.config.min_ap_decode_confidence,
             };
 
             // Step 3: Decode candidates in parallel using rayon
@@ -8424,425 +8438,6 @@ impl Ft8Decoder {
         decoded
     }
 
-    fn try_ap_decode(
-        &self,
-        candidate: &CostasCandidate,
-        spectrogram: &Spectrogram,
-        ap_context: &crate::ap::ApContext,
-        decoded_calls: &HashSet<String>,
-        _pass: usize,
-    ) -> Ft8Result<Option<DecodedMessage>> {
-        let tone_spacing = self.protocol_params.tone_spacing;
-        let sps = self.protocol_params.samples_per_symbol(SAMPLE_RATE);
-        let spec_step = sps / TIME_OSR;
-        let coarse_offset =
-            candidate_offset_samples(candidate.time_step, spectrogram.time_padding, spec_step);
-
-        // Try both freq_sub values, same as the spectrogram path in par_decode_candidate
-        let freq_sub_trials = [
-            candidate.freq_sub,
-            if candidate.freq_sub == 0 { 1 } else { 0 },
-        ];
-
-        for &trial_freq_sub in &freq_sub_trials {
-            let trial_candidate = CostasCandidate {
-                freq_sub: trial_freq_sub,
-                ..*candidate
-            };
-            let tone_magnitudes =
-                self.extract_symbols_from_spectrogram(spectrogram, &trial_candidate);
-            let mut base_llrs = self.compute_soft_llrs_db(&tone_magnitudes);
-            // JS8Call-Improved-style LLR whitening (inspired by spec ref
-            // `spec-js8call-llr-whitening.md`). No-op when disabled, so
-            // the legacy AP path stays byte-identical.
-            maybe_whiten_llrs(
-                self.config.llr_whitening_enabled,
-                &mut base_llrs,
-                &tone_magnitudes,
-                ToneUnits::Db,
-                &self.protocol_params,
-            );
-            // hb-256: impulse-robust per-symbol weighting (no-op when None).
-            maybe_impulse_robust_llrs(
-                self.config.impulse_robust_llr,
-                &mut base_llrs,
-                &tone_magnitudes,
-                ToneUnits::Db,
-                &self.protocol_params,
-            );
-
-            // Compute frequency and time for building DecodedMessage
-            let sub_bin_offset = trial_freq_sub as f64 * (tone_spacing / FREQ_OSR as f64);
-            let base_frequency = candidate.freq_bin as f64 * tone_spacing + sub_bin_offset;
-            let time_offset_s = coarse_offset as f64 / SAMPLE_RATE as f64;
-
-            // SNR estimate (reused across AP trials for this candidate)
-            let snr_db = self.estimate_snr_spectrogram(&tone_magnitudes);
-            let confidence = (candidate.sync_score / 12.0).min(1.0) as f32;
-
-            // --- AP1: inject own callsign at bits 0-27 (called station / to_callsign) ---
-            if ap_context.my_call.is_some() {
-                if let Some(msg) = self.try_ldpc_with_ap(
-                    &base_llrs,
-                    crate::ap::ApLevel::Ap1,
-                    ap_context,
-                    None,
-                    snr_db,
-                    confidence,
-                    base_frequency,
-                    time_offset_s,
-                    candidate.time_refinement,
-                )? {
-                    return Ok(Some(msg));
-                }
-            }
-
-            // --- AP2: inject each recent caller at bits 29-56 (from_callsign) + AP1 ---
-            if ap_context.my_call.is_some() {
-                for recent in &ap_context.recent_calls {
-                    // Short-circuit: skip calls already decoded this window
-                    if decoded_calls.contains(&recent.callsign) {
-                        continue;
-                    }
-                    if let Some(msg) = self.try_ldpc_with_ap(
-                        &base_llrs,
-                        crate::ap::ApLevel::Ap2,
-                        ap_context,
-                        Some(recent),
-                        snr_db,
-                        confidence,
-                        base_frequency,
-                        time_offset_s,
-                        candidate.time_refinement,
-                    )? {
-                        return Ok(Some(msg));
-                    }
-                }
-            }
-
-            // --- AP3: both callsigns known (active QSO) ---
-            if ap_context.active_qso.is_some() && ap_context.my_call.is_some() {
-                if let Some(msg) = self.try_ldpc_with_ap(
-                    &base_llrs,
-                    crate::ap::ApLevel::Ap3,
-                    ap_context,
-                    None,
-                    snr_db,
-                    confidence,
-                    base_frequency,
-                    time_offset_s,
-                    candidate.time_refinement,
-                )? {
-                    return Ok(Some(msg));
-                }
-
-                // --- AP4: AP3 + message type constraint ---
-                if let Some(ref qso) = ap_context.active_qso {
-                    if matches!(
-                        qso.progress,
-                        crate::ap::QsoApProgress::WaitingForConfirmation
-                    ) {
-                        if let Some(msg) = self.try_ldpc_with_ap(
-                            &base_llrs,
-                            crate::ap::ApLevel::Ap4,
-                            ap_context,
-                            None,
-                            snr_db,
-                            confidence,
-                            base_frequency,
-                            time_offset_s,
-                            candidate.time_refinement,
-                        )? {
-                            return Ok(Some(msg));
-                        }
-                    }
-                }
-            }
-
-            // --- Ap5 (AP content-decoding plan Task 6): content-hypothesis
-            // rescue, LAST RESORT — serial twin of `par_try_ap_decode`'s Ap5
-            // block, kept in sync the same way this function's AP1-AP4
-            // mirror `par_try_ap_decode`'s. Only reached if AP1-AP4 all
-            // failed for this trial_freq_sub. Gated entirely on
-            // `self.config.content_ap_enabled` (default `false`) — with the
-            // flag off this block is never entered, byte-identical to
-            // pre-Task-6 behavior. Reuses the same
-            // clone-LLRs -> inject -> normalize -> decode -> CRC ->
-            // is_plausible -> ap_injection_survived -> confidence-floor ->
-            // suspicion pipeline Ap3/Ap4 use (`try_ldpc_with_ap`) — no
-            // duplication.
-            if self.config.content_ap_enabled && ap_context.my_call.is_some() {
-                for qso in ap_context.active_qsos.iter().take(self.config.max_ap_qsos) {
-                    let hyps = crate::ap::build_content_hypotheses(qso);
-                    if hyps.is_empty() {
-                        continue;
-                    }
-                    let hyps = order_and_cap_content_hypotheses(
-                        hyps,
-                        snr_db,
-                        self.config.max_ap_hypotheses,
-                    );
-
-                    // See the matching comment in `par_try_ap_decode`'s
-                    // Ap5 block: `inject_ap_llrs`/`ap_injection_survived`
-                    // read the partner callsign from `ApContext.
-                    // active_qso`, not a per-call override, so it must be
-                    // pinned to the qso actually being tried here.
-                    let per_qso_ap_context = crate::ap::ApContext {
-                        active_qso: Some(qso.clone()),
-                        ..ap_context.clone()
-                    };
-
-                    for hyp in hyps {
-                        crate::ap::record_ap5_attempt();
-                        if let Some(msg) = self.try_ldpc_with_ap(
-                            &base_llrs,
-                            crate::ap::ApLevel::Ap5(hyp),
-                            &per_qso_ap_context,
-                            None,
-                            snr_db,
-                            confidence,
-                            base_frequency,
-                            time_offset_s,
-                            candidate.time_refinement,
-                        )? {
-                            // Extra content-AP-specific confidence floor —
-                            // see the matching comment in
-                            // `par_try_ap_decode`'s Ap5 block.
-                            if msg.confidence >= self.config.min_content_ap_confidence {
-                                return Ok(Some(msg));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(None)
-    }
-
-    /// Try LDPC decode with AP injection at a specific level.
-    ///
-    /// Clones the base LLRs, injects AP bits, normalizes, runs LDPC + CRC,
-    /// and returns a DecodedMessage on success.
-    // rationale: decode hot-path fn threads many independent context values
-    // (LLRs, AP state, candidate coords, trackers); a params struct would add a
-    // layer without simplifying the call sites.
-    #[allow(clippy::too_many_arguments)]
-    fn try_ldpc_with_ap(
-        &self,
-        base_llrs: &[f32],
-        ap_level: crate::ap::ApLevel,
-        ap_context: &crate::ap::ApContext,
-        caller_override: Option<&crate::ap::RecentCallAp>,
-        snr_db: f32,
-        confidence: f32,
-        base_frequency: f64,
-        time_offset_s: f64,
-        time_refinement: f64,
-    ) -> Ft8Result<Option<DecodedMessage>> {
-        // Perf (Pass 1b / A6): `confidence` is loop-invariant — the caller
-        // derives it from the candidate's sync_score, so it is fixed before any
-        // of the expensive per-attempt work (LLR clone + AP inject + normalize +
-        // BP/OSD). The post-decode floor below rejects (returns None) whenever
-        // `confidence < floor`, and `floor` is at most the value picked here for
-        // this ap_level — the a8 branch can only LOWER the Ap3/Ap4 floor to
-        // MIN_DECODE_CONFIDENCE. So if confidence is under the lowest floor that
-        // could possibly apply, the decode is rejected on EVERY path; skip it up
-        // front. Output-neutral by construction (the only `Some` return is gated
-        // by the same floor) and the skipped decode is side-effect-free.
-        const MIN_DECODE_CONFIDENCE: f32 = 0.41;
-        const MIN_AP_DECODE_CONFIDENCE: f32 = 0.55;
-        const SCRUTINY_THRESHOLD: f32 = 0.65;
-        let lowest_possible_floor = match ap_level {
-            crate::ap::ApLevel::Ap0 => MIN_DECODE_CONFIDENCE,
-            crate::ap::ApLevel::Ap1
-            | crate::ap::ApLevel::Ap2
-            | crate::ap::ApLevel::Cq
-            // Ap5 isn't wired into any decode-loop caller yet (Task 6) —
-            // this arm only exists to keep the match exhaustive. Treated
-            // as AP-biased like Ap1/Ap2/Cq (conservative default).
-            | crate::ap::ApLevel::Ap5(_) => MIN_AP_DECODE_CONFIDENCE,
-            crate::ap::ApLevel::Ap3 | crate::ap::ApLevel::Ap4 => {
-                if self.config.a8_qso_state_ap_enabled {
-                    MIN_DECODE_CONFIDENCE
-                } else {
-                    MIN_AP_DECODE_CONFIDENCE
-                }
-            }
-        };
-        if confidence < lowest_possible_floor {
-            return Ok(None);
-        }
-
-        let mut llrs = base_llrs.to_vec();
-        let xor_sequence = self.protocol_params.xor_sequence;
-
-        // Inject AP bits according to level. `xor_sequence` (Some for FT4,
-        // None for FT8/FT2) whitens the injected bits to match the
-        // pre-un-XOR codeword domain the LDPC decoder operates in — see
-        // `ap::xor_bit_at`.
-        match ap_level {
-            crate::ap::ApLevel::Ap0 => {} // no injection
-            crate::ap::ApLevel::Ap1 => {
-                crate::ap::inject_ap_llrs(&mut llrs, ap_level.clone(), ap_context, xor_sequence);
-            }
-            crate::ap::ApLevel::Ap2 => {
-                // First inject AP1 (our call as called station)
-                crate::ap::inject_ap_llrs(
-                    &mut llrs,
-                    crate::ap::ApLevel::Ap1,
-                    ap_context,
-                    xor_sequence,
-                );
-                // Then inject the specific caller at bits 0-27
-                if let Some(caller) = caller_override {
-                    crate::ap::inject_ap2_caller(&mut llrs, caller, xor_sequence);
-                }
-            }
-            crate::ap::ApLevel::Ap3 | crate::ap::ApLevel::Ap4 => {
-                crate::ap::inject_ap_llrs(&mut llrs, ap_level.clone(), ap_context, xor_sequence);
-            }
-            // Not wired into any decode-loop caller yet (Task 6) — kept
-            // here so the match stays exhaustive and so this function
-            // already behaves correctly the moment Task 6 starts calling
-            // it with a real Ap5(hyp).
-            crate::ap::ApLevel::Ap5(_) => {
-                crate::ap::inject_ap_llrs(&mut llrs, ap_level.clone(), ap_context, xor_sequence);
-            }
-            crate::ap::ApLevel::Cq => {
-                crate::ap::inject_ap_llrs(&mut llrs, ap_level.clone(), ap_context, xor_sequence);
-            }
-        }
-
-        normalize_llrs(&mut llrs, self.config.llr_target_variance);
-
-        // FDR Session 2: this is the primary native-decode call site;
-        // we use `decode_soft_with_features` so the eventual `DecodedMessage`
-        // carries BP convergence telemetry. The 10 other `decode_soft`
-        // sites continue to use the bits-only variant (will be migrated
-        // in Session 3 alongside the OSD feature wiring).
-        let (corrected_bits, confidence_features) =
-            match self.ldpc_decoder.decode_soft_with_features(&llrs) {
-                Ok(pair) => pair,
-                Err(_) => return Ok(None),
-            };
-
-        if !self.verify_crc(&corrected_bits) {
-            return Ok(None);
-        }
-
-        // For FT4, un-apply the XOR scrambling on the payload
-        let payload_bits = if let Some(xor_seq) = xor_sequence {
-            let mut bits = corrected_bits[0..PAYLOAD_BITS].to_owned();
-            for byte_idx in 0..10 {
-                let xor_byte = xor_seq[byte_idx];
-                for bit_pos in 0..8 {
-                    let global_bit = byte_idx * 8 + bit_pos;
-                    if global_bit >= PAYLOAD_BITS {
-                        break;
-                    }
-                    if (xor_byte >> (7 - bit_pos)) & 1 == 1 {
-                        let cur = bits[global_bit];
-                        bits.set(global_bit, !cur);
-                    }
-                }
-            }
-            bits
-        } else {
-            corrected_bits[0..PAYLOAD_BITS].to_owned()
-        };
-
-        let ft8_message = self.message_parser.parse_payload(&payload_bits)?;
-
-        // Reject CRC false positives
-        if !self.message_parser.is_plausible(&ft8_message) {
-            return Ok(None);
-        }
-
-        // AP-injection survival check. When AP injects bits as priors and
-        // LDPC's parity constraints overrule them, the resulting codeword
-        // doesn't carry the AP-injected callsign. Such "successful" AP
-        // decodes are false positives — the AP hint didn't help, the
-        // codeword passed CRC by coincidence.
-        if !ap_injection_survived(ap_level.clone(), ap_context, &ft8_message) {
-            return Ok(None);
-        }
-
-        let ap_level_num = match ap_level {
-            crate::ap::ApLevel::Ap0 => 0u8,
-            crate::ap::ApLevel::Ap1 => 1,
-            crate::ap::ApLevel::Ap2 => 2,
-            crate::ap::ApLevel::Ap3 => 3,
-            crate::ap::ApLevel::Ap4 => 4,
-            crate::ap::ApLevel::Cq => 5,
-            // Appended, not inserted before Cq — Cq's existing telemetry
-            // number must not shift.
-            crate::ap::ApLevel::Ap5(_) => 6,
-        };
-        // Minimum confidence floor. Two thresholds: AP0 decodes can land at
-        // sync_score ≥ 4.92 (the LDPC has no priors, so a CRC-valid output
-        // is strong evidence). AP1+ decodes biased the LDPC, so a successful
-        // result is weaker evidence — require sync_score ≥ 6.0 (confidence
-        // 0.50) to compensate. CRC-14 collisions on noise still produce
-        // structurally valid messages at low sync, especially under AP
-        // injection where the prior steers the codeword toward a
-        // pre-chosen callsign pattern.
-        // (MIN_DECODE_CONFIDENCE / MIN_AP_DECODE_CONFIDENCE / SCRUTINY_THRESHOLD
-        // are declared at the top of this fn — see the A6 early-return.)
-
-        // WSJT-X Improved-style a8: when enabled AND this is an AP3/AP4
-        // attempt AND the decoded text matches one of the coordinator-
-        // supplied expected next-message templates, treat the decode
-        // as high-confidence (use the standard-decode floor + skip
-        // suspicion). The match is gated on the existing
-        // `ap_injection_survived` (verified above) so the partner
-        // callsign in `from_callsign` was already confirmed.
-        // Inspired by spec ref `spec-wsjtx-improved-a8-decoding.md`.
-        let a8_match = self.config.a8_qso_state_ap_enabled
-            && matches!(ap_level, crate::ap::ApLevel::Ap3 | crate::ap::ApLevel::Ap4)
-            && a8_text_matches(ap_context, &ft8_message.to_string());
-
-        let floor = if matches!(ap_level, crate::ap::ApLevel::Ap0) || a8_match {
-            MIN_DECODE_CONFIDENCE
-        } else {
-            MIN_AP_DECODE_CONFIDENCE
-        };
-        if confidence < floor {
-            return Ok(None);
-        }
-        if !a8_match && confidence < SCRUTINY_THRESHOLD && ft8_message.suspicion_score() >= 2 {
-            return Ok(None);
-        }
-
-        let mut decoded_message = DecodedMessage::new(
-            ft8_message,
-            snr_db,
-            confidence,
-            base_frequency,
-            time_offset_s,
-        );
-        decoded_message.tone_symbols = Some(Self::codeword_to_symbols(&corrected_bits));
-        decoded_message.ap_level = ap_level_num;
-        decoded_message.time_refinement = time_refinement;
-        // FDR Session 2: stamp the BP-derived confidence telemetry so
-        // downstream consumers (FDR module in Session 4, hb-103 content
-        // scoring, autonomous-TX gating) can read per-decode features.
-        // osd_depth_used + nharderrs remain None until Session 3.
-        decoded_message.confidence_features = Some(confidence_features);
-        // W2.1: signal-domain acceptance metric. Scored against
-        // `base_llrs` — the pre-AP-injection, pre-BP channel LLRs — NOT
-        // the post-injection `llrs` fed to BP/OSD above. AP injection is a
-        // decoder-internal bias (a prior baked in specifically to help
-        // this candidate's codeword pass), so scoring against the
-        // post-injection LLRs would be self-fulfilling at the injected bit
-        // positions. `base_llrs` is the true received-signal evidence.
-        decoded_message.acceptance =
-            crate::acceptance::score_from_slice(&corrected_bits, base_llrs);
-
-        Ok(Some(decoded_message))
-    }
-
     /// Estimate SNR (dB, WSJT-X 2500 Hz reference) from spectrogram tone
     /// magnitudes. Delegates to [`snr_from_tone_mags_db`] so the per-slot path
     /// and the parallel path report identical, WSJT-X-aligned numbers.
@@ -11385,6 +10980,13 @@ struct DecodeContext<'a> {
     /// `par_try_ldpc_with_ap` already applies. See
     /// `Ft8Config::min_content_ap_confidence`.
     min_content_ap_confidence: f32,
+    /// PAN-636: `±` LLR written at every AP-injected bit by the four
+    /// `par_try_ldpc_with_*` attempt functions. See
+    /// `Ft8Config::ap_llr_magnitude`.
+    ap_llr_magnitude: f32,
+    /// PAN-636: decode-confidence floor in the four `par_try_ldpc_with_*`
+    /// attempt functions. See `Ft8Config::min_ap_decode_confidence`.
+    min_ap_decode_confidence: f32,
 }
 
 /// Result from parallel candidate decoding (one candidate).
@@ -12991,9 +12593,8 @@ fn hypothesis_report_value(hyp: &crate::ap::ContentHypothesis) -> Option<i32> {
 /// (nearest-to-`snr_db` report first; confirmation-family hypotheses with
 /// no numeric report keep their original relative order, sorted after any
 /// report-bearing hypotheses via a stable sort) and cap at
-/// `max_hypotheses`. Shared by both `par_try_ap_decode` and
-/// `Ft8Decoder::try_ap_decode` so the ordering/capping policy can't drift
-/// between the parallel and serial twins.
+/// `max_hypotheses`. Called from `par_try_ap_decode_hypotheses`'s Ap5
+/// loop with `DecodeContext::max_ap_hypotheses`.
 fn order_and_cap_content_hypotheses(
     mut hyps: Vec<crate::ap::ContentHypothesis>,
     snr_db: f32,
@@ -13441,23 +13042,50 @@ fn par_try_ldpc_with_ap(
     let inject = |llrs: &mut Vec<f32>| match ap_level {
         crate::ap::ApLevel::Ap0 => {}
         crate::ap::ApLevel::Ap1 => {
-            crate::ap::inject_ap_llrs(llrs, ap_level.clone(), ap_context, xor_sequence);
+            crate::ap::inject_ap_llrs_with_magnitude(
+                llrs,
+                ap_level.clone(),
+                ap_context,
+                xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
         }
         crate::ap::ApLevel::Ap2 => {
-            crate::ap::inject_ap_llrs(llrs, crate::ap::ApLevel::Ap1, ap_context, xor_sequence);
+            crate::ap::inject_ap_llrs_with_magnitude(
+                llrs,
+                crate::ap::ApLevel::Ap1,
+                ap_context,
+                xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
             if let Some(caller) = caller_override {
-                crate::ap::inject_ap2_caller(llrs, caller, xor_sequence);
+                crate::ap::inject_ap2_caller_with_magnitude(
+                    llrs,
+                    caller,
+                    xor_sequence,
+                    ctx.ap_llr_magnitude,
+                );
             }
         }
         crate::ap::ApLevel::Ap3 | crate::ap::ApLevel::Ap4 | crate::ap::ApLevel::Cq => {
-            crate::ap::inject_ap_llrs(llrs, ap_level.clone(), ap_context, xor_sequence);
+            crate::ap::inject_ap_llrs_with_magnitude(
+                llrs,
+                ap_level.clone(),
+                ap_context,
+                xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
         }
-        // Not wired into any decode-loop caller yet (Task 6) — kept here
-        // so the match stays exhaustive and this function already
-        // behaves correctly the moment Task 6 starts calling it with a
-        // real Ap5(hyp).
+        // Content-AP: called from `par_try_ap_decode_hypotheses`'s Ap5
+        // loop, once per content hypothesis, when `content_ap_enabled`.
         crate::ap::ApLevel::Ap5(_) => {
-            crate::ap::inject_ap_llrs(llrs, ap_level.clone(), ap_context, xor_sequence);
+            crate::ap::inject_ap_llrs_with_magnitude(
+                llrs,
+                ap_level.clone(),
+                ap_context,
+                xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
         }
     };
 
@@ -13522,13 +13150,17 @@ fn par_try_ldpc_with_ap(
     // AP decodes need higher confidence than standard decodes because
     // AP injection biases the LDPC solver toward our callsign, producing
     // phantom messages (e.g., "HZ0DCR K1ABC AM16") from noise.
-    const MIN_AP_CONFIDENCE: f32 = 0.55;
+    // PAN-636: `Ft8Config::min_ap_decode_confidence` (default 0.55).
+    let min_ap_confidence = ctx.min_ap_decode_confidence;
     const MIN_DECODE_CONFIDENCE: f32 = 0.41;
     const SCRUTINY_THRESHOLD: f32 = 0.65;
 
-    // W2.1: score against pre-AP-injection channel LLRs — see the
-    // matching comment in `try_ldpc_with_ap` for why `base_llrs` (not the
-    // post-injection `llrs`) is the correct signal-domain reference.
+    // W2.1: score against pre-AP-injection channel LLRs. `base_llrs` is
+    // the pre-AP-injection, pre-BP channel evidence, NOT the
+    // post-injection `llrs` fed to BP above. AP injection is a
+    // decoder-internal bias (a prior baked in specifically to help this
+    // candidate's codeword pass), so scoring against the post-injection
+    // LLRs would be self-fulfilling at the injected bit positions.
     // Computed here (moved up from after the confidence gate, Task W2.5)
     // so the gate below can consult it.
     let acceptance_score = crate::acceptance::score_from_slice(&corrected_bits, base_llrs);
@@ -13547,7 +13179,7 @@ fn par_try_ldpc_with_ap(
     // WSJT-X Improved-style a8: when enabled AND this is an AP3/AP4
     // decode whose parsed text matches one of the coordinator-supplied
     // expected next-message templates, relax the floor from
-    // `MIN_AP_CONFIDENCE` to `MIN_DECODE_CONFIDENCE` and skip the
+    // `min_ap_confidence` to `MIN_DECODE_CONFIDENCE` and skip the
     // suspicion check. `ap_injection_survived` (verified above)
     // already confirmed the partner callsign in `from_callsign`,
     // so a template match adds a content-level confirmation.
@@ -13557,7 +13189,7 @@ fn par_try_ldpc_with_ap(
         && a8_text_matches(ap_context, &ft8_message.to_string());
 
     let min_conf = if ap_level_num > 0 && !a8_match && !passes_acceptance {
-        MIN_AP_CONFIDENCE
+        min_ap_confidence
     } else {
         MIN_DECODE_CONFIDENCE
     };
@@ -13609,7 +13241,13 @@ fn par_try_ldpc_with_cq(
     let empty_ctx = crate::ap::ApContext::default();
 
     let inject = |llrs: &mut Vec<f32>| {
-        crate::ap::inject_ap_llrs(llrs, crate::ap::ApLevel::Cq, &empty_ctx, xor_sequence);
+        crate::ap::inject_ap_llrs_with_magnitude(
+            llrs,
+            crate::ap::ApLevel::Cq,
+            &empty_ctx,
+            xor_sequence,
+            ctx.ap_llr_magnitude,
+        );
     };
 
     // Task W2.6 [A/B]: same injection/normalization ordering flag as
@@ -13650,7 +13288,8 @@ fn par_try_ldpc_with_cq(
         return None;
     }
 
-    const MIN_AP_CONFIDENCE: f32 = 0.55;
+    // PAN-636: `Ft8Config::min_ap_decode_confidence` (default 0.55).
+    let min_ap_confidence = ctx.min_ap_decode_confidence;
     const MIN_DECODE_CONFIDENCE: f32 = 0.41;
     const SCRUTINY_THRESHOLD: f32 = 0.65;
 
@@ -13660,7 +13299,7 @@ fn par_try_ldpc_with_cq(
     let min_conf = if passes_acceptance {
         MIN_DECODE_CONFIDENCE
     } else {
-        MIN_AP_CONFIDENCE
+        min_ap_confidence
     };
     if confidence < min_conf {
         return None;
@@ -13711,8 +13350,19 @@ fn par_try_ldpc_with_ap4_full(
     let xor_sequence = ctx.xor_sequence;
 
     let inject = |llrs: &mut Vec<f32>| {
-        crate::ap::inject_ap_llrs(llrs, crate::ap::ApLevel::Ap4, ap_context, xor_sequence);
-        crate::ap::inject_confirmation_token_bits(llrs, token, xor_sequence);
+        crate::ap::inject_ap_llrs_with_magnitude(
+            llrs,
+            crate::ap::ApLevel::Ap4,
+            ap_context,
+            xor_sequence,
+            ctx.ap_llr_magnitude,
+        );
+        crate::ap::inject_confirmation_token_bits_with_magnitude(
+            llrs,
+            token,
+            xor_sequence,
+            ctx.ap_llr_magnitude,
+        );
     };
 
     if ctx.ap_injection_post_normalization {
@@ -13755,7 +13405,8 @@ fn par_try_ldpc_with_ap4_full(
         return None;
     }
 
-    const MIN_AP_CONFIDENCE: f32 = 0.55;
+    // PAN-636: `Ft8Config::min_ap_decode_confidence` (default 0.55).
+    let min_ap_confidence = ctx.min_ap_decode_confidence;
     const MIN_DECODE_CONFIDENCE: f32 = 0.41;
     const SCRUTINY_THRESHOLD: f32 = 0.65;
 
@@ -13769,7 +13420,7 @@ fn par_try_ldpc_with_ap4_full(
         ctx.a8_qso_state_ap_enabled && a8_text_matches(ap_context, &ft8_message.to_string());
 
     let min_conf = if !a8_match && !passes_acceptance {
-        MIN_AP_CONFIDENCE
+        min_ap_confidence
     } else {
         MIN_DECODE_CONFIDENCE
     };
@@ -13829,10 +13480,20 @@ fn par_try_ldpc_with_recent_only(
     let mut llrs = base_llrs.to_vec();
     let inject = |llrs: &mut Vec<f32>| match pos {
         RecentInjectPos::Caller => {
-            crate::ap::inject_ap2_caller(llrs, recent, ctx.xor_sequence);
+            crate::ap::inject_ap2_caller_with_magnitude(
+                llrs,
+                recent,
+                ctx.xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
         }
         RecentInjectPos::Called => {
-            crate::ap::inject_recent_call_at_called(llrs, recent, ctx.xor_sequence);
+            crate::ap::inject_recent_call_at_called_with_magnitude(
+                llrs,
+                recent,
+                ctx.xor_sequence,
+                ctx.ap_llr_magnitude,
+            );
         }
     };
 
@@ -13890,13 +13551,14 @@ fn par_try_ldpc_with_recent_only(
     let passes_acceptance = passes_acceptance_gate(ctx.acceptance_gating_enabled, acceptance_score);
 
     // Same confidence gating as par_try_ldpc_with_ap for AP-level decodes.
-    const MIN_AP_CONFIDENCE: f32 = 0.55;
+    // PAN-636: `Ft8Config::min_ap_decode_confidence` (default 0.55).
+    let min_ap_confidence = ctx.min_ap_decode_confidence;
     const MIN_DECODE_CONFIDENCE: f32 = 0.41;
     const SCRUTINY_THRESHOLD: f32 = 0.65;
     let min_conf = if passes_acceptance {
         MIN_DECODE_CONFIDENCE
     } else {
-        MIN_AP_CONFIDENCE
+        min_ap_confidence
     };
     if confidence < min_conf {
         return None;
@@ -18648,14 +18310,13 @@ mod tests {
         assert_eq!(config.max_candidates, MAX_DECODE_CANDIDATES);
     }
 
-    /// AP content-decoding plan §3.5 (Task 4): the new AP tuning knobs must
-    /// default to values that preserve today's exact behavior — the two
-    /// promoted consts (`ap_llr_magnitude`, `min_ap_decode_confidence`) keep
-    /// their existing hardcoded values, and the master switch
-    /// (`content_ap_enabled`) plus the two brand-new sizing knobs
-    /// (`max_ap_hypotheses`, `max_ap_qsos`) default to values that are
-    /// inert because Ap5 isn't wired into any decode-loop caller yet
-    /// (Task 6's job).
+    /// AP content-decoding plan §3.5 and PAN-636: the AP tuning knobs
+    /// default to values that preserve the shipped decode. The two wired
+    /// AP knobs (`ap_llr_magnitude`, `min_ap_decode_confidence`) take their
+    /// defaults from the `ap` constants, and those constants keep the
+    /// former hardcoded values (15.0 and 0.55), so default output is
+    /// unchanged. Ap5 stays off (`content_ap_enabled = false`), and its
+    /// sizing knobs keep their shipped values.
     #[test]
     fn ft8_config_ap_knobs_default_preserve_current_behavior() {
         let cfg = Ft8Config::default();
@@ -18665,6 +18326,15 @@ mod tests {
         assert_eq!(cfg.min_content_ap_confidence, 0.60);
         assert_eq!(cfg.max_ap_hypotheses, 8);
         assert_eq!(cfg.max_ap_qsos, 4);
+        // PAN-636: one source for both defaults, equal to the former
+        // hardcoded constants.
+        assert_eq!(crate::ap::AP_LLR_MAGNITUDE, 15.0);
+        assert_eq!(crate::ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE, 0.55);
+        assert_eq!(cfg.ap_llr_magnitude, crate::ap::AP_LLR_MAGNITUDE);
+        assert_eq!(
+            cfg.min_ap_decode_confidence,
+            crate::ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE
+        );
     }
 
     #[test]
@@ -28617,6 +28287,8 @@ mod w2_5_acceptance_gating_tests {
             max_ap_hypotheses: decoder.config.max_ap_hypotheses,
             max_ap_qsos: decoder.config.max_ap_qsos,
             min_content_ap_confidence: decoder.config.min_content_ap_confidence,
+            ap_llr_magnitude: decoder.config.ap_llr_magnitude,
+            min_ap_decode_confidence: decoder.config.min_ap_decode_confidence,
         }
     }
 
@@ -28905,6 +28577,8 @@ mod w26_ap_coverage_tests {
             max_ap_hypotheses: decoder.config.max_ap_hypotheses,
             max_ap_qsos: decoder.config.max_ap_qsos,
             min_content_ap_confidence: decoder.config.min_content_ap_confidence,
+            ap_llr_magnitude: decoder.config.ap_llr_magnitude,
+            min_ap_decode_confidence: decoder.config.min_ap_decode_confidence,
         }
     }
 
@@ -29328,6 +29002,8 @@ mod ap5_hot_path_rescue_tests {
             max_ap_hypotheses: decoder.config.max_ap_hypotheses,
             max_ap_qsos: decoder.config.max_ap_qsos,
             min_content_ap_confidence: decoder.config.min_content_ap_confidence,
+            ap_llr_magnitude: decoder.config.ap_llr_magnitude,
+            min_ap_decode_confidence: decoder.config.min_ap_decode_confidence,
         }
     }
 
@@ -32673,3 +32349,7 @@ mod bp_early_stop_tests;
 #[cfg(test)]
 #[path = "decoder/tests/bp_sweep_identity_tests.rs"]
 mod bp_sweep_identity_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/ap_tuning_knob_tests.rs"]
+mod ap_tuning_knob_tests;
