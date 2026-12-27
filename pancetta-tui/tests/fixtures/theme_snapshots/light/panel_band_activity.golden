@@ -9,7 +9,7 @@ r02 |│▶ ##:##:## -#   +#.#  +####  → W#AW       ---   ---    N#CALL W#AW R
 r02 s 0+1 Magenta/White/BOLD 1+2 Black/White/BOLD|REVERSED 3+8 White/Blue/BOLD|REVERSED 11+1 Black/White/BOLD|REVERSED 12+4 White/Blue/BOLD|REVERSED 16+1 Black/White/BOLD|REVERSED 17+5 White/Blue/BOLD|REVERSED 22+1 Black/White/BOLD|REVERSED 23+6 White/Blue/BOLD|REVERSED 29+1 Black/White/BOLD|REVERSED 30+12 White/Blue/BOLD|REVERSED 42+1 Black/White/BOLD|REVERSED 43+5 White/Blue/BOLD|REVERSED 48+1 Black/White/BOLD|REVERSED 49+6 White/Blue/BOLD|REVERSED 55+1 Black/White/BOLD|REVERSED 56+23 White/Blue/BOLD|REVERSED 79+1 Magenta/White/BOLD
 r03 |│  ##:##:## -#   +#.#  +####  → G#KHF      ---   ---    N#CALL G#KHF IO##      │|
 r03 s 0+1 Magenta/White/BOLD 1+2 Black/White/- 3+8 White/Blue/BOLD 11+1 Black/White/- 12+4 White/Blue/BOLD 16+1 Black/White/- 17+5 White/Blue/BOLD 22+1 Black/White/- 23+6 White/Blue/BOLD 29+1 Black/White/- 30+12 White/Blue/BOLD 42+1 Black/White/- 43+5 White/Blue/BOLD 48+1 Black/White/- 49+6 White/Blue/BOLD 55+1 Black/White/- 56+23 White/Blue/BOLD 79+1 Magenta/White/BOLD
-r04 |│  ##:##:## -##  +#.#  +####  ● W#AW       ---   ---    CQ W#AW FN##           │|
+r04 |│  ##:##:## -##  +#.#  +####  ● W#AW       FN##  ####   CQ W#AW FN##           │|
 r04 s 0+1 Magenta/White/BOLD 1+2 Black/White/- 3+8 DarkGray/White/- 11+1 Black/White/- 12+4 Red/White/BOLD 16+14 Black/White/- 30+12 Blue/White/BOLD|UNDERLINED 42+14 Black/White/- 56+23 Blue/White/BOLD 79+1 Magenta/White/BOLD
 r05 |│  ##:##:## TX   +#.#  +####  » TX         ---   ---    CQ N#CALL FN##         │|
 r05 s 0+1 Magenta/White/BOLD 1+2 Black/White/- 3+8 DarkGray/White/- 11+1 Black/White/- 12+4 White/Red/BOLD 16+14 Black/White/- 30+12 White/Red/BOLD 42+14 Black/White/- 56+23 White/Red/BOLD 79+1 Magenta/White/BOLD
