@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-641: internal only. CodeQL no longer runs on merge-queue entries. It still analyses every pull request and, after merge, the commit on `main`. The queue run repeated that analysis on the same commit and uploaded it for the temporary queue ref, which nothing read.
+
 - PAN-578: Offline FT8 decode timing now warns `CLOCK FAST OR AUDIO DELAY` or `CLOCK SLOW` in the readiness strip, with detail in Shift+S. At least 8 stations in 5 minutes must have a median offset beyond 0.6 s; a shown hint clears at 0.5 s. SNTP takes precedence. Band, mode, audio-device and clock-step changes reset the history. Tested with synthetic signals and unit tests; not yet observed on air.
 
 - PAN-577: the station card now shows the short-path beam heading to the focused station in whole degrees, after the distance: `JO31 8301 km 39° · CQ DL1ABC JO31 (-7) 0s`. pancetta measures it from `[station] grid_square` along the same WGS84 path as the distance, so it appears only for a station that has sent a grid; a station with no grid shows none. Headings run from `0°` to `359°`, and one that rounds to 360 shows as `0°`. While `[station] grid_square` is still the shipped placeholder `AA00aa`, the card and Band Activity show no distance and no heading, as the heard-by view already did. Set your grid to see them. Band Activity and DX Hunter show no heading.

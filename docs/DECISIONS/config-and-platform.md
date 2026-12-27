@@ -2061,12 +2061,13 @@ The two peeled `^{}` refs must equal the two full revisions above. Publish `panc
 
 ## CodeQL advanced setup (PAN-556, 2026-12-12)
 
-`.github/workflows/codeql.yml` analyses `rust` and `actions` on every PR, merge-group run and push to `main`, weekly (Wednesday 05:37 UTC) and on dispatch.
+`.github/workflows/codeql.yml` analyses `rust` and `actions` on every PR and push to `main`, weekly (Wednesday 05:37 UTC) and on dispatch.
 
 - **Default setup stays off.** #162 added a CodeQL workflow on 2026-07-18, and #174 removed it the next day because GitHub rejects advanced-config uploads while default setup is on. Turning default setup back on breaks this workflow the same way.
 - **Category `/language:<lang>`.** It matches default setup's category, so the alerts default setup raised close when this analysis stops reporting them. Without it, results are keyed on the workflow path and job, and those alerts never close.
 - **`build-mode: none`, no submodules, no apt packages.** Rust supports only `none`. Extraction succeeds without `ft8_lib` and without ALSA headers.
 - **Not a required check.** A Rust analysis takes about 30 minutes. The required checks stay CI, Supply Chain and Codex review.
+- **No merge-queue run (PAN-641, 2026-12-27).** The queue squashes and lands the commit it tested, so the push run analyses that same commit minutes later and uploads it for `main`. A `merge_group` run uploaded for the temporary `gh-readonly-queue/...` ref, and no branch rule reads code-scanning results, so the queue run had no consumer. Section 4 of `scripts/ci/test-ci-action-pins.sh` fails if `merge_group` returns.
 - **Permissions.** The top level is `contents: read`, and only `analyze` holds `security-events: write`. Section 4 of `scripts/ci/test-ci-action-pins.sh` asserts the triggers, the languages and this split.
 - **Rust results are in test code.** A local CodeQL 2.27.6 run on 2026-12-12 found 41 `rust/hard-coded-cryptographic-value` and 8 `rust/cleartext-logging` results, none outside tests. They are dismissed as "used in tests" and are not filtered: 13 sit in inline `#[cfg(test)]` modules that no path filter reaches, and dropping the rule would also hide production code.
 
