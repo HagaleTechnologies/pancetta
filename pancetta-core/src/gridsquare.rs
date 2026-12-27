@@ -741,3 +741,7 @@ mod tests {
         assert!(validate_grid("RR73").is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "gridsquare/tests/bearing_edge_tests.rs"]
+mod bearing_edge_tests;
