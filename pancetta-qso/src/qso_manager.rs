@@ -2851,7 +2851,7 @@ impl QsoManager {
             },
             their_state: None,
             contest_info: None,
-            tags: HashMap::new(),
+            tags: crate::adif::opening_tags(true),
             adif_field_types: HashMap::new(),
             notes: None,
             tx_parity,
@@ -3183,6 +3183,7 @@ impl QsoManager {
             partner_freq,
             remote_origin,
             remote_client_key_id,
+            initiated_by == CallInitiation::Auto,
         )
         .await
         .map(|(qso_id, _)| qso_id)
@@ -3198,6 +3199,7 @@ impl QsoManager {
         partner_freq: Option<f64>,
         remote_origin: bool,
         remote_client_key_id: Option<String>,
+        started_automatically: bool,
     ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
         if self.config.our_callsign == "NOCALL" || self.config.our_callsign == "N0CALL" {
             return Err(QsoManagerError::Configuration {
@@ -3328,7 +3330,7 @@ impl QsoManager {
             },
             their_state: None,
             contest_info: None,
-            tags: HashMap::new(),
+            tags: crate::adif::opening_tags(started_automatically),
             adif_field_types: HashMap::new(),
             notes: None,
             tx_parity,

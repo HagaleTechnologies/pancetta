@@ -381,3 +381,14 @@ fn no_contactinfo_when_frequency_is_not_in_a_known_band() {
         }
     }
 }
+
+#[test]
+fn pan576_contactinfo_carries_no_local_only_field() {
+    let mut metadata = metadata();
+    metadata
+        .tags
+        .insert("APP_PANCETTA_AUTO".into(), "true".into());
+    let adif = AdifProcessor::new().qso_to_shared_adif(&metadata, None);
+    let xml = contactinfo_xml(&metadata, &adif).unwrap();
+    assert!(!xml.contains("APP_PANCETTA_AUTO"));
+}
