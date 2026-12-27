@@ -888,6 +888,10 @@ The title-bar ` TX ` badge (`App::is_transmitting`, also the `--plain` `transmit
 - **No gain-sweep work (D7), no new invariant (D8).** The sweep never keys the rig; the rules relied on are I15, I34 and I38.
 - **Tests.** `pancetta/src/coordinator/tx_indicator/tests/tx_indicator_tests.rs` (reconcile, grace, pass-through, one definition of keyed), `pancetta/src/coordinator/tui_relay/tests/manual_ptt_toggle_tests.rs` (the toggle and its feedback), `pancetta/src/coordinator/hamlib/tests/manual_ptt_level_tests.rs` (real Hamlib loop and 14 s watchdog with a mock rig), `pancetta-tui/src/tui_runner/tests/manual_ptt_key_tests.rs`. No harness builds `TuiRelayLoop`, so the logic sits in `TxIndicator` and `manual_ptt_toggle`, tested directly.
 
+## PAN-578 decode clock hint
+
+Live FT8 decodes feed a bounded, five-minute station-median table after the false-positive filter. The decode DT is converted to WSJT-X scale by subtracting the FT8 start offset, plus one symbol for ft8_lib. A warning appears only when SNTP is unavailable and at least eight station medians agree beyond 0.6 s. The clock-fast label includes audio input delay as another cause; early signals say clock slow. Band, mode, audio-device and slot-clock epoch changes clear the table. The hint has no transmit effect. See `pancetta/src/coordinator/decode_clock_hint/tests/` and `pancetta-tui/src/readiness/tests/decode_clock_hint_tests.rs`.
+
 ## Station card heading (PAN-577, 2026-12)
 
 The station card's grid line gains a short-path beam heading so an operator

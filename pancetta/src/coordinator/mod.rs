@@ -25,6 +25,7 @@ mod band_hop;
 mod clock_monitor;
 mod config_reload;
 mod cqdx;
+mod decode_clock_hint;
 mod decode_history;
 mod desense;
 mod dsp;
@@ -1498,6 +1499,7 @@ pub struct ApplicationCoordinator {
     /// the `Arc` is cheap; the container's three inner tables hold their
     /// own `RwLock`s so locks never cross tables.
     cross_time_state: std::sync::Arc<pancetta_qso::CrossTimeState>,
+    decode_clock_hint: decode_clock_hint::SharedDecodeClockHint,
 
     /// hb-237: cross-sequence A7 callsign cache. Populated by the FT8
     /// decoder thread after each successful, FP-filter-accepted decode
@@ -1799,6 +1801,7 @@ pub struct ApplicationCoordinator {
     /// capture fell back to another device — RX-side mirror of
     /// `audio_output_default`. Drives a persistent TUI badge via the relay.
     audio_input_fallback: Arc<AtomicBool>,
+    audio_input_generation: Arc<std::sync::atomic::AtomicU64>,
 
     /// PAN-89: latched `true` when a Hamlib teardown could not force PTT off
     /// and retained the PTT watchdog as an orphan (the "watchdog retained"
@@ -2674,6 +2677,9 @@ impl ApplicationCoordinator {
             active_tx_offsets: Arc::new(std::sync::RwLock::new(HashMap::new())),
             fp_filter: std::sync::Arc::new(std::sync::RwLock::new(None)),
             cross_time_state: std::sync::Arc::new(pancetta_qso::CrossTimeState::empty()),
+            decode_clock_hint: Arc::new(std::sync::Mutex::new(
+                decode_clock_hint::DecodeClockHint::default(),
+            )),
             cross_sequence_cache: std::sync::Arc::new(std::sync::RwLock::new(
                 pancetta_qso::CrossSequenceCallCache::default(),
             )),
@@ -2783,6 +2789,7 @@ impl ApplicationCoordinator {
             health_watch: Arc::new(std::sync::Mutex::new(alerts::health::HealthWatch::new())),
             audio_output_reopen_exhausted: Arc::new(AtomicBool::new(false)),
             audio_input_fallback: Arc::new(AtomicBool::new(false)),
+            audio_input_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             ptt_off_unconfirmed: Arc::new(AtomicBool::new(false)),
             ptt_off_confirmations: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             degraded_summary: Arc::new(std::sync::Mutex::new(None)),
