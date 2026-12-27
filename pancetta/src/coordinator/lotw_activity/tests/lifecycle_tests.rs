@@ -89,6 +89,43 @@ async fn fresh_cache_is_published_without_get() {
     assert!(task.table().is_some());
 }
 
+/// The production initialization path carries the saved copy's freshness
+/// into the task: a valid, fresh CSV with no attempt stamp (for example a
+/// restored cache) delays the first attempt by its own mtime instead of
+/// downloading again at once.
+#[tokio::test]
+async fn production_initialization_carries_saved_freshness_into_the_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start().await;
+    // A response that must never be used: expected zero times.
+    mount_csv(&server, FIXTURE.to_string(), 0).await;
+
+    // A saved copy written three days before "now"; no attempt stamp.
+    write_at(
+        &cache_path(dir.path()),
+        FIXTURE.as_bytes(),
+        NOW_0 - 3 * 86_400,
+    );
+
+    // The production initialization (not `startup_load`): the saved copy
+    // loads off the async path and the result carries into the task.
+    let mut task = task_with(dir.path(), &server);
+    assert!(
+        task.initialize_from_disk().await,
+        "the saved copy is usable"
+    );
+
+    // The cache's own freshness is the delay: not due for another four
+    // days, and no request is sent.
+    assert_eq!(
+        task.fire(at(0)).await,
+        LotwFired::NotDue {
+            retry_in_secs: 4 * 86_400
+        }
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
 /// AC4: an HTML error page keeps the CSV bytes, mtime and lookups, and
 /// warns once for the attempt.
 #[tokio::test]

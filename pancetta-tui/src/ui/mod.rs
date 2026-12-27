@@ -4804,13 +4804,11 @@ mod footer_tests;
 mod busy_hold_row_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "tests/lotw_marker_tests.rs"]
 mod lotw_marker_tests;
-=======
+
 #[path = "tests/heading_format_tests.rs"]
 mod heading_format_tests;
->>>>>>> 56867ea397eb015c93f9f1800f925b103cb3fa7c
 
 /// Task 19: pure geometry tests for `view_rects`/`hit_test` — the shared
 /// rect map that makes mouse clicking reliable. No terminal/Frame involved;

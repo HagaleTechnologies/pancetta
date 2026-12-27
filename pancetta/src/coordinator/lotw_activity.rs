@@ -165,6 +165,20 @@ impl LotwActivityTask {
         }
     }
 
+    /// The production initialization: load the saved copy off the async
+    /// path and carry the result into the task, so a usable saved copy
+    /// makes its own mtime the freshness signal (`fire` checks it only
+    /// while `published`). Returns whether a table was published.
+    pub(crate) async fn initialize_from_disk(&mut self) -> bool {
+        let shared = self.shared.clone();
+        let data_dir = self.data_dir.clone();
+        let loaded = tokio::task::spawn_blocking(move || load_saved_into(&data_dir, &shared))
+            .await
+            .unwrap_or(false);
+        self.published = loaded;
+        loaded
+    }
+
     /// The shared table's current value.
     pub(crate) fn table(&self) -> Option<Arc<ActivityTable>> {
         self.shared
@@ -234,13 +248,16 @@ fn mtime_age_secs(path: &std::path::Path, now_secs: i64) -> Option<i64> {
 }
 
 /// Load the saved cache into `shared` (the blocking half of startup).
-pub(crate) fn load_saved_into(data_dir: &std::path::Path, shared: &SharedLotwTable) {
+/// Returns whether a table was published.
+pub(crate) fn load_saved_into(data_dir: &std::path::Path, shared: &SharedLotwTable) -> bool {
     match lotw_activity::load_saved(data_dir) {
         Ok(table) => {
             *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
+            true
         }
         Err(err) => {
             info!(target: "lotw.activity", "no usable LoTW activity cache yet ({err})");
+            false
         }
     }
 }
@@ -328,11 +345,11 @@ impl super::ApplicationCoordinator {
         let task = LotwActivityTask::new(client, self.lotw_data_dir.clone(), Arc::clone(&shared));
         let shutdown = self.shutdown_signal.clone();
         let handle = tokio::spawn(async move {
+            let mut task = task;
             // The saved copy loads off the async path; a pending download
-            // never blocks startup.
-            let shared = task.shared.clone();
-            let data_dir = task.data_dir.clone();
-            let _ = tokio::task::spawn_blocking(move || load_saved_into(&data_dir, &shared)).await;
+            // never blocks startup, and the load result carries into the
+            // task so a usable saved copy delays the first attempt.
+            task.initialize_from_disk().await;
             run_lotw_activity_loop(task, shutdown, POLL_INTERVAL).await;
             Ok(())
         });
