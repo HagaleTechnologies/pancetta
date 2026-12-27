@@ -654,8 +654,9 @@ binary-only `doctor.rs` into `pancetta_lib` so the coordinator can use it; docto
   notes-only scan PRs into main from the existing trusted authors. It uses the review PAT
   only for thread resolution and arming. It has its own concurrency group and checks that
   Auto-Merge Trigger and Queue Retry Handler are quiet before acting, avoiding eviction
-  of a pending run in their shared lock. Stuck scans get a PR comment, a maintainer issue,
-  and a failed workflow run.
+  of a pending run in their shared lock. Stuck scans get a PR comment and a maintainer
+  issue, and the run stays green. Only unreadable state or a failed change, including a
+  report that fails to file, turns the run red, which Main Alert reports (PAN-638).
 - The shepherd may clear a handler-attached pause at most twice per head SHA. A pause
   attached by anyone except `github-actions[bot]` remains in force. Exhausting the budget
   produces a report instead of another retry.

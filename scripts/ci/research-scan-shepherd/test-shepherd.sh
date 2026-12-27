@@ -14,9 +14,10 @@ export REPORT_MENTION=thagale RUN_URL=https://example.invalid/run/1
 # T-V replay C racing the response job: T, a response fails the gate just after the request;
 # U, the same race but Codex has already replied to the request; V, response runs never settle;
 # W, V with the run-wide settle budget already spent.
-for scenario in A B C D E F G H I J K L M N O P Q R S T U V W; do
+# X replays D with the maintainer-issue create failing (gh exit 4).
+for scenario in A B C D E F G H I J K L M N O P Q R S T U V W X; do
   export STUB_CASE=$scenario STUB_FAIL_REARM_COMMENT='' STUB_PAUSE_ON_ARM='' STUB_FAIL_CHECK_PATCH=''
-  export STUB_RACE_AFTER_REQUEST='' STUB_CODEX_ANSWERED='' STUB_ALWAYS_INFLIGHT=''
+  export STUB_RACE_AFTER_REQUEST='' STUB_CODEX_ANSWERED='' STUB_ALWAYS_INFLIGHT='' STUB_FAIL_ISSUE_CREATE=''
   [[ $scenario == S ]] && export STUB_CASE=C STUB_FAIL_CHECK_PATCH=1
   [[ $scenario == T ]] && export STUB_CASE=C STUB_RACE_AFTER_REQUEST=1
   [[ $scenario == U ]] && export STUB_CASE=C STUB_RACE_AFTER_REQUEST=1 STUB_CODEX_ANSWERED=1
@@ -25,6 +26,7 @@ for scenario in A B C D E F G H I J K L M N O P Q R S T U V W; do
   [[ $scenario == W ]] && export STUB_CASE=C STUB_ALWAYS_INFLIGHT=1 SETTLE_TRIES=100 SETTLE_BUDGET=0
   [[ $scenario == P ]] && export STUB_CASE=B STUB_FAIL_REARM_COMMENT=1
   [[ $scenario == Q ]] && export STUB_CASE=B STUB_PAUSE_ON_ARM=1
+  [[ $scenario == X ]] && export STUB_CASE=D STUB_FAIL_ISSUE_CREATE=4
   export STUB_LOG="$tmp/$scenario.log" STUB_STATE="$tmp/$scenario"
   export GITHUB_STEP_SUMMARY="$tmp/$scenario.summary"
   mkdir -p "$STUB_STATE"
@@ -33,7 +35,7 @@ for scenario in A B C D E F G H I J K L M N O P Q R S T U V W; do
   [[ $scenario == A || $scenario == L ]] && export DRY_RUN=true
   status=0
   bash "$dir/shepherd.sh" > "$tmp/$scenario.out" 2>&1 || status=$?
-  expected=0; [[ $scenario == D || $scenario == H || $scenario == I || $scenario == J || $scenario == O || $scenario == P || $scenario == R ]] && expected=1
+  expected=0; [[ $scenario == H || $scenario == I || $scenario == O || $scenario == P || $scenario == X ]] && expected=1
   if [[ $status != "$expected" ]]; then cat "$tmp/$scenario.out"; exit 1; fi
   ruby -rjson - "$scenario" "$STUB_LOG" "$tmp/$scenario.out" <<'RUBY'
 scenario, log, output = ARGV
@@ -142,6 +144,9 @@ when 'W'
   polls = calls.each_index.count { |i| i > request && calls[i]['args'].join(' ').include?('--workflow wait-for-codex.yml --event issue_comment') }
   raise "waited past the run-wide settle budget (#{polls} polls)" unless polls == 1
   raise 'spent the budget on an unverified gate' if calls.any? { |c| c['args'].join(' ').include?('research-scan-shepherd:refresh') }
+when 'X'
+  raise 'failed report not retried' unless calls.count { |c| c['args'][0,2] == ['issue','create'] } == 2
+  raise 'failed report read as success' unless File.read(output).include?('mutation or refresh failed (exit 4)')
 when 'E'
   raise 'busy mutation' unless mutations.empty?
   raise 'missing skip notice' unless File.read(output).include?('skip')
