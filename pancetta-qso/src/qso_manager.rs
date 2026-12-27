@@ -5472,3 +5472,7 @@ mod busy_hold_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/rr73_repeat_resend_tests.rs"]
 mod rr73_repeat_resend_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/cq_sent_report_tests.rs"]
+mod cq_sent_report_tests;
