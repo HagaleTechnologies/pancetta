@@ -6,6 +6,7 @@ Logger+ `<contactinfo>` datagrams, one per logged QSO. Both channels are off
 by default. Pancetta also writes every decode and transmitted frame to a
 WSJT-X style `ALL.TXT` history file that log tools can read; that file is on
 by default (see [Decode history file](#decode-history-file-alltxt)).
+Pancetta also writes one field of its own to the ADIF log (see [ADIF log fields](#adif-log-fields)).
 
 ## Turning the channels on
 
@@ -49,7 +50,8 @@ the host, and the two result columns hold what was seen.
 ## The contactinfo datagram
 
 Each logged QSO sends one UTF-8 XML document in one UDP datagram. It is built
-from the same record that goes into `qsos.adi`, so call, band, reports, grid
+from the same record that goes into `qsos.adi`, minus the local-only
+`APP_PANCETTA_AUTO` field, so call, band, reports, grid
 and comment match the log. Elements appear in the order the N1MM+
 documentation gives. Here is a QSO with K1DEF on 20 m:
 
@@ -132,6 +134,27 @@ Where each value comes from:
 - The 60 m token `5.3`, the 70 cm token `432` and the mode strings `FT8`,
   `FT4` and `FT2` are unverified: the N1MM+ page lists none of them.
 - `app` is `N1MM`, because programs written for N1MM may filter on it.
+
+## ADIF log fields
+
+Pancetta writes one field of its own to mark contacts it started without you.
+
+`<APP_PANCETTA_AUTO:4>true` means Pancetta opened the contact itself: autonomous
+mode called CQ or called the station, or Pancetta answered a station that called
+you directly. A contact you started with a key, a click, a spot, a remote client
+or a WSJT-X double-click has no field. The mark records who opened the contact. A
+key press later in the same contact does not remove it.
+
+A record without the field means manual or unknown, because logs written before
+this field existed never had it. Pancetta never adds the field to records already
+in your log.
+
+The field is written to `qsos.adi`, kept when `qso.db` is rebuilt from the log,
+and written by `pancetta export`. It is not sent to ClubLog, QRZ Logbook, eQSL,
+LoTW, Wavelog or cqdx.io, and it is not in the WSJT-X `LoggedADIF` packet or the
+N1MM contactinfo datagram, so the records other programs and services receive are
+the same as before. If you upload a `pancetta export` file to a service yourself,
+the file still contains the field.
 
 ## Decode history file (ALL.TXT)
 

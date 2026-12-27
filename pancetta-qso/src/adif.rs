@@ -274,8 +274,25 @@ pub struct AdifQso {
     pub field_types: HashMap<String, String>,
 }
 
-/// ADIF field names under which an imported record's QSL status is kept in
-/// [`QsoMetadata::tags`].
+/// Pancetta's local automatic-contact marker.
+pub const APP_PANCETTA_AUTO: &str = "APP_PANCETTA_AUTO";
+pub const LOCAL_ONLY_ADIF_FIELDS: &[&str] = &[APP_PANCETTA_AUTO];
+
+pub(crate) fn opening_tags(started_automatically: bool) -> HashMap<String, String> {
+    let mut tags = HashMap::new();
+    if started_automatically {
+        tags.insert(APP_PANCETTA_AUTO.to_owned(), "true".to_owned());
+    }
+    tags
+}
+
+pub fn carries_auto_mark(fields: &HashMap<String, String>) -> bool {
+    fields.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case(APP_PANCETTA_AUTO) && value.eq_ignore_ascii_case("true")
+    })
+}
+
+/// ADIF field names under which imported QSL status is kept in `QsoMetadata::tags`.
 const QSL_SENT_FIELD: &str = "QSL_SENT";
 const QSL_RCVD_FIELD: &str = "QSL_RCVD";
 
@@ -664,7 +681,8 @@ impl AdifProcessor {
         Ok(())
     }
 
-    /// Convert QSO metadata to ADIF QSO structure
+    /// Convert QSO metadata to the local ADIF record, including local-only fields.
+    /// Use `qso_to_shared_adif` for records sent outside the station.
     pub fn qso_to_adif(
         &self,
         metadata: &QsoMetadata,
@@ -804,6 +822,26 @@ impl AdifProcessor {
         }
     }
 
+    /// Render an outbound ADIF record without Pancetta's local-only fields.
+    pub fn qso_to_shared_adif(
+        &self,
+        metadata: &QsoMetadata,
+        contest_info: Option<&ContestInfo>,
+    ) -> AdifQso {
+        let mut qso = self.qso_to_adif(metadata, contest_info);
+        qso.additional_fields.retain(|key, _| {
+            !LOCAL_ONLY_ADIF_FIELDS
+                .iter()
+                .any(|field| key.eq_ignore_ascii_case(field))
+        });
+        qso.field_types.retain(|key, _| {
+            !LOCAL_ONLY_ADIF_FIELDS
+                .iter()
+                .any(|field| key.eq_ignore_ascii_case(field))
+        });
+        qso
+    }
+
     /// Convert ADIF QSO to QSO metadata
     pub fn adif_to_qso(&self, adif_qso: &AdifQso) -> QsoMetadata {
         let frequency = adif_qso.freq * 1_000_000.0; // Convert MHz to Hz
@@ -882,7 +920,11 @@ impl AdifProcessor {
             adif_field_types: adif_qso.field_types.clone(),
             notes: adif_qso.comment.clone(),
             tx_parity: None,
-            initiated_by: Default::default(),
+            initiated_by: if carries_auto_mark(&adif_qso.additional_fields) {
+                crate::states::CallInitiation::Auto
+            } else {
+                crate::states::CallInitiation::Manual
+            },
             role: Default::default(),
             call_count: 0,
             first_call_at: None,
@@ -1656,6 +1698,10 @@ impl fmt::Display for AdifField {
         write!(f, "<{}:{}>{}", self.name, self.length, self.value)
     }
 }
+
+#[cfg(test)]
+#[path = "adif/tests/local_only_fields_tests.rs"]
+mod local_only_fields_tests;
 
 #[cfg(test)]
 #[path = "adif/tests/stored_timestamp_bytes_tests.rs"]

@@ -361,6 +361,64 @@ impl QsoManager {
         remote_origin: bool,
         remote_client_key_id: Option<String>,
     ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
+        self.respond_to_caller_inner(
+            target,
+            frequency,
+            dx_parity,
+            step,
+            our_snr_of_them,
+            their_report,
+            partner_freq,
+            remote_origin,
+            remote_client_key_id,
+            false,
+        )
+        .await
+    }
+
+    /// Answer a direct caller without an operator action. Keep Manual initiation
+    /// for existing keep-calling and duplicate-gate behavior.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn respond_to_caller_automatically(
+        &self,
+        target: String,
+        frequency: f64,
+        dx_parity: Option<pancetta_core::slot::SlotParity>,
+        step: pancetta_core::ResponseStep,
+        our_snr_of_them: Option<f32>,
+        their_report: Option<i8>,
+        partner_freq: Option<f64>,
+    ) -> Result<QsoId, QsoManagerError> {
+        self.respond_to_caller_inner(
+            target,
+            frequency,
+            dx_parity,
+            step,
+            our_snr_of_them,
+            their_report,
+            partner_freq,
+            false,
+            None,
+            true,
+        )
+        .await
+        .map(|(id, _)| id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn respond_to_caller_inner(
+        &self,
+        target: String,
+        frequency: f64,
+        dx_parity: Option<pancetta_core::slot::SlotParity>,
+        step: pancetta_core::ResponseStep,
+        our_snr_of_them: Option<f32>,
+        their_report: Option<i8>,
+        partner_freq: Option<f64>,
+        remote_origin: bool,
+        remote_client_key_id: Option<String>,
+        started_automatically: bool,
+    ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
         use pancetta_core::ResponseStep;
 
         // Resolve the decoder's bracketed spelling before Grid delegation,
@@ -390,6 +448,7 @@ impl QsoManager {
                     partner_freq,
                     remote_origin,
                     remote_client_key_id,
+                    started_automatically,
                 )
                 .await;
         }
@@ -640,7 +699,7 @@ impl QsoManager {
             },
             their_state: None,
             contest_info: None,
-            tags: HashMap::new(),
+            tags: crate::adif::opening_tags(started_automatically),
             adif_field_types: HashMap::new(),
             notes: None,
             tx_parity,

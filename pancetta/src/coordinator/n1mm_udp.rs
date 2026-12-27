@@ -6,8 +6,8 @@
 //! appendix (<https://n1mmwp.hamdocs.com/appendices/external-udp-broadcasts/>).
 //!
 //! The datagram is built from the same `AdifQso` record that goes into
-//! `qsos.adi` (`AdifProcessor::qso_to_adif` with the station power and
-//! attribution settings), so call, band, reports, grid, zone and comment are
+//! `qsos.adi` minus `LOCAL_ONLY_ADIF_FIELDS` (`AdifProcessor::qso_to_shared_adif`
+//! with the station power and attribution settings), so call, band, reports, grid, zone and comment are
 //! never formatted a second way. `<power>` is always empty: in N1MM it is the
 //! worked station's power, which Pancetta does not know; our own watts stay in
 //! ADIF `TX_PWR` (PAN-444). `QsoCompleted` is emitted only once the
@@ -99,9 +99,8 @@ fn xml_text(raw: &str) -> String {
 
 /// Build the `<contactinfo>` document for one logged QSO.
 ///
-/// `adif` must be the record `qso_to_adif` produced for `metadata`; the
-/// reports, grid, zone and comment come from it so the datagram matches
-/// `qsos.adi`.
+/// `adif` must be the shared record `qso_to_shared_adif` produced for
+/// `metadata`. Its reports, grid, zone and comment match `qsos.adi`.
 pub(crate) fn contactinfo_xml(
     metadata: &QsoMetadata,
     adif: &AdifQso,
@@ -257,7 +256,7 @@ pub(crate) fn start_n1mm_udp_emitter(
                 Ok(QsoEvent::QsoCompleted {
                     qso_id, metadata, ..
                 }) => {
-                    let adif = processor.qso_to_adif(&metadata, metadata.contest_info.as_ref());
+                    let adif = processor.qso_to_shared_adif(&metadata, metadata.contest_info.as_ref());
                     match contactinfo_xml(&metadata, &adif) {
                         Ok(xml) => match socket.send_to(xml.as_bytes(), destination).await {
                             Ok(_) => debug!(

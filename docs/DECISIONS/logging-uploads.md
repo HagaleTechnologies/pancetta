@@ -308,3 +308,5 @@ When nobody answers, the operator cannot tell a dead band from a transmit proble
 - **Distances.** Computed once per reply from the station grid. An invalid grid, or the shipped `AA00aa`, gives unknown distances.
 
 External step: the operator enables it on the station, calls CQ for a cycle, waits for the next five-minute check, presses `Shift+Y`, and compares the list with pskreporter.info for the same callsign.
+
+**Automatic-contact mark (PAN-576, 2026-12).** A creation-time tag marks autonomous CQs, autonomous calls and automatic answers to direct callers. It is not inferred from `initiated_by`, because stored rows and the PAN-441 fixture can read as `Auto` despite having no mark. The automatic answer keeps `CallInitiation::Manual` for its existing call behavior. Import maps a true mark back to `Auto` and an absent mark to `Manual`. `qso_to_shared_adif` strips the mark for the upload subscriber, WSJT-X LoggedADIF and N1MM; HOUND and CONTEST fields still upload.
