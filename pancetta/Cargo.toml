@@ -39,6 +39,9 @@ geographiclib-rs = { workspace = true }
 
 # HTTP server and WebSocket upgrade (remote_gateway)
 axum = { workspace = true }
+# PAN-612: the gateway's bounded accept loop (http1 builder with a timer)
+hyper = { version = "1.11", features = ["server", "http1"] }
+hyper-util = { version = "0.1.20", features = ["tokio", "server", "http1", "service"] }
 subtle = "2.6"
 
 # Station-agent transport adapters (relay WebSocket + pairing HTTP)

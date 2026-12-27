@@ -17752,11 +17752,19 @@ impl LdpcDecoder {
     /// IDENTICAL per-iteration transition a flat run would — the
     /// mathematical basis of the continuation-equivalence guarantee
     /// (`bp_continuation_equals_flat_run`).
-    fn layered_bp_sweep(
+    fn layered_bp_sweep(&self, total: &mut [f32; 174], c2v: &mut [[f32; 7]; 83]) {
+        if self.pade_atanh {
+            self.layered_bp_sweep_with::<true>(total, c2v);
+        } else {
+            self.layered_bp_sweep_with::<false>(total, c2v);
+        }
+    }
+
+    #[inline(always)]
+    fn layered_bp_sweep_with<const PADE: bool>(
         &self,
         total: &mut [f32; 174],
         c2v: &mut [[f32; 7]; 83],
-        atanh_fn: fn(f32) -> f32,
     ) {
         let num_checks = self.parity_check_matrix.num_checks;
         for check_idx in 0..num_checks {
@@ -17783,7 +17791,12 @@ impl LdpcDecoder {
                                 product *= th;
                             }
                         }
-                        let new_msg = 2.0 * atanh_fn(product);
+                        let atanh = if PADE {
+                            fast_atanh_pade_piecewise(product)
+                        } else {
+                            fast_atanh(product)
+                        };
+                        let new_msg = 2.0 * atanh;
                         let var_idx = connected_vars[target_pos];
                         total[var_idx] += new_msg - c2v[check_idx][target_pos];
                         c2v[check_idx][target_pos] = new_msg;
@@ -17890,7 +17903,7 @@ impl LdpcDecoder {
             // beliefs (~2x convergence vs flooding). `v2c` is unused here.
             let mut total = output_llrs;
             for iteration in 0..self.max_iterations {
-                self.layered_bp_sweep(&mut total, &mut c2v, atanh_fn);
+                self.layered_bp_sweep(&mut total, &mut c2v);
                 output_llrs = total;
 
                 // Check convergence BEFORE recording the trajectory row:
@@ -18100,12 +18113,6 @@ impl LdpcDecoder {
         cont: &mut BpContinuation,
         additional_iters: usize,
     ) -> ([f32; 174], Option<Box<[[f32; 174]; 25]>>, (u8, f32)) {
-        let atanh_fn: fn(f32) -> f32 = if self.pade_atanh {
-            fast_atanh_pade_piecewise
-        } else {
-            fast_atanh
-        };
-
         let mut total = cont.total;
         let mut c2v = cont.c2v;
         let floor_done = cont.floor_iters_done;
@@ -18113,7 +18120,7 @@ impl LdpcDecoder {
         let mut trajectory: Option<Box<[[f32; 174]; 25]>> = None;
 
         for local_iter in 0..additional_iters {
-            self.layered_bp_sweep(&mut total, &mut c2v, atanh_fn);
+            self.layered_bp_sweep(&mut total, &mut c2v);
             let global_iter = floor_done + local_iter; // 0-indexed, matches a flat run's `iteration`
 
             if self.check_syndrome_fast(&total) {
@@ -32379,3 +32386,7 @@ mod ft4_sweep_budget_tests;
 #[cfg(test)]
 #[path = "decoder/tests/sweep_tones_tests.rs"]
 mod sweep_tones_tests;
+
+#[cfg(test)]
+#[path = "decoder/tests/bp_sweep_identity_tests.rs"]
+mod bp_sweep_identity_tests;
