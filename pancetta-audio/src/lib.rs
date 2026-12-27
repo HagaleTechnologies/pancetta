@@ -1,14 +1,12 @@
 //! # pancetta-audio
 //!
-//! Real-time audio I/O via cpal with sub-millisecond latency.
+//! Real-time audio I/O via cpal for the Pancetta station.
 //!
-//! This crate provides the critical real-time audio infrastructure that must
-//! achieve sub-millisecond latency for the Pancetta project to be viable.
-//! It captures audio from the system sound card and pushes raw samples to
-//! the DSP pipeline via a lock-free ring buffer.
+//! This crate captures audio from the system sound card and pushes raw
+//! samples to the DSP pipeline via a lock-free ring buffer.
 //!
 //! ## Data Flow
-//! hardware audio device -> **pancetta-audio** -> coordinator DSP worker (raw f32 samples via crossbeam channel)
+//! hardware audio device -> **pancetta-audio** -> coordinator DSP worker (raw f32 samples)
 //!
 //! ## Key Types
 //! - [`AudioManager`] -- top-level audio I/O lifecycle manager
@@ -22,16 +20,12 @@
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(dead_code, unused_imports)]
 
 pub mod converter;
 pub mod device;
 pub mod error;
 pub mod latency;
 pub mod manager;
-pub mod message_bus_integration;
-pub mod processor;
-pub mod realtime;
 pub mod ringbuffer_comm;
 pub mod stream;
 
@@ -43,8 +37,5 @@ pub use manager::{
     AudioCommand, AudioManager, AudioManagerConfig, AudioManagerStats, AudioMessage, OutputMark,
     QueuedOutput,
 };
-pub use message_bus_integration::*;
-pub use processor::*;
-pub use realtime::*;
 pub use ringbuffer_comm::*;
 pub use stream::*;
