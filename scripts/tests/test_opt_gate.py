@@ -571,6 +571,23 @@ class Identity(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn("ldpc base 100 / head 5", out.stdout)
 
+    def test_bp_early_stop_may_differ_between_sides(self):
+        # PAN-585: the --bp-early-stop kill switch is a config variant, like
+        # ldpc_iterations; sides differing only on it pass identity.
+        with open(self.base_path) as f:
+            base = json.load(f)
+        base["config"]["bp_early_stop"] = True
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+
+        def mutate(d):
+            d["config"]["bp_early_stop"] = False
+
+        self.rewrite_head(mutate)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("RESULT: PASS", out.stdout)
+
 
 class Report(unittest.TestCase):
     def setUp(self):
@@ -687,6 +704,35 @@ class Report(unittest.TestCase):
         self.assertIn("sweep success trial ordinals: 21:1", out.stdout)
         self.assertIn("[6,2]=1", out.stdout)
         self.assertIn("sweeps started 21", out.stdout)
+
+    def test_counters_render_failed_iterations(self):
+        # PAN-585: bp_failed_iterations renders in the counters block; JSON
+        # from a collector that predates it renders n/a.
+        counters = {
+            "bp_converged_at": [0] * 256,
+            "bp_not_converged": 3,
+            "bp_continuations": 1,
+            "bp_failed_iterations": 412,
+            "sweeps_started": 21,
+            "sweep_success": [[0] * 3 for _ in range(7)],
+            "sweep_success_trial": [0] * 21,
+        }
+        old = {k: v for k, v in counters.items() if k != "bp_failed_iterations"}
+        base = run_file(label="base", counters=counters)
+        head = run_file(label="head", counters=old)
+        for r in (base, head):
+            r["config"]["counters"] = "on"
+        with open(self.base_path, "w") as f:
+            json.dump(base, f)
+        with open(self.head_path, "w") as f:
+            json.dump(head, f)
+        out = self.compare()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        base_block = out.stdout.split("counters (base, unlimited) BP runs histogram:\n")[1]
+        base_block = base_block.split("counters (head")[0]
+        self.assertIn("    failed iterations: 412\n", base_block)
+        head_block = out.stdout.split("counters (head, unlimited) BP runs histogram:\n")[1]
+        self.assertIn("    failed iterations: n/a\n", head_block.split("sweeps started")[0])
 
     def test_counters_unavailable_side(self):
         counters = {
@@ -935,6 +981,62 @@ class Runner(unittest.TestCase):
             if s["kind"] == "build":
                 self.assertNotIn("--features", s["command"])
 
+    def test_run_dry_run_pre_pan585_base_builds_collector_with_cfg(self):
+        # PAN-585: the copied collector names library items a pre-PAN-585
+        # base lacks, so that base builds it with the gate's cfg (through
+        # `cargo rustc`, the collector alone); the head builds plainly.
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        builds = {s["side"]: s for s in self.steps(out) if s["kind"] == "build"}
+        self.assertEqual(builds["base"]["cfgs"], [opt_gate.PRE_PAN585_CFG])
+        self.assertTrue(builds["base"]["command"].startswith("cargo rustc "))
+        self.assertTrue(
+            builds["base"]["command"].endswith(
+                "--features decode-counters -- --cfg opt_profile_pre_pan585"
+            ),
+            builds["base"]["command"],
+        )
+        self.assertEqual(builds["head"]["cfgs"], [])
+        self.assertTrue(builds["head"]["command"].startswith("cargo build "))
+        # Once the base's library carries the PAN-585 API, no cfg.
+        api = os.path.join(self.root, opt_gate.PAN585_API_FILE)
+        os.makedirs(os.path.dirname(api), exist_ok=True)
+        with open(api, "w") as f:
+            f.write(f'{opt_gate.PAN585_API_MARKER}: &str = "end";\n')
+        for args in (["add", "-A"], ["commit", "-q", "-m", "api"]):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
+        builds = {s["side"]: s for s in self.steps(out) if s["kind"] == "build"}
+        self.assertEqual(builds["base"]["cfgs"], [])
+        self.assertTrue(builds["base"]["command"].startswith("cargo build "))
+
+    def test_run_refuses_a_base_with_part_of_the_pan585_api(self):
+        # An unmerged PAN-585 commit has the counter but not the probe end
+        # line: neither build path fits it, so the gate refuses it rather
+        # than drop the early-stop switch it does have.
+        api = os.path.join(self.root, opt_gate.PAN585_API_FILE)
+        os.makedirs(os.path.dirname(api), exist_ok=True)
+        with open(api, "w") as f:
+            f.write(f"pub {opt_gate.PAN585_FIRST_MARKER}: u64,\n")
+        for args in (["add", "-A"], ["commit", "-q", "-m", "partial"]):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+        out = self.dry_run(["--counters"])
+        self.assertEqual(out.returncode, 2, out.stderr + out.stdout)
+        self.assertIn("part of the PAN-585 collector API", out.stderr + out.stdout)
+
+    def test_build_command_passes_cfg_to_the_collector_only(self):
+        self.assertEqual(
+            opt_gate.build_command(["decode-counters"], ["x"]),
+            ["cargo", "rustc", "--release", "--locked", "-p", "pancetta-ft8",
+             "--example", "opt_profile", "--features", "decode-counters", "--", "--cfg", "x"],
+        )
+        self.assertEqual(
+            opt_gate.build_command([], []),
+            ["cargo", "build", "--release", "--locked", "-p", "pancetta-ft8",
+             "--example", "opt_profile"],
+        )
+
     def test_run_dry_run_alternates_base_and_head(self):
         out = self.dry_run()
         sides = [s["side"] for s in self.steps(out) if s["kind"] == "run"]
@@ -1000,6 +1102,18 @@ class EveryRun(unittest.TestCase):
         out = self.compare([b1], [h1, h2])
         self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
         self.assertIn("head side disagree on config ldpc_iterations", out.stderr)
+
+    def test_bp_early_stop_fixed_within_one_side(self):
+        b1 = self.write("b1.json", run_file(label="base"))
+        h1_data = run_file(label="head")
+        h1_data["config"]["bp_early_stop"] = False
+        h2_data = run_file(label="head")
+        h2_data["config"]["bp_early_stop"] = True
+        h1 = self.write("h1.json", h1_data)
+        h2 = self.write("h2.json", h2_data)
+        out = self.compare([b1], [h1, h2])
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("head side disagree on config bp_early_stop", out.stderr)
 
     def test_snr_drift_in_a_later_unlimited_run_is_refused(self):
         same = [entry("CQ RT4S LO36", -10.0, 1500.0)]
