@@ -27,7 +27,11 @@ case "$1 $2" in
       [[ -z ${STUB_PAUSE_ON_ARM:-} ]] || touch "$STUB_STATE/repaused" "$STUB_STATE/queued"
     fi
     echo '{}' ;;
-  'issue create'|'issue edit'|'issue close'|'issue comment'|'label create') echo '{}' ;;
+  'issue create')
+    # gh exits 4 when it holds no usable credential; the shepherd must not read that as success.
+    [[ -z ${STUB_FAIL_ISSUE_CREATE:-} ]] || { echo 'stub: issue create failed' >&2; exit "$STUB_FAIL_ISSUE_CREATE"; }
+    echo '{}' ;;
+  'issue edit'|'issue close'|'issue comment'|'label create') echo '{}' ;;
   'api graphql')
     if [[ $args == *'dequeuePullRequest('* ]]; then
       touch "$STUB_STATE/dequeued"; echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'
