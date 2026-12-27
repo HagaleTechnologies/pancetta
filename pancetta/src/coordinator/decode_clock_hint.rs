@@ -213,3 +213,11 @@ mod reset_tests;
 #[cfg(test)]
 #[path = "decode_clock_hint/tests/known_timing_tests.rs"]
 mod known_timing_tests;
+
+#[cfg(test)]
+#[path = "decode_clock_hint/tests/replay_gate_tests.rs"]
+mod replay_gate_tests;
+
+#[cfg(test)]
+#[path = "decode_clock_hint/tests/audio_recovery_reset_tests.rs"]
+mod audio_recovery_reset_tests;

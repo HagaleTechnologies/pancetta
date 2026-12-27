@@ -257,4 +257,4 @@ Station health alerts only observe. `HealthSources::read` loads five values (`ri
 <a id="i51"></a>
 ### I51. Decode clock hint (PAN-578)
 
-The decode clock hint only observes live FT8 decodes after the false-positive filter. It writes only its own table, never `ClockSkewShared`, a TX-gate input, the slot clock or TX timing. `ReadinessSources::snapshot` carries it only while SNTP status is `NotMonitored` or `Unreachable`. It is a Warning, never a Blocker or a health-alert input. `display_only_guard_tests.rs` and `sntp_result_wins_over_the_decode_hint` enforce this.
+The decode clock hint only observes live FT8 decodes after the false-positive filter. It writes only its own table, never `ClockSkewShared`, a TX-gate input, the slot clock or TX timing. `ReadinessSources::snapshot` carries it only while SNTP status is `NotMonitored` or `Unreachable`. It is a Warning, never a Blocker or a health-alert input. `display_only_guard_tests.rs`, `replay_gate_tests.rs` and `sntp_result_wins_over_the_decode_hint` enforce this.
