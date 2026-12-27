@@ -55,6 +55,37 @@
   figures show it. `sweep_tones_tests::real_sweep_shares_bins_and_counts_every_trial`
   pins 7 shared reuses per FT8 sweep.
 
+- PAN-585: a global LDPC iteration cap fails the gate on SNR before it
+  fails on decodes. A cut late convergence lets another candidate or
+  sweep position win the same text, and its SNR estimate moves by whole
+  dB (0.72 dB at cap 50, 2.33 dB at cap 25 on the fixtures), so the
+  0.1 dB rule is the binding one for any early-stop rule.
+- PAN-585: early-stop thresholds are protocol-specific and counting-scheme
+  specific. FT4 late convergers sit higher than FT8's, and a table fitted
+  by counting unsatisfied checks every iteration cuts dozens of converged
+  attempts when the decoder only counts at checkpoints. Refit with
+  `PANCETTA_BP_PROBE_OUT=<file> opt_profile --bp-early-stop off ...` and
+  `scripts/bp_early_stop_refit.py`, never by hand. Fit on off-air
+  attempts too: the FT4 table fitted on synthetic signals passed every
+  synthetic gate, then lost a native decode off air, so FT4 has no rule
+  (PAN-658 refits it).
+- PAN-585: `bp_not_converged x 100` was never a measured iteration count
+  (the PAN-585 ticket's 5,431,100 is exactly that product). Use the
+  counters' `failed iterations:` line (`bp_failed_iterations`), which sums
+  what each failed attempt actually ran.
+- PAN-585: `opt_gate.py run --base <rev>` copies the head's collector into
+  the base worktree, so a collector that names a new library item cannot
+  build against an older base. PAN-585's items (`Ft8Config::bp_early_stop`,
+  the BP probe, `bp_failed_iterations`) sit behind
+  `cfg(opt_profile_pre_pan585)`, which the gate passes through
+  `cargo rustc` when the base has none of them; a base with only part
+  (an unmerged PAN-585 commit) is refused. A later
+  collector that names a new library item needs the same: a marker the
+  gate checks and a cfg that leaves the item out.
+- PAN-585: a BP probe file is complete only when it ends with
+  `end,<runs>`. A failed write leaves a prefix whose last row can still
+  parse; the collector exits 1 and the refit refuses the file.
+
 - PAN-587: a successful fallback sweep decodes at about five of its 21
   positions (13-15 % at exactly one), and the decode it delivers comes
   from the earliest in sweep order, the early edge of that block. A

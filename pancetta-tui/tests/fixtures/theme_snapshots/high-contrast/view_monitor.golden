@@ -45,7 +45,7 @@ r20 |│##:##:## -#   +#.#  +####  → W#AW       ---   ---    N#CALL W#AW R-## 
 r20 s 0+1 Gray/Black/- 1+8 Black/LightGreen/BOLD 9+1 White/Black/- 10+4 Black/LightGreen/BOLD 14+1 White/Black/- 15+5 Black/LightGreen/BOLD 20+1 White/Black/- 21+6 Black/LightGreen/BOLD 27+1 White/Black/- 28+12 Black/LightGreen/BOLD 40+1 White/Black/- 41+5 Black/LightGreen/BOLD 46+1 White/Black/- 47+6 Black/LightGreen/BOLD 53+1 White/Black/- 54+45 Black/LightGreen/BOLD 99+1 Gray/Black/-
 r21 |│##:##:## -#   +#.#  +####  → G#KHF      ---   ---    N#CALL G#KHF IO##                            │|
 r21 s 0+1 Gray/Black/- 1+8 Black/LightGreen/BOLD 9+1 White/Black/- 10+4 Black/LightGreen/BOLD 14+1 White/Black/- 15+5 Black/LightGreen/BOLD 20+1 White/Black/- 21+6 Black/LightGreen/BOLD 27+1 White/Black/- 28+12 Black/LightGreen/BOLD 40+1 White/Black/- 41+5 Black/LightGreen/BOLD 46+1 White/Black/- 47+6 Black/LightGreen/BOLD 53+1 White/Black/- 54+45 Black/LightGreen/BOLD 99+1 Gray/Black/-
-r22 |│##:##:## -##  +#.#  +####  ● W#AW       ---   ---    CQ W#AW FN##                                 │|
+r22 |│##:##:## -##  +#.#  +####  ● W#AW       FN##  ####   CQ W#AW FN##                                 │|
 r22 s 0+9 Gray/Black/- 9+1 White/Black/- 10+4 LightRed/Black/BOLD 14+14 White/Black/- 28+12 LightGreen/Black/BOLD|UNDERLINED 40+14 White/Black/- 54+45 Cyan/Black/BOLD 99+1 Gray/Black/-
 r23 |│##:##:## TX   +#.#  +####  » TX         ---   ---    CQ N#CALL FN##                               │|
 r23 s 0+9 Gray/Black/- 9+1 White/Black/- 10+4 Black/LightRed/BOLD 14+14 White/Black/- 28+12 Black/LightRed/BOLD 40+14 White/Black/- 54+45 Black/LightRed/BOLD 99+1 Gray/Black/-

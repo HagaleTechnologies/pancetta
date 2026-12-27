@@ -411,6 +411,7 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | Wavelog upload | Implemented, *Unreleased* | Opt-in. Mock server only; real-server check pending. Durable outbox, private-target rule, no redirects; `pancetta doctor` dry-run check. Needs Wavelog 3.1.0 or later (API v2) | [upload clients](pancetta-dx/src/qso_upload.rs), [upload outbox](pancetta/src/coordinator/upload_outbox.rs) |
 | eQSL upload | Experimental | Field mapping and request form still need a live-account check | [upload clients](pancetta-dx/src/qso_upload.rs) |
 | TUI QRZ station lookup | Implemented, *Unreleased* | Shift+L looks up the focused callsign with configured XML credentials. Name, QTH, grid and entity appear in the station card; results are cached for the session with a two-second network deadline. Mock-tested; live-account qualification pending | [lookup handler](pancetta/src/coordinator/qrz_lookup.rs) |
+| Station card heading | Implemented, *Unreleased* | PAN-577: the station card shows the short-path heading in whole degrees (0-359) after the distance for a station that sent a grid, measured from `[station] grid_square`; none without a grid or while the grid is the placeholder `AA00aa`. Unit-tested; not yet checked on a real terminal | [station card](pancetta-tui/src/ui/station_card.rs) |
 | Screen-reader plain mode (`--plain`) | Implemented, *Unreleased* | PAN-571: calling, CQ, band change, status and stop only; tested with scripted input and captured output; no screen-reader user trial yet | [plain front end](pancetta-tui/src/plain.rs), [process tests](pancetta/tests/plain_mode.rs) |
 | Band Activity filter | Implemented, *Unreleased* | n shows only needed, not-worked-on-this-band or CQ rows; Shift+N matches part of a call, grid or entity; Esc clears. The title shows the filter and shown/total. Display only: autonomous mode, alerts, spots, logging and the UDP feed still see every decode. Not yet checked on a real terminal | [filter](pancetta-tui/src/band_filter.rs) |
 | TUI themes | Implemented, *Unreleased* | Dark (unchanged), Light and HighContrast palettes selected by `[ui] theme` or `[ui.accessibility] high_contrast`; restart required. Contrast checked by tests on the xterm default palette; not yet checked on a real terminal | [theme tokens](pancetta-tui/src/theme.rs) |
@@ -472,6 +473,10 @@ Honest gaps, so you can judge whether it fits your station:
 - **The decoder cost gate** (`python3 scripts/opt_gate.py run`, PAN-582)
   is local-only too, excluded from CI and unsupported; only its example
   and guard test compile in CI.
+  PAN-585 added the collector's `--bp-early-stop on|off` switch, the
+  counters' failed-iteration total and the `PANCETTA_BP_PROBE_OUT` probe
+  that `scripts/bp_early_stop_refit.py` refits the LDPC early-stop
+  thresholds from.
 - **The live-air recall tool** (`python3 scripts/live_recall.py`, PAN-533)
   scores the shipped decode pipeline against `jt9 -8 -d 3` truth on
   recorded off-air windows and splits the misses by stage. It is
