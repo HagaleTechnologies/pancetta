@@ -351,6 +351,7 @@ fn maintenance_commands_and_wav_playback_run_beside_a_station() {
 
     let runs: Vec<(&str, Vec<OsString>)> = vec![
         ("export", vec!["export".into()]),
+        ("stats", vec!["stats".into()]),
         (
             "import --dry-run",
             vec!["import".into(), "--dry-run".into(), adif.clone().into()],

@@ -4,7 +4,7 @@
 //!
 //! A comprehensive QSO (contact) management and logging library for FT8 amateur radio communications.
 //! This library provides state machine-based QSO tracking, ADIF import/export,
-//! SQLite-based storage, and comprehensive statistics and analytics.
+//! SQLite-based storage, and logbook statistics.
 //!
 //! ## Data Flow
 //! `pancetta` coordinator (decoded FT8 messages) -> **pancetta-qso** -> `pancetta` coordinator (TX decisions)
@@ -26,7 +26,7 @@
 //! - **ADIF 3.0 Support**: Full ADIF import/export with validation and conversion
 //! - **SQLite Database**: Efficient storage with advanced querying and indexing
 //! - **Comprehensive Logging**: Automatic logging with duplicate detection and validation
-//! - **Statistics & Analytics**: Detailed QSO statistics, trends, and achievement tracking
+//! - **Logbook statistics**: worked and confirmed DXCC entities, grids and US states per band (`pancetta stats`)
 //! - **Contest Support**: Contest-specific QSO handling and tracking
 //! - **Message Exchange**: FT8 message parsing and generation with validation
 //!
@@ -70,7 +70,7 @@
 //! - [`adif`]: ADIF 3.0 format support for import/export
 //! - [`async_database`]: SQLite-based persistent storage
 //! - [`async_logger`]: QSO logging with automatic features
-//! - [`statistics`]: Comprehensive statistics and analytics
+//! - [`statistics`]: worked and confirmed totals per band, read from the ADIF logbook
 //!
 //! ## Usage Examples
 //!
@@ -104,10 +104,9 @@
 //! Use [`QsoLogger`] to export logged QSOs to ADIF.
 //! See [`async_logger`] for the full API, including `export_adif`; ADIF import is planned in [`adif_import`].
 //!
-//! ### Statistics and Analytics
+//! ### Logbook statistics
 //!
-//! Use [`QsoDatabase`] to query the SQLite log and [`StatisticsCalculator`] to derive
-//! per-band, per-DXCC, and time-series metrics. See [`statistics`] for details.
+//! [`statistics::log_stats`] counts QSOs, distinct calls, DXCC entities, grids and US states per band from a parsed ADIF logbook.
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
 #![deny(unsafe_code)]
@@ -133,7 +132,6 @@ pub use crate::priority::*;
 pub use crate::qso_manager::*;
 pub use crate::sig_reference::{ActivationReference, WorkedReference, WorkedReferenceBook};
 pub use crate::states::*;
-pub use crate::statistics::*;
 pub use crate::watchlist::*;
 
 // Module declarations
@@ -233,13 +231,6 @@ pub enum QsoError {
     Logger {
         #[from]
         source: AsyncLoggerError,
-    },
-
-    /// Statistics error
-    #[error("Statistics error: {source}")]
-    Statistics {
-        #[from]
-        source: StatisticsError,
     },
 
     /// Autonomous operator error
@@ -442,18 +433,6 @@ impl QsoSystem {
     /// Cancel a QSO
     pub async fn cancel_qso(&self, qso_id: QsoId) -> QsoResult<()> {
         Ok(self.qso_manager.cancel_qso(qso_id).await?)
-    }
-
-    /// Get comprehensive statistics (requires logger)
-    pub async fn get_statistics(&self) -> QsoResult<Option<crate::statistics::QsoStatistics>> {
-        if let Some(ref logger) = self.logger {
-            let _db_stats = logger.get_statistics().await?;
-            // Convert database stats to comprehensive statistics would require access to the database
-            // For now, return None if logger is not available with statistics calculator
-            Ok(None)
-        } else {
-            Ok(None)
-        }
     }
 
     /// Export QSOs to ADIF (requires logger)
