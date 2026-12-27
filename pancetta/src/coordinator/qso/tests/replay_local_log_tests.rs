@@ -159,7 +159,7 @@ async fn startup_adif_backup_failure_is_nonfatal() {
 
 /// Minimal manager config: a real callsign (the placeholder guard in
 /// `start_cq` rejects NOCALL/N0CALL) and a grid, everything else default.
-fn manager() -> pancetta_qso::QsoManager {
+pub(super) fn manager() -> pancetta_qso::QsoManager {
     pancetta_qso::QsoManager::new(pancetta_qso::QsoManagerConfig {
         our_callsign: "W1ABC".to_string(),
         our_grid: Some("FN42".to_string()),

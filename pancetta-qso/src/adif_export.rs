@@ -1,4 +1,4 @@
-//! ADIF export planning. Filters combine with AND: date is inclusive UTC,
+//! Shared ADIF reader and export planning. Filters combine with AND: date is inclusive UTC,
 //! band uses BAND then FREQ, mode matches MODE or SUBMODE, and callsign is a
 //! substring. Text comparisons ignore case. Unknown bands never match.
 
@@ -55,7 +55,33 @@ pub fn plan_export(
     parsed: &AdifParse,
     filter: &ExportFilter,
 ) -> ExportPlan {
-    let mut plan = ExportPlan::default();
+    let (qsos, unreadable) = read_qsos(processor, parsed);
+    let read = qsos.len();
+    let records = qsos
+        .into_iter()
+        .filter(|q| filter.matches(q))
+        .map(|q| {
+            let metadata = processor.adif_to_qso(&q);
+            let exported = processor.qso_to_adif(&metadata, metadata.contest_info.as_ref());
+            processor.qso_to_record(&exported)
+        })
+        .collect();
+    ExportPlan {
+        read,
+        records,
+        unreadable,
+    }
+}
+
+/// Every record `pancetta export` and `pancetta stats` can read, in file order,
+/// and the ones they skip: a record the parser could not read, or one
+/// without CALL or QSO_DATE.
+pub fn read_qsos(
+    processor: &AdifProcessor,
+    parsed: &AdifParse,
+) -> (Vec<AdifQso>, Vec<UnreadableRecord>) {
+    let mut qsos = Vec::new();
+    let mut unreadable = Vec::new();
     for (index, record) in parsed.records.iter().enumerate() {
         let converted = match record {
             Ok(record) => processor.record_to_qso(record).map_err(|error| {
@@ -66,25 +92,16 @@ pub fn plan_export(
             }),
             Err(error) => Err((error.call.clone(), error.error.to_string())),
         };
-        let qso = match converted {
-            Ok(qso) => qso,
-            Err((call, reason)) => {
-                plan.unreadable.push(UnreadableRecord {
-                    record_number: index + 1,
-                    call,
-                    reason,
-                });
-                continue;
-            }
-        };
-        plan.read += 1;
-        if filter.matches(&qso) {
-            let metadata = processor.adif_to_qso(&qso);
-            let exported = processor.qso_to_adif(&metadata, metadata.contest_info.as_ref());
-            plan.records.push(processor.qso_to_record(&exported));
+        match converted {
+            Ok(qso) => qsos.push(qso),
+            Err((call, reason)) => unreadable.push(UnreadableRecord {
+                record_number: index + 1,
+                call,
+                reason,
+            }),
         }
     }
-    plan
+    (qsos, unreadable)
 }
 
 #[cfg(test)]

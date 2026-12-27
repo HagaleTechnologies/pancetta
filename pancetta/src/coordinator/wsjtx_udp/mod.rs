@@ -632,7 +632,7 @@ impl super::ApplicationCoordinator {
                         match qso_ev {
                             Ok(pancetta_qso::QsoEvent::QsoCompleted { metadata, .. }) => {
                                 let adif_qso = adif_processor
-                                    .qso_to_adif(&metadata, metadata.contest_info.as_ref());
+                                    .qso_to_shared_adif(&metadata, metadata.contest_info.as_ref());
                                 match adif_processor.generate_record(&adif_qso) {
                                     Ok(record) => {
                                         let (qso_logged, logged_adif) =
@@ -1238,9 +1238,9 @@ fn format_signal_report(r: Option<pancetta_qso::SignalReport>) -> String {
 /// ADIF record with pancetta's own header. Pure — no I/O, no socket — so
 /// field mapping is exhaustively unit-tested without a running component;
 /// `adif_record` is produced by the caller via the exact same
-/// `AdifProcessor::qso_to_adif` → `generate_record` path the source-of-truth
-/// writer and the per-QSO upload subscriber use (`qso.rs`), so there is no
-/// second ADIF-formatting implementation.
+/// `AdifProcessor::qso_to_shared_adif` → `generate_record` path used by
+/// the per-QSO upload subscriber (`qso.rs`), omitting `LOCAL_ONLY_ADIF_FIELDS`
+/// from the local writer's record. There is no second ADIF formatter.
 ///
 /// Fields this task has no live source for (Comments, Name, ExchangeSent/
 /// Received, ADIFPropagationMode) are emitted empty — protocol notes §4
@@ -2763,7 +2763,7 @@ mod replay_gate_tests {
     /// agent audit log is pointed at a temp file because flipping consent
     /// through `handle_config_reload` appends `LocalConsentChanged` audit
     /// events.
-    async fn wsjtx_coordinator(mut config: Config) -> ApplicationCoordinator {
+    pub(super) async fn wsjtx_coordinator(mut config: Config) -> ApplicationCoordinator {
         config.network.station_agent.audit_log_path = Some(
             std::env::temp_dir()
                 .join(format!(
@@ -3925,3 +3925,7 @@ mod pan312_component_tests {
         replays(false, true).await;
     }
 }
+
+#[cfg(test)]
+#[path = "tests/auto_contact_mark_tests.rs"]
+mod auto_contact_mark_tests;

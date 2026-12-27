@@ -2645,7 +2645,7 @@ async fn maybe_answer_caller(
     };
 
     match qso_manager
-        .respond_to_caller(
+        .respond_to_caller_automatically(
             answer.their_call.clone(),
             tx_off,
             their_parity,
@@ -2653,8 +2653,6 @@ async fn maybe_answer_caller(
             Some(snr),
             answer.their_report,
             partner_freq,
-            false, // local decode-loop auto-answer, never remote
-            None,
         )
         .await
     {
@@ -7337,9 +7335,8 @@ mod completed_tx_grace_tests;
 /// online logbooks (ClubLog and/or QRZ Logbook and/or cqdx.io), one record per
 /// QSO.
 ///
-/// ClubLog/QRZ receive a single ADIF record rendered exactly as the
-/// source-of-truth ADIF writer renders it (`AdifProcessor::qso_to_adif` →
-/// `generate_record`), so the uploaded record matches `~/.pancetta/qsos.adi`.
+/// ClubLog/QRZ receive the local ADIF record minus `LOCAL_ONLY_ADIF_FIELDS`
+/// through `AdifProcessor::qso_to_shared_adif` → `generate_record`.
 /// cqdx.io is the operator's own first-party logbook service and takes the
 /// structured `QsoRecord` JSON its `POST /api/v1/qsos` endpoint expects (see
 /// `docs/cqdx-api-requirements.md`) — built from the same `QsoMetadata`, using
@@ -7886,9 +7883,10 @@ fn start_qso_upload_subscriber(
                     // event, so this value is not persisted (see D6).
                     station_lookup.record_completed_state(&metadata);
 
-                    // Render the single ADIF record the same way the
-                    // source-of-truth writer does.
-                    let adif_qso = processor.qso_to_adif(&metadata, metadata.contest_info.as_ref());
+                    // Render once for all outbound ADIF destinations,
+                    // omitting local-only fields.
+                    let adif_qso =
+                        processor.qso_to_shared_adif(&metadata, metadata.contest_info.as_ref());
                     let record = match processor.generate_record(&adif_qso) {
                         Ok(r) => r,
                         Err(e) => {
@@ -8508,6 +8506,10 @@ mod adif_subscriber_tests;
 #[cfg(test)]
 #[path = "qso/tests/cqdx_upload_tests.rs"]
 mod cqdx_upload_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/auto_contact_mark_tests.rs"]
+mod auto_contact_mark_tests;
 
 #[cfg(test)]
 #[path = "qso/tests/wavelog_upload_tests.rs"]

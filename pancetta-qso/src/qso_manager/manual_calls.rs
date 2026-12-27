@@ -361,6 +361,76 @@ impl QsoManager {
         remote_origin: bool,
         remote_client_key_id: Option<String>,
     ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
+        self.respond_to_caller_inner(
+            target,
+            frequency,
+            dx_parity,
+            step,
+            our_snr_of_them,
+            their_report,
+            partner_freq,
+            remote_origin,
+            remote_client_key_id,
+            false,
+        )
+        .await
+    }
+
+    /// The coordinator's automatic answer to a station that called us
+    /// directly (`maybe_answer_caller`), opened with no operator action.
+    ///
+    /// Same as [`Self::respond_to_caller_with_outcome`] with no remote origin,
+    /// except the new QSO carries the `APP_PANCETTA_AUTO` tag so the ADIF log
+    /// marks it as a contact Pancetta started itself (PAN-576). Its
+    /// `initiated_by` stays `CallInitiation::Manual`, because keep-calling,
+    /// the duplicate-gate bypass and the auto-reply emitter key on it and
+    /// must behave as they did before.
+    // Same `QsoManagerError` every `QsoManager` method returns; shrinking it is not PAN-576's.
+    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    pub async fn respond_to_caller_automatically(
+        &self,
+        target: String,
+        frequency: f64,
+        dx_parity: Option<pancetta_core::slot::SlotParity>,
+        step: pancetta_core::ResponseStep,
+        our_snr_of_them: Option<f32>,
+        their_report: Option<i8>,
+        partner_freq: Option<f64>,
+    ) -> Result<QsoId, QsoManagerError> {
+        self.respond_to_caller_inner(
+            target,
+            frequency,
+            dx_parity,
+            step,
+            our_snr_of_them,
+            their_report,
+            partner_freq,
+            false,
+            None,
+            true,
+        )
+        .await
+        .map(|(id, _)| id)
+    }
+
+    /// Body of [`Self::respond_to_caller_with_outcome`] and
+    /// [`Self::respond_to_caller_automatically`]; `started_automatically`
+    /// stamps the `APP_PANCETTA_AUTO` tag on the new QSO.
+    // Same `QsoManagerError` every `QsoManager` method returns; shrinking it is not PAN-576's.
+    #[allow(clippy::too_many_arguments, clippy::result_large_err)]
+    async fn respond_to_caller_inner(
+        &self,
+        target: String,
+        frequency: f64,
+        dx_parity: Option<pancetta_core::slot::SlotParity>,
+        step: pancetta_core::ResponseStep,
+        our_snr_of_them: Option<f32>,
+        their_report: Option<i8>,
+        partner_freq: Option<f64>,
+        remote_origin: bool,
+        remote_client_key_id: Option<String>,
+        started_automatically: bool,
+    ) -> Result<(QsoId, ManualCallOutcome), QsoManagerError> {
         use pancetta_core::ResponseStep;
 
         // Resolve the decoder's bracketed spelling before Grid delegation,
@@ -390,6 +460,7 @@ impl QsoManager {
                     partner_freq,
                     remote_origin,
                     remote_client_key_id,
+                    started_automatically,
                 )
                 .await;
         }
@@ -640,7 +711,7 @@ impl QsoManager {
             },
             their_state: None,
             contest_info: None,
-            tags: HashMap::new(),
+            tags: crate::adif::opening_tags(started_automatically),
             adif_field_types: HashMap::new(),
             notes: None,
             tx_parity,
