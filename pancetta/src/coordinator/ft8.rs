@@ -1019,6 +1019,17 @@ impl super::ApplicationCoordinator {
         // Populated post-FP-filter so the three downstream tables never
         // ingest decodes the continuity filter judged false.
         let cross_time_state = self.cross_time_state.clone();
+        let decode_clock_hint = self.decode_clock_hint.clone();
+        let audio_input_generation = self.audio_input_generation.clone();
+        let clock_events = self.slot_clock_events();
+
+        // PAN-578 / I51: `--replay` feeds recorded WAVs through this same
+        // decode loop, and replay leaves the SNTP monitor off, so an
+        // unconditional observation would let a recording's timing claim the
+        // current clock is wrong. The hint observes live decodes only.
+        // Captured once at thread start: `replay_path` never changes at
+        // runtime.
+        let replay_mode = self.replay_mode();
 
         // hb-237: cross-sequence A7 callsign cache. Populated post-FP-filter
         // so the cache only ever ingests trusted callsigns; the trust-gate
@@ -2169,6 +2180,19 @@ impl super::ApplicationCoordinator {
                         // `fp_filter_snapshot` (PAN-290): one read of the
                         // lock per window, so the gate matches the filter
                         // that actually ran on these decodes.
+                        // PAN-578 / I51: observe only accepted live decodes.
+                        if !replay_mode {
+                            let hint_context = super::decode_clock_hint::window_context(
+                                dial_hz,
+                                last_protocol,
+                                &audio_input_generation,
+                                &clock_events,
+                            );
+                            decode_clock_hint
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .observe_window(hint_context, &decoded_messages, Instant::now());
+                        }
                         for decoded_msg in &decoded_messages {
                             let parity_u8 = decoded_msg.slot_parity.map(|p| match p {
                                 pancetta_core::slot::SlotParity::Even => 0u8,

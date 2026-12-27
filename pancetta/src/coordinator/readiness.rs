@@ -13,12 +13,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use pancetta_tui::readiness::{
-    ClockState, NeedListHealth, StationReadiness, TxMuteCause as TuiTxMuteCause, UploadIssue,
-    UploadIssueKind,
+    ClockState, DecodeClockHint, NeedListHealth, StationReadiness, TxMuteCause as TuiTxMuteCause,
+    UploadIssue, UploadIssueKind,
 };
 
+use super::decode_clock_hint::{ClockHintEstimate, SharedDecodeClockHint};
 use super::tx::{self, TxMuteCause};
 use super::upload_outbox::{clip, OutboxTiming, UploadHealth};
 use crate::clock_skew::{ClockSkewShared, ClockStatus};
@@ -43,6 +45,7 @@ pub(crate) struct ReadinessSources {
     data_mode: pancetta_hamlib::DataModeReadiness,
     ptt_off_unconfirmed: Arc<AtomicBool>,
     clock_skew: ClockSkewShared,
+    decode_clock_hint: SharedDecodeClockHint,
     degraded_summary: Arc<Mutex<Option<String>>>,
     /// PAN-57: the upload worker's state.
     upload_health: Arc<Mutex<UploadHealth>>,
@@ -73,6 +76,7 @@ impl ReadinessSources {
             data_mode: c.message_bus.data_mode.clone(),
             ptt_off_unconfirmed: c.ptt_off_unconfirmed.clone(),
             clock_skew: c.clock_skew.clone(),
+            decode_clock_hint: c.decode_clock_hint.clone(),
             degraded_summary: c.degraded_summary.clone(),
             upload_health: c.upload_health.clone(),
             audit: c.audit_log(),
@@ -114,6 +118,20 @@ impl ReadinessSources {
                 .unwrap_or_else(PoisonError::into_inner),
         );
         let degraded = compose_degraded(supervisor, self.audit.health().unavailable);
+        let clock_status = self.clock_skew.status();
+        let estimate = self
+            .decode_clock_hint
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .evaluate(Instant::now());
+        let decode_clock_hint = if matches!(
+            clock_status,
+            ClockStatus::NotMonitored | ClockStatus::Unreachable
+        ) {
+            estimate.map(tui_decode_clock_hint)
+        } else {
+            None
+        };
         StationReadiness {
             autonomous_config_disabled: !self.autonomous_config_enabled.load(Ordering::Acquire),
             tx_mute_causes,
@@ -121,7 +139,8 @@ impl ReadinessSources {
                 .audio_output_reopen_exhausted
                 .load(Ordering::Acquire),
             ptt_off_unconfirmed: self.ptt_off_unconfirmed.load(Ordering::Acquire),
-            clock: tui_clock_state(self.clock_skew.status()),
+            clock: tui_clock_state(clock_status),
+            decode_clock_hint,
             degraded,
             rf_no_decode,
             input_silent,
@@ -133,6 +152,13 @@ impl ReadinessSources {
             ),
             cqdx_grid_needs: tui_need_list_health(&self.cached_lookup.grid_need_list()),
         }
+    }
+}
+
+pub(super) fn tui_decode_clock_hint(estimate: ClockHintEstimate) -> DecodeClockHint {
+    DecodeClockHint {
+        offset_ds: (estimate.offset_s * 10.0).round().clamp(-999.0, 999.0) as i16,
+        stations: estimate.stations.min(u16::MAX as usize) as u16,
     }
 }
 
@@ -311,6 +337,9 @@ mod tests {
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
             ptt_off_unconfirmed: Arc::new(AtomicBool::new(false)),
             clock_skew: ClockSkewShared::new(),
+            decode_clock_hint: Arc::new(Mutex::new(
+                super::super::decode_clock_hint::DecodeClockHint::default(),
+            )),
             degraded_summary: Arc::new(Mutex::new(None)),
             upload_health: Arc::new(Mutex::new(UploadHealth::default())),
             // Never written by these tests, so it stays healthy.
@@ -424,6 +453,7 @@ mod tests {
                 audio_output_reopen_exhausted: false,
                 ptt_off_unconfirmed: true,
                 clock: ClockState::Unreachable,
+                decode_clock_hint: None,
                 degraded: Some("dx_cluster: telnet closed".into()),
                 rf_no_decode: true,
                 input_silent: true,
@@ -760,3 +790,7 @@ mod tests {
 #[cfg(test)]
 #[path = "readiness/tests/output_reopen_limit_tests.rs"]
 mod output_reopen_limit_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/decode_clock_hint_tests.rs"]
+mod decode_clock_hint_tests;

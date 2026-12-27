@@ -253,3 +253,8 @@ The heard-by query runs only with `[network.psk_reporter.heard_by] enabled`, nev
 ### I50. Station health alerts (PAN-564)
 
 Station health alerts only observe. `HealthSources::read` loads five values (`rig_conn_state`, the coordinator's `health_audio_alive`, `audio_output_alive`, `ClockSkewShared::status` and `ptt_off_unconfirmed`) and nothing else. The alert path never stores to a TX-gate input, never takes a lock shared with the Hamlib loop or the TX worker, and never clears, delays or changes a transmit mute. Every health alert goes through `AlertDispatcher::on_health`, so the three-failure pause and `alerts.webhook.max_per_minute` apply, and its text comes only from the fixed per-condition table in `coordinator/alerts/health.rs`.
+
+<a id="i51"></a>
+### I51. Decode clock hint (PAN-578)
+
+The decode clock hint only observes live FT8 decodes after the false-positive filter. It writes only its own table, never `ClockSkewShared`, a TX-gate input, the slot clock or TX timing. `ReadinessSources::snapshot` carries it only while SNTP status is `NotMonitored` or `Unreachable`. It is a Warning, never a Blocker or a health-alert input. `display_only_guard_tests.rs`, `replay_gate_tests.rs` and `sntp_result_wins_over_the_decode_hint` enforce this.
