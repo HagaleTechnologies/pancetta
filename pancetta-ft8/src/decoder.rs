@@ -2071,11 +2071,11 @@ pub struct Ft8Config {
     /// `DecodeContext` by the four `par_try_ldpc_with_*` attempt functions
     /// (`par_try_ldpc_with_ap`, `par_try_ldpc_with_cq`,
     /// `par_try_ldpc_with_ap4_full`, `par_try_ldpc_with_recent_only`;
-    /// PAN-636). An a8 template match or a passing acceptance score drops
-    /// a decode to the fixed 0.41 AP0 floor instead. Ap5 decodes must also
-    /// clear `min_content_ap_confidence`. Default
-    /// `ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE` (0.55). A NaN floor rejects
-    /// nothing.
+    /// PAN-636). An a8 template match or a passing acceptance score lowers
+    /// the floor to the fixed 0.41 AP0 floor (or keeps this one if it is
+    /// lower). Ap5 decodes must also clear `min_content_ap_confidence`.
+    /// Default `ap::DEFAULT_MIN_AP_DECODE_CONFIDENCE` (0.55). Should be
+    /// finite: a NaN floor lets every plain AP decode through.
     pub min_ap_decode_confidence: f32,
 
     /// Stricter confidence floor for Ap5 (content-AP) decodes specifically
@@ -13188,10 +13188,15 @@ fn par_try_ldpc_with_ap(
         && matches!(ap_level, crate::ap::ApLevel::Ap3 | crate::ap::ApLevel::Ap4)
         && a8_text_matches(ap_context, &ft8_message.to_string());
 
-    let min_conf = if ap_level_num > 0 && !a8_match && !passes_acceptance {
-        min_ap_confidence
-    } else {
+    // PAN-636: a relaxed decode (a8 match or acceptance pass) never needs
+    // more confidence than a plain AP decode, even with a configured
+    // `min_ap_decode_confidence` below `MIN_DECODE_CONFIDENCE`.
+    let min_conf = if ap_level_num == 0 {
         MIN_DECODE_CONFIDENCE
+    } else if a8_match || passes_acceptance {
+        min_ap_confidence.min(MIN_DECODE_CONFIDENCE)
+    } else {
+        min_ap_confidence
     };
     if confidence < min_conf {
         return None;
@@ -13297,7 +13302,7 @@ fn par_try_ldpc_with_cq(
     let passes_acceptance = passes_acceptance_gate(ctx.acceptance_gating_enabled, acceptance_score);
 
     let min_conf = if passes_acceptance {
-        MIN_DECODE_CONFIDENCE
+        min_ap_confidence.min(MIN_DECODE_CONFIDENCE)
     } else {
         min_ap_confidence
     };
@@ -13422,7 +13427,7 @@ fn par_try_ldpc_with_ap4_full(
     let min_conf = if !a8_match && !passes_acceptance {
         min_ap_confidence
     } else {
-        MIN_DECODE_CONFIDENCE
+        min_ap_confidence.min(MIN_DECODE_CONFIDENCE)
     };
     if confidence < min_conf {
         return None;
@@ -13556,7 +13561,7 @@ fn par_try_ldpc_with_recent_only(
     const MIN_DECODE_CONFIDENCE: f32 = 0.41;
     const SCRUTINY_THRESHOLD: f32 = 0.65;
     let min_conf = if passes_acceptance {
-        MIN_DECODE_CONFIDENCE
+        min_ap_confidence.min(MIN_DECODE_CONFIDENCE)
     } else {
         min_ap_confidence
     };

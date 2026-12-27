@@ -47,9 +47,10 @@ pub(crate) const DEFAULT_MIN_AP_DECODE_CONFIDENCE: f32 = 0.55;
 
 /// Process-global count of Ap5 (content-hypothesis) decode attempts
 /// actually entered — one increment per content hypothesis passed to
-/// `par_try_ldpc_with_ap` with `ApLevel::Ap5(_)` in the Ap5 "last resort"
-/// block of `decoder.rs`'s `par_try_ap_decode_hypotheses`. Exists so the Task 7 eval
-/// harness (`pancetta-research/examples/ap5_content_recall_fp_sweep.rs`)
+/// `par_try_ldpc_with_ap` with `ApLevel::Ap5(_)` in the Ap5 "last
+/// resort" block of `decoder.rs`'s `par_try_ap_decode_hypotheses`. Exists
+/// so the Task 7 eval harness
+/// (`pancetta-research/examples/ap5_content_recall_fp_sweep.rs`)
 /// can prove Ap5 was actually reached during a measurement instead of
 /// inferring it from the sync/decode-rate gradient. `Relaxed` ordering is
 /// sufficient: callers only read the count after all decode work for a

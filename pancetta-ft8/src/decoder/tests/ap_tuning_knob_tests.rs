@@ -240,6 +240,51 @@ fn min_ap_decode_confidence_sets_every_live_ap_floor() {
     assert_eq!(raised_floor, None, "CQ mask at a 0.80 floor");
 }
 
+/// Review fix: an acceptance pass lowers the floor to 0.41, but never above
+/// a configured floor that is already lower. A clean CQ signal passes the
+/// acceptance gate; at caller confidence 0.35 it is refused at the default
+/// floor (relaxed to 0.41) and accepted at a 0.30 floor.
+#[test]
+fn relaxed_floor_never_exceeds_the_configured_ap_floor() {
+    let decoder = Ft8Decoder::new(Ft8Config::default()).expect("decoder");
+    let cq_text = "CQ K1DEF FN42";
+    let signal = clean_signal(&decoder, cq_text);
+    let empty = ApContext::default();
+    let attempt = |floor: f32| {
+        let ctx = DecodeContext {
+            acceptance_gating_enabled: true,
+            min_ap_decode_confidence: floor,
+            ..super::w2_5_acceptance_gating_tests::build_ctx(
+                &decoder,
+                &signal.spectrogram,
+                &signal.audio,
+                &empty,
+            )
+        };
+        par_try_ldpc_with_cq(
+            &ctx,
+            &decoder.ldpc_decoder,
+            &signal.base_llrs,
+            signal.snr_db,
+            0.35,
+            signal.base_frequency,
+            signal.time_offset_s,
+            signal.time_refinement,
+        )
+        .map(|m| m.text)
+    };
+    assert_eq!(
+        attempt(0.55),
+        None,
+        "relaxed floor stays 0.41 at the default"
+    );
+    assert_eq!(
+        attempt(0.30).as_deref(),
+        Some(cq_text),
+        "relaxed floor follows a lower AP floor"
+    );
+}
+
 /// Positions in `after` that differ from `before`: the bits an injection
 /// helper touched (every helper writes a non-zero magnitude over a 0.0
 /// starting array, so each touched position differs).
