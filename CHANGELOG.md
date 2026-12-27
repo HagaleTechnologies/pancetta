@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 - PAN-636: internal only. `Ft8Config::ap_llr_magnitude` and `Ft8Config::min_ap_decode_confidence` now take effect. Before this release the decoder ignored both fields and always used 15.0 for the injected a-priori (AP) bit value and 0.55 for the AP decode-confidence floor, so a tuning sweep or A/B that set them measured nothing. Both now reach the four live AP attempt functions (AP1 to AP5, CQ, AP4 full-mask and recent-call injection). The defaults are unchanged, so decoding is unchanged unless a caller sets them; no station config key sets either field. The unused serial AP decode methods `Ft8Decoder::try_ap_decode` and `Ft8Decoder::try_ldpc_with_ap` are deleted, and the comments on the content-AP settings that said nothing reads them now name the function that does. Verified by unit and synthetic-signal tests; `python3 scripts/opt_gate.py run` was not run because this change was built without the recordings it needs.
+=======
+- PAN-641: internal only. CodeQL no longer runs on merge-queue entries. It still analyses every pull request and, after merge, the commit on `main`. The queue run repeated that analysis on the same commit and uploaded it for the temporary queue ref, which nothing read.
+>>>>>>> b6e35edd0aeb77c69090bd4300df1761e0bbf024
 
 - PAN-574: `pancetta stats` reports QSOs, distinct calls, DXCC entities, four-character grids and US states by band and in total. `--since` filters by UTC QSO date, and `--json` emits machine-readable counts. Confirmation means QSL or LoTW Y/V; an empty log reports `no contacts logged`. Removed the unused `StatisticsCalculator`, `QsoSystem::get_statistics` and `QsoError::Statistics` from the internal QSO crate. Tested with scratch logbooks only; not yet run against a live station's log.
 
