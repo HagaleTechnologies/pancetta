@@ -7,13 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-574: `pancetta stats` reports QSOs, distinct calls, DXCC entities, four-character grids and US states by band and in total. `--since` filters by UTC QSO date, and `--json` emits machine-readable counts. Confirmation means QSL or LoTW Y/V; an empty log reports `no contacts logged`. Removed the unused `StatisticsCalculator`, `QsoSystem::get_statistics` and `QsoError::Statistics` from the internal QSO crate. Tested with scratch logbooks only; not yet run against a live station's log.
-=======
+
 - PAN-576: contacts Pancetta started itself now carry `<APP_PANCETTA_AUTO:4>true` in `qsos.adi`, so operators can tell automatic contacts from manual ones when they report to awards and contests. A contact is marked when autonomous mode called CQ or called the station, or when Pancetta answered a station that called it directly; a contact you started has no field. The field is kept when `qso.db` is rebuilt from the log and written by `pancetta export`. It is not sent to ClubLog, QRZ Logbook, eQSL, LoTW, Wavelog or cqdx.io, and it is not in the WSJT-X `LoggedADIF` packet or the N1MM contactinfo datagram, so those records are unchanged. A record without it means manual or unknown; records already in the log are not changed. See `docs/INTEROP.md`. Verified by automated tests only.
 
 - PAN-578: Offline FT8 decode timing now warns `CLOCK FAST OR AUDIO DELAY` or `CLOCK SLOW` in the readiness strip, with detail in Shift+S. At least 8 stations in 5 minutes must have a median offset beyond 0.6 s; a shown hint clears at 0.5 s. SNTP takes precedence. Band, mode, audio-device and clock-step changes reset the history. Tested with synthetic signals and unit tests; not yet observed on air.
->>>>>>> 3fdeb7ef23281b6f8dc21d9e9c319a90ab7b733d
 
 - PAN-577: the station card now shows the short-path beam heading to the focused station in whole degrees, after the distance: `JO31 8301 km 39° · CQ DL1ABC JO31 (-7) 0s`. pancetta measures it from `[station] grid_square` along the same WGS84 path as the distance, so it appears only for a station that has sent a grid; a station with no grid shows none. Headings run from `0°` to `359°`, and one that rounds to 360 shows as `0°`. While `[station] grid_square` is still the shipped placeholder `AA00aa`, the card and Band Activity show no distance and no heading, as the heard-by view already did. Set your grid to see them. Band Activity and DX Hunter show no heading.
 
