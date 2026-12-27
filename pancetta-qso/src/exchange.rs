@@ -337,10 +337,11 @@ impl MessageExchange {
     /// Generate an outgoing FT8 message
     pub fn generate_message(&self, message_type: &MessageType) -> Result<String, ExchangeError> {
         match message_type {
-            MessageType::Cq { callsign, grid } => match outbound_grid_field(grid.as_deref()) {
-                Some(grid) => Ok(format!("CQ {} {}", callsign, grid)),
-                None => Ok(format!("CQ {}", callsign)),
-            },
+            MessageType::Cq { callsign, grid } => Ok(pancetta_core::ft8_tokens::cq_text(
+                None,
+                callsign,
+                grid.as_deref(),
+            )),
 
             MessageType::CqResponse {
                 calling_station,
@@ -550,7 +551,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::SignalReport { report: _, .. },
+                MessageType::SignalReport { .. },
             ) => Ok(Some(MessageType::ReportAck {
                 to_station: target_callsign.clone(),
                 from_station: self.our_callsign.clone(),
@@ -960,7 +961,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::ContestExchange { serial: _, .. },
+                MessageType::ContestExchange { .. },
             ) => {
                 let serial = self
                     .contest_serial
