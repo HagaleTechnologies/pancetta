@@ -1322,7 +1322,7 @@ async fn stats_command(args: StatsArgs) -> Result<()> {
     } else {
         println!("Logbook: {}", paths.adif.display());
         for line in stats.text_lines() {
-            println!("{line}");
+            println!("{}", printable(&line));
         }
     }
     Ok(())
@@ -2054,9 +2054,9 @@ fn count_of(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Text from the import file (a CALL, a parser message quoting a field spec)
-/// with control characters escaped, so a crafted file cannot drive the
-/// terminal.
+/// Text from the import file or the logbook (a CALL, a BAND, a parser
+/// message quoting a field spec) with control characters escaped, so a
+/// crafted file cannot drive the terminal.
 fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {

@@ -171,6 +171,25 @@ fn unreadable_records_are_reported_like_export() {
     assert!(String::from_utf8_lossy(&b.stderr).contains(line));
 }
 #[test]
+fn band_control_characters_do_not_reach_the_terminal_raw() {
+    let s = Scratch::new();
+    s.seed(concat!(
+        "<CALL:5>K1ABC<QSO_DATE:8>20260110<BAND:11>\u{1b}]0;PWNED\u{7}x<EOR>\n",
+        "<CALL:5>W5XYZ<QSO_DATE:8>20260610<BAND:3>20m<EOR>\n",
+    ));
+    let o = s.command().arg("stats").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!o.stdout.contains(&0x1b));
+    assert!(!o.stdout.contains(&0x07));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\\u{1b}]0;pwned\\u{7}x: 1 QSO, 1 call"));
+    let o = s.command().args(["stats", "--json"]).output().unwrap();
+    assert!(o.status.success());
+    assert!(!o.stdout.contains(&0x1b));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["bands"][0]["band"], "20m");
+    assert_eq!(v["bands"][1]["band"], "\u{1b}]0;pwned\u{7}x");
+}
+#[test]
 fn stats_reads_the_logbook_and_writes_nothing() {
     let s = Scratch::new();
     s.seed(FIXTURE);
