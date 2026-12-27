@@ -92,6 +92,7 @@ fn cq_and_seventythree_are_not_caller_answers() {
     let cq = Mt::Cq {
         callsign: "JA1ABC".to_string(),
         grid: None,
+        modifier: None,
     };
     assert_eq!(classify_caller_answer(&cq, OUR), None);
     // A 73 to us needs no reply (the QSO is closing).

@@ -110,7 +110,7 @@ lazy_static! {
     /// CQ message patterns
     static ref CQ_PATTERNS: Vec<Regex> = vec![
         Regex::new(&format!(r"^CQ\s+({t})(?:\s+([A-R]{{2}}[0-9]{{2}}(?:[A-X]{{2}})?))?$", t = *CALL_TOKEN)).unwrap(),
-        Regex::new(&format!(r"^CQ\s+([A-Z]+)\s+({t})(?:\s+([A-R]{{2}}[0-9]{{2}}(?:[A-X]{{2}})?))?$", t = *CALL_TOKEN)).unwrap(),
+        Regex::new(&format!(r"^CQ\s+([A-Z]+|[0-9]{{3}})\s+({t})(?:\s+([A-R]{{2}}[0-9]{{2}}(?:[A-X]{{2}})?))?$", t = *CALL_TOKEN)).unwrap(),
     ];
 
     /// Standard QSO message patterns
@@ -337,10 +337,16 @@ impl MessageExchange {
     /// Generate an outgoing FT8 message
     pub fn generate_message(&self, message_type: &MessageType) -> Result<String, ExchangeError> {
         match message_type {
-            MessageType::Cq { callsign, grid } => Ok(pancetta_core::ft8_tokens::cq_text(
-                None,
+            // PAN-573: one builder for our own CQ, shared with the autonomous
+            // operator; a plain CQ renders byte-identically to before.
+            MessageType::Cq {
                 callsign,
-                grid.as_deref(),
+                grid,
+                modifier,
+            } => Ok(pancetta_core::ft8_tokens::cq_text(
+                modifier.as_deref(),
+                callsign,
+                outbound_grid_field(grid.as_deref()).as_deref(),
             )),
 
             MessageType::CqResponse {
@@ -551,7 +557,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::SignalReport { .. },
+                MessageType::SignalReport { report: _, .. },
             ) => Ok(Some(MessageType::ReportAck {
                 to_station: target_callsign.clone(),
                 from_station: self.our_callsign.clone(),
@@ -735,8 +741,23 @@ impl MessageExchange {
     // Private helper methods
 
     fn parse_cq_message(&self, message: &str) -> Result<MessageType, ExchangeError> {
-        for pattern in CQ_PATTERNS.iter() {
+        for (pattern_index, pattern) in CQ_PATTERNS.iter().enumerate() {
             if let Some(captures) = pattern.captures(message) {
+                // PAN-573: the second pattern is a directed CQ
+                // (`CQ <modifier> <call> [grid]`). Its first capture is the
+                // modifier, accepted only under the packable policy, and the
+                // callsign is the capture after it.
+                let (modifier, call_index) = if pattern_index == 1 {
+                    let token = captures.get(1).map(|m| m.as_str()).unwrap_or_default();
+                    if !pancetta_core::ft8_tokens::is_packable_cq_modifier(token) {
+                        return Err(ExchangeError::InvalidFormat {
+                            message: message.to_string(),
+                        });
+                    }
+                    (Some(token.to_string()), 2)
+                } else {
+                    (None, 1)
+                };
                 // See parse_qso_message's matching comment: normalize a
                 // resolved hash render before it flows into MessageType.
                 // (In practice a CQ's callsign is always the i3=4 exact
@@ -746,7 +767,7 @@ impl MessageExchange {
                 // and keeps this path consistent with parse_qso_message.)
                 let callsign = normalize_callsign_token(
                     captures
-                        .get(1)
+                        .get(call_index)
                         .ok_or_else(|| ExchangeError::ParseError {
                             details: "Missing callsign in CQ".to_string(),
                         })?
@@ -755,7 +776,7 @@ impl MessageExchange {
 
                 self.validate_callsign(&callsign)?;
 
-                let grid = if captures.len() > 2 {
+                let grid = if captures.len() > call_index + 1 {
                     captures.get(captures.len() - 1).and_then(|m| {
                         let grid_str = m.as_str();
                         if self.validate_grid(grid_str).is_ok() {
@@ -768,7 +789,11 @@ impl MessageExchange {
                     None
                 };
 
-                return Ok(MessageType::Cq { callsign, grid });
+                return Ok(MessageType::Cq {
+                    callsign,
+                    grid,
+                    modifier,
+                });
             }
         }
 
@@ -961,7 +986,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::ContestExchange { .. },
+                MessageType::ContestExchange { serial: _, .. },
             ) => {
                 let serial = self
                     .contest_serial
@@ -1157,12 +1182,58 @@ mod tests {
         assert!(!is_safe_compound_upgrade("G8BCG", "EA8/G8BCH"));
     }
 
+    /// PAN-573: the text parser reads a directed CQ's modifier instead of
+    /// mistaking it for the callsign.
+    #[test]
+    fn parse_reads_a_directed_cq() {
+        let exchange = MessageExchange::new("W1ABC".to_string());
+        assert_eq!(
+            exchange.parse_message("CQ DX K5TEST EM10").unwrap(),
+            MessageType::Cq {
+                callsign: "K5TEST".to_string(),
+                grid: Some("EM10".to_string()),
+                modifier: Some("DX".to_string()),
+            }
+        );
+        assert_eq!(
+            exchange.parse_message("CQ 123 K9ZZ EM48").unwrap(),
+            MessageType::Cq {
+                callsign: "K9ZZ".to_string(),
+                grid: Some("EM48".to_string()),
+                modifier: Some("123".to_string()),
+            }
+        );
+        assert_eq!(
+            exchange.parse_message("CQ K5TEST EM10").unwrap(),
+            MessageType::Cq {
+                callsign: "K5TEST".to_string(),
+                grid: Some("EM10".to_string()),
+                modifier: None,
+            }
+        );
+    }
+
+    /// PAN-573: `parse(generate(m)) == m` for every modifier shape.
+    #[test]
+    fn parse_generate_round_trip_keeps_the_modifier() {
+        let exchange = MessageExchange::new("W1ABC".to_string());
+        for modifier in [Some("DX"), Some("POTA"), Some("123"), None] {
+            let message = MessageType::Cq {
+                callsign: "K5TEST".to_string(),
+                grid: Some("EM10".to_string()),
+                modifier: modifier.map(str::to_string),
+            };
+            let text = exchange.generate_message(&message).unwrap();
+            assert_eq!(exchange.parse_message(&text).unwrap(), message, "{text}");
+        }
+    }
+
     #[test]
     fn test_parse_cq_message() {
         let exchange = MessageExchange::new("W1ABC".to_string());
 
         let result = exchange.parse_message("CQ W1ABC FN42").unwrap();
-        if let MessageType::Cq { callsign, grid } = result {
+        if let MessageType::Cq { callsign, grid, .. } = result {
             assert_eq!(callsign, "W1ABC");
             assert_eq!(grid, Some("FN42".to_string()));
         } else {
@@ -1289,6 +1360,7 @@ mod tests {
         let message = MessageType::Cq {
             callsign: "W1ABC".to_string(),
             grid: Some("FN42".to_string()),
+            modifier: None,
         };
 
         let result = exchange.generate_message(&message).unwrap();
@@ -1351,6 +1423,7 @@ mod tests {
         let msg = MessageType::Cq {
             callsign: "K5ARH".to_string(),
             grid: Some("EM10ch".to_string()),
+            modifier: None,
         };
         assert_eq!(exchange.generate_message(&msg).unwrap(), "CQ K5ARH EM10");
     }

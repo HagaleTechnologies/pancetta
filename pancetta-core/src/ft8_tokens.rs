@@ -129,7 +129,8 @@ pub const CQ_MODIFIER_RULE: &str =
     "A CQ modifier is 1 to 4 letters (DX, POTA) or exactly 3 digits (123)";
 
 /// A CQ modifier the encoder cannot pack (PAN-573). `Display` states the
-/// rule from [`CQ_MODIFIER_RULE`] for every caller.
+/// rule from [`CQ_MODIFIER_RULE`], so the TUI prompt, the coordinator and the
+/// autonomous `cq_direction` path all explain a refusal the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CqModifierError {
     /// The normalised (trimmed, uppercased) text that was refused.
@@ -160,16 +161,16 @@ pub fn normalize_cq_modifier(raw: &str) -> Result<Option<String>, CqModifierErro
 }
 
 /// The one builder for the text of our own CQ (PAN-573):
-/// `CQ [<modifier> ]<callsign>[ <grid>]`. A valid modifier is normalized;
-/// an invalid one is omitted. Callers that accept operator input must report
-/// validation errors before reaching this renderer. The grid is cut to its four-character
+/// `CQ [<modifier> ]<callsign>[ <grid>]`. The grid is cut to its four-character
 /// field and uppercased (as the exchange renderer always has), and the
-/// no-grid form carries no trailing space. A plain CQ (`modifier: None`)
-/// renders byte-identically to the text before PAN-573.
+/// builder adds no delimiter after the last field. The callsign is inserted
+/// verbatim and the assembled text is never trimmed, so a plain CQ
+/// (`modifier: None`) renders byte-identically to the exchange text before
+/// PAN-573, even for a padded callsign the exchange API accepts.
 pub fn cq_text(modifier: Option<&str>, callsign: &str, grid: Option<&str>) -> String {
     let mut text = String::from("CQ ");
-    if let Some(modifier) = modifier.and_then(|raw| normalize_cq_modifier(raw).ok().flatten()) {
-        text.push_str(&modifier);
+    if let Some(modifier) = modifier.map(str::trim).filter(|m| !m.is_empty()) {
+        text.push_str(modifier);
         text.push(' ');
     }
     text.push_str(callsign);
@@ -177,7 +178,7 @@ pub fn cq_text(modifier: Option<&str>, callsign: &str, grid: Option<&str>) -> St
         text.push(' ');
         text.push_str(&grid.chars().take(4).collect::<String>().to_uppercase());
     }
-    text.trim().to_string()
+    text
 }
 
 #[cfg(test)]
@@ -210,13 +211,17 @@ mod tests {
         assert_eq!(cq_text(None, "K5ARH", Some("EM10")), "CQ K5ARH EM10");
         assert_eq!(cq_text(None, "K5ARH", None), "CQ K5ARH");
         assert_eq!(cq_text(None, "K5ARH", Some("em10aa")), "CQ K5ARH EM10");
+    }
+
+    /// A plain CQ keeps the exact bytes the exchange renderer produced before
+    /// PAN-573 (`format!("CQ {}", callsign)`), including for a padded callsign
+    /// the public exchange validator accepts. The builder must not trim.
+    #[test]
+    fn cq_text_plain_keeps_padded_callsign_bytes() {
+        assert_eq!(cq_text(None, "W1ABC ", None), format!("CQ {}", "W1ABC "));
         assert_eq!(
-            cq_text(Some(" pota "), "K5ARH", Some("EM10")),
-            "CQ POTA K5ARH EM10"
-        );
-        assert_eq!(
-            cq_text(Some("TOOLONG"), "K5ARH", Some("EM10")),
-            "CQ K5ARH EM10"
+            cq_text(None, "W1ABC ", Some("FN42")),
+            format!("CQ {} {}", "W1ABC ", "FN42")
         );
     }
 

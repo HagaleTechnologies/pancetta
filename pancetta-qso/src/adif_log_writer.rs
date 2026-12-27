@@ -498,6 +498,7 @@ mod tests {
 
     fn fixture_metadata() -> QsoMetadata {
         QsoMetadata {
+            cq_modifier: None,
             qso_id: uuid::Uuid::new_v4(),
             our_callsign: "K1ABC".to_string(),
             their_callsign: Some("W1AW".to_string()),
