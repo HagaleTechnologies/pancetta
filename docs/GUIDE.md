@@ -287,6 +287,15 @@ Pancetta loads the imported contacts into its worked-station history the
 next time it starts. An import that finds Pancetta writing to your logbook
 waits for it to finish.
 
+### …see what I have worked?
+
+```bash
+pancetta stats
+pancetta stats --since 2026-01-01 --json
+```
+
+The report counts QSOs, calls, DXCC entities, four-character grids and US states by band. Confirmed means a QSL card or LoTW confirmation marked Y or V; `pancetta import-confirmations` merges LoTW reports. The command reads `qsos.adi` and writes nothing.
+
 ### …switch bands or modes?
 
 - `=` / `-` step the band up/down (CAT moves the dial; active QSOs are

@@ -7,6 +7,8 @@ maintainer: agent
 sources:
   - docs/DECISIONS/logging-uploads.md
   - pancetta/src/coordinator/qso.rs
+  - pancetta-qso/src/adif_export.rs
+  - pancetta-qso/src/statistics.rs
 verified:
   commit: bfac504
   date: 2026-10-27
@@ -148,3 +150,7 @@ a failed write or publication never prunes old snapshots.
   the attempt is stamped a few ms after the tick. The task uses 310 s.
 - The floor must start at every attempt, not only on success, or a 503
   loop hammers the service.
+
+## Logbook readers: export and stats (PAN-574)
+
+`pancetta stats` and `pancetta export` share `adif_export::read_qsos`, so a change to the skip rule changes both. A subcommand that creates no file returns in `async_main` before `init_logging`, as `import-confirmations` and `stats` do.
