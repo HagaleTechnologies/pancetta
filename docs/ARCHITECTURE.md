@@ -128,6 +128,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `config_reload/` | Applying saved config edits: live security fields, restart list. |
 | `contest.rs` | Durable contest scoring refresh. |
 | `cqdx.rs` | cqdx.io bridge startup and its pollers; feeds DX Hunter (PAN-562). |
+| `decode_clock_hint.rs` | Display-only clock-or-audio-delay hint from decode timing (PAN-578). |
+| `decode_clock_hint/` | Display-only clock-or-audio-delay hint from decode timing (PAN-578). |
 | `decode_history.rs` | Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567). |
 | `decode_history/` | Monthly WSJT-X style ALL.TXT decode and TX history with retention (PAN-567). |
 | `desense.rs` | Window-based evidence for TX-induced receive desense. |
@@ -260,6 +262,8 @@ computes distances from the station grid and writes a `HeardBySnapshot` into a s
 health tick only when that revision moved. The reports never touch the message bus,
 scoring, power or any autonomous choice. The supervisor tracks the task as
 `ComponentId::PskReporterHeardBy` (degrade-only, so a restart never forgets the floor).
+
+The live FT8 decode loop records accepted timing in `decode_clock_hint.rs`. The relay snapshot evaluates station medians and applies SNTP precedence before the readiness strip renders the advisory warning.
 
 ---
 

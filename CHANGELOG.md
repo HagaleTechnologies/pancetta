@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-578: Offline FT8 decode timing now warns `CLOCK FAST OR AUDIO DELAY` or `CLOCK SLOW` in the readiness strip, with detail in Shift+S. At least 8 stations in 5 minutes must have a median offset beyond 0.6 s; a shown hint clears at 0.5 s. SNTP takes precedence. Band, mode, audio-device and clock-step changes reset the history. Tested with synthetic signals and unit tests; not yet observed on air.
+
 - PAN-615: internal only. CI runs the coordinator simulation and PTT integration tests (`--features test-harness`) and their clippy pass in a new `Workspace TX Integration` job beside `Workspace Check`, so the required `CI` check no longer waits for them after the rest of `Workspace Check`. The commands are unchanged. A push to `main` skips the heavy lanes only when its merge group also passed the new job.
 
 - PAN-619: `[audio] sample_rate` now accepts only 48000, 96000 and 192000, the rates the receiver can use. Before, validation also accepted 8000, 11025, 16000, 22050, 44100, 88200 and 176400. `pancetta config --validate` and `pancetta doctor` passed, the station started, and then the receive worker stopped with `Audio sample rate 44100 Hz is not evenly divisible by 12000 Hz` and nothing decoded. Now `pancetta config --validate` and startup exit 1, and `pancetta doctor` fails its `audio input device` row, all with one sentence: `[audio] sample_rate = 44100 is not supported. The receiver needs a whole multiple of 12000 Hz: use 48000 (the default), 96000 or 192000.` The receive worker and `--replay` print the same sentence. Configs set to one of the three rates are unchanged. No resampler is added.

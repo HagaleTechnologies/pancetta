@@ -565,6 +565,7 @@ impl super::ApplicationCoordinator {
             let runtime_handle = tokio::runtime::Handle::current();
             let audio_output_default = self.audio_output_default.clone();
             let audio_input_fallback = self.audio_input_fallback.clone();
+            let audio_input_generation = self.audio_input_generation.clone();
             // PAN-115: fail closed. The TX hard mute treats the output as dead
             // until this thread has actually observed output callbacks.
             let audio_output_alive = self.audio_output_alive.clone();
@@ -764,6 +765,8 @@ impl super::ApplicationCoordinator {
                             force,
                         ) {
                             Ok(()) => {
+                                // PAN-578: capture latency may have changed.
+                                audio_input_generation.fetch_add(1, Ordering::AcqRel);
                                 info!(
                                     "Live audio device switch applied: in={:?} out={:?}",
                                     input, output
