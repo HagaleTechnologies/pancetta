@@ -389,6 +389,13 @@ fn populate_fixture(mut app: App) -> App {
     decodes[2].needed = true;
     decodes[3].worked_before = true;
     decodes[4].band_needed = true;
+    // PAN-577: the focused W1AW's newest decode carries the grid, distance
+    // and heading the relay computes from EM10, so the card's heading is in
+    // the snapshots.
+    let w1aw = decodes.last_mut().expect("W1AW CQ is the newest decode");
+    w1aw.grid_square = Some("FN31".to_string());
+    w1aw.distance = Some(2472.0);
+    w1aw.bearing = Some(53.8);
     app.decoded_messages.extend(decodes);
 
     app.device_selection.input_devices = vec![

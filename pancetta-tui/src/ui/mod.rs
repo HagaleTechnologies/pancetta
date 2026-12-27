@@ -2298,10 +2298,17 @@ pub(crate) fn format_distance_cell(distance: Option<f64>) -> String {
 
 /// Helper function to format bearing
 pub fn format_bearing(bearing: Option<f64>) -> String {
-    match bearing {
-        Some(b) => format!("{:.0}°", b),
-        None => "---".to_string(),
-    }
+    format_heading(bearing).unwrap_or_else(|| "---".to_string())
+}
+
+/// PAN-577: a short-path heading in whole degrees, `0°` to `359°`.
+/// Rounds to the nearest degree (halves away from zero) and shows a
+/// bearing that rounds to 360 as `0°`. `None` without a finite bearing,
+/// so a caller can show nothing.
+pub(crate) fn format_heading(bearing: Option<f64>) -> Option<String> {
+    let b = bearing.filter(|b| b.is_finite())?;
+    let whole = (b.rem_euclid(360.0).round() as u16) % 360;
+    Some(format!("{whole}\u{b0}"))
 }
 
 /// Helper function to format time ago
@@ -4797,8 +4804,13 @@ mod footer_tests;
 mod busy_hold_row_tests;
 
 #[cfg(test)]
+<<<<<<< HEAD
 #[path = "tests/lotw_marker_tests.rs"]
 mod lotw_marker_tests;
+=======
+#[path = "tests/heading_format_tests.rs"]
+mod heading_format_tests;
+>>>>>>> 56867ea397eb015c93f9f1800f925b103cb3fa7c
 
 /// Task 19: pure geometry tests for `view_rects`/`hit_test` — the shared
 /// rect map that makes mouse clicking reliable. No terminal/Frame involved;

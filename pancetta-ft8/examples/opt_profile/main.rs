@@ -15,7 +15,20 @@
 //! `--candidates` adds an untimed candidate pass (`candidates.rs`) that
 //! `scripts/live_recall.py` reads to split recall misses by stage.
 //!
+//! PAN-585 adds `--bp-early-stop on|off` (the LDPC early-stop kill switch,
+//! native decoder only, recorded in the run's config identity) and the
+//! `PANCETTA_BP_PROBE_OUT` environment variable, which opens the
+//! `decode-counters` BP trajectory probe at that path for the whole run.
+//! Built with `--cfg opt_profile_pre_pan585` (as `opt_gate.py run --base`
+//! does for a base whose library predates PAN-585), the collector leaves
+//! out every PAN-585 library item: the switch is ignored and recorded as
+//! `null`, the probe is refused and `bp_failed_iterations` is `null`.
+//!
 //! Internal tooling only: local runs, never in required CI.
+
+// `opt_profile_pre_pan585` is set only by `opt_gate.py run --base` (see
+// above); no manifest declares it, because a base's manifest cannot.
+#![allow(unexpected_cfgs)]
 
 mod args;
 mod candidates;
@@ -43,9 +56,33 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // PAN-585: open the BP trajectory probe once, before any decode.
+    let probe_open = match counters::enable_probe_from_env() {
+        Ok(Some(path)) => {
+            eprintln!(
+                "opt_profile: BP probe writing to {} ({})",
+                path.display(),
+                counters::BP_PROBE_ENV
+            );
+            true
+        }
+        Ok(None) => false,
+        Err(e) => die2(e),
+    };
     match cli {
         Cli::Flags(a) => run_collector(a),
         Cli::Legacy(l) => run_legacy(l),
+    }
+    // Close the probe explicitly on the success path. A probe write that
+    // failed during the run fails the run: the probe file is incomplete.
+    if probe_open {
+        match counters::disable_probe() {
+            Ok(runs) => eprintln!("opt_profile: BP probe complete, {runs} runs"),
+            Err(e) => {
+                eprintln!("opt_profile: {e}");
+                std::process::exit(1);
+            }
+        }
     }
 }
 
@@ -93,16 +130,23 @@ fn run_collector(a: Args) {
         .ldpc_iterations
         .unwrap_or_else(|| Ft8Config::default().ldpc_iterations);
     // PAN-533: both decoders come from the same preset config; only the
-    // native decoder takes --ldpc-iterations, as before.
+    // native decoder takes --ldpc-iterations, as before, and (PAN-585)
+    // --bp-early-stop.
     let preset = a.station_preset.as_deref().map(|name| {
         presets::find_preset(name)
             .unwrap_or_else(|| die2(format!("unknown station preset {name:?}")))
     });
-    let native_config = presets::config_for(preset.as_ref(), a.protocol, ldpc_iterations);
+    let native_config = presets::config_for(
+        preset.as_ref(),
+        a.protocol,
+        ldpc_iterations,
+        a.bp_early_stop,
+    );
     let reference_config = presets::config_for(
         preset.as_ref(),
         a.protocol,
         Ft8Config::default().ldpc_iterations,
+        presets::default_bp_early_stop(),
     );
     let host = host_json(&a, &instructions);
 
@@ -183,7 +227,7 @@ fn run_collector(a: Args) {
         .collector_id
         .clone()
         .unwrap_or_else(|| "adhoc".to_string());
-    let run = results::build_run_json(
+    let mut run = results::build_run_json(
         &a.label,
         &revision,
         &collector_id,
@@ -200,6 +244,10 @@ fn run_collector(a: Args) {
             candidates: candidates_json,
         },
     );
+    // PAN-585: the early-stop switch is part of the config identity, next
+    // to ldpc_iterations (opt_gate.py lets it differ only between sides).
+    // `null` when the library predates PAN-585 and has no rule.
+    run["config"]["bp_early_stop"] = json!(presets::library_bp_early_stop(a.bp_early_stop));
 
     let text =
         serde_json::to_string_pretty(&run).unwrap_or_else(|e| die2(format!("serialize: {e}")));
@@ -290,8 +338,12 @@ fn run_legacy(l: args::LegacyArgs) {
 
     let mut last_records: Vec<window::WindowRecord> = Vec::new();
     for run in 0..runs {
-        let legacy_config =
-            presets::config_for(None, Protocol::Ft8, Ft8Config::default().ldpc_iterations);
+        let legacy_config = presets::config_for(
+            None,
+            Protocol::Ft8,
+            Ft8Config::default().ldpc_iterations,
+            presets::default_bp_early_stop(),
+        );
         let mut native = build_native_decoder(&legacy_config);
         let instructions = cost::InstructionsState::Unavailable {
             reason: "legacy mode does not count instructions".to_string(),

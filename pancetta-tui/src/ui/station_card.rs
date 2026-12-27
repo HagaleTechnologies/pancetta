@@ -1,6 +1,6 @@
 //! The focused station's card has four content lines: callsign and status,
-//! ranking reason, grid/distance/last-heard message, and QSO or call action.
-//! A cached QRZ identity adds a fifth line. Hunt reserves room for it;
+//! ranking reason, grid/distance/heading/last-heard message, and QSO or call
+//! action. A cached QRZ identity adds a fifth line. Hunt reserves room for it;
 //! without QRZ it reserves four lines; Operate clips to its available height.
 //!
 //! **Documented spec divergence:** the original design (spec §4) sources
@@ -26,7 +26,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{create_panel_block, format_distance, format_time_ago};
+use super::{create_panel_block, format_distance, format_heading, format_time_ago};
 use crate::app::{App, DecodedMessageView, RecentQsoOutcome};
 use crate::dx_need::EntityStanding;
 use crate::upload_status::QsoUploadStatus;
@@ -87,7 +87,7 @@ pub(crate) fn focused_qrz_info(app: &App) -> Option<&crate::app::QrzStationInfo>
 }
 
 /// Render four content lines: call/entity/status, ranking reason,
-/// grid/distance/last-message, and engagement or transmit window;
+/// grid/distance/heading/last-message, and engagement or transmit window;
 /// an optional QRZ identity line after the callsign, or one fallback line
 /// when nothing is focused.
 pub fn render_station_card(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<()> {
@@ -248,12 +248,17 @@ fn render_line1<'a>(
     line
 }
 
-/// Third content line: `"{grid} {dist}km · {last-msg-text} ({snr:+}) {age}"`.
+/// Third content line: `"{grid} {dist} km {heading} · {last-msg-text} ({snr:+}) {age}"`.
+/// The short-path heading appears only when the newest decode carries a
+/// bearing (PAN-577); a station with no grid shows none.
 fn render_line2<'a>(app: &App, last_decode: Option<&DecodedMessageView>) -> Line<'a> {
     let grid = last_decode
         .and_then(|m| m.grid_square.clone())
         .unwrap_or_else(|| "----".to_string());
     let dist_str = format_distance(last_decode.and_then(|m| m.distance));
+    let heading = format_heading(last_decode.and_then(|m| m.bearing))
+        .map(|h| format!(" {h}"))
+        .unwrap_or_default();
     let msg_text = last_decode.map(|m| m.message.clone()).unwrap_or_default();
     let snr_str = last_decode
         .map(|m| format!("{:+}", m.snr))
@@ -263,7 +268,7 @@ fn render_line2<'a>(app: &App, last_decode: Option<&DecodedMessageView>) -> Line
         .unwrap_or_else(|| "---".to_string());
 
     Line::from(Span::styled(
-        format!("{grid} {dist_str} \u{b7} {msg_text} ({snr_str}) {age}"),
+        format!("{grid} {dist_str}{heading} \u{b7} {msg_text} ({snr_str}) {age}"),
         app.theme.text,
     ))
 }
@@ -298,7 +303,7 @@ pub(in crate::ui) mod tests {
     use crate::config::Config;
     use ratatui::{backend::TestBackend, Terminal};
 
-    fn fixture_view(call: &str, snr: i32) -> DecodedMessageView {
+    pub(super) fn fixture_view(call: &str, snr: i32) -> DecodedMessageView {
         DecodedMessageView {
             timestamp: UtcTimestamp::now(),
             frequency: 14.074,
@@ -395,7 +400,7 @@ pub(in crate::ui) mod tests {
         app
     }
 
-    async fn fixture_app() -> App {
+    pub(super) async fn fixture_app() -> App {
         App::new(Config::default(), None).await.unwrap()
     }
 
@@ -403,7 +408,7 @@ pub(in crate::ui) mod tests {
         render_at(app, 60, 10)
     }
 
-    fn render_at(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    pub(super) fn render_at(app: &App, width: u16, height: u16) -> ratatui::buffer::Buffer {
         let backend = TestBackend::new(width, height);
         let mut term = Terminal::new(backend).unwrap();
         term.draw(|f| {
@@ -423,7 +428,7 @@ pub(in crate::ui) mod tests {
         })
     }
 
-    fn row(buf: &ratatui::buffer::Buffer, y: u16) -> String {
+    pub(super) fn row(buf: &ratatui::buffer::Buffer, y: u16) -> String {
         (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
     }
 
@@ -988,3 +993,7 @@ pub(in crate::ui) mod tests {
         assert!(buffer_contains(&buf, "Space=call"), "missing call hint");
     }
 }
+
+#[cfg(test)]
+#[path = "station_card/tests/heading_tests.rs"]
+mod heading_tests;

@@ -123,22 +123,64 @@ fn apply_fields(preset: &StationPreset, config: &mut Ft8Config) -> Result<(), St
 /// The decoder config the collector builds both decoders from:
 /// `Ft8Config { protocol, ..Ft8Config::default() }`, the production
 /// starting point (`coordinator/mod.rs`), with the preset's fields applied
-/// when one is given. `ldpc_iterations` applies to the native decoder only
-/// (the caller passes the default for the reference decoder).
+/// when one is given. `ldpc_iterations` and `bp_early_stop` (PAN-585, the
+/// `--bp-early-stop` kill switch) apply to the native decoder only (the
+/// caller passes the defaults for the reference decoder).
 pub fn config_for(
     preset: Option<&StationPreset>,
     protocol: Protocol,
     ldpc_iterations: usize,
+    bp_early_stop: bool,
 ) -> Ft8Config {
     let mut config = Ft8Config {
         protocol,
         ldpc_iterations,
         ..Ft8Config::default()
     };
+    set_bp_early_stop(&mut config, bp_early_stop);
     if let Some(preset) = preset {
         apply_fields(preset, &mut config).expect("preset fields validated at load");
     }
     config
+}
+
+/// PAN-585: `opt_gate.py run --base <rev>` builds this collector against a
+/// base whose library predates the PAN-585 API (`Ft8Config::bp_early_stop`,
+/// the BP probe, `bp_failed_iterations`) with `--cfg opt_profile_pre_pan585`,
+/// so one collector source builds against both revisions. Such a library
+/// has no early-stop rule: the switch is ignored there, and the run records
+/// it as `null` ([`library_bp_early_stop`]).
+#[cfg(not(opt_profile_pre_pan585))]
+fn set_bp_early_stop(config: &mut Ft8Config, on: bool) {
+    config.bp_early_stop = on;
+}
+
+#[cfg(opt_profile_pre_pan585)]
+fn set_bp_early_stop(_config: &mut Ft8Config, _on: bool) {}
+
+/// The library's default for the early-stop switch (the reference decoder
+/// and the legacy form use it); `false` for a pre-PAN-585 library, which
+/// has no rule.
+#[cfg(not(opt_profile_pre_pan585))]
+pub fn default_bp_early_stop() -> bool {
+    Ft8Config::default().bp_early_stop
+}
+
+#[cfg(opt_profile_pre_pan585)]
+pub fn default_bp_early_stop() -> bool {
+    false
+}
+
+/// The early-stop setting the run's config identity records: the switch,
+/// or `None` (JSON `null`) when the library has no early-stop rule.
+#[cfg(not(opt_profile_pre_pan585))]
+pub fn library_bp_early_stop(requested: bool) -> Option<bool> {
+    Some(requested)
+}
+
+#[cfg(opt_profile_pre_pan585)]
+pub fn library_bp_early_stop(_requested: bool) -> Option<bool> {
+    None
 }
 
 #[cfg(test)]
