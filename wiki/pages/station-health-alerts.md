@@ -54,9 +54,10 @@ again when it recovers (`pancetta/src/coordinator/alerts/health.rs`, config
      logged alert in the same spot is still counted and not listed, as before.
 11. **A late lost alert carries two times.** A lost alert refused while due
      and sent after its fault cleared (`WatchState::Due` with
-     `healthy_since`) reports `down_secs` only until health returned,
-     matching its recovery, while `began_secs_ago` keeps its
-     `It began ... ago` true. Before PAN-605 both came from `now - since`,
+     `healthy_since`) reports `down_secs` only until health returned.
+     The durations match if the condition stays healthy until recovery is
+     reported. `began_secs_ago` keeps the `It began ... ago` message
+     accurate. Before PAN-605 both values came from `now - since`,
      so a 20 s unconfirmed PTT off sent at 200 s read `down_secs: 200`.
      Capping `down_secs` alone would make the message understate when the
      fault began.
