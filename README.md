@@ -122,7 +122,7 @@ keybinding reference: [`docs/KEYBINDINGS.md`](docs/KEYBINDINGS.md), or press
 Hands-off operation is opt-in (`[autonomous] enabled = true`) and assumes a
 licensed control operator is at the keyboard and can stop it instantly:
 
-- **`Shift+Q` is an emergency stop** — halts TX and switches autonomous off.
+- **`Shift+Q` is an emergency stop** — halts TX, unkeys the rig and switches autonomous off.
   It drops the runtime autonomy gate, and every TX item the engine produced
   for that cycle is discarded before it can be keyed.
 - **Autonomous *initiation* requires a present operator.** Calling CQ or

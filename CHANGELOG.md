@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- PAN-650: `Shift+Q` now unkeys a carrier keyed with `p` at once. Before, the emergency stop closed every TX gate and cancelled every QSO but sent no PTT-off, so a manual key-down stayed on the air until the 14 s PTT safety watchdog forced it off. Now `Shift+Q` (and `--plain` `estop`) sends PTT-off as soon as the rig reads keyed, as the SWR trip does, and the TX badge clears with it. If rig control does not accept the PTT-off, the status line says so and the watchdog still unkeys the rig. With nothing keyed, `Shift+Q` sends nothing to the rig, as before. Verified with a mock rig only, not on air.
 - PAN-534: Connected consoles now receive a live `qsoEnded` when a contact completes, aborts, fails or times out. The event carries the mapped outcome and the `QsoFailureReason` variant name as `reason`; `qsoLifecycle` is not yet advertised. Automated coverage only; not yet checked against a live cqdx console or relay.
 - PAN-605: a station health lost alert sent after the fault clears now reports how long the fault lasted in `down_secs`. This can happen when every health target is paused or the webhook summary list is full. The recovery alert reports the same duration if the condition stays healthy until recovery is reported. For example, a 20 s unconfirmed PTT off reported 200 s after it began now reads `down_secs: 20`. The message still says when the fault began. Payload keys and message texts are unchanged. Verified by unit tests only.
 
