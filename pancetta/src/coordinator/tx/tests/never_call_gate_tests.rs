@@ -183,3 +183,98 @@ fn never_call_gate_fails_closed_on_poison() {
         Some(FinalGateDenial::NeverCall)
     );
 }
+
+/// PAN-589 (AC14): the bundle mask marks only a member whose partner has
+/// not answered and is listed now; an unlisted unanswered member stays.
+#[tokio::test]
+async fn bundle_mask_drops_only_unanswered_listed_members() {
+    let mut m = manager();
+    let list = shared(NeverCallList::new());
+    m.set_never_call_source(list.clone());
+    let listed = m
+        .respond_to_cq_manual("DL1ABC".into(), 1500.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let unlisted = m
+        .respond_to_cq_manual("K1ABC".into(), 1200.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let ids = vec![Some(listed), Some(unlisted)];
+    // Resolved before the listing, as the worker resolves before the trim.
+    let unanswered = resolve_unanswered_partners(&ids, &watch(&m)).await;
+    assert_eq!(unanswered.len(), 2);
+    assert_eq!(never_call_member_mask(&unanswered), vec![false, false]);
+    list.write().unwrap().insert("DL1ABC").unwrap();
+    assert_eq!(never_call_member_mask(&unanswered), vec![true, false]);
+}
+
+/// PAN-589 (AC14): a member whose partner answered (a contact in progress
+/// finishes), a member with no `qso_id` and a CQ member are never marked,
+/// even when every call is listed.
+#[tokio::test]
+async fn bundle_mask_leaves_answered_and_partnerless_members() {
+    let mut m = manager();
+    let list = shared(NeverCallList::new());
+    m.set_never_call_source(list.clone());
+    let answered = m
+        .respond_to_cq_manual("DL1ABC".into(), 1500.0, Some(SlotParity::Even))
+        .await
+        .unwrap();
+    m.process_message(
+        Mt::SignalReport {
+            to_station: "K5TEST".into(),
+            from_station: "DL1ABC".into(),
+            report: -12,
+        },
+        "K5TEST DL1ABC -12".into(),
+        1500.0,
+        Some(-12.0),
+    )
+    .await
+    .unwrap();
+    let cq = m
+        .start_cq(1200.0, Some(SlotParity::Even), false, None)
+        .await
+        .unwrap()
+        .to_string();
+    list.write().unwrap().insert("DL1ABC").unwrap();
+    list.write().unwrap().insert("K5TEST").unwrap();
+    let ids = vec![Some(answered.to_string()), None, Some(cq)];
+    let unanswered = resolve_unanswered_partners(&ids, &watch(&m)).await;
+    assert!(unanswered.iter().all(Option::is_none), "{unanswered:?}");
+    assert_eq!(
+        never_call_member_mask(&unanswered),
+        vec![false, false, false]
+    );
+}
+
+/// PAN-589 (AC14): a poisoned list marks every member with an unanswered
+/// partner (fails closed), and still leaves a partnerless member alone.
+#[tokio::test]
+async fn bundle_mask_fails_closed_on_poison() {
+    let mut m = manager();
+    let list = shared(NeverCallList::new());
+    m.set_never_call_source(list.clone());
+    let a = m
+        .respond_to_cq_manual("DL1ABC".into(), 1500.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let b = m
+        .respond_to_cq_manual("K1ABC".into(), 1200.0, Some(SlotParity::Even))
+        .await
+        .unwrap()
+        .to_string();
+    let ids = vec![Some(a), None, Some(b)];
+    let unanswered = resolve_unanswered_partners(&ids, &watch(&m)).await;
+    let poisoner = std::sync::Arc::clone(&list);
+    let _ = std::thread::spawn(move || {
+        let _guard = poisoner.write().unwrap();
+        panic!("poison the never-call lock");
+    })
+    .join();
+    assert!(list.is_poisoned());
+    assert_eq!(never_call_member_mask(&unanswered), vec![true, false, true]);
+}
