@@ -874,6 +874,13 @@ pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
         });
 }
 
+/// PAN-650: the status line for an emergency-stop PTT-off that could not be
+/// queued. It names no deadline because the safety watchdog only tries: it
+/// sends PTT-off on its first 1 s tick after 14 s keyed and retries each tick
+/// while the rig rejects it. So the line also tells the person to unkey at
+/// the rig.
+const EMERGENCY_STOP_KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
+
 /// `TuiCommand::OperatorEmergencyStop` (Shift+Q): halt every TX path the
 /// station can drive via the shared [`super::tx_halt::TxHaltHandles::halt`]
 /// (synchronous and bus-free — nothing may suspend between the halt decision
@@ -889,15 +896,20 @@ pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
 /// `PttGuard::release` on the abort flag the halt stores (I12); this PTT-off
 /// is a duplicate `set_ptt(Off)` for it, as `p` during a worker frame is.
 /// An enqueued PTT-off clears the TX badge at once; one rig control did not
-/// accept shows the `p` key's watchdog status line instead.
+/// accept shows `EMERGENCY_STOP_KEY_UP_NOT_DELIVERED` instead. With no Hamlib
+/// route it sends nothing and shows nothing: the route is insert-once, so no
+/// key-down ever reached rig control and no watchdog runs, and a worker frame
+/// on a station without one stops on the abort alone, as
+/// `PttGuard::release` stands down with `NoRig`.
 pub(crate) async fn emergency_stop(ctx: &TxPolicyCmdCtx) {
     warn!(
         target: "operator.override",
         "Operator emergency stop (Shift+Q): aborting TX, disabling autonomous, stopping CQ + tune"
     );
     ctx.tx_halt.halt();
-    let unkey = super::spot_call::rig_is_keyed(&ctx.ptt_active, &ctx.bus)
-        .then(|| super::tx::send_ptt_command(&ctx.bus, ComponentId::Tui, false, || true));
+    let unkey = (ctx.bus.has_rig_route()
+        && super::spot_call::rig_is_keyed(&ctx.ptt_active, &ctx.bus))
+    .then(|| super::tx::send_ptt_command(&ctx.bus, ComponentId::Tui, false, || true));
     ctx.cq_active.store(false, Ordering::Relaxed);
     *ctx.tune_until.write().await = None;
     *ctx.calibration_until.write().await = None;
@@ -907,7 +919,7 @@ pub(crate) async fn emergency_stop(ctx: &TxPolicyCmdCtx) {
             policy: pancetta_core::TxPolicy::Disabled,
         });
     if let Some(outcome) = unkey {
-        let (edge, status) = manual_ptt_feedback(&ManualPttPress::KeyUp(outcome));
+        let (edge, not_delivered) = manual_ptt_feedback(&ManualPttPress::KeyUp(outcome));
         if let Some(active) = edge {
             // The badge clears at once, through the relay's `TxIndicator`,
             // the same edge a second `p` press sends; the health tick heals
@@ -922,13 +934,14 @@ pub(crate) async fn emergency_stop(ctx: &TxPolicyCmdCtx) {
                 ))
                 .await;
         }
-        if let Some(status) = status {
+        if not_delivered.is_some() {
+            let status = EMERGENCY_STOP_KEY_UP_NOT_DELIVERED;
             tracing::error!(target: "operator.override", "Emergency stop: {status}");
             let _ = ctx
                 .tui_msg_tx
                 .send(pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
                     component: "TX".to_string(),
-                    status,
+                    status: status.to_string(),
                     level: pancetta_core::DiagnosticLevel::Warn,
                 });
         }

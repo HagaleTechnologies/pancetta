@@ -169,12 +169,22 @@ async fn enqueued_unkey_clears_the_tx_badge_at_once() {
     assert!(status_updates(&f).is_empty());
 }
 
-/// AC4: with no Hamlib route the PTT-off comes back `Dropped`. Shift+Q still
-/// completes the halt, sends no edge (the badge stays until the watchdog
-/// unkeys), and shows the `p` key's watchdog status line.
+/// AC4: with Hamlib's channel full the PTT-off comes back `Dropped`. Shift+Q
+/// still completes the halt, sends no edge (the badge stays lit while the rig
+/// reads keyed), and shows a warning that names no watchdog deadline: the
+/// watchdog only tries to unkey after 14 s keyed, so the line tells the
+/// person to unkey at the rig. The text is pinned here, not read from the
+/// constant.
 #[tokio::test]
 async fn undelivered_unkey_shows_the_watchdog_status() {
-    let f = fixture(false).await;
+    let f = fixture(true).await;
+    let mut filled = 0;
+    while super::super::tx::send_ptt_command(&f.ctx.bus, ComponentId::Tui, false, || true)
+        == crate::message_bus::SendIfOutcome::Enqueued
+    {
+        filled += 1;
+        assert!(filled <= 1000, "Hamlib's channel never filled");
+    }
     f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
     super::emergency_stop(&f.ctx).await;
     assert!(
@@ -185,9 +195,24 @@ async fn undelivered_unkey_shows_the_watchdog_status() {
         status_updates(&f),
         vec![(
             "TX".to_string(),
-            MANUAL_KEY_UP_NOT_DELIVERED.to_string(),
+            "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig"
+                .to_string(),
             pancetta_core::DiagnosticLevel::Warn,
         )]
     );
+    assert_halted(&f, "Hamlib channel full");
+}
+
+/// With no Hamlib route nothing ever reached rig control (the route is
+/// insert-once) and no watchdog runs. A worker frame on a station without
+/// rig control (`ptt_active` set) gets the halt and nothing else: no edge
+/// and no warning, as `PttGuard::release` stands down with `NoRig`.
+#[tokio::test]
+async fn no_rig_route_halts_without_a_warning() {
+    let f = fixture(false).await;
+    f.ctx.ptt_active.store(true, Ordering::Release);
+    super::emergency_stop(&f.ctx).await;
+    assert!(tx_status_edges(&f).is_empty(), "no route: no TX edge");
+    assert!(status_updates(&f).is_empty(), "no route: no warning");
     assert_halted(&f, "no Hamlib route");
 }
