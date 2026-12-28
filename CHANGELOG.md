@@ -7,12 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-589: Band Activity marks a never-call station with `⊘`, and the station card shows `⊘ never call` and why Space will not call it. `Shift+E` adds the focused or typed callsign or prefix* to the never-call list at once and appends it to `[never_call] calls` in the config file, so it survives a restart; a failed save is shown as a warning. A multi-frame TX bundle now drops a frame to a station listed after it was queued and still sends the other frames; a listing in the last instant before keying holds the whole bundle for that slot. Automated coverage only; not checked on air.
 
-=======
 - PAN-534: Connected consoles now receive a live `qsoEnded` when a contact completes, aborts, fails or times out. The event carries the mapped outcome and the `QsoFailureReason` variant name as `reason`; `qsoLifecycle` is not yet advertised. Automated coverage only; not yet checked against a live cqdx console or relay.
->>>>>>> d55df00e8f1fc0c37951c8bf737665575aa51650
 - PAN-605: a station health lost alert sent after the fault clears now reports how long the fault lasted in `down_secs`. This can happen when every health target is paused or the webhook summary list is full. The recovery alert reports the same duration if the condition stays healthy until recovery is reported. For example, a 20 s unconfirmed PTT off reported 200 s after it began now reads `down_secs: 20`. The message still says when the fault began. Payload keys and message texts are unchanged. Verified by unit tests only.
 
 - PAN-620: `pancetta completions bash` and `pancetta completions powershell` print tab-completion scripts for operators on the Linux (bash) and Windows 11 (PowerShell) builds; before, only `zsh` was accepted. Like the zsh script, both are generated from the binary's own command tree, so a new subcommand or flag appears with no checked-in script to update. bash completes subcommands, flags and their values; PowerShell also shows each one's first-sentence description as a tooltip. CI sources the bash script and checks that `pancetta do` completes to `doctor`. The PowerShell CI tests check the generated script text. fish is still refused. Setup steps are in the README's Shell completions section.
