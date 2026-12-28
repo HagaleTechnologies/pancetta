@@ -33,10 +33,13 @@ in use, and any TUI keybinds pressed.
 - Rig (if relevant): make/model
 - Hamlib: `rigctld --version` (if rig control involved)
 
-## Logs
+## Support bundle
 
-Attach the relevant `~/.pancetta/logs/pancetta.log.YYYY-MM-DD` or slice. Trim to
-the failing window — multi-megabyte logs are hard to triage.
+Run `pancetta support-bundle --output pancetta-support.tar.gz`, look through
+it, and attach it: it carries the version, the config with secrets removed,
+and the last day of logs. If the bundle will not build, attach the relevant
+`~/.pancetta/logs/pancetta.log.YYYY-MM-DD` or slice instead, trimmed to the
+failing window.
 
 ## Anything else
 

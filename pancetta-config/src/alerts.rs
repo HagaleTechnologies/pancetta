@@ -38,7 +38,7 @@ pub struct BellAlertConfig {
     pub on_logged: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NtfyAlertConfig {
     pub enabled: bool,
@@ -66,7 +66,40 @@ impl Default for NtfyAlertConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// PAN-568: the topic is secret, and the server value is secret when it
+// carries a user name or password, so `Debug` hides both exactly when
+// `Config::secret_values()`/`redacted()` treat them as secrets. The impl
+// destructures exhaustively, so a field added later fails to compile until
+// its Debug line is written (the PAN-363 rule).
+impl std::fmt::Debug for NtfyAlertConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            enabled,
+            min_tier,
+            server,
+            topic: _,
+            on_called,
+            on_logged,
+            on_health,
+        } = self;
+        let server_display = if crate::secrets::ntfy_server_is_credentialed(server) {
+            crate::secrets::REDACTED.to_string()
+        } else {
+            server.clone()
+        };
+        f.debug_struct("NtfyAlertConfig")
+            .field("enabled", enabled)
+            .field("min_tier", min_tier)
+            .field("server", &server_display)
+            .field("topic", &crate::secrets::REDACTED)
+            .field("on_called", on_called)
+            .field("on_logged", on_logged)
+            .field("on_health", on_health)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebhookAlertConfig {
     pub enabled: bool,
@@ -101,6 +134,34 @@ impl Default for WebhookAlertConfig {
             on_logged: false,
             on_health: false,
         }
+    }
+}
+
+// PAN-568: the webhook URL is secret, so `Debug` hides it exactly when
+// `Config::secret_values()`/`redacted()` treat it as a secret. The impl
+// destructures exhaustively (the PAN-363 rule).
+impl std::fmt::Debug for WebhookAlertConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            enabled,
+            min_tier,
+            url: _,
+            allow_private_targets,
+            max_per_minute,
+            on_called,
+            on_logged,
+            on_health,
+        } = self;
+        f.debug_struct("WebhookAlertConfig")
+            .field("enabled", enabled)
+            .field("min_tier", min_tier)
+            .field("url", &crate::secrets::REDACTED)
+            .field("allow_private_targets", allow_private_targets)
+            .field("max_per_minute", max_per_minute)
+            .field("on_called", on_called)
+            .field("on_logged", on_logged)
+            .field("on_health", on_health)
+            .finish()
     }
 }
 

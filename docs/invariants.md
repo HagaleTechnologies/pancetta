@@ -258,3 +258,8 @@ Station health alerts only observe. `HealthSources::read` loads five values (`ri
 ### I51. Decode clock hint (PAN-578)
 
 The decode clock hint only observes live FT8 decodes after the false-positive filter. It writes only its own table, never `ClockSkewShared`, a TX-gate input, the slot clock or TX timing. `ReadinessSources::snapshot` carries it only while SNTP status is `NotMonitored` or `Unreachable`. It is a Warning, never a Blocker or a health-alert input. `display_only_guard_tests.rs`, `replay_gate_tests.rs` and `sntp_result_wins_over_the_decode_hint` enforce this.
+
+<a id="i52"></a>
+### I52. Support bundle (PAN-568)
+
+`pancetta support-bundle` returns in `main()` before logging starts, so it appends nothing to the logs it collects, and it never opens a network socket, rigctld connection, audio device, instance lock or the macOS relaunch. It writes only its `--output` file, created exclusive (`create_new`) with mode `0600` on Unix; an existing entry at the path, a dangling symlink included, is refused, and a file the command created is removed on any write failure while a pre-existing file never is. Every member passes the two redaction passes (the one field list in `pancetta-config`, then every loaded secret value raw and JSON- and TOML-escaped, plus the home directory path and name). An unparsed config leaves out the config text and the logs, with the reason in the manifest, and still exits 0. `offline_checks_tests.rs`, `support_bundle` unit tests and `support_bundle_cli.rs` enforce this.

@@ -60,6 +60,31 @@ pub struct DoctorCtx {
 }
 
 pub fn build_ctx(config_override: Option<PathBuf>) -> DoctorCtx {
+    build_ctx_with(config_override, |e| e.to_string())
+}
+
+/// PAN-568: the support bundle's doctor context. Same file selection as
+/// [`build_ctx`], but a load failure's stored text is
+/// `pancetta_config::describe_load_failure` — the failure kind and line
+/// only, never the snippet or message a TOML or type error quotes — so the
+/// bundle's doctor.json cannot carry config text.
+pub fn build_ctx_for_bundle(config_override: Option<PathBuf>) -> DoctorCtx {
+    let config_path = config_path_for_override(config_override.as_deref());
+    build_ctx_with(config_override, |e| {
+        pancetta_config::describe_load_failure(&config_path, e)
+    })
+}
+
+fn config_path_for_override(config_override: Option<&std::path::Path>) -> PathBuf {
+    config_override
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| pancetta_core::data_dir::current().join("pancetta.toml"))
+}
+
+fn build_ctx_with(
+    config_override: Option<PathBuf>,
+    format_load_error: impl Fn(&pancetta_config::ConfigError) -> String,
+) -> DoctorCtx {
     let config_path =
         config_override.unwrap_or_else(|| pancetta_core::data_dir::current().join("pancetta.toml"));
     if !config_path.exists() {
@@ -81,7 +106,7 @@ pub fn build_ctx(config_override: Option<PathBuf>) -> DoctorCtx {
         Err(e) => DoctorCtx {
             config_path,
             config: None,
-            config_error: Some(e.to_string()),
+            config_error: Some(format_load_error(&e)),
         },
     }
 }
@@ -103,6 +128,126 @@ pub fn build_checks() -> Vec<DoctorCheck> {
     ]
 }
 
+/// Detail of every row the support bundle's offline collection does not
+/// run (PAN-568): support-bundle opens no network socket, audio device or
+/// rigctld connection, so those rows say so instead of failing.
+pub(crate) const NOT_CHECKED_DETAIL: &str =
+    "not checked: support-bundle does not use the network, audio devices or the rig";
+
+/// Fix line for a not-checked row: the live doctor at the station runs it.
+pub(crate) const NOT_CHECKED_FIX: &str = "run `pancetta doctor` at the station for this check";
+
+fn not_checked_row(name: &'static str, role: CheckRole) -> DoctorCheck {
+    DoctorCheck {
+        name,
+        role,
+        run: Box::new(|_ctx| CheckOutcome {
+            status: CheckStatus::Warn,
+            detail: NOT_CHECKED_DETAIL.to_string(),
+            fix: Some(NOT_CHECKED_FIX.to_string()),
+        }),
+    }
+}
+
+/// The support bundle's check registry (PAN-568): the same 11 rows in the
+/// same order as [`build_checks`], with every row that would reach outside
+/// the machine — the network, audio devices, rigctld's port, macOS
+/// microphone approval — replaced by a `WARN` "not checked" row. The rows
+/// that stay local (`config`, decoder, submodule, disk) run unchanged, and
+/// the rig row keeps model resolution and the `rigctld --version` PATH
+/// check, which open no rig.
+pub fn build_offline_checks() -> Vec<DoctorCheck> {
+    vec![
+        check_config(),
+        not_checked_row("system clock", CheckRole::Receive),
+        offline_audio_device(),
+        not_checked_row("audio level (2 s)", CheckRole::Receive),
+        check_decoder(),
+        offline_rigctld(),
+        check_submodule(),
+        not_checked_row("network services", CheckRole::Advisory),
+        check_disk(),
+        offline_microphone(),
+        not_checked_row("wavelog upload", CheckRole::Advisory),
+    ]
+}
+
+/// The audio-input row offline: the sample-rate gate still fails a rate the
+/// receiver cannot use (no device is enumerated to know that), and with a
+/// usable rate the row warns that it did not open audio devices, naming the
+/// configured input.
+fn offline_audio_device() -> DoctorCheck {
+    DoctorCheck {
+        name: "audio input device",
+        role: CheckRole::Receive,
+        run: Box::new(|ctx| {
+            let Some(cfg) = &ctx.config else {
+                return not_configured();
+            };
+            if let Some(outcome) = sample_rate_outcome(cfg.audio.sample_rate) {
+                return outcome;
+            }
+            CheckOutcome {
+                status: CheckStatus::Warn,
+                detail: format!(
+                    "not checked: support-bundle does not open audio devices \
+                     (configured input: \"{}\")",
+                    cfg.audio.input_device
+                ),
+                fix: Some(NOT_CHECKED_FIX.to_string()),
+            }
+        }),
+    }
+}
+
+/// The rig row offline: model resolution and the `rigctld --version` PATH
+/// check still run (no rig contact), and the port probe is replaced by a
+/// `not contacted` detail.
+fn offline_rigctld() -> DoctorCheck {
+    DoctorCheck {
+        name: "rig / rigctld",
+        role: CheckRole::Transmit,
+        run: Box::new(|ctx| {
+            rigctld_outcome(
+                ctx,
+                || {
+                    std::process::Command::new("rigctld")
+                        .arg("--version")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok()
+                },
+                |_host, _port| None,
+            )
+        }),
+    }
+}
+
+/// The microphone row offline: on macOS the bundle is not relaunched as
+/// pancetta's own process, so macOS would answer for the terminal app and
+/// the row is not checked. Elsewhere the live `not applicable on this OS`
+/// row stands.
+fn offline_microphone() -> DoctorCheck {
+    DoctorCheck {
+        name: "microphone permission",
+        role: CheckRole::Receive,
+        run: Box::new(|_ctx| {
+            if cfg!(target_os = "macos") {
+                CheckOutcome {
+                    status: CheckStatus::Warn,
+                    detail: "not checked: support-bundle is not relaunched as pancetta's own \
+                             process, so macOS would answer for the terminal app"
+                        .to_string(),
+                    fix: Some(NOT_CHECKED_FIX.to_string()),
+                }
+            } else {
+                permission_outcome(false, MicrophoneAuthorization::Authorized)
+            }
+        }),
+    }
+}
+
 pub fn status_label(s: CheckStatus) -> &'static str {
     match s {
         CheckStatus::Pass => "PASS",
@@ -112,7 +257,7 @@ pub fn status_label(s: CheckStatus) -> &'static str {
 }
 
 /// Readiness responsibility, independent of human diagnostic wording.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckRole {
     Receive,
     Transmit,
@@ -215,6 +360,31 @@ impl DoctorReport {
             })
             .collect();
         Self::from_results(ctx, results)
+    }
+
+    /// The support bundle's offline report (PAN-568): the same 11 rows,
+    /// schema and verdict code as [`collect`], with the rows that would
+    /// reach outside the machine marked `not checked`. The verdict reflects
+    /// only the rows that ran; the bundle's manifest names what did not.
+    pub fn collect_offline(ctx: &DoctorCtx) -> Self {
+        let results = build_offline_checks()
+            .into_iter()
+            .map(|check| {
+                let outcome = (check.run)(ctx);
+                (check, outcome)
+            })
+            .collect();
+        Self::from_results(ctx, results)
+    }
+
+    /// Names of the checks whose outcome starts with `not checked:` (the
+    /// offline registry's placeholders), in report order (PAN-568).
+    pub fn not_checked(&self) -> Vec<&'static str> {
+        self.checks
+            .iter()
+            .filter(|check| check.detail.starts_with("not checked:"))
+            .map(|check| check.name)
+            .collect()
     }
 
     pub fn text(&self) -> String {
@@ -322,6 +492,10 @@ pub(crate) fn check_config() -> DoctorCheck {
 #[cfg(test)]
 #[path = "doctor/tests/never_call_overlap_tests.rs"]
 mod never_call_overlap_tests;
+
+#[cfg(test)]
+#[path = "doctor/tests/offline_checks_tests.rs"]
+mod offline_checks_tests;
 
 /// Classify one SNTP result. PASS below FT8's ~0.3 s decode margin, WARN
 /// from the margin up to 1 s (PAN-114), FAIL from 1 s, WARN when the server
@@ -617,19 +791,38 @@ pub(crate) fn check_rigctld() -> DoctorCheck {
         name: "rig / rigctld",
         role: CheckRole::Transmit,
         run: Box::new(|ctx| {
-            rigctld_outcome(ctx, || {
-                std::process::Command::new("rigctld")
-                    .arg("--version")
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok()
-            })
+            rigctld_outcome(
+                ctx,
+                || {
+                    std::process::Command::new("rigctld")
+                        .arg("--version")
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok()
+                },
+                rigctld_listening,
+            )
         }),
     }
 }
 
-fn rigctld_outcome(ctx: &DoctorCtx, on_path: impl FnOnce() -> bool) -> CheckOutcome {
+/// The live port probe (PAN-568): one TCP connect, nothing more. Offline
+/// callers pass a closure that returns `None` instead, so no socket opens.
+fn rigctld_listening(host: &str, port: u16) -> Option<bool> {
+    use std::net::ToSocketAddrs;
+    format!("{host}:{port}")
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut it| it.next())
+        .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
+}
+
+fn rigctld_outcome(
+    ctx: &DoctorCtx,
+    on_path: impl FnOnce() -> bool,
+    listening: impl FnOnce(&str, u16) -> Option<bool>,
+) -> CheckOutcome {
     let Some(cfg) = &ctx.config else {
         return not_configured();
     };
@@ -659,17 +852,14 @@ fn rigctld_outcome(ctx: &DoctorCtx, on_path: impl FnOnce() -> bool) -> CheckOutc
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(4532);
-    use std::net::ToSocketAddrs;
-    let reachable = format!("{host}:{port}")
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut it| it.next())
-        .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
-        .unwrap_or(false);
-    let detail = if reachable {
-        format!("rigctld on PATH; already listening on {host}:{port}")
-    } else {
-        format!("rigctld on PATH; nothing on {host}:{port} yet (pancetta spawns it at startup)")
+    let detail = match listening(&host, port) {
+        // PAN-568: offline collection opens no socket, so it reports that
+        // the port was not contacted rather than probing it.
+        None => format!("{host}:{port} not contacted (support-bundle stays offline)"),
+        Some(true) => format!("rigctld on PATH; already listening on {host}:{port}"),
+        Some(false) => {
+            format!("rigctld on PATH; nothing on {host}:{port} yet (pancetta spawns it at startup)")
+        }
     };
     CheckOutcome {
         status: CheckStatus::Pass,
@@ -1797,7 +1987,7 @@ mod tests {
             let cfg = ctx.config.as_mut().unwrap();
             cfg.rig.model = model.into();
             cfg.rig.interface.enabled = enabled;
-            let rig = rigctld_outcome(&ctx, || false);
+            let rig = rigctld_outcome(&ctx, || false, |_host, _port| Some(false));
             assert!(rig.fix.as_ref().unwrap().contains(expected_fix));
             assert_eq!(
                 rig.status,

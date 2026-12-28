@@ -129,9 +129,7 @@ fn peak_power(samples: &[TxMeterReading]) -> Option<PowerSample> {
             if best.is_some_and(|old| old.watts != candidate.watts) {
                 mixed_units = true;
             }
-            if best.map_or(true, |old| {
-                old.watts != candidate.watts || candidate.value > old.value
-            }) {
+            if best.is_none_or(|old| old.watts != candidate.watts || candidate.value > old.value) {
                 best = Some(candidate);
             }
         }
