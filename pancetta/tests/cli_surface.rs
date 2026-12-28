@@ -832,17 +832,19 @@ fn completions_bash_script_passes_bash_checks() {
         .status()
         .unwrap()
         .success());
-    let complete_line = |line: &str, words: &[&str]| -> Vec<String> {
-        let driver = r#"script="$1"; COMP_LINE="$2"; shift 2
+    // `text` is readline's $2: the text Tab replaces, which can differ from the last piece.
+    let complete_text = |line: &str, text: &str, words: &[&str]| -> Vec<String> {
+        let driver = r#"script="$1"; COMP_LINE="$2"; text="$3"; shift 3
 source "$script" || exit 3
 [[ "$(complete -p pancetta)" == "complete -o default -F _pancetta pancetta" ]] || exit 4
 COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 )); COMPREPLY=()
-_pancetta pancetta "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+_pancetta pancetta "$text" "${COMP_WORDS[COMP_CWORD-1]}"
 printf '%s\n' "${COMPREPLY[@]}""#;
         let out = std::process::Command::new("bash")
             .args(["--norc", "--noprofile", "-c", driver, "bash"])
             .arg(&path)
             .arg(line)
+            .arg(text)
             .args(words)
             .env("HOME", scratch.home.path())
             .current_dir(scratch.cwd.path())
@@ -857,6 +859,8 @@ printf '%s\n' "${COMPREPLY[@]}""#;
             .map(str::to_owned)
             .collect()
     };
+    let complete_line =
+        |line: &str, words: &[&str]| complete_text(line, words[words.len() - 1], words);
     let complete = |words: &[&str]| complete_line(&words.join(" "), words);
     assert_eq!(complete(&["pancetta", "do"]), ["doctor"]);
     assert!(complete(&["pancetta", "--head"]).contains(&"--headless".to_owned()));
@@ -887,6 +891,8 @@ printf '%s\n' "${COMPREPLY[@]}""#;
         "a.toml",
         "[a] with space.toml",
         "station=backup.toml",
+        "station:backup.toml",
+        "a@b.com",
     ] {
         std::fs::write(scratch.cwd.path().join(name), "").unwrap();
     }
@@ -931,6 +937,60 @@ printf '%s\n' "${COMPREPLY[@]}""#;
         &["pancetta", "--config", "station", ":", "backup", "doctor", "--j"],
     )
     .is_empty());
+
+    // PAN-660: readline also splits an unquoted argument at '@', '<' and '>'.
+    for value in [
+        ["a", "@", "b.com"],
+        ["a", ">", "b.toml"],
+        ["a", "<", "b.toml"],
+        ["a", "@:", "b"],
+    ] {
+        let line = format!("pancetta --config {} doctor --j", value.concat());
+        let mut words = vec!["pancetta", "--config"];
+        words.extend(value);
+        words.extend(["doctor", "--j"]);
+        assert_eq!(complete_line(&line, &words), ["--json"], "{line}");
+    }
+    // bash keeps an '@' in the text readline replaces, so candidates keep it too.
+    assert_eq!(
+        complete_text(
+            "pancetta --config a@b",
+            "@b",
+            &["pancetta", "--config", "a", "@", "b"],
+        ),
+        ["@b.com"]
+    );
+    assert_eq!(
+        complete_text(
+            "pancetta --config a@",
+            "@",
+            &["pancetta", "--config", "a", "@"],
+        ),
+        ["@b.com"]
+    );
+    // After a trailing ':' readline replaces the empty text after it.
+    assert_eq!(
+        complete_text(
+            "pancetta --config station:",
+            "",
+            &["pancetta", "--config", "station", ":"],
+        ),
+        ["backup.toml"]
+    );
+    // Tab with the cursor inside a word: $2 stops at the cursor but COMP_WORDS
+    // holds the whole word, so the prefix must not come from $2.
+    assert_eq!(
+        complete_text(
+            "pancetta --config station=backup.toml",
+            "back",
+            &["pancetta", "--config", "station", "=", "backup.toml"],
+        ),
+        ["backup.toml"]
+    );
+    assert_eq!(
+        complete_text("pancetta doctor", "", &["pancetta", "doctor"]),
+        ["doctor"]
+    );
 }
 #[test]
 fn completions_rejects_unknown_shells_and_run_only_flags() {
