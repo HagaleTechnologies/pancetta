@@ -71,8 +71,11 @@ is not `Eq`. See
 
 Hot-reload gotcha (PAN-601): **the watcher matches the directory and file
 name.** It accepts the requested path and the spelling with a canonical parent,
-since macOS FSEvents can report `/private/var/...` for a watch under `/var`. The
-leaf can be absent during a save. After a rename-over save, inotify may report
+since macOS FSEvents can report `/private/var/...` for a watch under `/var`.
+Linux can report the requested watch spelling for a symlinked directory. The
+coordinator adds aliases only for dependencies whose parent matches that watched
+directory. The leaf can be absent during a save. After a rename-over save,
+inotify may report
 later edits only at the symlink target's path. The coordinator refreshes the
 target and its dependencies in `watch_config_target_dir`. Repointing a link or
 publishing a missing directory can produce an event only for that entry.
