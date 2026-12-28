@@ -162,6 +162,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `qrz_lookup/` | Interactive, session-cached QRZ station lookups. |
 | `qso.rs` | QSO state-machine component and ADIF/SQLite persistence wiring. |
 | `qso/` | QSO state-machine component and ADIF/SQLite persistence wiring. |
+| `qso_ended.rs` | Live terminal QSO events for rig-api v1.5 (PAN-534). |
+| `qso_ended/` | Live terminal QSO events for rig-api v1.5 (PAN-534). |
 | `qso_filter.rs` | QSO partner band-collapse filtering (hb-229). |
 | `qso_logged.rs` | Live per-destination QSO upload events for rig-api v1.5 (PAN-530). |
 | `qso_logged/` | Live per-destination QSO upload events for rig-api v1.5 (PAN-530). |
