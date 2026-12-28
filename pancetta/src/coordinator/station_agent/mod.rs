@@ -3045,3 +3045,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/qso_logged_tests.rs"]
 mod qso_logged_tests;
+
+#[cfg(test)]
+#[path = "tests/qso_ended_tests.rs"]
+mod qso_ended_tests;

@@ -1262,6 +1262,42 @@ refuses a second query within 5 minutes of the last attempt, failed attempts
 included. The reports are display only: they never change scoring, power,
 band, offset or any autonomous choice.
 
+### `[network.lotw_activity]` — who is likely to confirm (PAN-575)
+
+With this key on, pancetta downloads ARRL's public Logbook of the World
+user-activity file — the same source WSJT-X and GridTracker use — and marks
+stations whose newest LoTW upload is recent. Band Activity and DX Hunter
+append ` L` to the callsign cell, and the station card appends `LoTW` to the
+first line, when the width allows. The marker is text, so it reads without
+colour, and it never changes scoring, calling or logging. It says the
+station uploaded to LoTW recently, not that your contact will be confirmed.
+
+It is off by default because turning it on sends one HTTPS request to
+`https://lotw.arrl.org/lotw-user-activity.csv` (public, no account), at most
+once every seven days. The saved copy lives at
+`<data-dir>/lotw-user-activity.csv`, is loaded off the startup path, and is
+replaced only after the whole file validates, through a temporary file and an
+atomic rename. A failed download keeps the saved copy and logs one warning
+(`LoTW activity refresh failed`); the markers keep working from the saved
+data. Turning this off stops the download and the markers. Restart required;
+full-screen TUI only (`--plain`, `--headless` and `--replay` never download).
+
+```toml
+[network.lotw_activity]
+enabled = true
+max_age_days = 365
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `enabled` | bool | `false` | Download ARRL's weekly LoTW user-activity file and mark recent uploaders in Band Activity, DX Hunter and the station card. Full-screen TUI only; restart required. |
+| `max_age_days` | integer | `365` | How recent an upload must be, in UTC calendar days, inclusive. Must be at least 1. |
+
+A station is marked when the activity file's newest row for its callsign is
+no older than `max_age_days`: the exact callsign first, then the base call
+for `/P` and `/M` callsigns. An upload today and one exactly at the limit
+are marked; one day older is not.
+
 ### `[network.dx_cluster.filtering]` — which cluster spots reach DX Hunter
 
 With `[network.dx_cluster] enabled = true`, pancetta filters every cluster spot
@@ -2198,7 +2234,9 @@ nor closes a clock alert. `--replay` sends none. Health alerts share the
 three-failure pause and the webhook's `max_per_minute` with decode alerts;
 while every health target is paused, a due alert waits rather than being
 dropped, even if the fault clears meanwhile; its recovery then follows 60 s
-after that alert if the condition stays healthy. The webhook receives a
+after that alert if the condition stays healthy. Such a late alert's
+down_secs is how long the fault lasted, the same value its recovery reports;
+its message still says when the fault began. The webhook receives a
 health_alert JSON payload with condition, state (lost or recovered),
 down_secs, title and message; held over the cap, it keeps its type inside the
 decode_alert_summary. Messages come from a fixed table and never include
@@ -2270,6 +2308,18 @@ any other character fails loading with
 `Invalid value for field never_call.calls`. A station that is also pinned in
 `[watchlist]` keeps its alerts but is never called; `pancetta config
 --validate` prints one `WARNING:` line per such call.
+
+In the TUI, `Shift+E` adds the focused or typed callsign or prefix* (PAN-589).
+It applies at once: the shared list refuses the station on every transmit
+path before the file is written, including a frame already queued in a
+multi-frame bundle, which is dropped while the other frames still go out.
+The entry is then appended to the file's own `[never_call] calls` array,
+keeping its comments and every entry already there, so it survives a restart.
+If the save fails, or the config file is not TOML, a warning says the
+station is blocked only until pancetta restarts. `Shift+E` only adds;
+removing an entry is a file edit that applies at restart. Band Activity marks
+a listed row with `⊘` in front of the call, and the station card shows
+`⊘ never call` and, in place of `Space=call`, why Space will not call it.
 
 ## Contest scoring
 

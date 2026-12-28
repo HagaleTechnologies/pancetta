@@ -61,3 +61,18 @@ fn secret_inside_home_path_leaves_neither() {
     assert!(!out.contains("s3cret"), "left over: {out}");
     assert!(out.contains("/home/<redacted>/x"));
 }
+
+#[test]
+fn home_with_trailing_separator_is_still_replaced() {
+    for home in ["/home/al/", "/home/al//"] {
+        let scrubber = Scrubber::from_values(Vec::new(), None, Some(Path::new(home)));
+        let (out, count) = scrubber.scrub("open /home/al/.pancetta as Al, cwd /home/al");
+        assert_eq!(out, "open ~/.pancetta as <home>, cwd ~", "home {home}");
+        assert_eq!(count, 3);
+    }
+
+    // A root home has no name to hide and must not rewrite every separator.
+    let root = Scrubber::from_values(Vec::new(), None, Some(Path::new("/")));
+    let text = "open /var/log/x";
+    assert_eq!(root.scrub(text), (text.to_string(), 0));
+}

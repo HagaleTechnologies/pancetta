@@ -4569,6 +4569,18 @@ impl super::ApplicationCoordinator {
                                     &events_queue_clock,
                                 )
                                 .await;
+                                super::qso_ended::send(
+                                    &snapshot_bus,
+                                    &display_feed_enabled,
+                                    super::qso_ended::QsoEndedChange::completed(
+                                        qso_id.to_string(),
+                                        metadata
+                                            .their_callsign
+                                            .clone()
+                                            .unwrap_or_else(|| "?".into()),
+                                    ),
+                                )
+                                .await;
                                 if let Some(ref their_call) = metadata.their_callsign {
                                     info!("QSO completed with {}, marking as worked", their_call);
 
@@ -4761,6 +4773,19 @@ impl super::ApplicationCoordinator {
                                     &display_feed_enabled,
                                     &snapshot_bus,
                                     &events_queue_clock,
+                                )
+                                .await;
+                                super::qso_ended::send(
+                                    &snapshot_bus,
+                                    &display_feed_enabled,
+                                    super::qso_ended::QsoEndedChange::failed(
+                                        qso_id.to_string(),
+                                        metadata
+                                            .their_callsign
+                                            .clone()
+                                            .unwrap_or_else(|| "?".into()),
+                                        &reason,
+                                    ),
                                 )
                                 .await;
                                 // observability-diagnostics-plan.md Layer 2: surface
@@ -8534,6 +8559,10 @@ mod replay_local_log_tests;
 #[cfg(test)]
 #[path = "qso/tests/contact_logged_tests.rs"]
 mod contact_logged_tests;
+
+#[cfg(test)]
+#[path = "qso/tests/qso_ended_tests.rs"]
+mod qso_ended_tests;
 
 /// PAN-41 round 4: coverage for the actual replay-history-seed branch in
 /// `start_qso_component` (introduced round 2, revised rounds 3-4) —

@@ -2295,6 +2295,9 @@ impl super::ApplicationCoordinator {
         // in this relay loop, which must stay free of synchronous disk
         // I/O -- see `config_write_is_toml`'s doc comment in main.rs).
         let cmd_config_write_is_toml = self.config_write_is_toml;
+        // PAN-589: the coordinator's one never-call list. A `Shift+E` add
+        // goes onto it first, so every transmit path refuses at once.
+        let cmd_never_call = self.never_call.clone();
         let cmd_tx_drive_path = self.tx_drive_config_path.clone();
         let cmd_tx_drive_is_toml = !pancetta_config::path_is_json_format(&cmd_tx_drive_path);
         let cmd_tx_drive = self.tx_drive.clone();
@@ -3005,6 +3008,23 @@ impl super::ApplicationCoordinator {
                                     Instant::now(),
                                 ))
                                 .await;
+                        }
+                        pancetta_tui::tui_runner::TuiCommand::NeverCallAdd { entry } => {
+                            // PAN-589: block at once, then persist. The
+                            // report task is detached, like the device
+                            // picker's, so the relay loop never waits on disk.
+                            let _ = apply_never_call_add(
+                                &entry,
+                                &cmd_never_call,
+                                &cmd_config,
+                                NeverCallPersist {
+                                    write_tx: &cmd_config_write_tx,
+                                    config_path: &cmd_config_path,
+                                    is_toml: cmd_config_write_is_toml,
+                                },
+                                &cmd_tui_msg_tx,
+                            )
+                            .await;
                         }
                         pancetta_tui::tui_runner::TuiCommand::AbortQso { qso_id } => {
                             info!("TUI AbortQso: {}", qso_id);
@@ -4709,6 +4729,18 @@ impl super::ApplicationCoordinator {
         drop(tui_config_lock);
 
         let dx_need_lookup = self.cached_lookup.clone();
+        // PAN-575: read-only LoTW marker lookup for the full-screen runner.
+        let lotw_lookup = self.lotw_lookup.clone();
+        // PAN-589: read-only never-call marker lookup for the full-screen
+        // runner, read from the one shared list at render time so a reload
+        // or a `Shift+E` add shows at once. A poisoned lock answers every
+        // call with a hit (fails closed). `--plain` gets none (I46).
+        let never_call_lookup: pancetta_tui::app::NeverCallLookup = {
+            let list = self.never_call.clone();
+            std::sync::Arc::new(move |call: &str| {
+                pancetta_core::never_call::shared_check(&list, call)
+            })
+        };
 
         // PAN-571 (I46): `--plain` swaps only the front end. It gets the same
         // message stream, command channel, shutdown flag and presence atomic,
@@ -4730,13 +4762,18 @@ impl super::ApplicationCoordinator {
                     )
                     .await
                 } else {
-                    pancetta_tui::tui_runner::run_tui_with_message_bus_and_need(
+                    // PAN-575: the full-screen runner also gets the
+                    // read-only LoTW marker lookup; `None` while the
+                    // feature is off or the table has not loaded.
+                    pancetta_tui::tui_runner::run_tui_with_message_bus_need_and_lotw(
                         tui_config,
                         tui_msg_rx,
                         tui_cmd_tx,
                         shutdown,
                         tui_last_input,
                         Some(dx_need_lookup),
+                        lotw_lookup,
+                        Some(never_call_lookup),
                     )
                     .await
                 }
@@ -5767,6 +5804,129 @@ fn read_rig_bookmarks_in_file(
     bookmarks.clone().try_into().map(Some).map_err(|e| {
         pancetta_config::ConfigError::Validation(format!("Failed to parse rig bookmarks: {}", e))
     })
+}
+
+/// PAN-589: where a `Shift+E` never-call add is persisted.
+/// Module-private like `ConfigFileWriteRequest`, which it carries.
+struct NeverCallPersist<'a> {
+    /// The serialized config-file write worker.
+    write_tx: &'a tokio::sync::mpsc::UnboundedSender<ConfigFileWriteRequest>,
+    /// The config file the coordinator loaded (resolved on the worker).
+    config_path: &'a std::path::Path,
+    /// Whether that file is TOML; a JSON config is never written.
+    is_toml: bool,
+}
+
+/// PAN-589: the operator-facing Warn for a never-call add that was applied
+/// but not saved.
+fn never_call_not_saved_text(reason: &str, entry: &str) -> String {
+    format!("Never-call list not saved ({reason}). {entry} is blocked until pancetta restarts.")
+}
+
+/// PAN-589: apply one `Shift+E` never-call add, in this order:
+///
+/// 1. re-normalize the entry (a malformed one is logged and dropped);
+/// 2. insert it into the shared list, so every transmit path refuses it at
+///    once (a poisoned guard is recovered with `into_inner`, which leaves
+///    the lock poisoned and so still fails closed);
+/// 3. push it into the running config's `never_call.calls` if absent, so a
+///    reload of the saved file reports no restart-required change;
+/// 4. queue the file append, or send the not-saved Warn at once for a JSON
+///    config.
+///
+/// Returns the detached task that reports a failed write as a Warn status,
+/// or `None` when nothing was queued. It only adds: it never removes an
+/// entry or relaxes a gate.
+async fn apply_never_call_add(
+    entry: &str,
+    list: &pancetta_core::never_call::SharedNeverCallList,
+    running: &tokio::sync::RwLock<pancetta_config::Config>,
+    persist: NeverCallPersist<'_>,
+    tui_tx: &crossbeam_channel::Sender<pancetta_tui::tui_runner::TuiMessage>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let entry = match pancetta_core::never_call::normalize_entry(entry) {
+        Ok(entry) => entry,
+        Err(e) => {
+            warn!("Never-call add dropped: {}", e);
+            return None;
+        }
+    };
+    {
+        let mut guard = list
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // `entry` is already normalized, so this cannot fail.
+        let _ = guard.insert(&entry);
+    }
+    {
+        let mut cfg = running.write().await;
+        if !cfg.never_call.calls.iter().any(|c| c == &entry) {
+            cfg.never_call.calls.push(entry.clone());
+        }
+    }
+    info!("Never-call entry {} added from the TUI", entry);
+    let warn_status = |status: String| pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+        component: "never_call".to_string(),
+        status,
+        level: pancetta_core::DiagnosticLevel::Warn,
+    };
+    if !persist.is_toml {
+        warn!(
+            "Config file {} is not TOML; never-call entry {} not persisted",
+            persist.config_path.display(),
+            entry
+        );
+        let _ = tui_tx.send(warn_status(never_call_not_saved_text(
+            "the config file is not TOML",
+            &entry,
+        )));
+        return None;
+    }
+    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
+    let write_path = persist.config_path.to_path_buf();
+    let write_entry = entry.clone();
+    let submitted = persist.write_tx.send(ConfigFileWriteRequest {
+        work: Box::new(move || {
+            let target = resolve_config_write_target(&write_path)?;
+            pancetta_config::Config::add_never_call_in_file(&target, &write_entry).map(|_| ())
+        }),
+        respond: resp_tx,
+    });
+    if submitted.is_err() {
+        warn!("Config write worker channel closed; never-call entry {entry} not persisted");
+        let _ = tui_tx.send(warn_status(never_call_not_saved_text(
+            "the config writer has stopped",
+            &entry,
+        )));
+        return None;
+    }
+    let report_tx = tui_tx.clone();
+    let report_path = persist.config_path.to_path_buf();
+    Some(tokio::spawn(async move {
+        match resp_rx.await {
+            Ok(Ok(())) => {
+                info!(
+                    "Persisted never-call entry {} to {}",
+                    entry,
+                    report_path.display()
+                );
+            }
+            Ok(Err(e)) => {
+                warn!("Failed to persist never-call entry {}: {}", entry, e);
+                let _ = report_tx.send(warn_status(never_call_not_saved_text(
+                    &e.to_string(),
+                    &entry,
+                )));
+            }
+            Err(_) => {
+                warn!("Config write worker dropped the response for never-call entry {entry}");
+                let _ = report_tx.send(warn_status(never_call_not_saved_text(
+                    "the config writer stopped before saving",
+                    &entry,
+                )));
+            }
+        }
+    }))
 }
 
 /// One targeted config-file write (PAN-62: the coordinator's `config_path`,
@@ -10458,3 +10618,7 @@ mod dx_hunter_config_tests;
 #[cfg(test)]
 #[path = "tui_relay/tests/heading_tests.rs"]
 mod heading_tests;
+
+#[cfg(test)]
+#[path = "tui_relay/tests/never_call_add_tests.rs"]
+mod never_call_add_tests;

@@ -1,4 +1,4 @@
-use super::need_display::{atno_style, band_marker, need_marker, needed_style};
+use super::need_display::{atno_style, band_marker, lotw_suffix, need_marker, needed_style};
 use anyhow::Result;
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
@@ -340,7 +340,10 @@ fn create_dx_row<'a>(
     // overwrites the stored flag with cqdx's verdict.
     let (needed, atno) =
         app.dx_need_flags_shown(&station.call_sign, station.needed, station.ranked_atno());
-    let call_display = format_call_display(station, atno, needed, is_engaged);
+    // PAN-575: the LoTW verdict is looked up after row selection and
+    // filtering, for every source (local, network spot, external).
+    let lotw_marked = app.lotw_marked(&station.call_sign);
+    let call_display = format_call_display(station, atno, needed, is_engaged, lotw_marked);
 
     // Staleness check for network-only spots
     let is_stale = if !matches!(station.source, SpotSource::Local | SpotSource::External) {
@@ -525,11 +528,18 @@ fn create_dx_row<'a>(
 }
 
 /// Build the full callsign cell display: need/notable markers, band-needed
-/// triangle, DX-watchlist diamond (#197), engaged dot, then the callsign.
-/// Factored out of `create_dx_row` so the glyph logic is unit-testable
-/// without a full ratatui `Row`.
-fn format_call_display(station: &DxStation, atno: bool, needed: bool, is_engaged: bool) -> String {
-    format!(
+/// triangle, DX-watchlist diamond (#197), engaged dot, then the callsign,
+/// and finally the PAN-575 LoTW suffix when it fits. Factored out of
+/// `create_dx_row` so the glyph logic is unit-testable without a full
+/// ratatui `Row`.
+fn format_call_display(
+    station: &DxStation,
+    atno: bool,
+    needed: bool,
+    is_engaged: bool,
+    lotw_marked: bool,
+) -> String {
+    let cell = format!(
         "{}{}{}{}{}",
         need_marker(atno, needed, station.is_notable),
         band_marker(station.band_needed, atno),
@@ -542,7 +552,8 @@ fn format_call_display(station: &DxStation, atno: bool, needed: bool, is_engaged
         },
         if is_engaged { "● " } else { "" },
         station.call_sign
-    )
+    );
+    format!("{cell}{}", lotw_suffix(&cell, lotw_marked))
 }
 
 /// Check if a station is rare DX using cqdx.io rarity tier (preferred)
@@ -1311,7 +1322,10 @@ mod tests {
             let mut japan = make_test_station("7K1ABC");
             japan.needed = needed;
             japan.atno = atno;
-            assert_eq!(format_call_display(&japan, atno, needed, false), expected);
+            assert_eq!(
+                format_call_display(&japan, atno, needed, false, false),
+                expected
+            );
             app.dx_stations.insert(japan.call_sign.clone(), japan);
             let rendered = text(&render_buffer(&app, 120, 8));
             assert!(rendered.contains(expected), "{rendered}");
@@ -1350,7 +1364,8 @@ mod tests {
         // need_marker's existing signature/tests untouched).
         let mut station = make_test_station("JA1ABC");
         station.watchlisted = true;
-        let call_display = format_call_display(&station, station.atno, station.needed, false);
+        let call_display =
+            format_call_display(&station, station.atno, station.needed, false, false);
         assert!(
             call_display.contains('◇'),
             "expected watchlist glyph in {call_display}"
@@ -1362,7 +1377,7 @@ mod tests {
         let mut station = make_test_station("VP8PJ");
         station.watchlisted = true;
         station.pinned = true;
-        let display = format_call_display(&station, false, false, false);
+        let display = format_call_display(&station, false, false, false, false);
         assert!(display.contains('◆'));
         assert!(!display.contains('◇'));
     }
@@ -1370,7 +1385,8 @@ mod tests {
     #[test]
     fn watchlist_glyph_absent_when_not_watchlisted() {
         let station = make_test_station("W1XYZ");
-        let call_display = format_call_display(&station, station.atno, station.needed, false);
+        let call_display =
+            format_call_display(&station, station.atno, station.needed, false, false);
         assert!(!call_display.contains('◇'));
     }
 

@@ -77,6 +77,57 @@ fn validate(value: &serde_json::Value) -> Result<Verdict, String> {
                     "decode_delta {delta} inconsistent with totals {sub}/{fir}"
                 ));
             }
+            if value["synthetic"] != false {
+                return Err("complete record is synthetic".into());
+            }
+            let captures = value["manifest"]["captures"]
+                .as_array()
+                .ok_or("complete record missing manifest captures")?;
+            for condition in ["quiet", "busy", "tx_desense"] {
+                let matching: Vec<_> = captures
+                    .iter()
+                    .filter(|c| c["condition"].as_str() == Some(condition))
+                    .collect();
+                if matching.is_empty() {
+                    return Err(format!("manifest missing {condition} capture"));
+                }
+                for capture in matching {
+                    let hash = capture["sha256"].as_str().unwrap_or("");
+                    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(format!("manifest {condition} capture has malformed sha256"));
+                    }
+                }
+                if !value["per_condition"][condition].is_object() {
+                    return Err(format!("missing per_condition.{condition}"));
+                }
+            }
+            let mut per_sub = 0u64;
+            let mut per_fir = 0u64;
+            for condition in ["quiet", "busy", "tx_desense"] {
+                let scope = &value["per_condition"][condition];
+                per_sub = per_sub
+                    .checked_add(
+                        scope["subsample"]
+                            .as_u64()
+                            .ok_or(format!("per_condition.{condition}.subsample missing"))?,
+                    )
+                    .ok_or("per_condition subsample count overflow")?;
+                per_fir = per_fir
+                    .checked_add(
+                        scope["fir31"]
+                            .as_u64()
+                            .ok_or(format!("per_condition.{condition}.fir31 missing"))?,
+                    )
+                    .ok_or("per_condition fir31 count overflow")?;
+            }
+            if per_sub != sub || per_fir != fir {
+                return Err("per_condition counts differ from decision totals".into());
+            }
+            if value["aggregate"]["subsample"].as_u64() != Some(sub)
+                || value["aggregate"]["fir31"].as_u64() != Some(fir)
+            {
+                return Err("aggregate counts differ from decision totals".into());
+            }
             // The strict count rule: fir31 iff strictly greater.
             let expected = if fir > sub { "fir31" } else { "subsample" };
             if selected != expected {
@@ -164,49 +215,97 @@ fn qualification_validator_rejects_fabrications() {
     });
     assert!(validate(&bad).is_err(), "fir31 without totals");
 
-    // Inconsistent delta.
-    let bad = serde_json::json!({
-        "status": "complete",
-        "decision": {
-            "selected_default": "subsample",
-            "subsample_total": 10,
-            "fir31_total": 12,
-            "decode_delta": 1,
+    fn complete(sub: u64, fir: u64) -> serde_json::Value {
+        serde_json::json!({
+            "status": "complete", "synthetic": false,
+            "decision": { "selected_default": if fir > sub { "fir31" } else { "subsample" },
+                "subsample_total": sub, "fir31_total": fir, "decode_delta": fir as i64 - sub as i64 },
+            "manifest": {"version": 1, "captures": [
+                {"path":"q.wav", "condition":"quiet", "sha256":"a".repeat(64), "lead_seconds":0.5},
+                {"path":"b.wav", "condition":"busy", "sha256":"b".repeat(64), "lead_seconds":0.5},
+                {"path":"t.wav", "condition":"tx_desense", "sha256":"c".repeat(64), "lead_seconds":0.5}
+            ]},
+            "per_condition": {
+                "quiet":{"subsample":sub,"fir31":fir},
+                "busy":{"subsample":0,"fir31":0},
+                "tx_desense":{"subsample":0,"fir31":0}
+            },
+            "aggregate":{"subsample":sub,"fir31":fir}
+        })
+    }
+    for (sub, fir) in [(12, 11), (11, 12), (12, 12)] {
+        assert!(validate(&complete(sub, fir)).is_ok());
+    }
+    let good = complete(11, 12);
+    for (label, change, expected) in [
+        (
+            "synthetic",
+            ("synthetic", serde_json::json!(true)),
+            "synthetic",
+        ),
+        (
+            "missing capture",
+            (
+                "manifest.captures",
+                serde_json::json!([
+                    good["manifest"]["captures"][0],
+                    good["manifest"]["captures"][1]
+                ]),
+            ),
+            "tx_desense",
+        ),
+        (
+            "malformed hash",
+            ("manifest.captures.0.sha256", serde_json::json!("bad")),
+            "sha256",
+        ),
+        (
+            "missing condition",
+            ("per_condition.busy", serde_json::Value::Null),
+            "per_condition.busy",
+        ),
+        (
+            "bad per-condition sum",
+            ("per_condition.quiet.fir31", serde_json::json!(11)),
+            "per_condition counts",
+        ),
+        (
+            "bad aggregate",
+            ("aggregate.fir31", serde_json::json!(11)),
+            "aggregate counts",
+        ),
+        (
+            "count overflow",
+            ("per_condition.busy.subsample", serde_json::json!(u64::MAX)),
+            "overflow",
+        ),
+        (
+            "bad delta",
+            ("decision.decode_delta", serde_json::json!(0)),
+            "decode_delta",
+        ),
+        (
+            "tie selecting FIR",
+            ("decision.selected_default", serde_json::json!("fir31")),
+            "select subsample",
+        ),
+    ] {
+        let mut bad = if label == "tie selecting FIR" {
+            complete(12, 12)
+        } else {
+            good.clone()
+        };
+        let parts: Vec<_> = change.0.split('.').collect();
+        let mut target = &mut bad;
+        for part in &parts[..parts.len() - 1] {
+            target = if let Ok(index) = part.parse::<usize>() {
+                &mut target[index]
+            } else {
+                &mut target[*part]
+            };
         }
-    });
-    assert!(validate(&bad).is_err(), "inconsistent delta");
-
-    // A tie selecting FIR.
-    let bad = serde_json::json!({
-        "status": "complete",
-        "decision": {
-            "selected_default": "fir31",
-            "subsample_total": 12,
-            "fir31_total": 12,
-            "decode_delta": 0,
-        }
-    });
-    assert!(validate(&bad).is_err(), "tie selecting fir31");
-
-    // Honest complete records pass on both sides of the rule.
-    let good = serde_json::json!({
-        "status": "complete",
-        "decision": {
-            "selected_default": "subsample",
-            "subsample_total": 12,
-            "fir31_total": 11,
-            "decode_delta": -1,
-        }
-    });
-    assert!(validate(&good).is_ok());
-    let good = serde_json::json!({
-        "status": "complete",
-        "decision": {
-            "selected_default": "fir31",
-            "subsample_total": 11,
-            "fir31_total": 12,
-            "decode_delta": 1,
-        }
-    });
-    assert!(validate(&good).is_ok());
+        target[parts[parts.len() - 1]] = change.1;
+        let error = validate(&bad).unwrap_err();
+        assert!(error.contains(expected), "{label}: {error}");
+    }
 }

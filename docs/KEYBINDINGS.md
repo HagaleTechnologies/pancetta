@@ -22,6 +22,7 @@ Press `?` inside the TUI for the same list as an overlay.
 |---|---|
 | `Shift+L` | QRZ: look up the focused callsign (cached for the session) |
 | `Shift+W` | Watchlist: toggle focused/typed callsign (persists; removed when worked) |
+| `Shift+E` | Never call: add focused/typed callsign or prefix* (persists; marks listed rows) |
 | `Space` | Call selected station (a DX Hunter cluster/cqdx spot QSYs the rig to its dial first; waits for PTT-off) |
 | `/` | Compose free-text TX (Enter sends, Esc cancels) |
 | `Enter` | Callers: reply at shown step; TX Placement: park at selected slice; DX Hunter: details (Why) |

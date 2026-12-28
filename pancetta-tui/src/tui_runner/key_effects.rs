@@ -257,6 +257,19 @@ pub(super) const SCENARIOS: &[Scenario] = &[
         setup: |a| a.watchlist_modal.visible = true,
     },
     Scenario {
+        name: "rich/never-call",
+        rich: true,
+        setup: |a| {
+            a.never_call_modal.visible = true;
+            a.never_call_modal.buffer = "K1ABC".to_string();
+        },
+    },
+    Scenario {
+        name: "empty/never-call",
+        rich: false,
+        setup: |a| a.never_call_modal.visible = true,
+    },
+    Scenario {
         name: "rich/freq-modal",
         rich: true,
         setup: |a| {
@@ -610,6 +623,7 @@ fn snapshot(app: &App) -> Vec<(&'static str, String)> {
         ("device_selection", format!("{:?}", app.device_selection)),
         ("rig_selection", format!("{:?}", app.rig_selection)),
         ("watchlist_modal", format!("{:?}", app.watchlist_modal)),
+        ("never_call_modal", format!("{:?}", app.never_call_modal)),
         ("freq_modal", format!("{:?}", app.freq_modal)),
         ("offset_modal", format!("{:?}", app.offset_modal)),
         ("compose_mode", format!("{:?}", app.compose_mode)),

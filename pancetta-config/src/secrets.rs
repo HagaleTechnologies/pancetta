@@ -110,6 +110,7 @@ fn collect_network(n: &NetworkConfig, out: &mut Vec<String>) {
         clublog,
         qrz_logbook,
         lotw,
+        lotw_activity: _,
         eqsl,
         wavelog,
         qrz_xml,

@@ -1167,6 +1167,65 @@ impl Config {
         Ok(())
     }
 
+    /// PAN-589: append one never-call entry to the file's own
+    /// `[never_call] calls` array, keeping every entry already there, the
+    /// file's comments and its other keys. Creates the section, and the
+    /// file, when absent.
+    ///
+    /// It never writes the running list back: the running list can hold
+    /// entries the file removed (a reload unions them), so only the new
+    /// entry is pushed. Returns `Ok(false)`, writing nothing, when an entry
+    /// equal after normalization is already in the file. A malformed entry,
+    /// or a `calls` value that is not an array of strings, is an error and
+    /// writes nothing. The caller serializes this with other config writes
+    /// and resolves any symlink before entering here.
+    pub fn add_never_call_in_file<P: AsRef<std::path::Path>>(
+        path: P,
+        entry: &str,
+    ) -> ConfigResult<bool> {
+        let path = path.as_ref();
+        let entry = pancetta_core::never_call::normalize_entry(entry).map_err(|e| {
+            ConfigError::InvalidValue {
+                field: "never_call.calls".into(),
+                value: e.entry,
+            }
+        })?;
+        let mut doc = Self::read_edit_doc(path)?;
+        let table = Self::edit_table_at(doc.as_item_mut(), &["never_call"], "")?
+            .as_table_like_mut()
+            .expect("table");
+        let not_string_array = || {
+            ConfigError::Validation("never_call.calls in config is not an array of strings".into())
+        };
+        match table.get_mut("calls") {
+            None => {
+                let value = toml::Value::Array(vec![toml::Value::String(entry.clone())]);
+                Self::set_edit_leaf(table, "calls", &value)?;
+            }
+            Some(item) => {
+                let array = item.as_array_mut().ok_or_else(not_string_array)?;
+                let mut present = false;
+                for element in array.iter() {
+                    let text = element.as_str().ok_or_else(not_string_array)?;
+                    if pancetta_core::never_call::normalize_entry(text).is_ok_and(|e| e == entry) {
+                        present = true;
+                    }
+                }
+                if present {
+                    return Ok(false);
+                }
+                array.push(entry.as_str());
+            }
+        }
+        Self::write_secure_atomic(path, &doc.to_string())?;
+        info!(
+            "Never-call entry {} persisted to: {}",
+            entry,
+            path.display()
+        );
+        Ok(true)
+    }
+
     /// Replace the full per-band receive-gain map, preserving unrelated
     /// configuration and comments through the secure atomic writer.
     pub fn set_rig_receive_gain_presets_in_file<P: AsRef<std::path::Path>>(

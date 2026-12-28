@@ -127,6 +127,43 @@ flag = false
 }
 
 #[test]
+fn json_nulls_in_custom_parameters_do_not_drop_the_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    let service: pancetta_config::network::CustomServiceConfig = serde_json::from_value(
+        serde_json::json!({
+            "name": "test", "url": "https://example.test", "service_type": "rest",
+            "auth": null, "headers": {}, "enabled": false,
+            "parameters": {"gone": null, "list": [null, "kept-1"], "map": {"x": null, "y": "kept-2"}}
+        }),
+    )
+    .unwrap();
+    config
+        .network
+        .custom_services
+        .insert("test".into(), service);
+    let (_, report) = {
+        let path = dir.path().join("pancetta.toml");
+        std::fs::write(&path, "[rig.interface]\nenabled = false\n").unwrap();
+        Config::load_from_file_with_report(&path).unwrap()
+    };
+    let bundle = collect(&request_with(dir.path(), Ok((config, report))));
+
+    assert_eq!(manifest_of(&bundle)["config"]["status"], "included");
+    let text = &bundle
+        .members
+        .iter()
+        .find(|member| member.name == "config.toml")
+        .expect("config.toml is in the bundle")
+        .contents;
+    let parsed: toml::Table = toml::from_str(text).unwrap();
+    let parameters = &parsed["network"]["custom_services"]["test"]["parameters"];
+    assert!(parameters.get("gone").is_none());
+    assert_eq!(parameters["list"].as_array().unwrap().len(), 1);
+    assert!(parameters["map"].get("x").is_none());
+}
+
+#[test]
 fn unparsed_config_omits_config_and_logs_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let broken = dir.path().join("broken.toml");

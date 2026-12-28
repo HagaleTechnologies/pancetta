@@ -1452,6 +1452,35 @@ pub fn render_watchlist_modal(
     f.render_widget(Paragraph::new(text).block(block), modal);
 }
 
+/// PAN-589: the `Shift+E` never-call entry modal. A copy of the watchlist
+/// modal whose third line follows the buffer (`hint`), so it always says
+/// what Enter will do.
+pub fn render_never_call_modal(
+    f: &mut Frame<'_>,
+    area: Rect,
+    m: &crate::app::OffsetModalState,
+    hint: &crate::app::NeverCallModalHint,
+    theme: &Theme,
+) {
+    if area.width < 10 || area.height < 6 {
+        return;
+    }
+    let width = 60.min(area.width);
+    let modal = Rect::new((area.width - width) / 2, (area.height - 6) / 2, width, 6);
+    f.render_widget(ratatui::widgets::Clear, modal);
+    let text = format!(
+        "Callsign or prefix* to never call\n> {}_\n{}",
+        m.buffer,
+        hint.line()
+    );
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" Never call ")
+        .style(theme.modal)
+        .border_style(theme.modal_border);
+    f.render_widget(Paragraph::new(text).block(block), modal);
+}
+
 /// Render the `o`-key TX-audio-offset modal.
 ///
 /// One integer Hz field in the allocator default range; blank Enter = Auto; Esc = cancel.
@@ -4804,6 +4833,13 @@ mod footer_tests;
 mod busy_hold_row_tests;
 
 #[cfg(test)]
+#[path = "tests/lotw_marker_tests.rs"]
+mod lotw_marker_tests;
+
+#[cfg(test)]
+#[path = "tests/never_call_marker_tests.rs"]
+mod never_call_marker_tests;
+
 #[path = "tests/heading_format_tests.rs"]
 mod heading_format_tests;
 

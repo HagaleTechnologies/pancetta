@@ -87,7 +87,16 @@ struct HomeForms {
 
 impl HomeForms {
     fn new(home: &Path) -> Self {
+        // `HOME=/home/al/` is legal: a kept trailing separator would leave the
+        // user name empty and miss `/home/al` at the end of a path.
         let displayed = home.display().to_string();
+        let displayed = displayed.trim_end_matches(['/', '\\']).to_string();
+        if displayed.is_empty() {
+            return Self {
+                path_forms: Vec::new(),
+                name: None,
+            };
+        }
         let mut path_forms = vec![displayed.clone()];
         let escaped = displayed.replace('\\', "\\\\");
         if escaped != displayed {
@@ -189,6 +198,29 @@ impl Scrubber {
                 }
             }
         }
+    }
+}
+
+/// Drop the `null`s a JSON config can hold in a custom service's free-form
+/// parameters. TOML has no null, so one would fail the whole `config.toml`.
+fn drop_json_nulls(config: &mut Config) {
+    fn clean(value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Object(fields) => {
+                fields.retain(|_, field| !field.is_null());
+                fields.values_mut().for_each(clean);
+            }
+            Value::Array(items) => {
+                items.retain(|item| !item.is_null());
+                items.iter_mut().for_each(clean);
+            }
+            _ => {}
+        }
+    }
+    for service in config.network.custom_services.values_mut() {
+        service.parameters.retain(|_, value| !value.is_null());
+        service.parameters.values_mut().for_each(clean);
     }
 }
 
@@ -471,9 +503,15 @@ pub fn collect(request: &Request) -> Bundle {
     let version_txt = version_txt(request, created_utc.clone());
     let (version_txt, _) = scrubber.scrub(&version_txt);
     let doctor_json = scrubber.json(&report);
-    let config_toml = config_member.and_then(|config| {
-        let text = toml::to_string_pretty(&config).ok()?;
-        let mut document: toml_edit::DocumentMut = text.parse().ok()?;
+    let config_toml = config_member.and_then(|mut config: Config| {
+        drop_json_nulls(&mut config);
+        let document = toml::to_string_pretty(&config)
+            .ok()
+            .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok());
+        let Some(mut document) = document else {
+            config_status = "unserializable";
+            return None;
+        };
         TomlScrubber(&scrubber).visit_document_mut(&mut document);
         let (heading, _) = scrubber.scrub(
             "pancetta support bundle: the configuration pancetta loads, with every secret replaced by \"<redacted>\".",
@@ -507,6 +545,12 @@ pub fn collect(request: &Request) -> Bundle {
         omitted.push(OmittedFile {
             name: "config.toml".to_string(),
             reason: "the config could not be parsed".to_string(),
+        });
+    }
+    if config_status == "unserializable" {
+        omitted.push(OmittedFile {
+            name: "config.toml".to_string(),
+            reason: "the config could not be written as TOML".to_string(),
         });
     }
 
