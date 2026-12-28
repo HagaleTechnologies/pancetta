@@ -100,3 +100,45 @@ async fn startup_window_removal_waits_for_restart() {
         "a removal must be reported as restart-required: {lines:?}"
     );
 }
+
+/// PAN-589 (AC11): a `Shift+E` add puts DL1ABC on the shared list and in the
+/// running config, then appends it to the file. The reload that file write
+/// fires leaves the running entries equal to the file, so it reports no
+/// restart-required `never_call` key.
+#[test]
+fn tui_add_then_its_file_write_is_not_restart_required() {
+    let list = shared(NeverCallList::from_entries(["K1ABC"]));
+    let mut running = pancetta_config::Config::default();
+    running.never_call.calls = vec!["K1ABC".into()];
+    // The TUI add (the relay's `apply_never_call_add` order): list first,
+    // then the running config.
+    list.write().unwrap().insert("DL1ABC").unwrap();
+    running.never_call.calls.push("DL1ABC".into());
+
+    let file = ["K1ABC".to_string(), "DL1ABC".to_string()];
+    let union = merge_never_call_reload(&list, &file);
+    assert_eq!(union, file);
+    running.never_call.calls = union;
+    let mut saved = pancetta_config::Config::default();
+    saved.never_call.calls = file.to_vec();
+    let changed = super::changed_keys(&running, &saved);
+    assert!(
+        !changed.iter().any(|k| k.starts_with("never_call")),
+        "a TUI add's own file write reported as restart-required: {changed:?}"
+    );
+    assert!(shared_check(&list, "DL1ABC").is_some());
+}
+
+/// PAN-589 (AC11): a reload that lands before the TUI's queued write, of a
+/// file still holding only K1ABC, never drops the TUI's entry: the block
+/// stays in force.
+#[test]
+fn reload_before_the_tui_write_keeps_the_entry() {
+    let list = shared(NeverCallList::from_entries(["K1ABC"]));
+    list.write().unwrap().insert("DL1ABC").unwrap();
+
+    let union = merge_never_call_reload(&list, &["K1ABC".into()]);
+    assert_eq!(union, ["K1ABC", "DL1ABC"]);
+    assert!(shared_check(&list, "DL1ABC").is_some());
+    assert!(shared_check(&list, "K1ABC").is_some());
+}

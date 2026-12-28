@@ -1,4 +1,6 @@
-use super::need_display::{atno_style, band_marker, lotw_suffix, need_marker, needed_style};
+use super::need_display::{
+    atno_style, band_marker, lotw_suffix, need_marker, needed_style, NEVER_CALL_GLYPH,
+};
 use crate::dx_need::canonical_grid_square;
 use anyhow::Result;
 use pancetta_core::time::UtcTimestamp;
@@ -281,10 +283,19 @@ fn create_message_row<'a>(
         .filter(|_| !msg.is_own_tx)
         .map(|call| app.dx_need_flags_shown(call, msg.needed, msg.atno))
         .unwrap_or((false, false));
+    // PAN-589: a station on the never-call list leads its call with `⊘ `
+    // in place of `→ `/`● `, read from the shared list at render time so a
+    // reload or a `Shift+E` add shows at once. Own TX is never marked.
+    let never_call = !msg.is_own_tx
+        && msg
+            .call_sign
+            .as_deref()
+            .is_some_and(|c| app.never_call_hit(c).is_some());
     let call_str = if msg.is_own_tx {
         "» TX".to_string()
     } else {
         match msg.call_sign.as_deref() {
+            Some(c) if never_call => format!("{NEVER_CALL_GLYPH} {c}"),
             Some(c) if msg.is_directed_at_us => format!("→ {}", c),
             Some(c) if is_engaged => format!("● {}", c),
             Some(c) => c.to_string(),
@@ -376,6 +387,10 @@ fn create_message_row<'a>(
         directed_style
     } else if is_globally_focused {
         app.theme.focus.add_modifier(Modifier::BOLD)
+    } else if never_call {
+        // PAN-589: a listed station's call is muted; the `⊘` glyph is the
+        // carrier, so this is not colour alone.
+        app.theme.muted
     } else if atno {
         atno_style(&app.theme)
     } else if msg.worked_before {

@@ -8,6 +8,13 @@ use crate::theme::Theme;
 /// (both `Constraint::Length(12)`).
 pub(super) const CALL_CELL_WIDTH: usize = 12;
 
+/// PAN-589: the never-call marker. It leads a listed station's call in
+/// Band Activity (`⊘ DL1ABC`, in place of `→ `/`● `) and on the station
+/// card badge (` ⊘ never call`). U+2298 has East Asian Width N, so it is
+/// always one cell, unlike `→` and `●` (width A). One definition, so the
+/// row and the card can never disagree.
+pub(super) const NEVER_CALL_GLYPH: char = '⊘';
+
 /// Build the callsign-prefix marker string for the DX Hunter:
 /// `!` for ATNO, `+` for a needed (non-ATNO) DXCC, then `★` for notable.
 /// ATNO and needed are mutually exclusive (ATNO wins). Returns `""` for a
