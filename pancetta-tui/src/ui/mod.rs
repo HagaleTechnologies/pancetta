@@ -1194,6 +1194,41 @@ fn render_status_bar(f: &mut Frame<'_>, area: Rect, app: &App) {
         ),
     };
 
+    use pancetta_core::DiagnosticLevel;
+    let (status, level) = app.selected_status().unwrap_or(("", DiagnosticLevel::Info));
+    // The coordinator starts manual CQ results with either "CQ <modifier>"
+    // (refusal) or "Calling CQ <modifier>" (queued). The result can arrive
+    // after the operator has changed the session modifier for the next CQ.
+    let cq_result = status.strip_prefix("Calling ").unwrap_or(status);
+    let cq_result_modifier = cq_result
+        .strip_prefix("CQ ")
+        .and_then(|text| text.split_ascii_whitespace().next());
+    let cq_feedback_first = app.cq_modifier_prompt.visible
+        || status.starts_with("CQ modifier")
+        || cq_result_modifier.is_some_and(pancetta_core::ft8_tokens::is_packable_cq_modifier);
+
+    // While composing a free-text TX message, show the live input line
+    // (with cursor) in bold so the operator sees what they're about to send.
+    let status_text = match app.compose_prompt() {
+        Some(prompt) => Span::styled(prompt, app.theme.emphasis.add_modifier(Modifier::BOLD)),
+        // PAN-344: the completion toast outranks ordinary status text.
+        // CQ modifier feedback needs the status line, including after the
+        // editor closes and the coordinator reports a refusal or queueing.
+        None => match app
+            .active_toast_text(crate::render_time::now())
+            .filter(|_| !cq_feedback_first)
+        {
+            Some(toast) => Span::styled(toast, app.theme.info.add_modifier(Modifier::BOLD)),
+            None => Span::styled(
+                status,
+                match level {
+                    DiagnosticLevel::Warn => app.theme.warning,
+                    DiagnosticLevel::Error => app.theme.error,
+                    DiagnosticLevel::Info => app.theme.info,
+                },
+            ),
+        },
+    };
     let mut status_spans = vec![
         audio_indicator,
         Span::raw(" "),
@@ -1223,29 +1258,13 @@ fn render_status_bar(f: &mut Frame<'_>, area: Rect, app: &App) {
         Span::styled(format!("Msgs: {}", messages_count), app.theme.text),
         Span::raw(" | "),
         Span::styled(format!("DX: {}", dx_count), app.theme.text),
-        Span::raw(" | "),
-        // While composing a free-text TX message, show the live input line
-        // (with cursor) in bold instead of the transient status text so the
-        // operator sees exactly what they're about to send.
-        match app.compose_prompt() {
-            Some(prompt) => Span::styled(prompt, app.theme.emphasis.add_modifier(Modifier::BOLD)),
-            // PAN-344: the typed completion toast outranks ordinary status
-            // text (which stays stored and reappears on expiry) but never
-            // compose input. Rendered in place — no layout change.
-            None => match app.active_toast_text(crate::render_time::now()) {
-                Some(toast) => Span::styled(toast, app.theme.info.add_modifier(Modifier::BOLD)),
-                // PAN-351: leveled transient status colors by severity.
-                None => Span::styled(
-                    app.status_message(),
-                    match app.selected_status().map(|(_, level)| level) {
-                        Some(pancetta_core::DiagnosticLevel::Warn) => app.theme.warning,
-                        Some(pancetta_core::DiagnosticLevel::Error) => app.theme.error,
-                        _ => app.theme.info,
-                    },
-                ),
-            },
-        },
     ];
+    if cq_feedback_first && !status_text.content.is_empty() {
+        // Give the CQ feedback room on narrow terminals.
+        status_spans.splice(0..0, [status_text, Span::raw(" | ")]);
+    } else {
+        status_spans.extend([Span::raw(" | "), status_text]);
+    }
 
     // SWR — shown only while transmitting (swr_display() returns Some only for
     // a fresh reading, which is sampled solely during TX). Prepend it, bold and
@@ -1265,7 +1284,19 @@ fn render_status_bar(f: &mut Frame<'_>, area: Rect, app: &App) {
 
     let status_line = Line::from(status_spans);
 
-    let help_line = footer_line(app, area.width);
+    let qso_status_drawn = if app.zoomed {
+        app.active_panel == ActivePanel::QsoStatus
+    } else {
+        app.panel_is_drawn(ActivePanel::QsoStatus)
+    };
+    let help_line = if app.cq_modifier_prompt.visible && !qso_status_drawn {
+        Line::from(qso_status::cq_modifier_prompt_text(
+            &app.cq_modifier_prompt.text,
+            usize::from(area.width),
+        ))
+    } else {
+        footer_line(app, area.width)
+    };
 
     // Split status bar into two lines (Task 20c: the third row — a purely
     // decorative "─" border with no information — was dropped, along with
@@ -4806,6 +4837,10 @@ mod busy_hold_row_tests;
 #[cfg(test)]
 #[path = "tests/heading_format_tests.rs"]
 mod heading_format_tests;
+
+#[cfg(test)]
+#[path = "tests/cq_modifier_display_tests.rs"]
+mod cq_modifier_display_tests;
 
 /// Task 19: pure geometry tests for `view_rects`/`hit_test` — the shared
 /// rect map that makes mouse clicking reliable. No terminal/Frame involved;

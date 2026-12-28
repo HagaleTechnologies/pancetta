@@ -346,7 +346,7 @@ impl MessageExchange {
             } => Ok(pancetta_core::ft8_tokens::cq_text(
                 modifier.as_deref(),
                 callsign,
-                outbound_grid_field(grid.as_deref()).as_deref(),
+                grid.as_deref(),
             )),
 
             MessageType::CqResponse {
@@ -557,7 +557,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::SignalReport { report: _, .. },
+                MessageType::SignalReport { .. },
             ) => Ok(Some(MessageType::ReportAck {
                 to_station: target_callsign.clone(),
                 from_station: self.our_callsign.clone(),
@@ -986,7 +986,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::ContestExchange { serial: _, .. },
+                MessageType::ContestExchange { .. },
             ) => {
                 let serial = self
                     .contest_serial
@@ -1226,6 +1226,20 @@ mod tests {
             let text = exchange.generate_message(&message).unwrap();
             assert_eq!(exchange.parse_message(&text).unwrap(), message, "{text}");
         }
+    }
+
+    #[test]
+    fn plain_cq_formats_each_grid_once() {
+        let exchange = MessageExchange::new("W1ABC".to_string());
+        let message = MessageType::Cq {
+            callsign: "W1ABC".to_string(),
+            grid: Some("AAßZ".to_string()),
+            modifier: None,
+        };
+        assert_eq!(
+            exchange.generate_message(&message).unwrap(),
+            "CQ W1ABC AASSZ"
+        );
     }
 
     #[test]
