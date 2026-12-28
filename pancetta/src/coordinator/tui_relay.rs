@@ -4709,6 +4709,8 @@ impl super::ApplicationCoordinator {
         drop(tui_config_lock);
 
         let dx_need_lookup = self.cached_lookup.clone();
+        // PAN-575: read-only LoTW marker lookup for the full-screen runner.
+        let lotw_lookup = self.lotw_lookup.clone();
 
         // PAN-571 (I46): `--plain` swaps only the front end. It gets the same
         // message stream, command channel, shutdown flag and presence atomic,
@@ -4730,13 +4732,17 @@ impl super::ApplicationCoordinator {
                     )
                     .await
                 } else {
-                    pancetta_tui::tui_runner::run_tui_with_message_bus_and_need(
+                    // PAN-575: the full-screen runner also gets the
+                    // read-only LoTW marker lookup; `None` while the
+                    // feature is off or the table has not loaded.
+                    pancetta_tui::tui_runner::run_tui_with_message_bus_need_and_lotw(
                         tui_config,
                         tui_msg_rx,
                         tui_cmd_tx,
                         shutdown,
                         tui_last_input,
                         Some(dx_need_lookup),
+                        lotw_lookup,
                     )
                     .await
                 }

@@ -1,4 +1,4 @@
-use super::need_display::{atno_style, band_marker, need_marker, needed_style};
+use super::need_display::{atno_style, band_marker, lotw_suffix, need_marker, needed_style};
 use crate::dx_need::canonical_grid_square;
 use anyhow::Result;
 use pancetta_core::time::UtcTimestamp;
@@ -291,13 +291,19 @@ fn create_message_row<'a>(
             None => "---".to_string(),
         }
     };
+    // PAN-575: the LoTW suffix goes after the whole cell (markers and
+    // prefixes included) and yields when the two cells would not fit. Only
+    // a decoded row with a callsign gets a verdict; own TX never does.
+    let lotw_marked =
+        !msg.is_own_tx && msg.call_sign.as_deref().is_some_and(|c| app.lotw_marked(c));
     let call_str = if !msg.is_own_tx && msg.call_sign.is_some() {
-        format!(
+        let cell = format!(
             "{}{}{}",
             need_marker(atno, needed, false),
             band_marker(msg.band_needed, atno),
             call_str
-        )
+        );
+        format!("{cell}{}", lotw_suffix(&cell, lotw_marked))
     } else {
         call_str
     };

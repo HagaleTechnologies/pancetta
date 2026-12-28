@@ -57,6 +57,8 @@ pancetta-qso = { path = "../pancetta-qso" }
 [dev-dependencies]
 tokio-test = "0.4"
 tempfile = "3.27"
+# PAN-575: marker tests parse the shared invented activity fixture.
+pancetta-dx = { path = "../pancetta-dx" }
 
 [lints]
 workspace = true
