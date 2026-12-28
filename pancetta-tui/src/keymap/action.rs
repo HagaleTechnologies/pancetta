@@ -336,11 +336,23 @@ pub enum Action {
     /// `n` with DX Hunter focused: show or hide rows for stations only
     /// cqdx.io or the DX cluster reported, for the session (PAN-590).
     ToggleNetworkSpots,
+    /// Shift+J: open the CQ modifier prompt (PAN-573).
+    OpenCqModifierPrompt,
+    /// A typed character in the CQ modifier prompt (PAN-573).
+    CqModifierChar(char),
+    /// Backspace in the CQ modifier prompt (PAN-573).
+    CqModifierBackspace,
+    /// Enter in the CQ modifier prompt: validate and keep the text, or clear
+    /// the modifier when blank (PAN-573).
+    KeepCqModifierText,
+    /// Esc in the CQ modifier prompt: close it, stored modifier unchanged
+    /// (PAN-573).
+    CancelCqModifierPrompt,
 }
 
 impl Action {
     /// Every variant once, in declaration order (`ALL[i].ordinal() == i`).
-    pub const ALL: [Action; 161] = [
+    pub const ALL: [Action; 166] = [
         Action::EmergencyStop,
         Action::OpenQuitConfirm,
         Action::ToggleHelp,
@@ -502,6 +514,11 @@ impl Action {
         Action::HeardByUp,
         Action::HeardByDown,
         Action::ToggleNetworkSpots,
+        Action::OpenCqModifierPrompt,
+        Action::CqModifierChar('a'),
+        Action::CqModifierBackspace,
+        Action::KeepCqModifierText,
+        Action::CancelCqModifierPrompt,
     ];
 
     /// Position in [`Action::ALL`]. Exhaustive with no `_` arm, so a new
@@ -670,6 +687,11 @@ impl Action {
             Action::HeardByUp => 158,
             Action::HeardByDown => 159,
             Action::ToggleNetworkSpots => 160,
+            Action::OpenCqModifierPrompt => 161,
+            Action::CqModifierChar(_) => 162,
+            Action::CqModifierBackspace => 163,
+            Action::KeepCqModifierText => 164,
+            Action::CancelCqModifierPrompt => 165,
         }
     }
 
@@ -839,7 +861,12 @@ impl Action {
             | Action::CloseHeardBy
             | Action::HeardByUp
             | Action::HeardByDown
-            | Action::ToggleNetworkSpots => false,
+            | Action::ToggleNetworkSpots
+            | Action::OpenCqModifierPrompt
+            | Action::CqModifierChar(_)
+            | Action::CqModifierBackspace
+            | Action::KeepCqModifierText
+            | Action::CancelCqModifierPrompt => false,
         }
     }
 }

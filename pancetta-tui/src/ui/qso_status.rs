@@ -32,16 +32,54 @@ fn resolve_entity(app: &App, call_sign: &str) -> Option<String> {
     })
 }
 
-pub fn render_qso_status(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<()> {
-    let is_active = matches!(app.active_panel, ActivePanel::QsoStatus);
-    let active_count = app.qso_statuses.iter().filter(|q| q.active).count();
+/// The Enter/Esc hint the CQ modifier prompt shows when it fits (PAN-573).
+const CQ_MODIFIER_PROMPT_HINT: &str = " · Enter keeps · Esc cancels";
 
-    let title = if active_count > 1 {
+/// The QSO Status title (PAN-573): `QSO Status`, or `QSO Status (2/3)` with
+/// several active QSOs, plus ` — CQ POTA` while a session CQ modifier is set,
+/// so the operator sees what the next `c` sends before pressing it.
+pub(crate) fn qso_status_title(app: &App) -> String {
+    let active_count = app.qso_statuses.iter().filter(|q| q.active).count();
+    let mut title = if active_count > 1 {
         format!("QSO Status ({}/{})", active_count, app.qso_statuses.len())
     } else {
         "QSO Status".to_string()
     };
-    let block = create_panel_block(&title, is_active, app);
+    if let Some(modifier) = app.cq_modifier.as_deref() {
+        title.push_str(" — CQ ");
+        title.push_str(modifier);
+    }
+    title
+}
+
+/// The open CQ modifier prompt's bottom-border text (PAN-573):
+/// ` CQ modifier: <text>_ `, with the Enter/Esc hint when it fits in `free`
+/// cells.
+pub(crate) fn cq_modifier_prompt_text(text: &str, free: usize) -> String {
+    let base = format!(" CQ modifier: {text}_");
+    let with_hint = format!("{base}{CQ_MODIFIER_PROMPT_HINT} ");
+    if with_hint.chars().count() <= free {
+        with_hint
+    } else {
+        format!("{base} ")
+    }
+}
+
+pub fn render_qso_status(f: &mut Frame<'_>, area: Rect, app: &App) -> Result<()> {
+    let is_active = matches!(app.active_panel, ActivePanel::QsoStatus);
+    let active_count = app.qso_statuses.iter().filter(|q| q.active).count();
+
+    let title = qso_status_title(app);
+    let mut block = create_panel_block(&title, is_active, app);
+    if app.cq_modifier_prompt.visible {
+        block = block.title_bottom(Line::from(Span::styled(
+            cq_modifier_prompt_text(
+                &app.cq_modifier_prompt.text,
+                area.width.saturating_sub(2) as usize,
+            ),
+            super::panel_title_style(true, app),
+        )));
+    }
 
     if active_count > 1 {
         // Multi-QSO table view

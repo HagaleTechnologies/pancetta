@@ -7,7 +7,7 @@
 use anyhow::{Context, Result};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, RwLock};
 use tracing::{debug, error, info};
@@ -54,6 +54,11 @@ pub struct ConfigHotReload {
     validate_before_reload: bool,
     /// Backup of last known good configuration
     last_good_config: Arc<RwLock<Option<Config>>>,
+    /// PAN-601: paths besides the config path's own whose events
+    /// reload too: the config symlink's current target, and whatever else
+    /// the caller names (see [`set_target_files`](Self::set_target_files)).
+    /// A std lock: notify's callback that reads it is synchronous.
+    target_paths: Arc<std::sync::RwLock<Vec<PathBuf>>>,
 }
 
 impl ConfigHotReload {
@@ -99,6 +104,7 @@ impl ConfigHotReload {
             last_reload: Arc::new(RwLock::new(None)),
             validate_before_reload: true,
             last_good_config: Arc::new(RwLock::new(Some(config))),
+            target_paths: Arc::new(std::sync::RwLock::new(Vec::new())),
         };
 
         Ok((manager, event_rx))
@@ -117,6 +123,20 @@ impl ConfigHotReload {
         })
     }
 
+    /// Keep both the requested spelling and the spelling reported by backends
+    /// that canonicalize watch paths, such as macOS FSEvents. Resolve only the
+    /// parent so deleting or replacing the named entry still matches.
+    fn path_aliases(path: &Path) -> impl Iterator<Item = PathBuf> {
+        let absolute = path
+            .file_name()
+            .and_then(|_| std::path::absolute(path).ok());
+        let canonical = Self::config_dir(path)
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .zip(path.file_name())
+            .map(|(dir, name)| dir.join(name));
+        absolute.into_iter().chain(canonical)
+    }
+
     /// Start watching for configuration changes
     pub async fn start_watching(&mut self) -> Result<()> {
         info!(
@@ -131,6 +151,14 @@ impl ConfigHotReload {
         let validate = self.validate_before_reload;
         let config_arc = self.config.clone();
         let last_good = self.last_good_config.clone();
+        // PAN-601: only events naming the config file, or its symlink's
+        // current target, reload. A symlinked config's target is seeded here;
+        // a caller that follows repoints keeps it current.
+        if let Ok(target) = std::fs::canonicalize(&self.config_path) {
+            self.set_target_file(&target);
+        }
+        let config_paths: Vec<_> = Self::path_aliases(&self.config_path).collect();
+        let target_paths = self.target_paths.clone();
 
         // Capture the tokio runtime handle before entering the non-async callback
         let runtime_handle = tokio::runtime::Handle::current();
@@ -140,7 +168,12 @@ impl ConfigHotReload {
             move |result: notify::Result<Event>| {
                 match result {
                     Ok(event) => {
-                        if Self::should_reload(&event) {
+                        let reload = {
+                            let targets =
+                                target_paths.read().unwrap_or_else(PoisonError::into_inner);
+                            Self::should_reload(&event, &config_paths, &targets)
+                        };
+                        if reload {
                             // Use tokio runtime to handle async operations
                             let config_path = config_path.clone();
                             let event_tx = event_tx.clone();
@@ -260,7 +293,10 @@ impl ConfigHotReload {
             watcher.watch(&self.config_path, RecursiveMode::NonRecursive)?;
         }
 
-        // Also watch parent directory for file replacements (common with editors)
+        // Also watch parent directory for file replacements (common with
+        // editors). This watch sees every file in the directory: the
+        // `should_reload` filter, not the watch, picks the config's events
+        // (PAN-601).
         if let Some(parent) = Self::config_dir(&self.config_path) {
             watcher
                 .watch(parent, RecursiveMode::NonRecursive)
@@ -273,9 +309,34 @@ impl ConfigHotReload {
         Ok(())
     }
 
+    /// Events naming `target` also reload (PAN-601): the config
+    /// symlink's current target, which a save can name alone once the target
+    /// is replaced by rename. Replaces the previously set paths.
+    pub fn set_target_file(&self, target: &Path) {
+        self.set_target_files([target]);
+    }
+
+    /// Events naming any of these paths also reload (PAN-601), in
+    /// place of the previously set paths: the config symlink's target, the
+    /// links its chain passes through, or other files whose change changes
+    /// what the configured path loads. Only events from a watched directory
+    /// arrive at all.
+    pub fn set_target_files<P: AsRef<Path>>(&self, files: impl IntoIterator<Item = P>) {
+        let paths = files
+            .into_iter()
+            .flat_map(|file| Self::path_aliases(file.as_ref()))
+            .collect();
+        *self
+            .target_paths
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = paths;
+    }
+
     /// Also watch `path` (non-recursively) with the started watcher. A change
-    /// there triggers the same reload of the configured path. Used for the
-    /// directory holding a symlinked config file's current target.
+    /// there to the config file, or to a file named by
+    /// [`set_target_files`](Self::set_target_files), triggers the same reload of
+    /// the configured path. Used for the directory holding a symlinked config
+    /// file's current target.
     pub fn watch_also(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let watcher = self
             .watcher
@@ -358,14 +419,41 @@ impl ConfigHotReload {
         self.validate_before_reload = enabled;
     }
 
-    /// Check if an event should trigger reload. A removal counts: deleting
-    /// the file is a configuration change too (PAN-103). The handler then
-    /// reports the removal instead of loading (see `start_watching`).
-    fn should_reload(event: &Event) -> bool {
-        matches!(
+    /// Check if an event should trigger reload. Only a create, modify or
+    /// remove event counts. A removal counts: deleting the file is a
+    /// configuration change too (PAN-103). The handler then reports the
+    /// removal instead of loading (see `start_watching`).
+    ///
+    /// PAN-601: the parent-directory watch reports every file in that
+    /// directory, so a write beside the config (a log redirected there) must
+    /// not reload. Match the directory as well as the file name against
+    /// the config and its dependencies, including their canonical-parent
+    /// spellings.
+    /// An event with no path, or a config path with no file name, is
+    /// accepted as before.
+    fn should_reload(event: &Event, config_paths: &[PathBuf], target_paths: &[PathBuf]) -> bool {
+        if !matches!(
             event.kind,
             EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
-        )
+        ) {
+            return false;
+        }
+        if config_paths.is_empty() || event.paths.is_empty() {
+            return true;
+        }
+        let matches = |path: &Path| {
+            config_paths
+                .iter()
+                .chain(target_paths)
+                .any(|accepted| accepted == path)
+        };
+        event.paths.iter().any(|path| {
+            if path.is_absolute() {
+                matches(path)
+            } else {
+                std::path::absolute(path).is_ok_and(|path| matches(&path))
+            }
+        })
     }
 
     /// Reload configuration from file, along with any non-fatal load
@@ -462,6 +550,10 @@ impl ConfigHotReloadWithHandlers {
 }
 
 #[cfg(test)]
+#[path = "hot_reload/tests/config_file_filter_tests.rs"]
+mod config_file_filter_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::NamedTempFile;
@@ -555,6 +647,7 @@ enabled = true
     fn should_reload_counts_a_removal() {
         use notify::event::{CreateKind, ModifyKind, RemoveKind};
         let path = PathBuf::from("/x/pancetta.toml");
+        let config_paths: Vec<_> = ConfigHotReload::path_aliases(&path).collect();
         for kind in [
             EventKind::Remove(RemoveKind::File),
             EventKind::Remove(RemoveKind::Any),
@@ -562,11 +655,16 @@ enabled = true
             EventKind::Modify(ModifyKind::Any),
         ] {
             let event = Event::new(kind).add_path(path.clone());
-            assert!(ConfigHotReload::should_reload(&event), "{kind:?}");
+            assert!(
+                ConfigHotReload::should_reload(&event, &config_paths, &[]),
+                "{kind:?}"
+            );
         }
-        assert!(!ConfigHotReload::should_reload(&Event::new(
-            EventKind::Access(notify::event::AccessKind::Any)
-        )));
+        assert!(!ConfigHotReload::should_reload(
+            &Event::new(EventKind::Access(notify::event::AccessKind::Any)),
+            &config_paths,
+            &[]
+        ));
     }
 
     /// PAN-103 (Codex P1 on #436): deleting the watched file used to produce
