@@ -40,7 +40,7 @@ fn coordinator_dir() -> PathBuf {
 /// One concise, accurate role per immediate coordinator module. Keys are
 /// names without the directory suffix. Keep in sync with the module docs.
 fn roles() -> BTreeMap<&'static str, &'static str> {
-    let entries: [(&str, &str); 61] = [
+    let entries: [(&str, &str); 62] = [
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
@@ -107,6 +107,10 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         (
             "heard_by",
             "PSKReporter heard-by query task: who reports our signal, display only (PAN-569).",
+        ),
+        (
+            "lotw_activity",
+            "LoTW user-activity refresh and marker table, display only (PAN-575).",
         ),
         (
             "mod",

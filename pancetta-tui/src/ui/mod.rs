@@ -4804,6 +4804,9 @@ mod footer_tests;
 mod busy_hold_row_tests;
 
 #[cfg(test)]
+#[path = "tests/lotw_marker_tests.rs"]
+mod lotw_marker_tests;
+
 #[path = "tests/heading_format_tests.rs"]
 mod heading_format_tests;
 

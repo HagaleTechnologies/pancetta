@@ -288,7 +288,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | Command | What it does |
 |---|---|
 | `pancetta --version` | Version, commit, build date and target, e.g. `pancetta 0.9.6 (50e5208 2026-11-18 x86_64-unknown-linux-gnu)`. Paste it into bug reports. |
-| `pancetta completions zsh` | Print a zsh completion script for every subcommand and flag ([Shell completions](#shell-completions)). |
+| `pancetta completions <shell>` | Print a completion script for zsh, bash or PowerShell for every subcommand and flag ([Shell completions](#shell-completions)). |
 | `pancetta` | Run the station (TUI). First run launches the setup wizard. |
 | `pancetta doctor [--json]` | Station prerequisites and fixes. Exit 0: ON-AIR READY; 1: DECODE-ONLY; 2: NOT CONFIGURED; 3: NOT READY. JSON includes all checks. |
 | `pancetta setup` | Interactive station/audio/rig/PTT wizard. Safe to re-run. |
@@ -311,9 +311,11 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 
 ### Shell completions
 
-`pancetta completions zsh` prints a zsh completion script generated from the
+`pancetta completions <shell>` prints a completion script generated from the
 binary's own command line, so it always matches the installed version.
-Save it as `_pancetta` in a directory on your `fpath`:
+Supported shells: zsh, bash and PowerShell (fish is not supported).
+
+zsh: save it as `_pancetta` in a directory on your `fpath`:
 
     mkdir -p ~/.zfunc
     pancetta completions zsh > ~/.zfunc/_pancetta
@@ -322,7 +324,26 @@ Save it as `_pancetta` in a directory on your `fpath`:
     autoload -U compinit && compinit
 
 or add `source <(pancetta completions zsh)` to `~/.zshrc` after `compinit`.
-Regenerate the file after upgrading. Only zsh is supported for now.
+
+bash (Raspberry Pi OS, Debian, most Linux): add
+`source <(pancetta completions bash)` to `~/.bashrc`, or save the script where
+the bash-completion package loads it:
+
+    mkdir -p ~/.local/share/bash-completion/completions
+    pancetta completions bash > ~/.local/share/bash-completion/completions/pancetta
+
+bash completes subcommands, flags and flag values; it cannot show
+descriptions. zsh and PowerShell show the first sentence of each one.
+
+PowerShell (Windows PowerShell 5.1 and PowerShell 7+ on Windows 11): add one
+line to your profile that loads the script at startup, then open a new
+PowerShell window:
+
+    New-Item -Force -ItemType Directory (Split-Path $PROFILE) | Out-Null
+    Add-Content $PROFILE 'pancetta completions powershell | Out-String | Invoke-Expression'
+
+The PowerShell line and `source <(...)` always follow the installed version.
+Regenerate a saved zsh or bash file after upgrading.
 
 ### LoTW confirmations
 
@@ -382,6 +403,7 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | FT8 decode | Radio-qualified | On air at the maintainer's station. Measured sensitivity of the shipped pipeline, and of the native decoder alone vs WSJT-X: [decoder comparison](docs/decoder-comparison.md) | [FT8 tests](pancetta-ft8/tests/) |
 | FIR anti-alias receive decimation | Experimental, *Unreleased* | Opt-in at 48 kHz via `[audio] decimation_antialias_filter` (restart required). Unity-gain 31-tap FIR, CPU-budgeted in CI; station qualification on recorded quiet/busy/TX-desense captures is pending, so the shipped default stays subsampling | [measurement record](docs/measurements/PAN-320-decimation.md) |
 | FT8 transmit, manual QSOs | Radio-qualified | Yaesu FTdx10 via `rigctld`: TX validated 2026-04-26 (clean ALC, PSKReporter spots across NA + EU); manual on-air QSOs since 2026-09 | [loopback QSO](pancetta/tests/loopback_qso.rs), [PTT](pancetta/tests/tx_ptt_integration.rs) |
+| LoTW recent-upload marker | Experimental, *Unreleased* | PAN-575: opt-in `[network.lotw_activity]`. Downloads ARRL's public weekly user-activity file (one HTTPS request per week, 16 MiB cap, atomic install) and marks recent uploaders — Band Activity and DX Hunter append ` L`, the station card appends `LoTW` — where width allows, exact call before the `/P` and `/M` base. A failed refresh keeps the saved copy. Display only; never scored. No live ARRL download or on-air run recorded | [lotw activity tests](pancetta/src/coordinator/lotw_activity/tests/lifecycle_tests.rs) |
 | Hold manual calls while the DX is busy | Experimental, *Unreleased* | PAN-572: opt-in `[autonomous] hold_when_busy`. Skips repeat calls while the DX exchanges reports with another station; resumes on its RR73, RRR, 73, RR or CQ, or after 90 s. Never raises the call limit or extends the 5-minute watchdog. Not for Hound calls. No on-air qualification | [busy hold tests](pancetta-qso/src/qso_manager/tests/busy_hold_tests.rs) |
 | Decode-timing clock hint | Implemented, *Unreleased* | PAN-578: while pool.ntp.org is unreachable, the readiness strip says the clock looks fast (or the audio input is delayed) or slow once 8 or more stations heard in 5 minutes agree on a median DT past 0.6 s on WSJT-X's scale. FT8 only; a hint that never changes the clock, TX timing or the TX verdict. Synthetic decodes only; no field run | [decode clock hint](pancetta/src/coordinator/decode_clock_hint.rs) |
 | Silent audio-output stall recovery | Implemented, *Unreleased* | A 2 s output-callback stall requests a forced device reopen, every 10 s while silent, at most 3 per rolling 10 min (input-stale and processing-error recovery keep their own cadence); TX stays muted until callbacks resume, and the readiness strip shows the limit. No physical stall qualified yet | [audio recovery](pancetta/src/coordinator/audio_recovery.rs) |

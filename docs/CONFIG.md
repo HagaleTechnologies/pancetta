@@ -1262,6 +1262,42 @@ refuses a second query within 5 minutes of the last attempt, failed attempts
 included. The reports are display only: they never change scoring, power,
 band, offset or any autonomous choice.
 
+### `[network.lotw_activity]` — who is likely to confirm (PAN-575)
+
+With this key on, pancetta downloads ARRL's public Logbook of the World
+user-activity file — the same source WSJT-X and GridTracker use — and marks
+stations whose newest LoTW upload is recent. Band Activity and DX Hunter
+append ` L` to the callsign cell, and the station card appends `LoTW` to the
+first line, when the width allows. The marker is text, so it reads without
+colour, and it never changes scoring, calling or logging. It says the
+station uploaded to LoTW recently, not that your contact will be confirmed.
+
+It is off by default because turning it on sends one HTTPS request to
+`https://lotw.arrl.org/lotw-user-activity.csv` (public, no account), at most
+once every seven days. The saved copy lives at
+`<data-dir>/lotw-user-activity.csv`, is loaded off the startup path, and is
+replaced only after the whole file validates, through a temporary file and an
+atomic rename. A failed download keeps the saved copy and logs one warning
+(`LoTW activity refresh failed`); the markers keep working from the saved
+data. Turning this off stops the download and the markers. Restart required;
+full-screen TUI only (`--plain`, `--headless` and `--replay` never download).
+
+```toml
+[network.lotw_activity]
+enabled = true
+max_age_days = 365
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `enabled` | bool | `false` | Download ARRL's weekly LoTW user-activity file and mark recent uploaders in Band Activity, DX Hunter and the station card. Full-screen TUI only; restart required. |
+| `max_age_days` | integer | `365` | How recent an upload must be, in UTC calendar days, inclusive. Must be at least 1. |
+
+A station is marked when the activity file's newest row for its callsign is
+no older than `max_age_days`: the exact callsign first, then the base call
+for `/P` and `/M` callsigns. An upload today and one exactly at the limit
+are marked; one day older is not.
+
 ### `[network.dx_cluster.filtering]` — which cluster spots reach DX Hunter
 
 With `[network.dx_cluster] enabled = true`, pancetta filters every cluster spot

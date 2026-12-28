@@ -243,6 +243,10 @@ password = ""
 station_location = ""
 tqsl_path = ""
 
+[network.lotw_activity]
+enabled = false
+max_age_days = 365
+
 [network.psk_reporter]
 enabled = false
 max_pending_reports = 2000

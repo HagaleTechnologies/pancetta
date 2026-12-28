@@ -53,3 +53,68 @@ raise 'Missing PAN-308 decision' unless section
 ['id-token: write', 'attestations: write', 'PAN-106'].each { |text| raise "Missing #{text}" unless section.include?(text) }
 RUBY
 echo 'PASS: operator verification commands, symbol assets and PAN-106 scope decision documented'
+# PAN-616: Cargo Deny evaluates exactly the targets the release matrix ships,
+# so a crate pulled in only for one shipped platform cannot skip its licence,
+# ban, source and advisory checks. Any other matrix or policy shape fails.
+release_targets() {
+  ruby -ryaml -rjson -e '
+matrix = YAML.load_file(ARGV[0]).fetch("jobs").fetch("build").fetch("strategy").fetch("matrix")
+raise "Unsupported release matrix: expected only an include list, got #{matrix.inspect}" unless matrix.is_a?(Hash) && matrix.keys == ["include"]
+entries = matrix["include"]
+raise "Release matrix include must be a non-empty list" unless entries.is_a?(Array) && !entries.empty?
+targets = entries.map do |entry|
+  target = entry.is_a?(Hash) ? entry["target"] : nil
+  raise "Release matrix entry without a target: #{entry.inspect}" unless target.is_a?(String) && !target.empty?
+  target
+end
+puts JSON.generate(targets)
+' "$1"
+}
+compare_targets() {
+  local release
+  release=$(release_targets "$1") || return 1
+  python3 - "$release" "$1" "$2" <<'PY'
+import json, sys, tomllib
+release, release_path, deny_path = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+with open(deny_path, 'rb') as f:
+    policy = tomllib.load(f).get('graph', {}).get('targets')
+if not isinstance(policy, list) or not policy or not all(isinstance(t, str) and t for t in policy):
+    sys.exit(f'Unsupported {deny_path} [graph].targets: expected a non-empty list of target triples, got {policy!r}')
+missing = sorted(set(release) - set(policy))
+extra = sorted(set(policy) - set(release))
+for target in missing:
+    print(f'FAIL: {release_path} builds {target}, but {deny_path} [graph].targets does not list it', file=sys.stderr)
+for target in extra:
+    print(f'FAIL: {deny_path} [graph].targets lists {target}, which {release_path} does not build', file=sys.stderr)
+sys.exit(1 if missing or extra else 0)
+PY
+}
+compare_targets .github/workflows/release.yml deny.toml
+ruby -ryaml -e '
+added = YAML.load_file(".github/workflows/release.yml")
+added.fetch("jobs").fetch("build").fetch("strategy").fetch("matrix").fetch("include") << {"target" => "riscv64gc-unknown-linux-gnu", "os" => "ubuntu-latest"}
+File.write(ARGV[0], YAML.dump(added))
+empty = YAML.load_file(".github/workflows/release.yml")
+empty.fetch("jobs").fetch("build").fetch("strategy").fetch("matrix")["include"] = []
+File.write(ARGV[1], YAML.dump(empty))
+' "$work/release-added.yml" "$work/release-empty.yml"
+python3 - "$work/deny-added.toml" <<'PY'
+import sys, tomllib
+with open('deny.toml', encoding='utf-8') as f:
+    text = f.read()
+mutated = text.replace('targets = [\n', 'targets = [\n    "x86_64-pc-windows-msvc",\n', 1)
+assert 'x86_64-pc-windows-msvc' in tomllib.loads(mutated)['graph']['targets']
+with open(sys.argv[1], 'w', encoding='utf-8') as f:
+    f.write(mutated)
+PY
+expect_target_failure() {
+  if compare_targets "$1" "$2" 2> "$work/compare.err"; then
+    echo "Accepted mismatched targets: $1 vs $2" >&2
+    exit 1
+  fi
+  grep -qF "$3" "$work/compare.err" || { cat "$work/compare.err" >&2; exit 1; }
+}
+expect_target_failure "$work/release-added.yml" deny.toml 'builds riscv64gc-unknown-linux-gnu'
+expect_target_failure .github/workflows/release.yml "$work/deny-added.toml" 'lists x86_64-pc-windows-msvc'
+expect_target_failure "$work/release-empty.yml" deny.toml 'must be a non-empty list'
+echo 'PASS: deny.toml [graph].targets match the release matrix; a target added on either side fails by name'

@@ -3484,7 +3484,36 @@ pub async fn run_tui_with_message_bus_and_need(
     last_input_ms: Arc<std::sync::atomic::AtomicU64>,
     lookup: Option<Arc<dyn crate::dx_need::DxNeedLookup>>,
 ) -> Result<()> {
+    run_tui_with_message_bus_need_and_lotw(
+        config,
+        message_rx,
+        message_tx,
+        shutdown,
+        last_input_ms,
+        lookup,
+        None,
+    )
+    .await
+}
+
+/// Run with the worked-history provider and the coordinator's read-only
+/// LoTW recent-upload lookup (PAN-575). The lookup is absent while the
+/// feature is off, so no marker renders.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_tui_with_message_bus_need_and_lotw(
+    config: Config,
+    message_rx: Receiver<TuiMessage>,
+    message_tx: Sender<TuiCommand>,
+    shutdown: Arc<AtomicBool>,
+    last_input_ms: Arc<std::sync::atomic::AtomicU64>,
+    lookup: Option<Arc<dyn crate::dx_need::DxNeedLookup>>,
+    lotw_lookup: Option<crate::app::LotwRecentLookup>,
+) -> Result<()> {
     let app = Arc::new(RwLock::new(App::new(config.clone(), None).await?));
+    {
+        let mut guard = app.write().await;
+        guard.lotw_lookup = lotw_lookup;
+    }
     let mut runner = TuiRunner::new(app, config, message_rx, message_tx, shutdown, last_input_ms)?;
     runner.dx_need_lookup = lookup;
     runner.run().await

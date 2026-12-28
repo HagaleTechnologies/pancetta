@@ -148,6 +148,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `health/` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
 | `heard_by.rs` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
 | `heard_by/` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
+| `lotw_activity.rs` | LoTW user-activity refresh and marker table, display only (PAN-575). |
+| `lotw_activity/` | LoTW user-activity refresh and marker table, display only (PAN-575). |
 | `mod.rs` | ApplicationCoordinator: component lifecycle and startup sequencing. |
 | `mode_dial.rs` | Standard FT8/FT4 dial matching, mode-switch retune and startup dial check (PAN-532). |
 | `n1mm_udp.rs` | N1MM Logger+ contactinfo UDP broadcast of logged QSOs (PAN-382). |
