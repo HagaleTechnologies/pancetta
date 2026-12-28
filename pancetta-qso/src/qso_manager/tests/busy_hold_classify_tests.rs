@@ -66,6 +66,7 @@ fn classifies_third_party_reports_closings_and_cqs() {
             MessageType::Cq {
                 callsign: "ZL1ABC".into(),
                 grid: Some("RE78".into()),
+                modifier: None
             },
             "CQ ZL1ABC RE78"
         ),
@@ -76,6 +77,7 @@ fn classifies_third_party_reports_closings_and_cqs() {
             MessageType::Cq {
                 callsign: "ZL1ABC".into(),
                 grid: Some("RE78".into()),
+                modifier: None
             },
             "CQ DX ZL1ABC RE78"
         ),
@@ -85,6 +87,7 @@ fn classifies_third_party_reports_closings_and_cqs() {
         MessageType::Cq {
             callsign: OUR.into(),
             grid: Some("FN42".into()),
+            modifier: None
         },
         "CQ W1ABC FN42"
     )

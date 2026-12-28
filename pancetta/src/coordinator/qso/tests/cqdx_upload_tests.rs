@@ -52,6 +52,7 @@ fn upload_off_when_disabled_even_with_token() {
 pub(super) fn metadata_with_call(call: Option<&str>) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: pancetta_qso::QsoId::new_v4(),
         our_callsign: "K5ARH".to_string(),
         their_callsign: call.map(str::to_string),

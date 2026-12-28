@@ -25,6 +25,7 @@ fn manager_with_call(our: &str) -> QsoManager {
 fn normal_metadata(our: &str, their_freq: f64) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: uuid::Uuid::new_v4(),
         our_callsign: our.into(),
         their_callsign: None,

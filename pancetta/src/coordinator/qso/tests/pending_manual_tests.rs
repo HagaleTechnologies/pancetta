@@ -759,14 +759,14 @@ async fn fox_capacity_counts_manual_cqs_but_not_the_fox_cq() {
     let fox_set = std::sync::RwLock::new(std::collections::HashSet::new());
 
     let fox_cq = mgr
-        .start_cq_manual(1000.0, None, false, None)
+        .start_cq_manual(1000.0, None, false, None, None)
         .await
         .unwrap();
     super::record_fox_admitted(&fox_set, &fox_cq);
     let snap = super::capacity_snapshot(&mgr, 1, &fox_mode, &fox_max, &fox_set).await;
     assert_eq!(snap.active, 0, "the Fox CQ is not counted");
 
-    mgr.start_cq_manual(1500.0, None, false, None)
+    mgr.start_cq_manual(1500.0, None, false, None, None)
         .await
         .unwrap();
     let snap = super::capacity_snapshot(&mgr, 1, &fox_mode, &fox_max, &fox_set).await;

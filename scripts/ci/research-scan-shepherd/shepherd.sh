@@ -382,7 +382,9 @@ apply() {
       code=0; report_pr "$pr" "$WORK/live-decision" || code=$?
       [[ $code == 0 ]] || return "$code"
       record_action "reported blockers"
-      return 2
+      # PAN-638: the report is this run's work, so a delivered report leaves the run green.
+      # Only unreadable state or a failed change exits non-zero, which is Main Alert's cue.
+      return 0
     fi
   fi
 }
@@ -415,15 +417,15 @@ while IFS= read -r pr; do
   if gather_snapshot "$pr" "$snapshot" && decide "$snapshot" > "$decision"; then
     : > "$WORK/actions"
     code=0; apply "$snapshot" "$decision" || code=$?
-    if [[ $code == 1 ]]; then
-      echo "::error::PR #$pr mutation or refresh failed" >&2
+    # apply returns 0 (done) or 3 (benign stand-down); any other code is a failure.
+    if [[ $code != 0 && $code != 3 ]]; then
+      echo "::error::PR #$pr mutation or refresh failed (exit $code)" >&2
       jq '.report = true | .blockers += [{kind:"mutation-failed"}]' "$decision" > "$WORK/error-decision"
       code=0; report_pr "$pr" "$WORK/error-decision" || code=$?
       [[ $code == 0 ]] || echo "::warning::PR #$pr failure report not posted (exit $code)." >&2
       cp "$WORK/error-decision" "$decision"
       record_action "mutation failed; report attempted"
       result=1
-    elif [[ $code == 2 ]]; then result=1
     elif [[ $code == 3 ]]; then echo "::notice::PR #$pr changed or producer became busy; skip remaining actions."
     fi
     jq -r --rawfile actions "$WORK/actions" '[.number,

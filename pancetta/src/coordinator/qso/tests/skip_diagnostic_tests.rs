@@ -18,6 +18,7 @@ fn hound_completion_is_not_stashed_for_auto_73() {
 fn metadata(initiated_by: CallInitiation, call_count: u32, age_minutes: i64) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: pancetta_qso::QsoId::new_v4(),
         our_callsign: "K5ARH".into(),
         their_callsign: Some("W1AW".into()),

@@ -238,6 +238,13 @@ enum Commands {
     ///
     /// zsh: save the output as `_pancetta` in a directory on your `fpath`, or add
     /// `source <(pancetta completions zsh)` to ~/.zshrc after `compinit`.
+    ///
+    /// bash: add `source <(pancetta completions bash)` to ~/.bashrc, or save the
+    /// output as ~/.local/share/bash-completion/completions/pancetta.
+    ///
+    /// PowerShell (Windows PowerShell 5.1 and PowerShell 7+): add the line
+    /// `pancetta completions powershell | Out-String | Invoke-Expression` to
+    /// $PROFILE, then open a new shell.
     Completions(CompletionsArgs),
 }
 
@@ -5243,6 +5250,8 @@ mod microphone_command_tests {
             vec!["test-audio", "--list"],
             vec!["config", "--show"],
             vec!["completions", "zsh"],
+            vec!["completions", "bash"],
+            vec!["completions", "powershell"],
         ] {
             let cli = Cli::try_parse_from(std::iter::once("pancetta").chain(args)).unwrap();
             assert!(!opens_microphone(&cli, false));

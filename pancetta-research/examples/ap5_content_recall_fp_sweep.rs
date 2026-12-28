@@ -70,21 +70,19 @@
 //! 3. **Corpus A/B** (§4B) — NOT built. See "Corpus A/B" doc section below
 //!    for why, honestly, rather than fabricating a result.
 //!
-//! ## A load-bearing caveat about the knob vector
+//! ## The knob vector
 //!
-//! Per `pancetta-ft8/src/decoder.rs`'s `Ft8Config::ap_llr_magnitude` and
-//! `::min_ap_decode_confidence` doc comments (Task 4 scope note): those two
-//! fields are config SURFACE ONLY as of this task — `inject_ap_llrs` and
-//! `try_ldpc_with_ap` still read their own hardcoded consts
-//! (`AP_LLR_MAGNITUDE = 15.0`, `MIN_AP_DECODE_CONFIDENCE = 0.55`), not these
-//! config fields (confirmed by grep: no call site outside a default-value
-//! test reads `.ap_llr_magnitude` or `.min_ap_decode_confidence`). Sweeping
-//! `ap_llr_magnitude` therefore MUST show zero effect on outcomes — this
-//! harness still sweeps it (to confirm/demonstrate that directly) but flags
-//! it explicitly rather than reporting a silent no-op as a real finding.
-//! Only `content_ap_enabled`, `min_content_ap_confidence`,
-//! `max_ap_hypotheses`, and `max_ap_qsos` are actually wired to the Ap5
-//! decode loop today.
+//! As of PAN-636 all six `Ft8Config` AP knobs are wired into the live
+//! decode path (this harness sweeps `min_content_ap_confidence`,
+//! `max_ap_hypotheses` and `ap_llr_magnitude`): `content_ap_enabled`, `min_content_ap_confidence`,
+//! `max_ap_hypotheses` and `max_ap_qsos` drive the Ap5 loop in
+//! `par_try_ap_decode_hypotheses`, and `ap_llr_magnitude` and
+//! `min_ap_decode_confidence` reach the four `par_try_ldpc_with_*` attempt
+//! functions through `DecodeContext`. Before PAN-636 the decoder ignored
+//! `ap_llr_magnitude` and `min_ap_decode_confidence` and used hardcoded
+//! constants (15.0 and 0.55), so `ap_llr_magnitude` results from earlier
+//! runs of this harness measured nothing. The defaults equal those
+//! constants, so default-knob results are unchanged.
 //!
 //! ## Corpus A/B (§4B) — documented gap, not built
 //!
@@ -796,10 +794,6 @@ fn run_full_sweep() {
         "\n### Knob tradeoff curve (representative SNR = {:.1} dB, WaitingForConfirmation stage, {} trials/knob-point)",
         repr_snr, trials
     );
-    println!(
-        "  NOTE: ap_llr_magnitude is config-surface-only in this codebase version (see module \
-         doc) — expect zero effect on outcome; included to confirm that directly."
-    );
     let knob_variants: Vec<(&str, Knobs)> = vec![
         ("default", DEFAULT_KNOBS),
         (
@@ -831,14 +825,14 @@ fn run_full_sweep() {
             },
         ),
         (
-            "ap_llr_magnitude=8.0 (weaker prior, should be no-op)",
+            "ap_llr_magnitude=8.0 (weaker prior)",
             Knobs {
                 ap_llr_magnitude: 8.0,
                 ..DEFAULT_KNOBS
             },
         ),
         (
-            "ap_llr_magnitude=25.0 (stronger prior, should be no-op)",
+            "ap_llr_magnitude=25.0 (stronger prior)",
             Knobs {
                 ap_llr_magnitude: 25.0,
                 ..DEFAULT_KNOBS

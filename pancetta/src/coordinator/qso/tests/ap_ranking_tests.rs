@@ -150,6 +150,7 @@ fn waiting_for_report_state(their_callsign: &str) -> pancetta_qso::QsoState {
 fn empty_metadata(qso_id: pancetta_qso::QsoId, our_callsign: &str) -> pancetta_qso::QsoMetadata {
     let now = UtcTimestamp::now();
     pancetta_qso::QsoMetadata {
+        cq_modifier: None,
         qso_id,
         our_callsign: our_callsign.to_string(),
         their_callsign: None,

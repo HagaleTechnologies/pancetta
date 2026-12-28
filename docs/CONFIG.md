@@ -600,7 +600,7 @@ recent_failure_window_secs = 1800 # Seconds after the latest failed QSO; 0 disab
 | `tx_offset_hz` | float | `1500.0` | Validated to 100–3000 Hz. |
 | `min_dx_score` | float | `0.3` | 0.0–1.0. Decoded CQs scoring below this are not answered. |
 | `min_multi_slot_score` | float | `0.7` | 0.0–1.0. Applies only to second-and-later concurrent QSOs. |
-| `cq_direction` | string | `""` | Appended to CQ (`CQ DX <call> <grid>`). |
+| `cq_direction` | string | `""` | Directed CQ modifier for autonomous CQs (`CQ DX <call> <grid>`). 1 to 4 letters or exactly 3 digits, uppercased. An invalid value posts a warning and calls a plain CQ; it never fails config load. A callsign that cannot carry a modifier (compound, or a four-letter suffix) also calls a plain CQ with a warning. |
 | `dry_run` | bool | `false` | Autonomous TransmitRequests are logged, not sent. Manual TX unaffected. |
 
 Presence means a local console keypress within the last 120 seconds. Headless

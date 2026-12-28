@@ -3124,6 +3124,9 @@ impl super::ApplicationCoordinator {
                                     // TUI `c` key CQ is LOCAL.
                                     remote_origin: false,
                                     remote_client_key_id: None,
+                                    // PAN-573: the TUI has no modifier input
+                                    // yet, so its CQ stays plain.
+                                    cq_modifier: None,
                                 }),
                                 Instant::now(),
                             );

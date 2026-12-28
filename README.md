@@ -288,7 +288,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | Command | What it does |
 |---|---|
 | `pancetta --version` | Version, commit, build date and target, e.g. `pancetta 0.9.6 (50e5208 2026-11-18 x86_64-unknown-linux-gnu)`. Paste it into bug reports. |
-| `pancetta completions zsh` | Print a zsh completion script for every subcommand and flag ([Shell completions](#shell-completions)). |
+| `pancetta completions <shell>` | Print a completion script for zsh, bash or PowerShell for every subcommand and flag ([Shell completions](#shell-completions)). |
 | `pancetta` | Run the station (TUI). First run launches the setup wizard. |
 | `pancetta doctor [--json]` | Station prerequisites and fixes. Exit 0: ON-AIR READY; 1: DECODE-ONLY; 2: NOT CONFIGURED; 3: NOT READY. JSON includes all checks. |
 | `pancetta setup` | Interactive station/audio/rig/PTT wizard. Safe to re-run. |
@@ -311,9 +311,11 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 
 ### Shell completions
 
-`pancetta completions zsh` prints a zsh completion script generated from the
+`pancetta completions <shell>` prints a completion script generated from the
 binary's own command line, so it always matches the installed version.
-Save it as `_pancetta` in a directory on your `fpath`:
+Supported shells: zsh, bash and PowerShell (fish is not supported).
+
+zsh: save it as `_pancetta` in a directory on your `fpath`:
 
     mkdir -p ~/.zfunc
     pancetta completions zsh > ~/.zfunc/_pancetta
@@ -322,7 +324,26 @@ Save it as `_pancetta` in a directory on your `fpath`:
     autoload -U compinit && compinit
 
 or add `source <(pancetta completions zsh)` to `~/.zshrc` after `compinit`.
-Regenerate the file after upgrading. Only zsh is supported for now.
+
+bash (Raspberry Pi OS, Debian, most Linux): add
+`source <(pancetta completions bash)` to `~/.bashrc`, or save the script where
+the bash-completion package loads it:
+
+    mkdir -p ~/.local/share/bash-completion/completions
+    pancetta completions bash > ~/.local/share/bash-completion/completions/pancetta
+
+bash completes subcommands, flags and flag values; it cannot show
+descriptions. zsh and PowerShell show the first sentence of each one.
+
+PowerShell (Windows PowerShell 5.1 and PowerShell 7+ on Windows 11): add one
+line to your profile that loads the script at startup, then open a new
+PowerShell window:
+
+    New-Item -Force -ItemType Directory (Split-Path $PROFILE) | Out-Null
+    Add-Content $PROFILE 'pancetta completions powershell | Out-String | Invoke-Expression'
+
+The PowerShell line and `source <(...)` always follow the installed version.
+Regenerate a saved zsh or bash file after upgrading.
 
 ### LoTW confirmations
 
@@ -388,6 +409,7 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | Autonomous QSO loop | Integration-tested | Simulated band only; no on-air autonomous run recorded yet | [coordinator sim](pancetta/tests/coord_sim.rs) |
 | Never-call list | Implemented, *Unreleased* | Persistent `[never_call]` list with prefix patterns; skips autonomous, automatic, manual, remote and queued calls, and retires unanswered calls to a newly listed station. TUI editing is not built yet; no on-air qualification | [configuration](docs/CONFIG.md#never-call-list) |
 | Tier-based pouncing, decode alerts and editable watchlist | Implemented, *Unreleased* | Optional tier admission; bell, ntfy and webhook alerts (webhook: public https targets unless opted in, rate-limited per minute), with opt-in called-me and logged-contact alerts per target (PAN-563); ntfy and webhook station health alerts (`on_health`) when the rig link, receive or transmit audio, clock or PTT-off confirmation fails and when it recovers (PAN-564); persistent pins edited with Shift+W. No live notification-service or on-air qualification | [configuration](docs/CONFIG.md#dx-tiers-alerts-and-watchlist) |
+| Directed CQ (CQ DX, CQ POTA) | Integration-tested, *Unreleased* | PAN-573: autonomous `cq_direction` now airs (`CQ DX <call> <grid>`), and repeats keep it. The TUI has no modifier prompt yet, so a manual CQ is plain. Needs a standard callsign; compound and four-letter-suffix calls are refused before queueing. Remote clients send a plain CQ. No on-air run recorded yet | [loopback QSO](pancetta/tests/loopback_qso.rs) `directed_cq_round_trip`, `cq_modifier_tests`, `cq_modifier_admission_tests` |
 | CQ DX and regional CQ modifiers in autonomous pouncing | Integration-tested, *Unreleased* | PAN-292: skips a same-continent CQ DX and a CQ NA/SA/EU/AS/AF/OC for another continent; unresolvable calls are answered; manual and spot calls unchanged. No on-air run recorded | [autonomous operator](pancetta-qso/src/autonomous.rs) |
 | Autonomous band scheduler (UTC plan, needed activity, grey-line) | Integration-tested, *Unreleased* | PAN-385: `[[autonomous.band_plan]]` windows, hops toward needed entities spotted on cqdx.io and a grey-line tie-break, never while keyed or mid-exchange. Automated coverage only; no on-air run recorded, and cqdx needed-activity data is unverified against the live API | [configuration](docs/CONFIG.md#autonomousband_plan--utc-band-plan) |
 | Needed, ATNO, band-slot, mode and confirmed status from the local logbook | Integration-tested, *Unreleased* | Answers when cqdx.io has not; confirmations come from QSL_RCVD and LOTW_QSL_RCVD in qsos.adi, including LoTW report imports; opt-in `needed_means = "unconfirmed"` uses local confirmations even with cqdx loaded; the remote client still shows cqdx-only needed | [local logbook needs](pancetta/tests/local_logbook_needs.rs) |

@@ -980,7 +980,7 @@ impl Sim {
         let parity = self.clock.parity();
         let id = self
             .manager
-            .start_cq_manual(freq_hz, Some(parity), false, None)
+            .start_cq_manual(freq_hz, Some(parity), false, None, None)
             .await
             .expect("start_cq_manual");
         id.to_string()

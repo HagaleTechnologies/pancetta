@@ -110,7 +110,7 @@ async fn to_waiting_for_confirmation(
 ) -> (QsoId, Vec<QsoEvent>) {
     let id = if manual {
         manager
-            .start_cq_manual(FREQ, None, false, None)
+            .start_cq_manual(FREQ, None, false, None, None)
             .await
             .unwrap()
     } else {
@@ -326,7 +326,9 @@ async fn seventy_three_after_a_resend_completes_with_grid_and_reports() {
         })
         .expect("the 73 after a re-sent RR73 completes the contact");
     assert_eq!(metadata.grids.theirs.as_deref(), Some("FN31"));
-    assert_eq!(metadata.reports.sent, Some(-7));
+    // PAN-633: the logged sent report is the -9 we sent K1ABC's opening
+    // answer, not the -7 SNR of its R-report, past the RR73 re-send.
+    assert_eq!(metadata.reports.sent, Some(-9));
     assert_eq!(metadata.reports.received, Some(-12));
 }
 
