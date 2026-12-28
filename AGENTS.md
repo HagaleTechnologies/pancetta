@@ -89,6 +89,8 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - Decode clock hint (PAN-578): display only; it writes only its own table, never `ClockSkewShared`, a TX-gate input, the slot clock or TX timing, and shows only while SNTP status is `NotMonitored` or `Unreachable`. [I51](docs/invariants.md#i51)
 - Support bundle (PAN-568): `support-bundle` returns before logging, writes only its exclusive-create `0600` `--output` file, opens no network socket, rigctld connection, audio device or instance lock, redacts every member by field and by value plus the home directory, and an unparsed config leaves out the config text and the logs. [I52](docs/invariants.md#i52)
 
+- Station-agent retune bounds (PAN-613): a `setFrequency` dial or split-enabling `setSplit` TX dial must be whole hertz inside `rig.frequency.limits` (split TX also inside the band plan); each peer gets two retunes then one per three seconds, after PAN-283 and I41, before control. Refusal has no side effect. [I53](docs/invariants.md#i53)
+
 ## Where Things Live
 
 - `docs/DECISIONS/`: decision digests by subsystem; known gaps/TODOs in `2026-07-development-phases-and-gaps.md`

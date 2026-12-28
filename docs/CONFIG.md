@@ -531,6 +531,16 @@ Error: Invalid configuration value: power_control.protection.max_alc = 1.5 (must
 
 Changes apply on restart.
 
+### `[rig.frequency.limits]` — remote retune dial bounds (PAN-613)
+
+```toml
+[rig.frequency.limits]
+min_frequency = 1800000    # lowest remote dial, Hz; default 1.8 MHz
+max_frequency = 440000000  # highest remote dial, Hz; default 440 MHz
+```
+
+Station-agent `setFrequency` and split-enabling `setSplit` refuse whole-hertz dials outside this inclusive range. The minimum must be below the maximum. Widen it for 2200 m, 630 m or 23 cm remote operation. The local TUI and autonomous band scheduler do not use these bounds. Changes apply on restart.
+
 ### `[rig.frequency.band_plan]` — amateur band privileges (TX gate + edge warning)
 
 ```toml
