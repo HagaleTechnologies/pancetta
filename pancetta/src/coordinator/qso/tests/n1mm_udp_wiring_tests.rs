@@ -128,7 +128,9 @@ async fn live_qso_component_broadcasts_one_contactinfo_per_completed_qso() {
     assert_eq!(element(&xml, "band"), "14");
     assert_eq!(element(&xml, "mode"), "FT8");
     assert_eq!(element(&xml, "mycall"), "W1ABC");
-    assert_eq!(element(&xml, "snt"), "-11");
+    // PAN-633: `snt` is the -10 we sent K1DEF's opening answer, not the
+    // -11 SNR of its R-report.
+    assert_eq!(element(&xml, "snt"), "-10");
     assert_eq!(element(&xml, "rcv"), "-12");
     assert_eq!(element(&xml, "gridsquare"), "FN31");
     // PAN-446: `power` is the worked station's power, which Pancetta never

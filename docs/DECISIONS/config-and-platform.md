@@ -237,6 +237,12 @@ bricked startup with no recovery path). Plan:
   or `-p pancetta-audio`). `pancetta-audio` ships its own `[[bin]]` helper that collided with
   the main `pancetta` binary for bare `cargo run`/`cargo build` at the workspace root; CI is
   unaffected since every CI lane already passes explicit `--workspace` flags.
+  2026-12-27, PAN-625: the Week 0 latency proof-of-concept binary
+  (`pancetta-audio/src/main.rs`, auto-discovered, not an explicit `[[bin]]`)
+  is deleted with the rest of the POC, so the reason above lapsed;
+  `pancetta-audio` is back in `default-members`. Bare `cargo run`/`cargo build`
+  at the root resolve to the `pancetta` binary, which remains the only bin
+  among default members.
 - **CONTRIBUTING.md truth pass:** replaced fabricated template boilerplate — wrong GitHub org
   (`pancetta-project` → `HagaleTechnologies`), a nonexistent Discord link (repo has
   `has_discussions=false`, so Issues-only), placeholder `[@username]` maintainer list (→
