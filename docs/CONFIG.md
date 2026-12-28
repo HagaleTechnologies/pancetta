@@ -1777,7 +1777,9 @@ from the TUI go to the file the symlink points to at the moment you save.
 The file's directory is watched even
 while the file does not exist, so creating it later is picked up too
 (when the directory itself does not exist, nothing is watched and every
-change needs a restart). A save is picked up within a few seconds. With
+change needs a restart). Only a change to the config file, or to the file
+its symlink points to, starts a reload. Writes to other files in that
+directory, such as a log you redirect there, do not. A save is picked up within a few seconds. With
 `--config`, each save is compared with that file's previous content.
 Without `--config`, each save re-loads and validates every config file and
 `PANCETTA_*` environment variable the way startup does, and the merged

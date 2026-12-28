@@ -69,6 +69,15 @@ at every preset, `None` otherwise, keyed as `impulse_robust_llr_bits` because `f
 is not `Eq`. See
 [FT8 impulse-robust LLR knee](../../docs/DECISIONS/config-and-platform.md#ft8-impulse-robust-llr-knee-pan-162-pan-241-2026-10-27).
 
+Hot-reload gotcha (PAN-601): **the config watcher matches event file names, not
+paths.** It watches the config's whole directory, so `should_reload` accepts only
+events naming the config's file name or its symlink target's; a log redirected
+beside `pancetta.toml` used to feed a reload loop. Names, not paths, because macOS
+FSEvents reports canonical paths (`/private/var/...`) and a bare relative config
+arrives as `./pancetta.toml`. After a symlink target is replaced by rename, inotify
+names later saves only by the target's file name, so the coordinator keeps the
+target name current (`watch_config_target_dir` → `set_target_file`).
+
 Second gotcha (PAN-90): **a new config struct needs container-level
 `#[serde(default)]` and a `Default` impl**, or `pancetta-config/tests/partial_tables.rs`
 fails — every table must accept a partial table. Record/map entry types are the

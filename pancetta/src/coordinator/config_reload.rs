@@ -512,18 +512,19 @@ async fn forward_config_reload_events(
     }
 }
 
-/// The directory holding `path`'s symlink target, every symlink resolved
-/// (the path's own directory when it is not a symlink). A symlink repointed
-/// at a file that does not exist yet cannot be resolved whole (PAN-196): the
+/// The file `path`'s symlink target names, every symlink resolved (`path`
+/// itself, canonicalized, when it is not a symlink). A symlink repointed at
+/// a file that does not exist yet cannot be resolved whole (PAN-196): the
 /// links are then followed one by one (a relative target counts from its
 /// link's directory) to the missing file, whose directory is watched so the
-/// file's creation there is seen. `None` when that directory does not exist
-/// either, the links loop, or `path` is a missing regular file.
-fn resolve_config_target_dir(path: &Path) -> Option<PathBuf> {
+/// file's creation there is seen, and whose name the watcher accepts
+/// (PAN-601). `None` when that directory does not exist either, the links
+/// loop, or `path` is a missing regular file.
+fn resolve_config_target(path: &Path) -> Option<PathBuf> {
     /// Linux's own limit on symlinks followed in one lookup.
     const MAX_LINKS: usize = 40;
     if let Ok(target) = std::fs::canonicalize(path) {
-        return target.parent().map(Path::to_path_buf);
+        return Some(target);
     }
     let mut file = path.to_path_buf();
     for hop in 0..=MAX_LINKS {
@@ -531,7 +532,10 @@ fn resolve_config_target_dir(path: &Path) -> Option<PathBuf> {
             if hop == 0 {
                 return None;
             }
-            return std::fs::canonicalize(file.parent()?).ok();
+            let name = file.file_name()?;
+            return std::fs::canonicalize(file.parent()?)
+                .ok()
+                .map(|dir| dir.join(name));
         };
         file = match file.parent() {
             Some(link_dir) => link_dir.join(target),
@@ -539,6 +543,28 @@ fn resolve_config_target_dir(path: &Path) -> Option<PathBuf> {
         };
     }
     None
+}
+
+/// The names the merged loader (no `--config`) tries in each search
+/// directory, first found wins (`pancetta_config::loader`).
+const MERGED_CONFIG_NAMES: [&str; 4] = [
+    "pancetta.toml",
+    "config.toml",
+    "pancetta.json",
+    "config.json",
+];
+
+/// PAN-601: without `--config`, the watched `pancetta.toml` can be absent
+/// while the merged loader reads `config.toml`, `pancetta.json` or
+/// `config.json` from the same directory. That file is the target then, so
+/// the watcher accepts its saves. `None` when none of them exists.
+fn merged_config_target(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    MERGED_CONFIG_NAMES
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|candidate| candidate.exists())
+        .and_then(|candidate| resolve_config_target(&candidate))
 }
 
 /// Whether `path` exists (following symlinks), checked off the async runtime.
@@ -684,6 +710,7 @@ impl super::ApplicationCoordinator {
         // watched twice.
         self.config_link_dirs.clear();
         self.config_target_dir = None;
+        self.config_target_file = None;
         if let Some(dir) = watch_path.parent() {
             self.config_link_dirs.push(dir.to_path_buf());
             if let Ok(resolved) = std::fs::canonicalize(dir) {
@@ -735,33 +762,56 @@ impl super::ApplicationCoordinator {
         Ok(())
     }
 
-    /// Watch the directory of the config path's current symlink target in
-    /// place of the previous target's directory. Run at start and after every
-    /// reload, so edits to a target that a symlink repoint moved to another
-    /// directory are still seen. Returns `true` when it started watching a
-    /// directory it did not watch before. The config path's own directory
-    /// (`config_link_dirs`) is always watched and never handled here.
+    /// Follow the config path's current symlink target. Run at start and
+    /// after every reload, so edits to a target that a symlink repoint moved
+    /// are still seen. The watcher accepts events naming the target file
+    /// (PAN-601: once a target is replaced by rename, its saves name only the
+    /// target), and the target's directory is watched in place of the
+    /// previous target's directory. Returns `true` when the target file
+    /// changed or it started watching a directory it did not watch before:
+    /// an edit made there before now produced no accepted event. The config
+    /// path's own directory (`config_link_dirs`) is always watched and never
+    /// handled here.
     async fn watch_config_target_dir(&mut self) -> bool {
         if self.config_reload_watcher.is_none() {
             return false;
         }
         let path = self.config_watch_path.clone();
-        let Ok(Some(target_dir)) =
-            tokio::task::spawn_blocking(move || resolve_config_target_dir(&path)).await
+        let merged = self.config_reload_loader.is_some();
+        let Ok(Some(target)) = tokio::task::spawn_blocking(move || {
+            resolve_config_target(&path).or_else(|| {
+                if merged {
+                    merged_config_target(&path)
+                } else {
+                    None
+                }
+            })
+        })
+        .await
         else {
             return false;
         };
-        let dir = Some(target_dir).filter(|d| !self.config_link_dirs.contains(d));
-        if dir == self.config_target_dir {
-            return false;
-        }
         let Some(watcher) = self.config_reload_watcher.as_mut() else {
             return false;
         };
+        // Before the directory check: a repoint within one directory
+        // changes only the target's name.
+        let target_changed = self.config_target_file.as_ref() != Some(&target);
+        if target_changed {
+            watcher.set_target_file(&target);
+            self.config_target_file = Some(target.clone());
+        }
+        let dir = target
+            .parent()
+            .map(Path::to_path_buf)
+            .filter(|d| !self.config_link_dirs.contains(d));
+        if dir == self.config_target_dir {
+            return target_changed;
+        }
         if let Some(dir) = &dir {
             if let Err(e) = watcher.watch_also(dir) {
                 warn!("Config hot reload: {e:#}");
-                return false;
+                return target_changed;
             }
             info!(
                 "Also watching {} (target of {})",
@@ -775,7 +825,7 @@ impl super::ApplicationCoordinator {
             }
         }
         self.config_target_dir = dir;
-        self.config_target_dir.is_some()
+        self.config_target_dir.is_some() || target_changed
     }
 
     /// C19: a poisoned `active_tx_qsos` lock counts as "a QSO is active", so
@@ -788,9 +838,10 @@ impl super::ApplicationCoordinator {
     }
 
     /// Apply one reload outcome (see [`Self::apply_config_reload`]), then
-    /// follow a symlink repoint: when the config's target moved to a
-    /// directory not watched yet, watch it and re-read the file once, so an
-    /// edit made there before the watch existed is not missed.
+    /// follow a symlink repoint: when the config's target moved to another
+    /// file or a directory not watched yet, follow it and re-read the file
+    /// once, so an edit made there before the watcher accepted it is not
+    /// missed.
     pub(crate) async fn handle_config_reload(&mut self, outcome: ConfigReloadOutcome) {
         let failed = outcome.as_ref().err().cloned();
         self.apply_config_reload(outcome).await;
@@ -829,8 +880,8 @@ impl super::ApplicationCoordinator {
         };
         // Like the startup `config_warnings`: a misspelled or unrecognized
         // key is otherwise silently ignored. Only warnings the previous load
-        // did not have are shown, since a write to any other file in a
-        // watched directory also causes a reload.
+        // did not have are shown, since a save that changes nothing also
+        // causes a reload.
         let warning_lines: Vec<(DiagnosticLevel, String)> = warnings
             .iter()
             .filter(|w| !self.config_file_warnings.contains(w))
@@ -3532,34 +3583,52 @@ mod tests {
     /// against the link's own directory, not the process working directory.
     #[cfg(unix)]
     #[test]
-    fn a_dangling_relative_symlink_resolves_to_its_target_directory() {
+    fn a_dangling_relative_symlink_resolves_to_its_target_file() {
         let root = temp_path("dangling-relative");
         let (link_dir, new_dir) = (root.join("link"), root.join("v2"));
         for d in [&link_dir, &new_dir] {
             std::fs::create_dir_all(d).unwrap();
         }
         let link = link_dir.join("pancetta.toml");
-        std::os::unix::fs::symlink("../v2/pancetta.toml", &link).unwrap();
+        std::os::unix::fs::symlink("../v2/station.toml", &link).unwrap();
         assert!(!link.exists());
         assert_eq!(
-            resolve_config_target_dir(&link),
-            Some(std::fs::canonicalize(&new_dir).unwrap())
+            resolve_config_target(&link),
+            Some(
+                std::fs::canonicalize(&new_dir)
+                    .unwrap()
+                    .join("station.toml")
+            )
+        );
+
+        // PAN-601: an existing target, and a plain file, resolve to the
+        // file itself.
+        std::fs::write(new_dir.join("station.toml"), "").unwrap();
+        assert_eq!(
+            resolve_config_target(&link),
+            Some(std::fs::canonicalize(new_dir.join("station.toml")).unwrap())
+        );
+        let plain = new_dir.join("plain.toml");
+        std::fs::write(&plain, "").unwrap();
+        assert_eq!(
+            resolve_config_target(&plain),
+            Some(std::fs::canonicalize(&plain).unwrap())
         );
 
         // A target directory that does not exist either resolves to nothing,
         // so the previous target's watch is kept.
         let missing = link_dir.join("missing.toml");
         std::os::unix::fs::symlink("../v3/pancetta.toml", &missing).unwrap();
-        assert_eq!(resolve_config_target_dir(&missing), None);
+        assert_eq!(resolve_config_target(&missing), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     /// PAN-196: a link to a second link whose target does not exist yet
-    /// resolves to the missing file's directory, not the second link's; a
-    /// missing regular file and a link loop resolve to nothing.
+    /// resolves to the missing file in its own directory, not the second
+    /// link; a missing regular file and a link loop resolve to nothing.
     #[cfg(unix)]
     #[test]
-    fn a_dangling_symlink_chain_resolves_to_its_final_target_directory() {
+    fn a_dangling_symlink_chain_resolves_to_its_final_target_file() {
         let root = temp_path("dangling-chain");
         let (link_dir, mid_dir, new_dir) = (root.join("link"), root.join("mid"), root.join("v2"));
         for d in [&link_dir, &mid_dir, &new_dir] {
@@ -3571,20 +3640,24 @@ mod tests {
         std::os::unix::fs::symlink(&mid, &link).unwrap();
         assert!(!link.exists());
         assert_eq!(
-            resolve_config_target_dir(&link),
-            Some(std::fs::canonicalize(&new_dir).unwrap())
+            resolve_config_target(&link),
+            Some(
+                std::fs::canonicalize(&new_dir)
+                    .unwrap()
+                    .join("pancetta.toml")
+            )
         );
 
-        assert_eq!(
-            resolve_config_target_dir(&link_dir.join("absent.toml")),
-            None
-        );
+        assert_eq!(resolve_config_target(&link_dir.join("absent.toml")), None);
         let (a, b) = (link_dir.join("a.toml"), link_dir.join("b.toml"));
         std::os::unix::fs::symlink(&b, &a).unwrap();
         std::os::unix::fs::symlink(&a, &b).unwrap();
-        assert_eq!(resolve_config_target_dir(&a), None);
+        assert_eq!(resolve_config_target(&a), None);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[path = "config_file_filter_tests.rs"]
+    mod config_file_filter_tests;
 
     #[test]
     fn reload_load_returns_the_loader_warnings() {

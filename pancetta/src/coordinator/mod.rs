@@ -1090,6 +1090,10 @@ pub struct ApplicationCoordinator {
     /// PAN-103: the directory of `config_watch_path`'s current symlink
     /// target, when that is not one of `config_link_dirs`. Also watched.
     config_target_dir: Option<PathBuf>,
+    /// PAN-601: `config_watch_path`'s current symlink target file (the path
+    /// itself, canonicalized, when it is not a symlink). The watcher reloads
+    /// on events naming this file or the config path's own file name.
+    config_target_file: Option<PathBuf>,
     /// PAN-103: the watched file's non-fatal load warnings as last loaded.
     /// A reload shows only warnings not already in this list.
     config_file_warnings: Vec<String>,
@@ -2781,6 +2785,7 @@ impl ApplicationCoordinator {
             config_watch_path,
             config_link_dirs: Vec::new(),
             config_target_dir: None,
+            config_target_file: None,
             config_file_warnings: Vec::new(),
             config_reload_rx: None,
             config_file_baseline: None,
