@@ -39,6 +39,7 @@
 pub mod app;
 pub mod band_filter;
 pub mod config;
+pub mod cq_modifier;
 pub mod dx_need;
 pub mod dx_reason;
 pub mod heard_by;

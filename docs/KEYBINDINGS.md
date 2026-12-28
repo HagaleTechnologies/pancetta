@@ -27,6 +27,7 @@ Press `?` inside the TUI for the same list as an overlay.
 | `/` | Compose free-text TX (Enter sends, Esc cancels) |
 | `Enter` | Callers: reply at shown step; TX Placement: park at selected slice; DX Hunter: details (Why) |
 | `c / s` | Start / stop CQ |
+| `Shift+J` | CQ modifier for the CQ key: type DX, POTA or 123; blank clears |
 | `k` | Abort selected QSO now, no confirm (any panel) |
 | `r` | Re-send last TX (QSO Status panel only) |
 | `Shift+H` | Engage Hound on selected DX Hunter station |

@@ -69,8 +69,9 @@ marked a third-party exchange.
 ## Our own directed CQ (PAN-573)
 
 - `ft8_tokens::normalize_cq_modifier` and `ft8_tokens::cq_text` are the one
-  validator and the one builder for a CQ we send. The coordinator
-  gate, the exchange renderer and the autonomous operator all use them. Use the packable policy here, never `ft8_tokens::cq_modifier`:
+  validator and the one builder for a CQ we send. The TUI `Shift+J` prompt,
+  the coordinator gate, the exchange renderer and the autonomous operator all
+  use them. Use the packable policy here, never `ft8_tokens::cq_modifier`:
   that reader uses the decoded policy, which accepts `12` (not packable).
 - Before PAN-573, autonomous `cq_direction` was rendered into the operator's
   text and then dropped. `classify_autonomous_opening` keeps only "this is a
