@@ -14,24 +14,25 @@
 //! - It runs only with `[network.lotw_activity] enabled` and a live
 //!   full-screen TUI; disabled, `--plain`, `--headless` and `--replay`
 //!   runs never even open the cache.
-//! - At most one GET per seven days. The saved CSV's mtime (when it
+//! - At most one GET per seven days within a run. The saved CSV's mtime (when it
 //!   installed a valid copy) and the attempt stamp's mtime (when it last
 //!   sent a request) both persist across restarts; the next attempt waits
 //!   for the later of the two deadlines. A failed attempt starts the floor
-//!   too, so a bad server is retried weekly, not hammered.
+//!   too. Within a run, both deadlines use elapsed time.
 //! - The stamp is written atomically immediately before the request.
 //! - A failure keeps the published table and logs one warning at target
 //!   `lotw.activity`. No response body is ever logged.
 //! - The saved copy is loaded and validated off the startup path
 //!   (`spawn_blocking`); a pending download never blocks startup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use pancetta_core::time::UtcTimestamp;
 use pancetta_dx::lotw_activity::{self, ActivityTable, LotwActivityClient};
+use tokio::time::Instant;
 use tracing::{info, warn};
 
 use super::ComponentId;
@@ -39,8 +40,8 @@ use super::ComponentId;
 /// How often a download may be attempted: one week, like ARRL's cadence.
 pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_secs(7 * 86_400);
 
-/// How often the loop rechecks the deadlines.
-pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// How long to wait before retrying a failed attempt-stamp write.
+const STAMP_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The published table, `None` until a usable copy loads.
 pub(crate) type SharedLotwTable = Arc<Mutex<Option<Arc<ActivityTable>>>>;
@@ -119,6 +120,8 @@ pub(crate) enum LotwFired {
     /// The attempt was made and failed; the published table stands.
     /// Carries the warning line logged once for this failure.
     Unavailable(String),
+    /// Shutdown cancelled the HTTP request or prevented it from starting.
+    ShuttingDown,
 }
 
 /// The task's state. The cache and stamp mtimes are the persisted state;
@@ -127,9 +130,7 @@ pub(crate) struct LotwActivityTask {
     client: LotwActivityClient,
     data_dir: PathBuf,
     shared: SharedLotwTable,
-    /// Whether a usable saved copy is published (its mtime is the
-    /// freshness signal).
-    published: bool,
+    next_attempt_at: Instant,
 }
 
 impl LotwActivityTask {
@@ -142,40 +143,32 @@ impl LotwActivityTask {
             client,
             data_dir,
             shared,
-            published: false,
+            next_attempt_at: Instant::now(),
         }
     }
 
-    /// Load and publish any usable saved copy (call off the async path).
-    /// Returns whether a table was published.
-    pub(crate) fn startup_load(&mut self) -> bool {
-        match lotw_activity::load_saved(&self.data_dir) {
-            Ok(table) => {
-                *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
-                self.published = true;
-                true
-            }
-            Err(err) => {
-                info!(
-                    target: "lotw.activity",
-                    "no usable LoTW activity cache yet ({err})"
-                );
-                false
-            }
-        }
-    }
-
-    /// The production initialization: load the saved copy off the async
-    /// path and carry the result into the task, so a usable saved copy
-    /// makes its own mtime the freshness signal (`fire` checks it only
-    /// while `published`). Returns whether a table was published.
-    pub(crate) async fn initialize_from_disk(&mut self) -> bool {
+    /// Publish a usable saved copy and use the persisted mtimes to set
+    /// the first monotonic deadline. Returns whether a table was published.
+    pub(crate) async fn initialize_from_disk(&mut self, now: UtcTimestamp) -> bool {
+        let started_at = Instant::now();
         let shared = self.shared.clone();
         let data_dir = self.data_dir.clone();
-        let loaded = tokio::task::spawn_blocking(move || load_saved_into(&data_dir, &shared))
-            .await
-            .unwrap_or(false);
-        self.published = loaded;
+        let (loaded, delay) = tokio::task::spawn_blocking(move || {
+            let loaded = load_saved_into(&data_dir, &shared);
+            let stamp_delay = mtime_delay(&lotw_activity::attempt_path(&data_dir), now.into());
+            let cache_delay = if loaded {
+                mtime_delay(&lotw_activity::cache_path(&data_dir), now.into())
+            } else {
+                Duration::ZERO
+            };
+            (loaded, stamp_delay.max(cache_delay))
+        })
+        .await
+        .unwrap_or_else(|err| {
+            warn!(target: "lotw.activity", "LoTW activity cache initialization failed: {err}");
+            (false, REFRESH_INTERVAL)
+        });
+        self.next_attempt_at = started_at + delay;
         loaded
     }
 
@@ -187,40 +180,43 @@ impl LotwActivityTask {
             .clone()
     }
 
-    /// One fire at `now`: due-check, attempt stamp, GET, install, publish.
-    pub(crate) async fn fire(&mut self, now: UtcTimestamp) -> LotwFired {
-        let now_secs = now.as_second();
-        let mut next_due: i64 = 0;
-        // The saved copy delays the next attempt only while it is usable.
-        if self.published {
-            if let Some(fresh) =
-                mtime_age_secs(&lotw_activity::cache_path(&self.data_dir), now_secs)
-            {
-                next_due = REFRESH_INTERVAL_SECS - fresh.min(REFRESH_INTERVAL_SECS);
-            }
-        }
-        // The attempt stamp's floor applies whatever the cache says.
-        if let Some(age) = mtime_age_secs(&lotw_activity::attempt_path(&self.data_dir), now_secs) {
-            let floor = REFRESH_INTERVAL_SECS - age.min(REFRESH_INTERVAL_SECS);
-            next_due = next_due.max(floor);
-        }
-        if next_due > 0 {
+    /// One fire: due-check, attempt stamp, GET, install, publish.
+    pub(crate) async fn fire(&mut self, shutdown: &AtomicBool) -> LotwFired {
+        let delay = self
+            .next_attempt_at
+            .saturating_duration_since(Instant::now());
+        if !delay.is_zero() {
             return LotwFired::NotDue {
-                retry_in_secs: next_due as u64,
+                retry_in_secs: delay.as_secs() + u64::from(delay.subsec_nanos() != 0),
             };
         }
-        // Record the attempt before any I/O, so a crash or failure still
+        if shutdown.load(Ordering::Acquire) {
+            return LotwFired::ShuttingDown;
+        }
+        // Record the attempt before the GET, so a crash or failure still
         // starts the weekly floor.
-        if let Err(err) = lotw_activity::write_attempt_stamp(&self.data_dir) {
+        if let Err(err) = lotw_activity::write_attempt_stamp(&self.data_dir).await {
+            self.next_attempt_at = Instant::now() + STAMP_RETRY_INTERVAL;
             let warning =
                 format!("LoTW activity refresh failed: could not record the attempt stamp: {err}");
             warn!(target: "lotw.activity", "{warning}");
             return LotwFired::Unavailable(warning);
         }
-        match lotw_activity::refresh(&self.client, &self.data_dir).await {
+        self.next_attempt_at = Instant::now() + REFRESH_INTERVAL;
+        let download = tokio::select! {
+            biased;
+            _ = await_shutdown(shutdown) => return LotwFired::ShuttingDown,
+            download = self.client.fetch() => download,
+        };
+        // On normal shutdown, await any started disk transaction.
+        let installed = match download {
+            Ok(bytes) => lotw_activity::install_download(&self.data_dir, bytes).await,
+            Err(err) => Err(err),
+        };
+        match installed {
             Ok(table) => {
                 *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
-                self.published = true;
+                self.next_attempt_at = Instant::now() + REFRESH_INTERVAL;
                 LotwFired::Refreshed
             }
             Err(err) => {
@@ -233,23 +229,19 @@ impl LotwActivityTask {
     }
 }
 
-/// [`REFRESH_INTERVAL`] in whole seconds.
-const REFRESH_INTERVAL_SECS: i64 = 7 * 86_400;
-
-/// A file's age in seconds, saturating at zero for a future mtime; `None`
-/// when the file is missing or unreadable.
-fn mtime_age_secs(path: &std::path::Path, now_secs: i64) -> Option<i64> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let mtime_secs = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_else(|e| -(e.duration().as_secs() as i64));
-    Some((now_secs - mtime_secs).max(0))
+/// Delay implied by a persisted mtime. Future mtimes count as age zero.
+fn mtime_delay(path: &Path, now: SystemTime) -> Duration {
+    match std::fs::metadata(path).and_then(|metadata| metadata.modified()) {
+        Ok(modified) => {
+            REFRESH_INTERVAL.saturating_sub(now.duration_since(modified).unwrap_or_default())
+        }
+        Err(_) => Duration::ZERO,
+    }
 }
 
 /// Load the saved cache into `shared` (the blocking half of startup).
 /// Returns whether a table was published.
-pub(crate) fn load_saved_into(data_dir: &std::path::Path, shared: &SharedLotwTable) -> bool {
+fn load_saved_into(data_dir: &Path, shared: &SharedLotwTable) -> bool {
     match lotw_activity::load_saved(data_dir) {
         Ok(table) => {
             *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(table);
@@ -262,40 +254,22 @@ pub(crate) fn load_saved_into(data_dir: &std::path::Path, shared: &SharedLotwTab
     }
 }
 
-/// Fire on the poll timer until shutdown. A pending GET is cancelled by
-/// shutdown's branch of the select.
-pub(crate) async fn run_lotw_activity_loop(
-    mut task: LotwActivityTask,
-    shutdown: Arc<AtomicBool>,
-    poll: Duration,
-) {
-    let mut timer = tokio::time::interval(poll);
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+/// Sleep until the next attempt or shutdown. Pending HTTP is cancellable.
+pub(crate) async fn run_lotw_activity_loop(mut task: LotwActivityTask, shutdown: Arc<AtomicBool>) {
     loop {
-        if shutdown.load(Ordering::Acquire) {
-            break;
-        }
         tokio::select! {
-            _ = timer.tick() => {}
+            biased;
             _ = await_shutdown(&shutdown) => break,
+            _ = tokio::time::sleep_until(task.next_attempt_at) => {}
         }
-        if shutdown.load(Ordering::Acquire) {
+        if matches!(task.fire(&shutdown).await, LotwFired::ShuttingDown) {
             break;
-        }
-        let fired = tokio::select! {
-            fired = task.fire(UtcTimestamp::now()) => fired,
-            _ = await_shutdown(&shutdown) => break,
-        };
-        if matches!(fired, LotwFired::Refreshed) {
-            // The install stamped a new cache mtime; the floor holds either
-            // way, so nothing else to reset.
-            timer.reset();
         }
     }
 }
 
 /// Resolve when `shutdown` is set (polls; the flag has no async signal).
-async fn await_shutdown(shutdown: &Arc<AtomicBool>) {
+async fn await_shutdown(shutdown: &AtomicBool) {
     loop {
         if shutdown.load(Ordering::Acquire) {
             return;
@@ -349,8 +323,8 @@ impl super::ApplicationCoordinator {
             // The saved copy loads off the async path; a pending download
             // never blocks startup, and the load result carries into the
             // task so a usable saved copy delays the first attempt.
-            task.initialize_from_disk().await;
-            run_lotw_activity_loop(task, shutdown, POLL_INTERVAL).await;
+            task.initialize_from_disk(UtcTimestamp::now()).await;
+            run_lotw_activity_loop(task, shutdown).await;
             Ok(())
         });
         self.named_task_handles

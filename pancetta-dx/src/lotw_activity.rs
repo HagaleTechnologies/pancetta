@@ -502,8 +502,26 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Record a GET attempt: an empty file whose mtime survives restarts.
 /// Written atomically immediately before the request is sent.
-pub fn write_attempt_stamp(data_dir: &Path) -> Result<()> {
-    write_atomic(&attempt_path(data_dir), b"")
+pub async fn write_attempt_stamp(data_dir: &Path) -> Result<()> {
+    let path = attempt_path(data_dir);
+    tokio::task::spawn_blocking(move || write_atomic(&path, b"")).await?
+}
+
+/// Validate, pack and atomically install the capped bytes returned by
+/// [`LotwActivityClient::fetch`] on a blocking thread.
+pub async fn install_download(data_dir: &Path, bytes: Vec<u8>) -> Result<Arc<ActivityTable>> {
+    if bytes.len() > MAX_CSV_BYTES {
+        return Err(DxError::from(DxErrorInner::Parse(format!(
+            "LoTW activity download exceeds {MAX_CSV_BYTES} bytes"
+        ))));
+    }
+    let path = cache_path(data_dir);
+    tokio::task::spawn_blocking(move || {
+        let table = Arc::new(ActivityTable::parse(&bytes)?);
+        write_atomic(&path, &bytes)?;
+        Ok(table)
+    })
+    .await?
 }
 
 /// Fetch, validate and atomically install a fresh copy of the activity
@@ -514,9 +532,7 @@ pub fn write_attempt_stamp(data_dir: &Path) -> Result<()> {
 /// saved copy untouched. For the CSV, the rename is the commit point.
 pub async fn refresh(client: &LotwActivityClient, data_dir: &Path) -> Result<Arc<ActivityTable>> {
     let bytes = client.fetch().await?;
-    let table = Arc::new(ActivityTable::parse(&bytes)?);
-    write_atomic(&cache_path(data_dir), &bytes)?;
-    Ok(table)
+    install_download(data_dir, bytes).await
 }
 
 #[cfg(test)]

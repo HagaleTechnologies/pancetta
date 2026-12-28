@@ -80,6 +80,13 @@ async fn rejected_download_preserves_cache() {
     assert!(err.to_string().contains("too large"), "chunked: {err}");
     assert_eq!(std::fs::read(&csv).unwrap(), before, "chunked: bytes");
     drop(handle);
+
+    // The split install operation must also enforce the cap on its input.
+    let err = install_download(dir.path(), over_limit.to_vec())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("exceeds"), "install: {err}");
+    assert_eq!(std::fs::read(&csv).unwrap(), before, "install: bytes");
 }
 
 /// A successful refresh installs the complete CSV and returns its table.
@@ -105,11 +112,37 @@ async fn refresh_installs_a_valid_csv() {
 #[tokio::test]
 async fn attempt_stamp_is_written_atomically() {
     let dir = tempfile::tempdir().unwrap();
-    write_attempt_stamp(dir.path()).unwrap();
+    write_attempt_stamp(dir.path()).await.unwrap();
     let stamp = attempt_path(dir.path());
     assert!(stamp.exists());
     assert_eq!(std::fs::read(&stamp).unwrap(), b"");
     assert!(mtime(&stamp) <= SystemTime::now());
+}
+
+#[test]
+fn stamp_and_install_yield_while_the_blocking_thread_is_busy() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (release, hold) = tokio::sync::oneshot::channel::<()>();
+        let blocker = tokio::task::spawn_blocking(move || hold.blocking_recv());
+        let mut stamp = std::pin::pin!(write_attempt_stamp(dir.path()));
+        let mut install = std::pin::pin!(install_download(dir.path(), FIXTURE.as_bytes().to_vec()));
+        let stamp_pending = futures_util::poll!(&mut stamp).is_pending();
+        let install_pending = futures_util::poll!(&mut install).is_pending();
+        let stamp_exists = attempt_path(dir.path()).exists();
+        let cache_exists = cache_path(dir.path()).exists();
+
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap();
+        assert!(stamp_pending && !stamp_exists);
+        assert!(install_pending && !cache_exists);
+        stamp.await.unwrap();
+        install.await.unwrap();
+    });
 }
 
 /// A non-loopback or HTTPS mock URL is refused before any request.

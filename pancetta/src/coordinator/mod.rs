@@ -3204,6 +3204,8 @@ impl ApplicationCoordinator {
     /// - Hamlib startup (`run`) — skipped outright, so no PTT capability.
     /// - PSKReporter (`psk_reporter.rs`) — forced onto its uploads-disabled
     ///   (noop-drain) path.
+    /// - LoTW user activity (`lotw_activity.rs`): skipped before opening
+    ///   the activity cache or sending a download request.
     /// - cqdx.io spot reporting (`autonomous.rs`) — `report_spots` suppressed.
     /// - WSJT-X UDP companion protocol (`wsjtx_udp/mod.rs`) — forced onto its
     ///   drain-only path, so no Decode/Status datagrams reach GridTracker,

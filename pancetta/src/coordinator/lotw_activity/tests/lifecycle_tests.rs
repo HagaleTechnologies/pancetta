@@ -3,6 +3,7 @@
 
 use super::*;
 use pancetta_dx::lotw_activity::{cache_path, day_number};
+use std::io::{self, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -51,6 +52,23 @@ async fn mount_csv(server: &MockServer, body: String, n: u64) {
         .await;
 }
 
+#[derive(Clone, Default)]
+struct WarningCapture(Arc<Mutex<Vec<u8>>>);
+
+impl Write for WarningCapture {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+async fn fire(task: &mut LotwActivityTask) -> LotwFired {
+    task.fire(&AtomicBool::new(false)).await
+}
+
 /// AC3: a valid three-day-old saved file publishes its table and sends no
 /// request.
 #[tokio::test]
@@ -60,8 +78,9 @@ async fn fresh_cache_is_published_without_get() {
     // A response that must never be used: expected zero times.
     mount_csv(&server, FIXTURE.to_string(), 0).await;
 
-    assert!(!task_with(dir.path(), &server).startup_load());
-    assert!(task_with(dir.path(), &server).table().is_none());
+    let mut task = task_with(dir.path(), &server);
+    assert!(!task.initialize_from_disk(at(0)).await);
+    assert!(task.table().is_none());
 
     // A saved copy written three days before "now".
     write_at(
@@ -69,8 +88,8 @@ async fn fresh_cache_is_published_without_get() {
         FIXTURE.as_bytes(),
         NOW_0 - 3 * 86_400,
     );
-    let mut task = task_with(dir.path(), &server);
-    assert!(task.startup_load());
+    tokio::time::pause();
+    assert!(task.initialize_from_disk(at(0)).await);
     let table = task.table().expect("the saved copy is published");
     assert_eq!(
         table.last_upload_day("DL1ABC"),
@@ -79,7 +98,7 @@ async fn fresh_cache_is_published_without_get() {
 
     // Not due for another four days; no request is sent.
     assert_eq!(
-        task.fire(at(0)).await,
+        fire(&mut task).await,
         LotwFired::NotDue {
             retry_in_secs: 4 * 86_400
         }
@@ -107,23 +126,49 @@ async fn production_initialization_carries_saved_freshness_into_the_task() {
         NOW_0 - 3 * 86_400,
     );
 
-    // The production initialization (not `startup_load`): the saved copy
-    // loads off the async path and the result carries into the task.
+    // Production initializes the deadline from the saved copy even
+    // without a persisted attempt stamp.
     let mut task = task_with(dir.path(), &server);
+    tokio::time::pause();
     assert!(
-        task.initialize_from_disk().await,
+        task.initialize_from_disk(at(0)).await,
         "the saved copy is usable"
     );
 
     // The cache's own freshness is the delay: not due for another four
     // days, and no request is sent.
     assert_eq!(
-        task.fire(at(0)).await,
+        fire(&mut task).await,
         LotwFired::NotDue {
             retry_in_secs: 4 * 86_400
         }
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn fresh_cache_deadline_uses_elapsed_time_after_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = cache_path(dir.path());
+    let server = MockServer::start().await;
+    mount_csv(&server, FIXTURE.to_string(), 1).await;
+    write_at(&csv, FIXTURE.as_bytes(), NOW_0 - 3 * 86_400);
+    tokio::time::pause();
+
+    let mut task = task_with(dir.path(), &server);
+    assert!(task.initialize_from_disk(at(0)).await);
+    // A change in apparent wall-clock age must not change the deadline
+    // already derived from the startup mtime.
+    write_at(&csv, FIXTURE.as_bytes(), NOW_0 - 10 * 86_400);
+    tokio::time::advance(Duration::from_secs(4 * 86_400 - 1)).await;
+    assert_eq!(
+        fire(&mut task).await,
+        LotwFired::NotDue { retry_in_secs: 1 }
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    assert_eq!(fire(&mut task).await, LotwFired::Refreshed);
 }
 
 /// AC4: an HTML error page keeps the CSV bytes, mtime and lookups, and
@@ -148,18 +193,24 @@ async fn html_refresh_keeps_cache_and_warns_once() {
     let before_mtime = std::fs::metadata(&csv).unwrap().modified().unwrap();
 
     let mut task = task_with(dir.path(), &server);
-    assert!(task.startup_load());
-    let fired = task.fire(at(0)).await;
-    let LotwFired::Unavailable(warning) = &fired else {
-        panic!("expected a failure, got {fired:?}");
-    };
-    // Exactly one warning for this attempt, naming the failure and no body.
-    assert_eq!(
-        warning.matches("LoTW activity refresh failed").count(),
-        1,
-        "one warning: {warning}"
-    );
-    assert!(!warning.contains("<html>"), "no response body logged");
+    assert!(task.initialize_from_disk(at(0)).await);
+    // This test's current-thread runtime keeps the dispatcher in scope
+    // when the worker emits the warning after the awaited refresh.
+    let capture = WarningCapture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert!(matches!(fire(&mut task).await, LotwFired::Unavailable(_)));
+    drop(guard);
+    let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(log.lines().count(), 1, "one warning: {log}");
+    assert!(log.contains("WARN lotw.activity: LoTW activity refresh failed"));
+    assert!(!log.contains("<html>"), "no response body logged");
 
     assert_eq!(std::fs::read(&csv).unwrap(), FIXTURE.as_bytes());
     assert_eq!(
@@ -211,8 +262,8 @@ async fn successful_refresh_replaces_and_publishes() {
     mount_csv(&server, FIXTURE.to_string(), 1).await;
     // No saved copy at all: nothing delays the first attempt.
     let mut task = task_with(dir.path(), &server);
-    assert!(!task.startup_load());
-    assert_eq!(task.fire(at(0)).await, LotwFired::Refreshed);
+    assert!(!task.initialize_from_disk(at(0)).await);
+    assert_eq!(fire(&mut task).await, LotwFired::Refreshed);
     assert_eq!(
         std::fs::read(cache_path(dir.path())).unwrap(),
         FIXTURE.as_bytes()
@@ -225,7 +276,7 @@ async fn successful_refresh_replaces_and_publishes() {
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
     // The new copy is fresh: the next fire is not due for a week.
-    assert!(matches!(task.fire(at(60)).await, LotwFired::NotDue { .. }));
+    assert!(matches!(fire(&mut task).await, LotwFired::NotDue { .. }));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
@@ -251,8 +302,8 @@ async fn weekly_floor_survives_failed_refresh_and_restart() {
         NOW_0 - 10 * 86_400,
     );
     let mut first = task_with(dir.path(), &server);
-    assert!(first.startup_load());
-    let fired = first.fire(at(0)).await;
+    assert!(first.initialize_from_disk(at(0)).await);
+    let fired = fire(&mut first).await;
     let LotwFired::Unavailable(warning) = &fired else {
         panic!("expected a failure, got {fired:?}");
     };
@@ -266,16 +317,15 @@ async fn weekly_floor_survives_failed_refresh_and_restart() {
         b"",
         NOW_0,
     );
+    assert!(matches!(fire(&mut first).await, LotwFired::NotDue { .. }));
     // A restart with the same data directory: the stamp's mtime is the
     // persisted state, so the floor holds.
+    tokio::time::pause();
     let mut restarted = task_with(dir.path(), &server);
-    assert!(restarted.startup_load());
-    assert!(matches!(
-        restarted.fire(at(7 * 86_400 - 1)).await,
-        LotwFired::NotDue { .. }
-    ));
+    assert!(restarted.initialize_from_disk(at(0)).await);
+    tokio::time::advance(REFRESH_INTERVAL - Duration::from_secs(1)).await;
     assert_eq!(
-        restarted.fire(at(7 * 86_400 - 1)).await,
+        fire(&mut restarted).await,
         LotwFired::NotDue { retry_in_secs: 1 }
     );
     assert_eq!(
@@ -285,7 +335,9 @@ async fn weekly_floor_survives_failed_refresh_and_restart() {
     );
     // Exactly at the seven-day boundary the attempt is due again, and a
     // good response installs it.
-    assert_eq!(restarted.fire(at(7 * 86_400)).await, LotwFired::Refreshed);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    assert_eq!(fire(&mut restarted).await, LotwFired::Refreshed);
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
     assert_eq!(
         std::fs::read(cache_path(dir.path())).unwrap(),
@@ -320,7 +372,7 @@ async fn pending_get_does_not_hold_initialization() {
     );
     let mut task = task_with(dir.path(), &server);
     assert!(
-        task.startup_load(),
+        task.initialize_from_disk(at(0)).await,
         "the saved copy publishes without any request"
     );
     let table = task.table().expect("queryable while a GET is pending");
@@ -330,11 +382,7 @@ async fn pending_get_does_not_hold_initialization() {
     // client's own timeout is 2 s, so a non-cancelled fire would fail the
     // 1.5 s bound below).
     let shutdown = Arc::new(AtomicBool::new(false));
-    let loop_task = tokio::spawn(run_lotw_activity_loop(
-        task,
-        shutdown.clone(),
-        POLL_INTERVAL,
-    ));
+    let loop_task = tokio::spawn(run_lotw_activity_loop(task, shutdown.clone()));
     tokio::time::sleep(Duration::from_millis(100)).await;
     shutdown.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_millis(1500), loop_task)
@@ -353,7 +401,7 @@ async fn stamp_errors_are_reported_not_swallowed() {
     let server = MockServer::start().await;
     mount_csv(&server, FIXTURE.to_string(), 0).await;
     let mut task = task_with(&dir, &server);
-    let fired = task.fire(at(0)).await;
+    let fired = fire(&mut task).await;
     let LotwFired::Unavailable(warning) = &fired else {
         panic!("expected a stamp failure, got {fired:?}");
     };
