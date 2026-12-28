@@ -106,6 +106,8 @@
 //! idempotent.
 
 pub mod net;
+mod retune_guard;
+use retune_guard::{RetuneLimits, RetuneThrottle, RetuneVerdict};
 
 use pancetta_core::time::UtcTimestamp;
 use std::collections::HashSet;
@@ -163,6 +165,10 @@ impl StationActivity {
 /// Held on the blocking session task; the arm is the coordinator's shared
 /// `remote_tx_arm`, so arming here is visible to the TX worker immediately.
 struct ArmContext {
+    /// PAN-613: configured remote dial bounds and band plan.
+    retune_limits: RetuneLimits,
+    /// PAN-613: per-keyId pacing survives relay reconnects.
+    retune_throttle: RetuneThrottle,
     station_activity: StationActivity,
     arm: Arc<Mutex<ArmState>>,
     /// The coordinator's shared split-TX dial (0 = simplex) — the source the
@@ -458,6 +464,8 @@ fn reconcile_authorizations<W: pancetta_agent::relay::WsConn>(
         .read()
         .map(|l| l.clone())
         .unwrap_or_default();
+    // A revoked key may still have an allowance after its transport closes.
+    ctx.retune_throttle.retain_admitted(&allow);
     let mut evicted = sess.replace_allowed(allow.clone());
     let mut stale: Vec<String> = ctx
         .peers
@@ -934,6 +942,10 @@ async fn remote_qsy_refusal(ctx: &ArmContext, bus: &MessageBus) -> Option<&'stat
 
 fn qsy_refused(peer: &str, command: &str, reason: &str) -> DispatchOutcome {
     warn!(target: "agent.control", peer = %peer, reason, command, "remote frequency change refused");
+    retune_error(peer, command, reason)
+}
+
+fn retune_error(peer: &str, command: &str, reason: &str) -> DispatchOutcome {
     DispatchOutcome::cont_with(vec![PeerSend {
         to: SendTarget::One(peer.to_string()),
         frame: pancetta_protocol::ServerFrame::Event {
@@ -943,6 +955,33 @@ fn qsy_refused(peer: &str, command: &str, reason: &str) -> DispatchOutcome {
             },
         },
     }])
+}
+
+fn retune_rate_limited(
+    ctx: &mut ArmContext,
+    peer: &str,
+    command: &str,
+    now: ArmTime,
+) -> Option<DispatchOutcome> {
+    match ctx.retune_throttle.take(peer, now.monotonic) {
+        RetuneVerdict::Allowed => None,
+        RetuneVerdict::Limited {
+            retry_after,
+            first_in_run,
+        } => {
+            if first_in_run {
+                warn!(target: "agent.control", peer = %peer, command, "remote retune rate limited");
+            } else {
+                debug!(target: "agent.control", peer = %peer, command, "remote retune rate limited");
+            }
+            let seconds = retry_after.as_nanos().div_ceil(1_000_000_000);
+            Some(retune_error(
+                peer,
+                command,
+                &format!("rate limited, retry in {seconds} s"),
+            ))
+        }
+    }
 }
 
 /// Dispatch one decrypted control action against the arm + coordinator bus.
@@ -978,8 +1017,9 @@ fn qsy_refused(peer: &str, command: &str, reason: &str) -> DispatchOutcome {
 ///   `arm_jti` is a sanity match, NOT a security gate: disarm-any always
 ///   proceeds; a non-empty arm_jti that doesn't match the live arm still
 ///   disarms but logs a `warn!`.
-/// - `Qsy` / `SetSplit` → after the capability check, the PAN-252 activity
-///   refusal and the controller gate, a coordinator `RigControlMessage`
+/// - `Qsy` / `SetSplit` → after the capability check, the PAN-613 dial
+///   check, PAN-252 activity refusal, rate limit and controller gate,
+///   a coordinator `RigControlMessage`
 ///   (NON-TX rig control).
 /// - `TxRequest(_)` → refused (audited `TxDenied`) while this channel's own
 ///   consent (`remote_tx_enabled`) is off; otherwise audited `TxRequested` +
@@ -1142,8 +1182,15 @@ async fn dispatch_action(
             {
                 return refused;
             }
+            let frequency = match ctx.retune_limits.usable_dial("frequency", frequency_hz) {
+                Ok(hz) => hz,
+                Err(reason) => return qsy_refused(peer, "setFrequency", &reason),
+            };
             if let Some(reason) = remote_qsy_refusal(ctx, bus).await {
                 return qsy_refused(peer, "setFrequency", reason);
+            }
+            if let Some(refused) = retune_rate_limited(ctx, peer, "setFrequency", now) {
+                return refused;
             }
             let grab = match controller_gate(ctx, peer, now) {
                 ControllerGate::Proceed(sends) => sends,
@@ -1151,7 +1198,7 @@ async fn dispatch_action(
             };
             let msg = RigControlMessage::SetFrequency {
                 vfo: vfo.clamp(0, u8::MAX as i64) as u8,
-                frequency: frequency_hz.max(0.0) as u64,
+                frequency,
             };
             send_rig(bus, msg).await;
             DispatchOutcome::cont_with(grab)
@@ -1166,14 +1213,24 @@ async fn dispatch_action(
             {
                 return refused;
             }
+            let tx_frequency = if enabled {
+                match ctx.retune_limits.usable_split_tx(tx_frequency_hz) {
+                    Ok(hz) => hz,
+                    Err(reason) => return qsy_refused(peer, "setSplit", &reason),
+                }
+            } else {
+                0
+            };
             if let Some(reason) = remote_qsy_refusal(ctx, bus).await {
                 return qsy_refused(peer, "setSplit", reason);
+            }
+            if let Some(refused) = retune_rate_limited(ctx, peer, "setSplit", now) {
+                return refused;
             }
             let grab = match controller_gate(ctx, peer, now) {
                 ControllerGate::Proceed(sends) => sends,
                 ControllerGate::Refused(sends) => return DispatchOutcome::cont_with(sends),
             };
-            let tx_frequency = tx_frequency_hz.max(0.0) as u64;
             info!(target: "rig.split", peer = %peer, "remote SetSplit enabled={enabled} tx={tx_frequency} Hz");
             let store = crate::coordinator::forward_split_change(
                 bus,
@@ -2060,6 +2117,7 @@ impl super::ApplicationCoordinator {
         // alone is pure risk with no benefit.
         let wsjtx_allow_tx_initiation =
             config.network.wsjtx_udp.enabled && config.network.wsjtx_udp.allow_tx_initiation;
+        let retune_limits = RetuneLimits::from_config(&config.rig.frequency);
         drop(config);
 
         // Seed both channels' consent from config regardless of
@@ -2292,6 +2350,7 @@ impl super::ApplicationCoordinator {
         let handle = tokio::spawn(async move {
             run_session_loop(RunConfig {
                 station_activity,
+                retune_limits,
                 relay_url,
                 identity,
                 verifier,
@@ -2617,6 +2676,7 @@ async fn poll_authorizations_loop(
 /// Everything the session loop owns.
 struct RunConfig {
     station_activity: StationActivity,
+    retune_limits: RetuneLimits,
     relay_url: String,
     identity: AgentIdentity,
     verifier: CapabilityVerifier,
@@ -2660,6 +2720,8 @@ async fn run_session_loop(mut cfg: RunConfig) {
     let mut backoff = RECONNECT_BACKOFF_MIN;
     let mut ctx = ArmContext {
         station_activity: cfg.station_activity,
+        retune_limits: cfg.retune_limits,
+        retune_throttle: RetuneThrottle::default(),
         arm: cfg.arm.clone(),
         split_tx_frequency_hz: cfg.split_tx_frequency_hz.clone(),
         verifier: cfg.verifier,
@@ -2877,6 +2939,7 @@ async fn run_one_session<W: pancetta_agent::relay::WsConn>(
     // reconcile; one landing between the two costs one harmless extra one.
     ctx.authz_generation_seen = ctx.authz_generation.load(Ordering::Acquire);
     let allow_snapshot = ctx.tx_allow_list.read().unwrap().clone();
+    ctx.retune_throttle.retain_admitted(&allow_snapshot);
     let mut sess = MultiPeerSession::new(ws, identity, allow_snapshot);
     if let Err(e) = sess.authenticate(hello_timeout) {
         debug!(target: "agent", "relay authenticate failed: {e}");
@@ -3044,6 +3107,10 @@ fn broadcast_pending_revocation<W: pancetta_agent::relay::WsConn>(
 #[cfg(test)]
 #[path = "tests/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/retune_guard_tests.rs"]
+mod retune_guard_tests;
 
 #[cfg(test)]
 #[path = "tests/qso_logged_tests.rs"]

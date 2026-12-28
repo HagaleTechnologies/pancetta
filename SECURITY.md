@@ -102,9 +102,13 @@ The station agent (`[network.station_agent]`) has two trust roots.
 The project accepts the residual risk (decision of 2026-11-07). Anyone who
 can add an authorization for your station on cqdx.io, including an attacker
 who compromises cqdx.io, can connect a key they hold, read your decodes and
-waterfall, retune or re-split the rig while it is not transmitting and no
-station-run QSO is active, stop a CQ, and take control from your own remote
-client, which disarms it. While `remote_tx_enabled` is on, that key can also
+waterfall, stop a CQ, and take control from your own remote client, which
+disarms it. They can retune or re-split the rig while it is not transmitting
+and no station-run QSO is active, provided the dial is inside
+`[rig.frequency.limits]` and, when band-plan checks are enabled, a split TX
+dial is inside the band plan. Each
+client can send at most two immediate retunes, then one every three seconds.
+While `remote_tx_enabled` is on, that key can also
 queue QSO requests, which cannot transmit without an arm. A cqdx.io
 compromise alone cannot make the station transmit, because that also needs a
 device key you trusted on the station.
