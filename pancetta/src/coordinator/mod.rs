@@ -1436,9 +1436,12 @@ pub struct ApplicationCoordinator {
     /// clones it — see the comment at the call site in `new()`.
     waterfall_to_auto_tx: Option<crossbeam_channel::Sender<Vec<Vec<f32>>>>,
 
-    /// Receiver half, handed to `start_autonomous_component` (via `.take()`)
-    /// when the autonomous component actually starts.
-    waterfall_to_auto_rx: Option<crossbeam_channel::Receiver<Vec<Vec<f32>>>>,
+    /// Receiver half. The coordinator keeps it for its whole life, and every
+    /// `start_autonomous_component` (the first start and each supervisor
+    /// restart, PAN-604) hands its task a clone, as `DecodePipelineHandles`
+    /// does for the decode stages. Receiver clones share one queue, so only
+    /// a live Autonomous task consumes rows.
+    waterfall_to_auto_rx: crossbeam_channel::Receiver<Vec<Vec<f32>>>,
 
     /// Shared active-QSOs AP state for FT8 AP3/AP4/Ap5 decoding.
     ///
@@ -2687,7 +2690,7 @@ impl ApplicationCoordinator {
             cqdx_bridge: None,
             tui_msg_tx: None,
             waterfall_to_auto_tx: Some(waterfall_to_auto_tx),
-            waterfall_to_auto_rx: Some(waterfall_to_auto_rx),
+            waterfall_to_auto_rx,
             active_qso_ap: std::sync::Arc::new(std::sync::RwLock::new(Vec::new())),
             active_qso_freq_hz: std::sync::Arc::new(std::sync::RwLock::new(None)),
             active_tx_offsets: Arc::new(std::sync::RwLock::new(HashMap::new())),
@@ -5129,10 +5132,17 @@ mod tests {
             "waterfall_to_auto_tx must be Some at construction time, before \
              start_pipeline() spawns the FT8 thread that clones it"
         );
-        assert!(
-            coordinator.waterfall_to_auto_rx.is_some(),
-            "waterfall_to_auto_rx must be Some at construction time, ready \
-             for start_autonomous_component to take()"
+        coordinator
+            .waterfall_to_auto_tx
+            .as_ref()
+            .unwrap()
+            .send(vec![vec![0.5]])
+            .unwrap();
+        assert_eq!(
+            coordinator.waterfall_to_auto_rx.try_recv().ok(),
+            Some(vec![vec![0.5]]),
+            "the coordinator's receiver is the other end of the sender the \
+             FT8 thread clones"
         );
     }
 
