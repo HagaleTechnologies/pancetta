@@ -10678,10 +10678,9 @@ mod dx_hunter_config_tests;
 mod heading_tests;
 
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "tui_relay/tests/emergency_stop_unkey_tests.rs"]
 mod emergency_stop_unkey_tests;
-=======
+
+#[cfg(test)]
 #[path = "tui_relay/tests/never_call_add_tests.rs"]
 mod never_call_add_tests;
->>>>>>> 9347249f1e286b35722fe8f49f00311331660e22
