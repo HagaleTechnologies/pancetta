@@ -1902,3 +1902,66 @@ async fn genuinely_unresolvable_caller_hash_never_resolves_but_retires_cleanly()
          next pass, not let it linger for the full watchdog window"
     );
 }
+
+/// PAN-573 (AC7): a manual directed CQ survives a real audio round trip.
+/// The QSO engine opens `CQ POTA K5ARH EM10`; it is encoded, modulated and
+/// decoded, and the production classifier still reads a CQ from K5ARH. The
+/// answer, sent back through audio, advances our directed CQ to
+/// WaitingForReport.
+#[tokio::test]
+async fn directed_cq_round_trip() {
+    use pancetta_qso::{utils, QsoManager};
+
+    let freq = 700.0;
+    let mut station_a_codec = Station::new("K5ARH", "EM10");
+    let mut station_b_codec = Station::new("K2DEF", "FM18");
+    let manager_a = QsoManager::new(QsoManagerConfig {
+        our_callsign: "K5ARH".to_string(),
+        our_grid: Some("EM10".to_string()),
+        ..Default::default()
+    });
+    let mut rx_a = manager_a.subscribe();
+
+    let qso_id = manager_a
+        .start_cq_manual(freq, None, false, None, Some("POTA".to_string()))
+        .await
+        .unwrap();
+    let cq_message_type = loop {
+        match rx_a.recv().await.unwrap() {
+            QsoEvent::MessageToSend { message, .. } => break message,
+            _ => continue,
+        }
+    };
+    let cq_text = utils::generate_ft8_message(&cq_message_type, "K5ARH").unwrap();
+    assert_eq!(cq_text, "CQ POTA K5ARH EM10");
+
+    let audio = station_a_codec.encode_and_modulate(&cq_text, freq);
+    let decoded = station_b_codec.decode(&audio);
+    let cq = find_message(&decoded, "CQ POTA K5ARH EM10")
+        .unwrap_or_else(|| panic!("the directed CQ must decode: {decoded:?}"));
+    let parsed = ft8_message_to_qso_type(&cq.message, &cq.text, "K2DEF");
+    assert!(
+        matches!(
+            &parsed,
+            MessageType::Cq { callsign, grid, .. }
+                if callsign == "K5ARH" && grid.as_deref() == Some("EM10")
+        ),
+        "the production classifier must read a CQ from K5ARH, got {parsed:?}"
+    );
+
+    let answer = "K5ARH K2DEF FM18";
+    let audio = station_b_codec.encode_and_modulate(answer, freq);
+    let decoded = station_a_codec.decode(&audio);
+    let reply = find_message(&decoded, answer).expect("the answer must decode");
+    let parsed_reply = ft8_message_to_qso_type(&reply.message, &reply.text, "K5ARH");
+    manager_a
+        .process_message(parsed_reply, reply.text.clone(), freq, Some(-10.0))
+        .await
+        .unwrap();
+    let progress = manager_a.get_qso(qso_id).await.unwrap();
+    assert!(
+        matches!(progress.state, QsoState::WaitingForReport { .. }),
+        "an answer to the directed CQ must advance it, got {:?}",
+        progress.state
+    );
+}

@@ -2308,7 +2308,7 @@ async fn fox_two_hounds_share_one_type01_frame_on_60_hz_slots() {
     assert_eq!(cq_slot, 300.0);
     let cq = sim
         .manager
-        .start_cq_manual(cq_slot, Some(SlotParity::Even), false, None)
+        .start_cq_manual(cq_slot, Some(SlotParity::Even), false, None, None)
         .await
         .expect("Fox CQ");
     assert!(sim.manager.mark_fox_role(cq).await);

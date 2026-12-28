@@ -17,6 +17,7 @@ fn completed(call: &str) -> QsoEvent {
     QsoEvent::QsoCompleted {
         qso_id,
         metadata: pancetta_qso::QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: "W1ABC".to_string(),
             their_callsign: Some(call.to_string()),
