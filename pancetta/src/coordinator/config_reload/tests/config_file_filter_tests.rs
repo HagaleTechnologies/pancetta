@@ -9,7 +9,7 @@ use std::io::Write as _;
 /// A coordinator watching `path`, with a 100 ms settle, once the watch has
 /// settled (macOS FSEvents can deliver a late event for the initial write)
 /// and every earlier outcome is drained.
-async fn watching(
+pub(super) async fn watching(
     config: &Config,
     path: &Path,
 ) -> (
@@ -33,7 +33,7 @@ async fn watching(
     (coordinator, audit_tmp, rx)
 }
 
-fn station(callsign: &str) -> Config {
+pub(super) fn station(callsign: &str) -> Config {
     let mut config = base();
     config.station.callsign = callsign.to_string();
     config.station.grid_square = "FN42".to_string();
@@ -46,7 +46,7 @@ fn has_callsign(outcome: &ConfigReloadOutcome, callsign: &str) -> bool {
 
 /// Save `config` to `path` the way editors and deployment tools replace a
 /// file atomically: write a hidden temp file beside it, then rename it over.
-fn save_by_rename(path: &Path, config: &Config) {
+pub(super) fn save_by_rename(path: &Path, config: &Config) {
     let name = path.file_name().unwrap().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.tmp"));
     std::fs::write(&tmp, toml::to_string(config).unwrap()).unwrap();

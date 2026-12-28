@@ -1780,6 +1780,8 @@ while the file does not exist, so creating it later is picked up too
 change needs a restart). Changes to the config file and its symlink target
 start a reload. In a watched directory, this includes changes to links in
 the chain and creation of the first missing directory on the target path.
+These changes are also picked up when you reach the watched directory
+through a symlink.
 Without `--config`, while `pancetta.toml` is absent, creating or saving
 `config.toml`, `pancetta.json` or `config.json` in its directory also starts a
 reload. The watcher ignores events that name an unrelated file, such as a
