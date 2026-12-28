@@ -3073,7 +3073,10 @@ impl super::ApplicationCoordinator {
                             cmd_shutdown.store(true, Ordering::Release);
                             break;
                         }
-                        pancetta_tui::tui_runner::TuiCommand::StartCq { frequency_offset } => {
+                        pancetta_tui::tui_runner::TuiCommand::StartCq {
+                            frequency_offset,
+                            modifier,
+                        } => {
                             // Calling CQ is an initiation. Gated by TX policy:
                             // only Full permits it.
                             let policy = pancetta_core::TxPolicy::from_u8(
@@ -3124,9 +3127,9 @@ impl super::ApplicationCoordinator {
                                     // TUI `c` key CQ is LOCAL.
                                     remote_origin: false,
                                     remote_client_key_id: None,
-                                    // PAN-573: the TUI has no modifier input
-                                    // yet, so its CQ stays plain.
-                                    cq_modifier: None,
+                                    // PAN-573: the operator's session-only CQ
+                                    // modifier; the QSO component gates it.
+                                    cq_modifier: modifier,
                                 }),
                                 Instant::now(),
                             );
