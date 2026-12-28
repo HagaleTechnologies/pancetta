@@ -279,7 +279,7 @@ fn no_member_contains_a_secret() {
     std::fs::create_dir_all(&config_dir).unwrap();
     // A distinct sentinel in every secret field.
     // A TOML literal string in the file; the value carries `"` and `\`.
-    let eqsl_password = "eq\"sl\\pass";
+    let eqsl_sentinel = "eq\"sl\\pass";
     std::fs::write(
         config_dir.join("pancetta.toml"),
         "[station]\ncallsign = \"K1ABC\"\n\n\
@@ -318,7 +318,7 @@ fn no_member_contains_a_secret() {
         "clublog-key",
         "qrzlb-key",
         "lotw-pass",
-        eqsl_password,
+        eqsl_sentinel,
         "eq\\\"sl\\\\pass",
         "wl2-token",
         "qrzxml-pass",

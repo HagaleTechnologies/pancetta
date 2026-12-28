@@ -101,7 +101,6 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 ## Multi-Agent Hygiene
 
 You are never alone in this repo. Other agents may work concurrently in other clones, branches, or worktrees.
-
 - **Start fresh:** `git fetch` and rebase onto `origin/main` before deciding anything; a stale clone can diverge silently.
 - **Claim before work:** search open PRs/issues first, then open a draft PR early; the draft PR *is* the claim.
 - **Isolate:** always a branch (worktree preferred), never a shared checkout's main; per-session scratch dirs, no fixed ports.
