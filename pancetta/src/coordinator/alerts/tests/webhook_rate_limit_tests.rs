@@ -260,6 +260,7 @@ async fn health_alerts_share_the_cap_and_keep_their_type() {
         condition: super::health::HealthCondition::RigLinkLost,
         state: super::health::HealthState::Lost,
         down_secs: 60,
+        began_secs_ago: None,
     };
 
     // A lone held health alert posts as itself.
@@ -322,6 +323,7 @@ async fn health_alert_refused_by_a_full_rank_zero_list_is_offered_again() {
         condition: super::health::HealthCondition::PttOffUnconfirmed,
         state: super::health::HealthState::Lost,
         down_secs: 0,
+        began_secs_ago: None,
     };
     let server = server_answering(204).await;
     let mut d = webhook_dispatcher(&server, 1, CachedStationLookup::new());

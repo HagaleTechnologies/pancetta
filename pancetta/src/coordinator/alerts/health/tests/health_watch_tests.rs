@@ -41,6 +41,18 @@ fn ev(condition: HealthCondition, state: HealthState, down_secs: u64) -> HealthE
         condition,
         state,
         down_secs,
+        began_secs_ago: None,
+    }
+}
+
+/// A lost event sent after its fault had already cleared: `down_secs` is how
+/// long the fault lasted and `began` the seconds since it began.
+fn late_lost(condition: HealthCondition, down_secs: u64, began: u64) -> HealthEvent {
+    HealthEvent {
+        condition,
+        state: Lost,
+        down_secs,
+        began_secs_ago: Some(began),
     }
 }
 
@@ -213,6 +225,9 @@ fn refused_due_alert_survives_the_fault_clearing() {
     // Receive audio dead from 0 to 150 s, every target refusing until 300 s:
     // the lost alert was due at 60 s, so it is sent once a target is free,
     // and its recovery (healthy since 150 s) follows 60 s after that send.
+    // The late lost alert reports how long the fault lasted (150 s, the same
+    // value its recovery reports), while `began_secs_ago` keeps when it
+    // began.
     let mut refused = 0;
     let got = run(
         &mut HealthWatch::new(),
@@ -231,7 +246,7 @@ fn refused_due_alert_survives_the_fault_clearing() {
     assert_eq!(
         got,
         vec![
-            (300_000, ev(RxAudioDead, Lost, 300)),
+            (300_000, late_lost(RxAudioDead, 150, 300)),
             (360_000, ev(RxAudioDead, Recovered, 150)),
         ]
     );
@@ -262,6 +277,36 @@ fn refused_due_alert_survives_the_fault_clearing() {
             (460_000, ev(RxAudioDead, Recovered, 400)),
         ]
     );
+}
+
+/// PAN-605: an unconfirmed PTT off from 0 to 20 s, every target refusing
+/// until 200 s. The lost alert sent at 200 s reports how long the fault
+/// lasted (20 s, the same value its recovery reports), while its message
+/// still says when the fault began and the payload keeps the 20 s.
+#[test]
+fn late_lost_alert_reports_how_long_the_fault_lasted() {
+    let got = run(
+        &mut HealthWatch::new(),
+        Instant::now(),
+        600_000,
+        DEDUPE_300,
+        |ms| obs(PttOffUnconfirmed, if ms < 20_000 { Fault } else { Healthy }),
+        |ms, _| ms >= 200_000,
+    );
+    assert_eq!(
+        got,
+        vec![
+            (200_000, late_lost(PttOffUnconfirmed, 20, 200)),
+            (260_000, ev(PttOffUnconfirmed, Recovered, 20)),
+        ]
+    );
+    let lost = &got[0].1;
+    assert_eq!(
+        lost.message(),
+        "The rig did not confirm PTT off. Check the radio now; it may still be transmitting. It began 3 minutes ago."
+    );
+    let payload = lost.webhook_payload(UtcTimestamp::now());
+    assert_eq!(payload["down_secs"], 20);
 }
 
 #[test]

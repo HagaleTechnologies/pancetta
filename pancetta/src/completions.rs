@@ -445,13 +445,13 @@ _BASE() {
     local line="$COMP_LINE" rest part prefix="" cur prev="" pre=""
     local i cword=-1 is_break after_break=0
     COMPREPLY=()
-    # Bash splits at unquoted ':' and '=' even inside an argument.
+    # Bash splits at unquoted ':', '=', '@', '<' and '>' even inside an argument.
     # Join pieces only where the original line has no whitespace between them.
     for (( i = 0; i <= COMP_CWORD; i++ )); do
         part="${COMP_WORDS[i]-}"
         rest="${line#"${line%%[![:space:]]*}"}"
         is_break=0
-        [[ -n "$part" && "$part" != *[!:=]* ]] && is_break=1
+        [[ -n "$part" && "$part" != *[!:=@\<\>]* ]] && is_break=1
         if (( cword >= 0 && (is_break || after_break) )) && [[ "$line" == "$rest" ]]; then
             (( i == COMP_CWORD )) && prefix="${words[cword]}"
             words[cword]+="$part"
@@ -471,10 +471,10 @@ _BASE() {
     done
     cur="${words[cword]}"
     (( cword > 0 )) && prev="${words[cword-1]}"
-    # At a trailing word break Readline replaces the empty text after it.
-    if (( is_break )) && [[ -z "$2" ]]; then
-        prefix="$cur"
-    fi
+    # Readline replaces the text after the last word break, so at a trailing
+    # break that text is empty. bash keeps a breaking '@' in that text.
+    (( is_break )) && prefix="$cur"
+    prefix="${prefix%"@"}"
     if [[ "$cur" == -*=* ]]; then
         prev="${cur%%=*}"
         pre="$prev="

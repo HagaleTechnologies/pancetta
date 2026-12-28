@@ -55,11 +55,13 @@ fn every_message_comes_from_the_fixed_table() {
             condition,
             state: HealthState::Lost,
             down_secs: 60,
+            began_secs_ago: None,
         };
         let recovered = HealthEvent {
             condition,
             state: HealthState::Recovered,
             down_secs: 100,
+            began_secs_ago: None,
         };
         assert_eq!(condition.slug(), slug);
         assert_eq!(lost.title(), lost_title);
@@ -102,6 +104,43 @@ fn every_message_comes_from_the_fixed_table() {
     assert_eq!(
         (HealthState::Lost.as_str(), HealthState::Recovered.as_str()),
         ("lost", "recovered")
+    );
+}
+
+/// PAN-605: a lost event sent after its fault cleared formats
+/// `It began ...` from `began_secs_ago`, while the payload reports the
+/// fault's real duration in `down_secs` and keeps exactly the nine keys.
+#[test]
+fn late_lost_message_uses_when_the_fault_began() {
+    let late = HealthEvent {
+        condition: RxAudioDead,
+        state: HealthState::Lost,
+        down_secs: 150,
+        began_secs_ago: Some(300),
+    };
+    assert_eq!(
+        late.message(),
+        "No audio is arriving from the input device, so nothing is being decoded. It began 5 minutes ago."
+    );
+    let payload = late.webhook_payload(UtcTimestamp::now());
+    assert_eq!(payload["down_secs"], 150);
+    assert_eq!(payload["message"], late.message());
+    let fields = payload.as_object().unwrap();
+    let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "condition",
+            "down_secs",
+            "message",
+            "source",
+            "state",
+            "title",
+            "type",
+            "utc_time",
+            "version"
+        ]
     );
 }
 

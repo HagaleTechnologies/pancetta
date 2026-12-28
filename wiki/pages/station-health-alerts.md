@@ -44,11 +44,20 @@ again when it recovers (`pancetta/src/coordinator/alerts/health.rs`, config
    and `populated_base_merge_follows_each_fields_rule` pass with a new field
    they never set, so their `AlertsConfig` fixtures now set `on_health`.
 10. **A full summary list can refuse a held health alert.** `HeldAlerts`
-    lists 20 entries and replaces one only with a strictly rarer alert.
-    Called-me and logged-contact alerts are rank 0 too, so 20 of them leave
-    no room. `hold(.., must_list = true)` then neither lists nor counts the
-    health alert. `on_health` reports it unsent, and the watch offers it
-    again on the next tick. That retry covers a webhook-only setup. With
-    ntfy also on, ntfy's send counts the event as sent and the webhook
-    misses it, like a paused target (plan D13). A decode, called-me or
-    logged alert in the same spot is still counted and not listed, as before.
+     lists 20 entries and replaces one only with a strictly rarer alert.
+     Called-me and logged-contact alerts are rank 0 too, so 20 of them leave
+     no room. `hold(.., must_list = true)` then neither lists nor counts the
+     health alert. `on_health` reports it unsent, and the watch offers it
+     again on the next tick. That retry covers a webhook-only setup. With
+     ntfy also on, ntfy's send counts the event as sent and the webhook
+     misses it, like a paused target (plan D13). A decode, called-me or
+     logged alert in the same spot is still counted and not listed, as before.
+11. **A late lost alert carries two times.** A lost alert refused while due
+     and sent after its fault cleared (`WatchState::Due` with
+     `healthy_since`) reports `down_secs` only until health returned.
+     The durations match if the condition stays healthy until recovery is
+     reported. `began_secs_ago` keeps the `It began ... ago` message
+     accurate. Before PAN-605 both values came from `now - since`,
+     so a 20 s unconfirmed PTT off sent at 200 s read `down_secs: 200`.
+     Capping `down_secs` alone would make the message understate when the
+     fault began.

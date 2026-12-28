@@ -92,12 +92,16 @@ impl HealthState {
 }
 
 /// A lost or recovered event. `down_secs` is how long the fault has lasted
-/// (lost) or lasted in total (recovered), in whole seconds.
+/// (lost) or lasted in total (recovered), in whole seconds; a lost event sent
+/// after the fault cleared counts only until health returned.
+/// `began_secs_ago` is `Some` only on that late lost event: the seconds since
+/// the fault began, which its `It began ... ago` uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HealthEvent {
     pub condition: HealthCondition,
     pub state: HealthState,
     pub down_secs: u64,
+    pub began_secs_ago: Option<u64>,
 }
 
 impl HealthEvent {
@@ -147,10 +151,15 @@ impl HealthEvent {
 
     /// The lead sentence, then `It began {d} ago.` or `It lasted {d}.`
     pub(crate) fn message(&self) -> String {
-        let d = plain_duration(self.down_secs);
         match self.state {
-            HealthState::Lost => format!("{} It began {d} ago.", self.lead()),
-            HealthState::Recovered => format!("{} It lasted {d}.", self.lead()),
+            HealthState::Lost => {
+                let began = plain_duration(self.began_secs_ago.unwrap_or(self.down_secs));
+                format!("{} It began {began} ago.", self.lead())
+            }
+            HealthState::Recovered => {
+                let lasted = plain_duration(self.down_secs);
+                format!("{} It lasted {lasted}.", self.lead())
+            }
         }
     }
 
@@ -237,8 +246,9 @@ impl HealthWatch {
     /// Advances every condition by one observation and returns the events
     /// `admit` accepted. A due event `admit` refuses stays due and is judged
     /// again on the next call; it is never dropped. A lost event still due
-    /// when the fault clears is sent once admitted, and its recovery follows
-    /// 60 s after that send if health holds throughout.
+    /// when the fault clears is sent once admitted, with `down_secs` counted
+    /// only until health returned, and its recovery follows 60 s after that
+    /// send if health holds throughout.
     pub(crate) fn observe(
         &mut self,
         now: Instant,
@@ -301,10 +311,13 @@ impl HealthWatch {
                     since,
                     healthy_since,
                 } => {
+                    let began_ago = now.saturating_duration_since(since).as_secs();
                     let event = HealthEvent {
                         condition,
                         state: HealthState::Lost,
-                        down_secs: now.saturating_duration_since(since).as_secs(),
+                        down_secs: healthy_since
+                            .map_or(began_ago, |h| h.saturating_duration_since(since).as_secs()),
+                        began_secs_ago: healthy_since.map(|_| began_ago),
                     };
                     if admit(&event) {
                         watch.state = match healthy_since {
@@ -333,6 +346,7 @@ impl HealthWatch {
                             condition,
                             state: HealthState::Recovered,
                             down_secs: healthy_since.saturating_duration_since(since).as_secs(),
+                            began_secs_ago: None,
                         };
                         if admit(&event) {
                             watch.state = WatchState::Idle;
