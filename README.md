@@ -288,7 +288,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | Command | What it does |
 |---|---|
 | `pancetta --version` | Version, commit, build date and target, e.g. `pancetta 0.9.6 (50e5208 2026-11-18 x86_64-unknown-linux-gnu)`. Paste it into bug reports. |
-| `pancetta completions zsh` | Print a zsh completion script for every subcommand and flag ([Shell completions](#shell-completions)). |
+| `pancetta completions <shell>` | Print a completion script for zsh, bash or PowerShell for every subcommand and flag ([Shell completions](#shell-completions)). |
 | `pancetta` | Run the station (TUI). First run launches the setup wizard. |
 | `pancetta doctor [--json]` | Station prerequisites and fixes. Exit 0: ON-AIR READY; 1: DECODE-ONLY; 2: NOT CONFIGURED; 3: NOT READY. JSON includes all checks. |
 | `pancetta setup` | Interactive station/audio/rig/PTT wizard. Safe to re-run. |
@@ -298,6 +298,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | `pancetta trust-client <keyId> --key-file <device.pub> [--force]` | Grant station-local TX trust after comparing device-key words. Requires an owner edge or static allow-list entry too. |
 | `pancetta untrust-client <keyId>` | Remove local TX trust; disarms on the next authorization poll or trust refresh. |
 | `pancetta export [--output log.adi] [--since YYYY-MM-DD] [--band 20m] [--mode FT8]` | Export QSOs directly from `qsos.adi` to ADIF. |
+| `pancetta stats [--since YYYY-MM-DD] [--json]` | QSOs, calls, DXCC entities, grids and US states per band, worked and confirmed, from `qsos.adi`. Changes nothing; safe while the station runs. |
 | `pancetta import-confirmations <file.adi>` | Merge your LoTW report into existing contacts, then restart to apply confirmations. No login or download. |
 | `pancetta import <file.adi>` | Add contacts from another logger's ADIF file; skips ones already logged and backs up your log first (`--dry-run` to preview). `pancetta import --undo <receipt>` removes exactly what an import added. |
 | `pancetta benchmark-decode <wav-or-dir>` | Native decoder vs. ft8_lib on WAV captures. |
@@ -310,9 +311,11 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 
 ### Shell completions
 
-`pancetta completions zsh` prints a zsh completion script generated from the
+`pancetta completions <shell>` prints a completion script generated from the
 binary's own command line, so it always matches the installed version.
-Save it as `_pancetta` in a directory on your `fpath`:
+Supported shells: zsh, bash and PowerShell (fish is not supported).
+
+zsh: save it as `_pancetta` in a directory on your `fpath`:
 
     mkdir -p ~/.zfunc
     pancetta completions zsh > ~/.zfunc/_pancetta
@@ -321,7 +324,26 @@ Save it as `_pancetta` in a directory on your `fpath`:
     autoload -U compinit && compinit
 
 or add `source <(pancetta completions zsh)` to `~/.zshrc` after `compinit`.
-Regenerate the file after upgrading. Only zsh is supported for now.
+
+bash (Raspberry Pi OS, Debian, most Linux): add
+`source <(pancetta completions bash)` to `~/.bashrc`, or save the script where
+the bash-completion package loads it:
+
+    mkdir -p ~/.local/share/bash-completion/completions
+    pancetta completions bash > ~/.local/share/bash-completion/completions/pancetta
+
+bash completes subcommands, flags and flag values; it cannot show
+descriptions. zsh and PowerShell show the first sentence of each one.
+
+PowerShell (Windows PowerShell 5.1 and PowerShell 7+ on Windows 11): add one
+line to your profile that loads the script at startup, then open a new
+PowerShell window:
+
+    New-Item -Force -ItemType Directory (Split-Path $PROFILE) | Out-Null
+    Add-Content $PROFILE 'pancetta completions powershell | Out-String | Invoke-Expression'
+
+The PowerShell line and `source <(...)` always follow the installed version.
+Regenerate a saved zsh or bash file after upgrading.
 
 ### LoTW confirmations
 
@@ -383,6 +405,7 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | FT8 transmit, manual QSOs | Radio-qualified | Yaesu FTdx10 via `rigctld`: TX validated 2026-04-26 (clean ALC, PSKReporter spots across NA + EU); manual on-air QSOs since 2026-09 | [loopback QSO](pancetta/tests/loopback_qso.rs), [PTT](pancetta/tests/tx_ptt_integration.rs) |
 | LoTW recent-upload marker | Experimental, *Unreleased* | PAN-575: opt-in `[network.lotw_activity]`. Downloads ARRL's public weekly user-activity file (one HTTPS request per week, 16 MiB cap, atomic install) and marks recent uploaders — Band Activity and DX Hunter append ` L`, the station card appends `LoTW` — where width allows, exact call before the `/P` and `/M` base. A failed refresh keeps the saved copy. Display only; never scored. No live ARRL download or on-air run recorded | [lotw activity tests](pancetta/src/coordinator/lotw_activity/tests/lifecycle_tests.rs) |
 | Hold manual calls while the DX is busy | Experimental, *Unreleased* | PAN-572: opt-in `[autonomous] hold_when_busy`. Skips repeat calls while the DX exchanges reports with another station; resumes on its RR73, RRR, 73, RR or CQ, or after 90 s. Never raises the call limit or extends the 5-minute watchdog. Not for Hound calls. No on-air qualification | [busy hold tests](pancetta-qso/src/qso_manager/tests/busy_hold_tests.rs) |
+| Decode-timing clock hint | Implemented, *Unreleased* | PAN-578: while pool.ntp.org is unreachable, the readiness strip says the clock looks fast (or the audio input is delayed) or slow once 8 or more stations heard in 5 minutes agree on a median DT past 0.6 s on WSJT-X's scale. FT8 only; a hint that never changes the clock, TX timing or the TX verdict. Synthetic decodes only; no field run | [decode clock hint](pancetta/src/coordinator/decode_clock_hint.rs) |
 | Silent audio-output stall recovery | Implemented, *Unreleased* | A 2 s output-callback stall requests a forced device reopen, every 10 s while silent, at most 3 per rolling 10 min (input-stale and processing-error recovery keep their own cadence); TX stays muted until callbacks resume, and the readiness strip shows the limit. No physical stall qualified yet | [audio recovery](pancetta/src/coordinator/audio_recovery.rs) |
 | Autonomous QSO loop | Integration-tested | Simulated band only; no on-air autonomous run recorded yet | [coordinator sim](pancetta/tests/coord_sim.rs) |
 | Never-call list | Implemented, *Unreleased* | Persistent `[never_call]` list with prefix patterns; skips autonomous, automatic, manual, remote and queued calls, and retires unanswered calls to a newly listed station. TUI editing is not built yet; no on-air qualification | [configuration](docs/CONFIG.md#never-call-list) |
@@ -425,7 +448,8 @@ after v0.9.6. Rows marked *Unreleased* are not in the v0.9.6 binary; see
 | N1MM contactinfo UDP | Integration-tested, *Unreleased* | Opt-in `[logging] n1mm_udp`: one datagram per logged QSO to one IP address and port; never under --replay. Local sockets only; no logger checked yet ([compatibility](docs/INTEROP.md)) | [N1MM emitter](pancetta/src/coordinator/n1mm_udp.rs) |
 | Decode history (ALL.TXT) | Integration-tested, *Unreleased* | Default-on `[decode_history]`: every native decode and transmitted frame in a monthly WSJT-X style `YYYY-MM-ALL.TXT` under the data directory, 12 months kept; never under --replay. No third-party reader checked yet | [decode history](pancetta/src/coordinator/decode_history.rs) |
 | Remote operation (station agent, local gateway) | Integration-tested; PAN-530 *Unreleased* | Off by default; station-agent remote TX also needs local consent (`remote_tx_enabled`), a device key stored with `pancetta trust-client` and a signed arm. With cqdx.io integration on, cqdx.io decides who may connect and use non-TX control ([trust roots](SECURITY.md#remote-operation)). PAN-530 sends live `qsoLogged` upload state changes per destination to connected clients; held uploads retry at station restart, with no console retry. `qsoLogged` is checked against dispensa's vendored rig-api v1.5 schema (PAN-535); live cqdx console/relay qualification is pending. | [remote-operation decisions](docs/DECISIONS/remote-operation.md) |
-| ADIF export / import | Integration-tested; import and entity enrichment *Unreleased* | Offline COUNTRY/DXCC/CQZ/ITUZ inference uses prefix and exact-call zone overrides. Stored fields take precedence individually; unresolved calls gain no inferred fields. Old rows can gain fields on export; existing files are not rewritten. Automated coverage; live qualification pending. Imported contacts are never uploaded | [import test](pancetta/tests/import_cli.rs) |
+| ADIF export / import | Integration-tested; import and entity enrichment *Unreleased* | Offline COUNTRY/DXCC/CQZ/ITUZ inference uses prefix and exact-call zone overrides. Stored fields take precedence individually; unresolved calls gain no inferred fields. Old rows can gain fields on export; existing files are not rewritten. Automated coverage; live qualification pending. Imported contacts are never uploaded. PAN-576 (*Unreleased*): contacts Pancetta started itself carry `APP_PANCETTA_AUTO=true` in `qsos.adi` and `pancetta export`, never in uploads; a record without it is manual or unknown. Automated tests only | [import test](pancetta/tests/import_cli.rs) |
+| Logbook statistics (`pancetta stats`) | Integration-tested, *Unreleased* | PAN-574: reads `qsos.adi` like export; confirmed means QSL_RCVD or LOTW_QSL_RCVD of Y or V; entities from the bundled DXCC table. Scratch logbooks only; not yet run against a live station's log | [stats test](pancetta/tests/stats_cli.rs) |
 | macOS microphone access over ssh, tmux and launchd | Implemented, *Unreleased* | One approval at the Mac per installed binary. Uses private macOS calls and falls back to the launcher's approval when they are missing. Not yet verified on a Mac | [responsibility relaunch](pancetta/src/responsibility.rs) |
 | Separate data directories and one station per directory (`--data-dir`) | Integration-tested, *Unreleased* | PAN-376: config, logbook, logs, keys and upload queue live in the `--data-dir` directory (default `~/.pancetta`); a second live station on one directory refuses with `another pancetta is running (pid N)`. Linux CI only; Windows lock and paths compile-checked, not run; macOS relaunch with `--data-dir` unverified | [data directory](pancetta/tests/data_dir_cli.rs), [instance lock](pancetta/tests/instance_lock_cli.rs) |
 | Platforms | — | macOS (development; test targets compile-checked on every code PR; the full suite runs on demand on a GitHub-hosted Mac through `macOS Full Suite` (PAN-515), whose first run passed 3350 tests in 28 of about 141 test runs before a macOS-only hang, PAN-608), Linux (CI), Windows 11 (the maintainer's station; compile-checked for `x86_64-pc-windows-gnu` on every code PR). Linux aarch64 release builds are smoke-tested on a cloud ARM64 runner, never on a Raspberry Pi | [release workflow](.github/workflows/release.yml), [cross-platform check](.github/workflows/ci.yml), [macOS full suite](.github/workflows/macos-suite.yml) |

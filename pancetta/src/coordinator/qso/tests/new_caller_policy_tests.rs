@@ -760,3 +760,44 @@ async fn pan120_real_loop_existing_exchange_and_cq_continue_after_presence_expir
         }
     }
 }
+
+#[tokio::test]
+async fn pan576_automatic_answer_to_a_caller_is_marked() {
+    let st = Station::new(false, TxPolicy::Full).await;
+    let mut rx = st.manager.subscribe();
+    st.answer(&call("K5ARH W1ABC RR73"), UnattendedPolicy::Off, true)
+        .await;
+    let (id, attempt) = drain(&mut rx)
+        .into_iter()
+        .find_map(|event| match event {
+            QsoEvent::MessageToSend {
+                qso_id, attempt_id, ..
+            } => Some((qso_id, attempt_id)),
+            _ => None,
+        })
+        .expect("automatic answer queued");
+    st.manager
+        .confirm_completion_aired(
+            id,
+            attempt,
+            "",
+            &pancetta_qso::UnsentAttemptPayload {
+                frequency_hz: 1500.0,
+                remote_binding: Some((false, None)),
+            },
+            UtcTimestamp::now(),
+        )
+        .await;
+    let metadata = drain(&mut rx)
+        .into_iter()
+        .find_map(|event| match event {
+            QsoEvent::QsoCompleted { metadata, .. } => Some(metadata),
+            _ => None,
+        })
+        .expect("completed");
+    assert_eq!(metadata.initiated_by, pancetta_qso::CallInitiation::Manual);
+    assert_eq!(
+        metadata.tags.get("APP_PANCETTA_AUTO").map(String::as_str),
+        Some("true")
+    );
+}

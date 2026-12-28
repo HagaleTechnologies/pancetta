@@ -732,21 +732,35 @@ fn startup_log_and_info_name_the_build_profile() {
 }
 
 #[test]
-fn completions_zsh_prints_a_script_and_touches_nothing() {
-    let scratch = Scratch::new();
-    let out = scratch
-        .command()
-        .args(["completions", "zsh"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert!(out.stderr.is_empty());
-    let script = String::from_utf8(out.stdout).unwrap();
-    assert!(script.starts_with("#compdef pancetta\n"));
-    assert!(script.contains("compdef _pancetta pancetta"));
-    assert!(!script.contains('\x1b'));
-    assert_eq!(std::fs::read_dir(scratch.home.path()).unwrap().count(), 0);
-    assert_eq!(std::fs::read_dir(scratch.cwd.path()).unwrap().count(), 0);
+fn completions_print_a_script_and_touch_nothing_for_each_shell() {
+    for (shell, first_line, registration) in [
+        ("zsh", "#compdef pancetta\n", "compdef _pancetta pancetta"),
+        (
+            "bash",
+            "# bash completion for pancetta\n",
+            "complete -o default -F _pancetta pancetta",
+        ),
+        (
+            "powershell",
+            "# PowerShell completion for pancetta\n",
+            "Register-ArgumentCompleter -Native -CommandName pancetta",
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let out = scratch
+            .command()
+            .args(["completions", shell])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell}");
+        assert!(out.stderr.is_empty(), "{shell}");
+        let script = String::from_utf8(out.stdout).unwrap();
+        assert!(script.starts_with(first_line), "{shell}");
+        assert!(script.contains(registration), "{shell}");
+        assert!(!script.contains('\x1b'), "{shell}");
+        assert_eq!(std::fs::read_dir(scratch.home.path()).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(scratch.cwd.path()).unwrap().count(), 0);
+    }
 }
 #[test]
 fn completions_zsh_script_passes_zsh_checks() {
@@ -789,11 +803,143 @@ fn completions_zsh_script_passes_zsh_checks() {
     }
     assert!(status.success());
 }
+// PAN-620: source the script in bash and drive `_pancetta` the way readline does.
+#[test]
+fn completions_bash_script_passes_bash_checks() {
+    let scratch = Scratch::new();
+    let out = scratch
+        .command()
+        .args(["completions", "bash"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let path = scratch.cwd.path().join("pancetta.bash");
+    std::fs::write(&path, out.stdout).unwrap();
+    if std::process::Command::new("bash")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        if std::env::var_os("PANCETTA_REQUIRE_BASH").is_some() {
+            panic!("bash required");
+        }
+        eprintln!("skipping: bash not found");
+        return;
+    }
+    assert!(std::process::Command::new("bash")
+        .arg("-n")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let complete_line = |line: &str, words: &[&str]| -> Vec<String> {
+        let driver = r#"script="$1"; COMP_LINE="$2"; shift 2
+source "$script" || exit 3
+[[ "$(complete -p pancetta)" == "complete -o default -F _pancetta pancetta" ]] || exit 4
+COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 )); COMPREPLY=()
+_pancetta pancetta "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+printf '%s\n' "${COMPREPLY[@]}""#;
+        let out = std::process::Command::new("bash")
+            .args(["--norc", "--noprofile", "-c", driver, "bash"])
+            .arg(&path)
+            .arg(line)
+            .args(words)
+            .env("HOME", scratch.home.path())
+            .current_dir(scratch.cwd.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{words:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{words:?}: {out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let complete = |words: &[&str]| complete_line(&words.join(" "), words);
+    assert_eq!(complete(&["pancetta", "do"]), ["doctor"]);
+    assert!(complete(&["pancetta", "--head"]).contains(&"--headless".to_owned()));
+    assert_eq!(
+        complete(&["pancetta", "completions", ""]),
+        ["zsh", "bash", "powershell"]
+    );
+    assert_eq!(complete(&["pancetta", "completions", "z"]), ["zsh"]);
+    assert_eq!(
+        complete(&["pancetta", "--log-format", "", "completions", "p"]),
+        ["powershell"]
+    );
+    assert!(complete(&["pancetta", "doctor", "--j"]).contains(&"--json".to_owned()));
+    for doctor in ["'doctor'", "\"doctor\""] {
+        assert_eq!(complete(&["pancetta", doctor, "--j"]), ["--json"]);
+    }
+    assert!(complete(&["pancetta", "--config", "x.toml", "doc"]).contains(&"doctor".to_owned()));
+    assert_eq!(
+        complete_line(
+            "pancetta --config=x.toml doc",
+            &["pancetta", "--config", "=", "x.toml", "doc"],
+        ),
+        ["doctor"]
+    );
+
+    for name in [
+        "[a].toml",
+        "a.toml",
+        "[a] with space.toml",
+        "station=backup.toml",
+    ] {
+        std::fs::write(scratch.cwd.path().join(name), "").unwrap();
+    }
+    let mut files = complete(&["pancetta", "--config", "["]);
+    files.sort();
+    assert_eq!(files, ["[a] with space.toml", "[a].toml"]);
+
+    assert_eq!(
+        complete_line(
+            "pancetta --config station:backup.toml doctor --j",
+            &[
+                "pancetta",
+                "--config",
+                "station",
+                ":",
+                "backup.toml",
+                "doctor",
+                "--j"
+            ],
+        ),
+        ["--json"]
+    );
+    assert_eq!(
+        complete_line(
+            "pancetta --config=station:backup=1.toml doctor --j",
+            &[
+                "pancetta", "--config", "=", "station", ":", "backup", "=", "1.toml", "doctor",
+                "--j",
+            ],
+        ),
+        ["--json"]
+    );
+    assert_eq!(
+        complete_line(
+            "pancetta --config station=back",
+            &["pancetta", "--config", "station", "=", "back"],
+        ),
+        ["backup.toml"]
+    );
+    assert!(complete_line(
+        "pancetta --config station : backup doctor --j",
+        &["pancetta", "--config", "station", ":", "backup", "doctor", "--j"],
+    )
+    .is_empty());
+}
 #[test]
 fn completions_rejects_unknown_shells_and_run_only_flags() {
     let scratch = Scratch::new();
     for (args, expected) in [
-        (vec!["completions", "fish"], "[possible values: zsh]"),
+        (
+            vec!["completions", "fish"],
+            "[possible values: zsh, bash, powershell]",
+        ),
         (vec!["completions"], "<SHELL>"),
         (
             vec!["completions", "zsh", "--wav", "x"],
@@ -807,17 +953,19 @@ fn completions_rejects_unknown_shells_and_run_only_flags() {
 }
 #[test]
 fn completions_tolerates_a_closed_stdout() {
-    let scratch = Scratch::new();
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    let out = std::process::Command::new(assert_cmd::cargo::cargo_bin!("pancetta"))
-        .args(["completions", "zsh"])
-        .env("HOME", scratch.home.path())
-        .current_dir(scratch.cwd.path())
-        .stdout(writer)
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert!(out.stderr.is_empty());
+    for shell in ["zsh", "bash", "powershell"] {
+        let scratch = Scratch::new();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = std::process::Command::new(assert_cmd::cargo::cargo_bin!("pancetta"))
+            .args(["completions", shell])
+            .env("HOME", scratch.home.path())
+            .current_dir(scratch.cwd.path())
+            .stdout(writer)
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell}");
+        assert!(out.stderr.is_empty(), "{shell}");
+    }
 }

@@ -119,7 +119,7 @@ fn build_qso_context_signal(
 /// The scenario simulates an operator (K1ABC) mid-QSO with W1AW, expecting
 /// W1AW's RR73 confirmation (`QsoApProgress::WaitingForConfirmation`) —
 /// exactly the state that gates AP3/AP4 in the production decode path
-/// (`decoder.rs`'s `par_decode_candidate`/`try_ldpc_with_ap` call sites).
+/// (`decoder.rs`'s `par_decode_candidate`/`par_try_ldpc_with_ap` call sites).
 ///
 /// This scenario was found empirically (see module docs) to discriminate:
 /// with the pre-fix (backwards + off-by-one) injection, AP-context decoding
@@ -184,5 +184,63 @@ fn ap3_rescues_qso_context_signal_that_ap0_cannot_decode() {
         "the rescue must come from AP3 (own call + QSO partner callsign \
          priors), confirming the corrected field placement — not AP1/AP2 \
          (which only know one callsign) or a coincidental AP0-equivalent hit"
+    );
+}
+
+/// PAN-636: `Ft8Config::ap_llr_magnitude` and
+/// `Ft8Config::min_ap_decode_confidence` reach the live AP path. Same
+/// scenario as `ap3_rescues_qso_context_signal_that_ap0_cannot_decode`:
+/// the default config rescues `K1ABC W1AW RR73` at AP3. A floor above any
+/// possible confidence (2.0) refuses every AP decode, and a zero prior
+/// (`ap_llr_magnitude = 0.0`) injects nothing, so neither run may produce
+/// the text. Before PAN-636 the decoder ignored both fields and all three
+/// runs decoded it.
+#[test]
+fn ap_tuning_knobs_change_the_ap3_rescue() {
+    let text = "K1ABC W1AW RR73";
+    let audio = build_qso_context_signal(text, -28.0, -24.0);
+
+    let ap_context = || ApContext {
+        my_call: Some(MyCallAp::new("K1ABC").expect("K1ABC should encode")),
+        recent_calls: vec![],
+        active_qso: Some(
+            QsoAp::new("W1AW", QsoApProgress::WaitingForConfirmation).expect("W1AW should encode"),
+        ),
+        active_qsos: vec![],
+    };
+    let decode = |config: Ft8Config| -> Vec<(String, u8)> {
+        let mut decoder = Ft8Decoder::new(config).expect("decoder");
+        decoder
+            .decode_window_with_ap(&audio, &ap_context())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.text, m.ap_level))
+            .collect()
+    };
+
+    let default_results = decode(Ft8Config::default());
+    assert!(
+        default_results
+            .iter()
+            .any(|(t, level)| t == text && *level == 3),
+        "the default config must rescue the signal at AP3; got: {default_results:?}"
+    );
+
+    let high_floor = decode(Ft8Config {
+        min_ap_decode_confidence: 2.0,
+        ..Ft8Config::default()
+    });
+    assert!(
+        !high_floor.iter().any(|(t, _)| t == text),
+        "min_ap_decode_confidence = 2.0 must refuse every AP decode; got: {high_floor:?}"
+    );
+
+    let zero_prior = decode(Ft8Config {
+        ap_llr_magnitude: 0.0,
+        ..Ft8Config::default()
+    });
+    assert!(
+        !zero_prior.iter().any(|(t, _)| t == text),
+        "ap_llr_magnitude = 0.0 injects no prior, so AP3 cannot rescue; got: {zero_prior:?}"
     );
 }
