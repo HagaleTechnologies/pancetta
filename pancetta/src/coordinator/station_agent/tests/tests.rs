@@ -28,7 +28,7 @@ fn mono_base() -> std::time::Instant {
 
 /// Every arm clock at `ms`: wall = `ms` unix ms, monotonic = origin + `ms`,
 /// suspend-aware = `ms`.
-fn at(ms: i64) -> ArmTime {
+pub(super) fn at(ms: i64) -> ArmTime {
     ArmTime {
         unix_ms: ms,
         monotonic: mono_base() + Duration::from_millis(ms.unsigned_abs()),
@@ -49,7 +49,7 @@ fn manual_clock(ms: &Arc<std::sync::atomic::AtomicI64>) -> ArmClock {
 }
 /// Matches `signed_grant`'s baked-in `sessionId` — the "live session"
 /// `dispatch_action` calls in this module check the grant against.
-const SESSION_ID: &str = "sess-1";
+pub(super) const SESSION_ID: &str = "sess-1";
 
 fn b64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
@@ -186,14 +186,14 @@ fn peers_with(
 /// `scope`, valid until `NOW + 600_000`. Control actions (`Arm`, `Qsy`,
 /// `SetSplit`, `TxRequest`, `TakeControl`) need `qsy` or `tx`; the
 /// `ctx_with` default peer stays unauthorized.
-fn with_hello(ctx: &mut ArmContext, peer: &str, scope: &str) {
+pub(super) fn with_hello(ctx: &mut ArmContext, peer: &str, scope: &str) {
     ctx.peers.insert(
         peer.to_string(),
         PeerCtx::authorized_until(vec![scope.to_string()], NOW + 600_000),
     );
 }
 
-fn ctx_with(allow_client: bool, have_device_key: bool) -> ArmContext {
+pub(super) fn ctx_with(allow_client: bool, have_device_key: bool) -> ArmContext {
     let mut allow = HashSet::new();
     if allow_client {
         allow.insert(CLIENT_KEY_ID.to_string());
@@ -210,6 +210,8 @@ fn ctx_with(allow_client: bool, have_device_key: bool) -> ArmContext {
     let audit_tmp = audit_tmp();
     ArmContext {
         station_activity: StationActivity::idle(),
+        retune_limits: RetuneLimits::default(),
+        retune_throttle: RetuneThrottle::default(),
         arm: Arc::new(Mutex::new(ArmState::new())),
         split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         verifier: CapabilityVerifier {
@@ -962,7 +964,12 @@ async fn qsy_permitted_by_a_non_tx_enabled_token_carrying_qsy_scope() {
 /// resolves the TX dial from the coordinator's split atomic. A verified
 /// peer's remote SetSplit must write that atomic, or an out-of-band
 /// remote split leaves the gate checking the in-band RX dial.
-fn band_gate_refuses(ctx: &ArmContext, rx_dial: u64, audio_offset_hz: f64, span_hz: f64) -> bool {
+pub(super) fn band_gate_refuses(
+    ctx: &ArmContext,
+    rx_dial: u64,
+    audio_offset_hz: f64,
+    span_hz: f64,
+) -> bool {
     let rx = Arc::new(std::sync::atomic::AtomicU64::new(rx_dial));
     crate::coordinator::tx_rf_for_gate(&rx, &ctx.split_tx_frequency_hz, audio_offset_hz)
         .and_then(|rf| {
@@ -976,21 +983,12 @@ fn band_gate_refuses(ctx: &ArmContext, rx_dial: u64, audio_offset_hz: f64, span_
 }
 
 #[tokio::test]
-async fn remote_out_of_band_set_split_makes_the_band_gate_refuse() {
+async fn remote_out_of_band_set_split_is_refused_and_the_gate_stays_on_the_rx_dial() {
     let mut ctx = ctx_with(true, true);
-    ctx.peers.insert(
-        CLIENT_KEY_ID.to_string(),
-        PeerCtx::authorized_until(vec!["qsy".to_string()], NOW + 600_000),
-    );
+    with_hello(&mut ctx, CLIENT_KEY_ID, "qsy");
     let bus = MessageBus::new(64).unwrap();
-    let (_hamlib_tx, hamlib_rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
-    let ft8_span = crate::coordinator::tx_signal_span_hz(pancetta_ft8::Protocol::Ft8);
-    // In-band 20m RX dial, simplex: QSO TX and manual PTT both permitted.
-    assert!(!band_gate_refuses(&ctx, 14_074_000, 1_500.0, ft8_span));
-    assert!(!band_gate_refuses(&ctx, 14_074_000, 0.0, 0.0));
-
-    // 15.000 MHz sits between 20m and 17m.
-    dispatch_action(
+    let (_, hamlib_rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    let result = dispatch_action(
         ControlAction::SetSplit {
             enabled: true,
             tx_frequency_hz: 15_000_000.0,
@@ -1002,42 +1000,15 @@ async fn remote_out_of_band_set_split_makes_the_band_gate_refuse() {
         at(NOW),
     )
     .await;
-    assert!(
-        hamlib_rx.try_recv().is_ok(),
-        "setSplit still forwarded to Hamlib"
-    );
-    assert_eq!(
-        ctx.split_tx_frequency_hz.load(Ordering::Relaxed),
-        15_000_000,
-        "remote SetSplit must update the shared split source"
-    );
-    assert!(
-        band_gate_refuses(&ctx, 14_074_000, 1_500.0, ft8_span),
-        "QSO TX on an out-of-band remote split must be refused"
-    );
-    assert!(
-        band_gate_refuses(&ctx, 14_074_000, 0.0, 0.0),
-        "manual PTT on an out-of-band remote split must be refused"
-    );
-
-    // Clearing split returns the gate to the in-band RX dial.
-    dispatch_action(
-        ControlAction::SetSplit {
-            enabled: false,
-            tx_frequency_hz: 15_000_000.0,
-        },
-        CLIENT_KEY_ID,
-        &mut ctx,
-        &bus,
-        SESSION_ID,
-        at(NOW),
-    )
-    .await;
-    assert!(
-        hamlib_rx.try_recv().is_ok(),
-        "split clear forwarded to Hamlib"
-    );
+    assert!(matches!(&result.sends[..], [PeerSend {
+        to: SendTarget::One(id),
+        frame: pancetta_protocol::ServerFrame::Event {
+            event: pancetta_protocol::ServerEvent::Error { message, .. }
+        }
+    }] if id == CLIENT_KEY_ID && message.contains("outside the configured amateur band plan")));
+    assert!(hamlib_rx.try_recv().is_err());
     assert_eq!(ctx.split_tx_frequency_hz.load(Ordering::Relaxed), 0);
+    let ft8_span = crate::coordinator::tx_signal_span_hz(pancetta_ft8::Protocol::Ft8);
     assert!(!band_gate_refuses(&ctx, 14_074_000, 1_500.0, ft8_span));
     assert!(!band_gate_refuses(&ctx, 14_074_000, 0.0, 0.0));
 }
@@ -3523,7 +3494,10 @@ async fn controller_peer_down_disarms_listener_down_does_not() {
 /// Noise IK handshake against `identity`, then sends a `presence:down` for
 /// that peer (draining the inbound queue ends the session). Used to drive
 /// `run_one_session`'s `PeerDown` arm.
-fn scripted_ws_for_peer_down(identity: &AgentIdentity, connecting_client: &str) -> MockWs {
+pub(super) fn scripted_ws_for_peer_down(
+    identity: &AgentIdentity,
+    connecting_client: &str,
+) -> MockWs {
     let agent_static_pub = identity.agreement_public_raw();
     let device = device_for(connecting_client);
     let mut initiator = initiator_for(&device, &agent_static_pub);
@@ -3950,6 +3924,8 @@ async fn run_session_with_msg1(
     let audit_tmp = audit_tmp();
     let mut ctx = ArmContext {
         station_activity: StationActivity::idle(),
+        retune_limits: RetuneLimits::default(),
+        retune_throttle: RetuneThrottle::default(),
         arm: Arc::new(Mutex::new(ArmState::new())),
         split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         verifier: CapabilityVerifier {
@@ -4056,6 +4032,8 @@ pub(super) fn fresh_ctx(agent_kid: &str, allow: HashSet<String>) -> ArmContext {
     let audit_tmp = audit_tmp();
     ArmContext {
         station_activity: StationActivity::idle(),
+        retune_limits: RetuneLimits::default(),
+        retune_throttle: RetuneThrottle::default(),
         arm: Arc::new(Mutex::new(ArmState::new())),
         split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         verifier: CapabilityVerifier {
@@ -5386,6 +5364,8 @@ fn ctx_with_agent(agent_kid: &str, allow_client: bool, have_device_key: bool) ->
     let audit_tmp = audit_tmp();
     ArmContext {
         station_activity: StationActivity::idle(),
+        retune_limits: RetuneLimits::default(),
+        retune_throttle: RetuneThrottle::default(),
         arm: Arc::new(Mutex::new(ArmState::new())),
         split_tx_frequency_hz: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         verifier: CapabilityVerifier {
@@ -9510,6 +9490,7 @@ async fn relay_that_withholds_hello_is_torn_down_and_disarmed() {
     let hello = Duration::from_millis(300);
     let cfg = RunConfig {
         station_activity: StationActivity::idle(),
+        retune_limits: RetuneLimits::default(),
         relay_url,
         identity: AgentIdentity::generate(),
         verifier,

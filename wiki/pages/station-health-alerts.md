@@ -26,11 +26,14 @@ again when it recovers (`pancetta/src/coordinator/alerts/health.rs`, config
    their discriminator, so a held `health_alert` looked like a decode. It now
    strips `type` only from `decode_alert` entries; `source` and `version` go
    from all.
-6. **A second `start_autonomous_component` panics today.** It takes
-   `waterfall_to_auto_rx`, which is gone on a second start, so a supervised
-   restart of the Autonomous task does not work yet (follow-up ticket). The
-   health watch lives on the coordinator (`health_watch`) so open alerts and
-   dedupe stamps survive once that is fixed.
+6. **A restarted Autonomous task keeps its feeds (PAN-604).** The coordinator
+   keeps `waterfall_to_auto_rx`, and each start hands its task a clone. The
+   supervisor's restart (`restart_autonomous_component`) first drops rows
+   queued while no task read them. A `start_*` the supervisor re-runs must
+   never `take()` a coordinator field; keep the field and clone it, as
+   `DecodePipelineHandles` and `get_or_create_channel` do. The health watch
+   lives on the coordinator (`health_watch`), so open alerts and dedupe
+   stamps survive the restart.
 7. **The CONFIG.md rows live in the per-target tables.** Since PAN-563
    split the alert keys into `[alerts.ntfy]` and `[alerts.webhook]` tables,
    `on_health` is a row in each, because `config_md_tables` takes a table's

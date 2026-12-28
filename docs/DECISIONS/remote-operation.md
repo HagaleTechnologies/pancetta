@@ -1266,6 +1266,18 @@ guard passes, while dispatch is still awaiting, is not re-checked.
 No new wire shape is introduced. Replace the Error response with commandAck
 when that contract exists; this ticket does not wait for it.
 
+## PAN-613: a remote retune names a usable dial, at most 2 then 1 per 3 s
+
+A remote `setFrequency` or `setSplit` runs these checks in order: admitted peer, live qsy-scoped hello (PAN-283), usable dial, idle rig and no station-run QSO (I41), per-peer allowance, then controller gate. A refusal before the controller gate changes no controller or rig state and sends one `stationAgent` error event to that peer. A peer without a live hello receives no frame.
+
+The dial must be a positive whole number of hertz inside `[rig.frequency.limits]`, inclusive. When `rig.frequency.band_plan.edge_warnings` is enabled, `setSplit` with `enabled = true` also requires its TX dial inside the configured amateur band plan. `enabled = false` ignores `txFrequencyHz` and forwards zero to clear split. The configured limits and band plan are captured at station-agent start, since frequency config changes require a restart.
+
+The errors are `setFrequency refused — frequency <hz> Hz is outside this station's tunable range (<min>-<max> Hz)`, `setFrequency refused — frequency <hz> Hz is not a whole number of hertz`, `setSplit refused — TX frequency <hz> Hz is outside this station's tunable range (<min>-<max> Hz)`, `setSplit refused — TX frequency <hz> Hz is not a whole number of hertz`, and `setSplit refused — TX frequency <hz> Hz is outside the configured amateur band plan`. A fast request gets `<command> refused — rate limited, retry in <n> s`, where the wait rounds up to seconds.
+
+One GCRA allowance per verified client keyId lives in `ArmContext`. Both commands share two immediate retunes, then one every three seconds. The allowance survives a relay reconnect while the key is admitted. Authorization refresh and relay reconnect remove allowances for keys no longer on the admission list. Invalid, activity-refused and rate-limited requests spend no allowance. The first rate refusal in a run logs at warn, and later refusals log at debug.
+
+A rig may still reject an in-range split frequency after dispatch. Hamlib currently attempts to enable split even when its frequency write fails. That rig-side sequence needs a separate fix.
+
 ## PAN-280: log a completion when its closing 73 airs
 
 - `respond_to_caller_with_outcome`'s brand-new QSO path runs the remote

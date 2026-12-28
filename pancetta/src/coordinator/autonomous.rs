@@ -1869,6 +1869,21 @@ fn live_autonomous_policy(
 }
 
 impl super::ApplicationCoordinator {
+    /// PAN-604: the supervisor's Autonomous restart. The crashed task no
+    /// longer reads the waterfall queue, so the rows it holds are from the
+    /// downtime and carry no time stamp; drop them before the new task
+    /// starts, so its first slot does not read a window from the downtime.
+    pub(crate) async fn restart_autonomous_component(&mut self) -> Result<()> {
+        let stale = self.waterfall_to_auto_rx.len();
+        for _ in 0..stale {
+            let _ = self.waterfall_to_auto_rx.try_recv();
+        }
+        if stale > 0 {
+            debug!("Autonomous restart: dropped {stale} stale waterfall batch(es)");
+        }
+        self.start_autonomous_component().await
+    }
+
     pub(crate) async fn start_autonomous_component(&mut self) -> Result<()> {
         let span = span!(Level::INFO, "start_autonomous");
         let _enter = span.enter();
@@ -2087,12 +2102,10 @@ impl super::ApplicationCoordinator {
         }
 
         // The channel is created in `new()` (before start_pipeline() spawns
-        // the FT8 thread that clones `waterfall_to_auto_tx`); this component
-        // just takes the receiver half.
-        let waterfall_to_auto_rx = self
-            .waterfall_to_auto_rx
-            .take()
-            .expect("waterfall_to_auto_rx set at coordinator construction");
+        // the FT8 thread that clones `waterfall_to_auto_tx`). PAN-604: the
+        // coordinator keeps the receiver and this task reads a clone, so a
+        // supervisor restart reads the same feed.
+        let waterfall_to_auto_rx = self.waterfall_to_auto_rx.clone();
 
         if self.replay_mode() && (alert_config.ntfy.enabled || alert_config.webhook.enabled) {
             info!(
@@ -6883,6 +6896,10 @@ mod fq_f9_placement_feed_when_disabled_tests {
     #[cfg(test)]
     #[path = "tests/inbox_wait_tests.rs"]
     mod inbox_wait_tests;
+
+    #[cfg(test)]
+    #[path = "tests/supervisor_restart_tests.rs"]
+    mod supervisor_restart_tests;
 
     #[tokio::test]
     async fn pan302_file_disable_stops_new_calls_within_one_slot() {
