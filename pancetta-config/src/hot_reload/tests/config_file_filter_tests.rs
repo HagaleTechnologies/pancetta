@@ -58,15 +58,15 @@ async fn reloaded(event_rx: &mut broadcast::Receiver<ConfigReloadEvent>, callsig
     .unwrap_or_else(|_| panic!("a reload carrying {callsign} within 10 s"))
 }
 
-/// AC2: the filter compares file names, so the config's own name and its
-/// symlink target's name reload, in any path shape, and nothing else does.
+/// AC2: the filter matches the config and its target, including relative
+/// paths and either side of a rename.
 #[test]
 fn should_reload_accepts_only_the_config_file_or_its_target() {
-    let config_name = Some(OsStr::new("pancetta.toml"));
-    let target_name: &[OsString] = &[OsString::from("station.toml")];
-    let none: &[OsString] = &[];
-    let accepts = |event: &Event, targets: &[OsString]| {
-        ConfigHotReload::should_reload(event, config_name, targets)
+    let config = Path::new("x/pancetta.toml");
+    let config_paths: Vec<_> = ConfigHotReload::path_aliases(config).collect();
+    let target_paths = [std::path::absolute("y/station.toml").unwrap()];
+    let accepts = |event: &Event, targets: &[PathBuf]| {
+        ConfigHotReload::should_reload(event, &config_paths, targets)
     };
     let reload_kinds = [
         EventKind::Create(CreateKind::File),
@@ -76,41 +76,53 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
     ];
 
     for kind in reload_kinds {
-        for path in ["/x/pancetta.toml", "./pancetta.toml", "pancetta.toml"] {
-            let event = Event::new(kind).add_path(PathBuf::from(path));
-            assert!(accepts(&event, none), "{kind:?} {path}");
-        }
-        let target = Event::new(kind).add_path(PathBuf::from("/y/station.toml"));
-        assert!(accepts(&target, target_name), "{kind:?} target");
-        assert!(
-            !accepts(&target, none),
-            "{kind:?}: a target name is accepted only once set"
-        );
-        // Every name set is accepted: a link in the middle of the config's
-        // symlink chain (Codex review on #931).
-        let chain: &[OsString] = &[
-            OsString::from("station.toml"),
-            OsString::from("current.toml"),
-        ];
-        let link = Event::new(kind).add_path(PathBuf::from("/x/current.toml"));
-        assert!(accepts(&link, chain), "{kind:?} chain link");
-        assert!(accepts(&target, chain), "{kind:?} chain target");
-        assert!(!accepts(&link, target_name), "{kind:?} link not set");
         for path in [
-            "/x/out.log",
-            "/x/.pancetta.toml.tmp",
-            "/x/pancetta.toml.bak",
+            std::path::absolute(config).unwrap(),
+            PathBuf::from("./x/pancetta.toml"),
+            config.to_path_buf(),
+        ] {
+            let event = Event::new(kind).add_path(path.clone());
+            assert!(accepts(&event, &[]), "{kind:?} {path:?}");
+        }
+        let bare = Path::new("pancetta.toml");
+        let bare_paths: Vec<_> = ConfigHotReload::path_aliases(bare).collect();
+        let bare_event = Event::new(kind).add_path(PathBuf::from("./pancetta.toml"));
+        assert!(ConfigHotReload::should_reload(
+            &bare_event,
+            &bare_paths,
+            &[]
+        ));
+        let target = Event::new(kind).add_path(PathBuf::from("y/station.toml"));
+        assert!(accepts(&target, &target_paths), "{kind:?} target");
+        assert!(
+            !accepts(&target, &[]),
+            "{kind:?}: a target path is accepted only once set"
+        );
+        let chain = [
+            std::path::absolute("y/station.toml").unwrap(),
+            std::path::absolute("x/current.toml").unwrap(),
+        ];
+        let link = Event::new(kind).add_path(PathBuf::from("x/current.toml"));
+        assert!(accepts(&link, &chain), "{kind:?} chain link");
+        assert!(accepts(&target, &chain), "{kind:?} chain target");
+        assert!(!accepts(&link, &target_paths), "{kind:?} link not set");
+        for path in [
+            "x/out.log",
+            "x/.pancetta.toml.tmp",
+            "x/pancetta.toml.bak",
+            "x/station.toml",
+            "y/pancetta.toml",
         ] {
             let event = Event::new(kind).add_path(PathBuf::from(path));
-            assert!(!accepts(&event, target_name), "{kind:?} {path}");
+            assert!(!accepts(&event, &target_paths), "{kind:?} {path}");
         }
         // notify reports some backends' events without a path: fail toward
         // reloading.
-        assert!(accepts(&Event::new(kind), none), "{kind:?} with no path");
+        assert!(accepts(&Event::new(kind), &[]), "{kind:?} with no path");
         // A config path with no file name keeps the old kind-only rule.
-        let sibling = Event::new(kind).add_path(PathBuf::from("/x/out.log"));
+        let sibling = Event::new(kind).add_path(PathBuf::from("x/out.log"));
         assert!(
-            ConfigHotReload::should_reload(&sibling, None, none),
+            ConfigHotReload::should_reload(&sibling, &[], &[]),
             "{kind:?} with no config name"
         );
     }
@@ -118,19 +130,19 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
     // A tmp-file-then-rename save names the config as the rename's target,
     // and a backup rename names it as the source.
     for (from, to) in [
-        ("/x/.pancetta.toml.tmp", "/x/pancetta.toml"),
-        ("/x/pancetta.toml", "/x/pancetta.toml~"),
-        ("/y/.station.toml.tmp", "/y/station.toml"),
+        ("x/.pancetta.toml.tmp", "x/pancetta.toml"),
+        ("x/pancetta.toml", "x/pancetta.toml~"),
+        ("y/.station.toml.tmp", "y/station.toml"),
     ] {
         let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(PathBuf::from(from))
             .add_path(PathBuf::from(to));
-        assert!(accepts(&event, target_name), "rename {from} -> {to}");
+        assert!(accepts(&event, &target_paths), "rename {from} -> {to}");
     }
     let unrelated = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
-        .add_path(PathBuf::from("/x/out.log"))
-        .add_path(PathBuf::from("/x/out.log.1"));
-    assert!(!accepts(&unrelated, target_name), "log rotation");
+        .add_path(PathBuf::from("x/out.log"))
+        .add_path(PathBuf::from("x/out.log.1"));
+    assert!(!accepts(&unrelated, &target_paths), "log rotation");
 
     // Reading the config is not a change, whichever file it names.
     for kind in [
@@ -139,9 +151,9 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
         EventKind::Any,
         EventKind::Other,
     ] {
-        let event = Event::new(kind).add_path(PathBuf::from("/x/pancetta.toml"));
-        assert!(!accepts(&event, target_name), "{kind:?}");
-        assert!(!accepts(&Event::new(kind), none), "{kind:?} with no path");
+        let event = Event::new(kind).add_path(PathBuf::from("x/pancetta.toml"));
+        assert!(!accepts(&event, &target_paths), "{kind:?}");
+        assert!(!accepts(&Event::new(kind), &[]), "{kind:?} with no path");
     }
 }
 
@@ -174,6 +186,34 @@ async fn sibling_writes_do_not_reload_the_config() {
     config_with_callsign("TEST2").save_to_file(&path).unwrap();
     reloaded(&mut event_rx, "TEST2").await;
     assert_eq!(manager.get_config().await.station.callsign, "TEST2");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sibling_with_the_symlink_targets_name_does_not_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let target_dir = dir.path().join("deployment");
+    std::fs::create_dir(&target_dir).unwrap();
+    let config = config_with_callsign("TEST1");
+    let target = target_dir.join("station.toml");
+    config.save_to_file(&target).unwrap();
+    let path = dir.path().join("pancetta.toml");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    let (mut manager, mut rx) = ConfigHotReload::new(config, &path).unwrap();
+    manager.set_validation(false);
+    manager.set_debounce_duration(Duration::ZERO);
+    manager.start_watching().await.unwrap();
+    manager.watch_also(&target_dir).unwrap();
+    sleep(Duration::from_millis(500)).await;
+    while rx.try_recv().is_ok() {}
+
+    std::fs::write(dir.path().join("station.toml"), "unrelated output").unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .is_err());
+
+    config_with_callsign("TEST2").save_to_file(&target).unwrap();
+    reloaded(&mut rx, "TEST2").await;
 }
 
 /// AC3: an editor's remove-then-create save still reloads, and the reload

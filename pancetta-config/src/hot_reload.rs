@@ -6,7 +6,6 @@
 
 use anyhow::{Context, Result};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -55,11 +54,11 @@ pub struct ConfigHotReload {
     validate_before_reload: bool,
     /// Backup of last known good configuration
     last_good_config: Arc<RwLock<Option<Config>>>,
-    /// PAN-601: file names besides the config path's own whose events
+    /// PAN-601: paths besides the config path's own whose events
     /// reload too: the config symlink's current target, and whatever else
     /// the caller names (see [`set_target_files`](Self::set_target_files)).
     /// A std lock: notify's callback that reads it is synchronous.
-    target_names: Arc<std::sync::RwLock<Vec<OsString>>>,
+    target_paths: Arc<std::sync::RwLock<Vec<PathBuf>>>,
 }
 
 impl ConfigHotReload {
@@ -105,7 +104,7 @@ impl ConfigHotReload {
             last_reload: Arc::new(RwLock::new(None)),
             validate_before_reload: true,
             last_good_config: Arc::new(RwLock::new(Some(config))),
-            target_names: Arc::new(std::sync::RwLock::new(Vec::new())),
+            target_paths: Arc::new(std::sync::RwLock::new(Vec::new())),
         };
 
         Ok((manager, event_rx))
@@ -122,6 +121,20 @@ impl ConfigHotReload {
                 parent
             }
         })
+    }
+
+    /// Keep both the requested spelling and the spelling reported by backends
+    /// that canonicalize watch paths, such as macOS FSEvents. Resolve only the
+    /// parent so deleting or replacing the named entry still matches.
+    fn path_aliases(path: &Path) -> impl Iterator<Item = PathBuf> {
+        let absolute = path
+            .file_name()
+            .and_then(|_| std::path::absolute(path).ok());
+        let canonical = Self::config_dir(path)
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .zip(path.file_name())
+            .map(|(dir, name)| dir.join(name));
+        absolute.into_iter().chain(canonical)
     }
 
     /// Start watching for configuration changes
@@ -144,8 +157,8 @@ impl ConfigHotReload {
         if let Ok(target) = std::fs::canonicalize(&self.config_path) {
             self.set_target_file(&target);
         }
-        let config_name = self.config_path.file_name().map(OsStr::to_os_string);
-        let target_names = self.target_names.clone();
+        let config_paths: Vec<_> = Self::path_aliases(&self.config_path).collect();
+        let target_paths = self.target_paths.clone();
 
         // Capture the tokio runtime handle before entering the non-async callback
         let runtime_handle = tokio::runtime::Handle::current();
@@ -157,8 +170,8 @@ impl ConfigHotReload {
                     Ok(event) => {
                         let reload = {
                             let targets =
-                                target_names.read().unwrap_or_else(PoisonError::into_inner);
-                            Self::should_reload(&event, config_name.as_deref(), &targets)
+                                target_paths.read().unwrap_or_else(PoisonError::into_inner);
+                            Self::should_reload(&event, &config_paths, &targets)
                         };
                         if reload {
                             // Use tokio runtime to handle async operations
@@ -296,27 +309,27 @@ impl ConfigHotReload {
         Ok(())
     }
 
-    /// Events naming `target`'s file name also reload (PAN-601): the config
+    /// Events naming `target` also reload (PAN-601): the config
     /// symlink's current target, which a save can name alone once the target
-    /// is replaced by rename. Replaces the previously set names.
+    /// is replaced by rename. Replaces the previously set paths.
     pub fn set_target_file(&self, target: &Path) {
         self.set_target_files([target]);
     }
 
-    /// Events naming any of `files`' file names also reload (PAN-601), in
-    /// place of the previously set names: the config symlink's target, the
+    /// Events naming any of these paths also reload (PAN-601), in
+    /// place of the previously set paths: the config symlink's target, the
     /// links its chain passes through, or other files whose change changes
     /// what the configured path loads. Only events from a watched directory
     /// arrive at all.
     pub fn set_target_files<P: AsRef<Path>>(&self, files: impl IntoIterator<Item = P>) {
-        let names = files
+        let paths = files
             .into_iter()
-            .filter_map(|file| file.as_ref().file_name().map(OsStr::to_os_string))
+            .flat_map(|file| Self::path_aliases(file.as_ref()))
             .collect();
         *self
-            .target_names
+            .target_paths
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = names;
+            .unwrap_or_else(PoisonError::into_inner) = paths;
     }
 
     /// Also watch `path` (non-recursively) with the started watcher. A change
@@ -413,35 +426,33 @@ impl ConfigHotReload {
     ///
     /// PAN-601: the parent-directory watch reports every file in that
     /// directory, so a write beside the config (a log redirected there) must
-    /// not reload. The event must name a path whose file name is the
-    /// config's (`config_name`) or one of `target_names` (its symlink
-    /// target's, and the links of its symlink chain).
-    /// File names, not full paths, are compared: macOS FSEvents reports
-    /// canonical paths (`/private/var/...`) and a bare relative config name
-    /// arrives as `./pancetta.toml`, while the watch was asked for neither.
+    /// not reload. Match the directory as well as the file name against
+    /// the config and its dependencies, including their canonical-parent
+    /// spellings.
     /// An event with no path, or a config path with no file name, is
     /// accepted as before.
-    fn should_reload(
-        event: &Event,
-        config_name: Option<&OsStr>,
-        target_names: &[OsString],
-    ) -> bool {
+    fn should_reload(event: &Event, config_paths: &[PathBuf], target_paths: &[PathBuf]) -> bool {
         if !matches!(
             event.kind,
             EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_)
         ) {
             return false;
         }
-        let Some(config_name) = config_name else {
-            return true;
-        };
-        if event.paths.is_empty() {
+        if config_paths.is_empty() || event.paths.is_empty() {
             return true;
         }
+        let matches = |path: &Path| {
+            config_paths
+                .iter()
+                .chain(target_paths)
+                .any(|accepted| accepted == path)
+        };
         event.paths.iter().any(|path| {
-            path.file_name().is_some_and(|name| {
-                name == config_name || target_names.iter().any(|target| target == name)
-            })
+            if path.is_absolute() {
+                matches(path)
+            } else {
+                std::path::absolute(path).is_ok_and(|path| matches(&path))
+            }
         })
     }
 
@@ -636,6 +647,7 @@ enabled = true
     fn should_reload_counts_a_removal() {
         use notify::event::{CreateKind, ModifyKind, RemoveKind};
         let path = PathBuf::from("/x/pancetta.toml");
+        let config_paths: Vec<_> = ConfigHotReload::path_aliases(&path).collect();
         for kind in [
             EventKind::Remove(RemoveKind::File),
             EventKind::Remove(RemoveKind::Any),
@@ -644,13 +656,13 @@ enabled = true
         ] {
             let event = Event::new(kind).add_path(path.clone());
             assert!(
-                ConfigHotReload::should_reload(&event, path.file_name(), &[]),
+                ConfigHotReload::should_reload(&event, &config_paths, &[]),
                 "{kind:?}"
             );
         }
         assert!(!ConfigHotReload::should_reload(
             &Event::new(EventKind::Access(notify::event::AccessKind::Any)),
-            path.file_name(),
+            &config_paths,
             &[]
         ));
     }

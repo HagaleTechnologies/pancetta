@@ -512,7 +512,7 @@ async fn forward_config_reload_events(
     }
 }
 
-/// The file `path`'s symlink target names, every symlink resolved (`path`
+/// The file `path`'s symlink target, every symlink resolved (`path`
 /// itself, canonicalized, when it is not a symlink). A symlink repointed at
 /// a file that does not exist yet cannot be resolved whole (PAN-196): the
 /// links are then followed one by one (a relative target counts from its
@@ -573,45 +573,61 @@ fn merged_config_target(path: &Path) -> Option<PathBuf> {
 /// only that link (Codex review on #931). Without `--config` (`merged`),
 /// while `path` does not exist, every name the merged loader tries in its
 /// directory counts, existing or not, with the links of each one's chain:
-/// creating one there changes what that directory contributes. A symlinked
-/// directory on the way to any of them counts too. Only events from a
-/// watched directory arrive.
+/// creating one there changes what that directory contributes. Include
+/// directory symlinks and the first missing component of each path, so
+/// publishing a missing target directory also reloads. Only events from
+/// a watched directory arrive.
 fn config_dependency_files(path: &Path, target: Option<&Path>, merged: bool) -> Vec<PathBuf> {
     /// Linux's own limit on symlinks followed in one lookup.
     const MAX_LINKS: usize = 40;
     let mut files: Vec<PathBuf> = target.map(Path::to_path_buf).into_iter().collect();
-    let mut chains = vec![path.to_path_buf()];
+    let mut candidates = vec![path.to_path_buf()];
     if merged && !path.exists() {
         if let Some(dir) = path.parent() {
-            chains.extend(MERGED_CONFIG_NAMES.iter().map(|name| dir.join(name)));
+            candidates.extend(MERGED_CONFIG_NAMES.iter().map(|name| dir.join(name)));
         }
     }
-    for mut file in chains {
-        if file != path {
-            files.push(file.clone());
-        }
-        for _ in 0..MAX_LINKS {
-            let Ok(link) = std::fs::read_link(&file) else {
+    for mut file in candidates {
+        for _ in 0..=MAX_LINKS {
+            // Resolve the first symlink along the path, even when it is a
+            // directory. Keep the remainder for the next traversal.
+            let prefixes: Vec<_> = file
+                .ancestors()
+                .filter(|p| p.file_name().is_some())
+                .collect();
+            let mut next = None;
+            for prefix in prefixes.into_iter().rev() {
+                match std::fs::symlink_metadata(prefix) {
+                    Ok(metadata) if metadata.is_symlink() => {
+                        files.push(prefix.to_path_buf());
+                        if let Ok(link) = std::fs::read_link(prefix) {
+                            let mut resolved = prefix.with_file_name(link);
+                            let suffix = file.strip_prefix(prefix).expect("ancestor of file");
+                            if !suffix.as_os_str().is_empty() {
+                                resolved.push(suffix);
+                            }
+                            next = Some(resolved);
+                        }
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        if error.kind() == std::io::ErrorKind::NotFound {
+                            files.push(prefix.to_path_buf());
+                        }
+                        break;
+                    }
+                }
+            }
+            let Some(resolved) = next else {
+                files.push(file);
                 break;
             };
-            file = match file.parent() {
-                Some(link_dir) => link_dir.join(link),
-                None => link,
-            };
-            files.push(file.clone());
+            file = resolved;
         }
     }
-    // A directory link on the way (`current -> releases/v1`) is repointed
-    // the same way, and its events name only itself (self-review on #931).
-    let mut dir_links = Vec::new();
-    for file in std::iter::once(path).chain(files.iter().map(PathBuf::as_path)) {
-        for dir in file.ancestors().skip(1) {
-            if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
-                dir_links.push(dir.to_path_buf());
-            }
-        }
-    }
-    files.extend(dir_links);
+    // The watcher already matches the configured path separately.
+    files.retain(|dependency| dependency != path);
     files
 }
 
@@ -851,8 +867,7 @@ impl super::ApplicationCoordinator {
         let Some(target) = target else {
             return false;
         };
-        // Before the directory check: a repoint within one directory
-        // changes only the target's name.
+        // A repoint can change the target file within the same directory.
         let target_changed = self.config_target_file.as_ref() != Some(&target);
         if target_changed {
             self.config_target_file = Some(target.clone());

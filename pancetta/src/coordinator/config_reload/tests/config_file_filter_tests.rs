@@ -493,3 +493,63 @@ async fn repointing_a_directory_link_on_the_way_to_the_config_reloads() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repointing_the_second_directory_link_reloads() {
+    let root = tempfile::tempdir().unwrap();
+    let v1 = root.path().join("v1");
+    let v2 = root.path().join("v2");
+    for dir in [&v1, &v2] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let config = station("K1TEST");
+    save_by_rename(&v1.join("station.toml"), &config);
+    save_by_rename(&v2.join("station.toml"), &station("K2TEST"));
+    let current = root.path().join("current");
+    std::os::unix::fs::symlink("active", &current).unwrap();
+    let active = root.path().join("active");
+    std::os::unix::fs::symlink("v1", &active).unwrap();
+    let path = root.path().join("pancetta.toml");
+    std::os::unix::fs::symlink("current/station.toml", &path).unwrap();
+    let (mut coordinator, _audit_tmp, mut rx) = watching(&config, &path).await;
+
+    let replacement = root.path().join(".active.tmp");
+    std::os::unix::fs::symlink("v2", &replacement).unwrap();
+    std::fs::rename(&replacement, &active).unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("repointing the second directory link triggers reload")
+        .unwrap();
+    assert!(has_callsign(&outcome, "K2TEST"), "{outcome:?}");
+    coordinator.handle_config_reload(outcome).await;
+    assert_eq!(
+        coordinator.config_target_file,
+        Some(v2.canonicalize().unwrap().join("station.toml"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publishing_a_missing_target_directory_reloads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("pancetta.toml");
+    std::os::unix::fs::symlink("deployment/nested/station.toml", &path).unwrap();
+    let staging = root.path().join(".staging");
+    std::fs::create_dir_all(staging.join("nested")).unwrap();
+    save_by_rename(&staging.join("nested/station.toml"), &station("K2TEST"));
+    let (mut coordinator, _audit_tmp, mut rx) = watching(&station("K1TEST"), &path).await;
+
+    let deployment = root.path().join("deployment");
+    std::fs::rename(&staging, &deployment).unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("publishing the missing directory triggers reload")
+        .unwrap();
+    assert!(has_callsign(&outcome, "K2TEST"), "{outcome:?}");
+    coordinator.handle_config_reload(outcome).await;
+    assert_eq!(
+        coordinator.config_target_dir,
+        Some(deployment.join("nested").canonicalize().unwrap())
+    );
+}
