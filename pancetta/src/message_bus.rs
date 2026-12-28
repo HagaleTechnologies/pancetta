@@ -152,6 +152,15 @@ pub enum MessageType {
         remote_id: Option<String>,
         at: pancetta_core::time::UtcTimestamp,
     },
+    /// Live QSO-end observation for the remote display feed only (PAN-534).
+    /// Additive to TUI sends; absent when the feed is disabled.
+    QsoEnded {
+        qso_id: String,
+        their_callsign: String,
+        outcome: pancetta_protocol::QsoEndedOutcome,
+        reason: Option<String>,
+        at: pancetta_core::time::UtcTimestamp,
+    },
     /// Raw audio samples from input device
     AudioData(Vec<f32>),
 

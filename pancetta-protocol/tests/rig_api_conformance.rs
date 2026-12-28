@@ -13,8 +13,8 @@ use pancetta_core::time::UtcTimestamp;
 use pancetta_core::{slot::SlotParity, ResponseStep, TxPolicy};
 use pancetta_protocol::{
     ClientCommand as C, ClientFrame, DecodedView, DxRow, Hello, PendingCall, Placement,
-    PlacementSlice, QsoLoggedState, QsoProgress, ServerEvent as E, ServerFrame, Spectrum,
-    StateSnapshot, Welcome, PROTOCOL_VERSION,
+    PlacementSlice, QsoEndedOutcome, QsoLoggedState, QsoProgress, ServerEvent as E, ServerFrame,
+    Spectrum, StateSnapshot, Welcome, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -32,7 +32,6 @@ const VENDORED_SCHEMA_SHA256: &str =
 const NOT_YET_IMPLEMENTED_EVENTS: &[&str] = &[
     "audioSignal",
     "commandAck",
-    "qsoEnded",
     "stationHealth",
     "txHalted",
     "txMeter",
@@ -155,6 +154,34 @@ fn events() -> Vec<E> {
             destination: "cqdx".into(),
             state: QsoLoggedState::Held,
             remote_id: None,
+            at: stamp(),
+        },
+        E::QsoEnded {
+            qso_id: "q1".into(),
+            their_callsign: "D2UY".into(),
+            outcome: QsoEndedOutcome::Completed,
+            reason: None,
+            at: stamp(),
+        },
+        E::QsoEnded {
+            qso_id: "q1".into(),
+            their_callsign: "D2UY".into(),
+            outcome: QsoEndedOutcome::Aborted,
+            reason: Some("UserCancelled".into()),
+            at: stamp(),
+        },
+        E::QsoEnded {
+            qso_id: "q1".into(),
+            their_callsign: "D2UY".into(),
+            outcome: QsoEndedOutcome::Failed,
+            reason: Some("ProtocolError".into()),
+            at: stamp(),
+        },
+        E::QsoEnded {
+            qso_id: "q1".into(),
+            their_callsign: "D2UY".into(),
+            outcome: QsoEndedOutcome::TimedOut,
+            reason: Some("Timeout".into()),
             at: stamp(),
         },
         E::Decoded {
@@ -296,6 +323,7 @@ fn event_tag(e: &E) -> &'static str {
     match e {
         E::Decoded { .. } => "decoded",
         E::QsoLogged { .. } => "qsoLogged",
+        E::QsoEnded { .. } => "qsoEnded",
         E::DxHunter { .. } => "dxHunter",
         E::ActiveQsos { .. } => "activeQsos",
         E::Frequency { .. } => "frequency",
@@ -732,6 +760,94 @@ fn qso_logged_samples_validate_against_member_union_and_frame() {
                 "{name} accepted {value} without {required}"
             );
         }
+    }
+}
+#[test]
+fn qso_ended_samples_validate_against_member_union_and_frame() {
+    let s = schema();
+    let samples: Vec<_> = event_samples()
+        .into_iter()
+        .filter(|(tag, _, _)| tag == "qsoEnded")
+        .collect();
+    let outcomes: BTreeSet<_> = samples
+        .iter()
+        .map(|(_, payload, _)| payload["outcome"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        outcomes,
+        BTreeSet::from(["completed", "aborted", "failed", "timedOut"].map(String::from))
+    );
+    let reasons: BTreeSet<_> = samples
+        .iter()
+        .map(|(_, payload, _)| match &payload["reason"] {
+            Value::String(_) => "string",
+            Value::Null => "null",
+            other => panic!("reason must be a string or null, got {other}"),
+        })
+        .collect();
+    assert_eq!(reasons, BTreeSet::from(["null", "string"]));
+    assert!(!NOT_YET_IMPLEMENTED_EVENTS.contains(&"qsoEnded"));
+    let (position, member) = branches(&s, "serverEvent", "event").unwrap()["qsoEnded"];
+    let id = s["$id"].as_str().unwrap();
+    let mut compiler = Compiler::new();
+    compiler.enable_format_assertions();
+    compiler.add_resource(id, s.clone()).unwrap();
+    let mut schemas = Schemas::new();
+    let mut compile = |pointer: &str| {
+        compiler
+            .compile(&format!("{id}#{pointer}"), &mut schemas)
+            .unwrap()
+    };
+    let member_schema = compile(&format!("/$defs/serverEvent/oneOf/{position}"));
+    let union = compile("/$defs/serverEvent");
+    let frame_schema = compile("/$defs/serverFrame");
+    for (_, payload, frame) in &samples {
+        for (name, value, index) in [
+            ("member", payload, member_schema),
+            ("union", payload, union),
+            ("frame", frame, frame_schema),
+        ] {
+            if let Err(e) = schemas.validate(value, index) {
+                panic!("{name} rejected {value}: {e:#}");
+            }
+        }
+    }
+    let required = member["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|&property| property == "qsoId")
+        .expect("the qsoEnded member requires qsoId");
+    for (_, payload, frame) in &samples {
+        let mut payload = payload.clone();
+        assert!(payload.as_object_mut().unwrap().remove(required).is_some());
+        let mut frame = frame.clone();
+        frame["event"] = payload.clone();
+        for (name, value, index) in [
+            ("member", &payload, member_schema),
+            ("union", &payload, union),
+            ("frame", &frame, frame_schema),
+        ] {
+            assert!(
+                schemas.validate(value, index).is_err(),
+                "{name} accepted {value} without {required}"
+            );
+        }
+    }
+    let mut payload = samples[0].1.clone();
+    assert!(payload.as_object_mut().unwrap().remove("outcome").is_some());
+    let mut frame = samples[0].2.clone();
+    frame["event"] = payload.clone();
+    for (value, index) in [
+        (&payload, member_schema),
+        (&payload, union),
+        (&frame, frame_schema),
+    ] {
+        assert!(
+            schemas.validate(value, index).is_err(),
+            "accepted event without outcome"
+        );
     }
 }
 #[test]

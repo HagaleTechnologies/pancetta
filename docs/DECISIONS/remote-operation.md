@@ -1376,13 +1376,38 @@ order. Releasing held entries at startup sends nothing until a new delivery
 result exists. Delivery is live and may drop under the display feed's existing
 bounds. The feed is additive to the TUI and does not change TUI messages.
 No `qsoLifecycle` capability is advertised here; console controls and
-`qsoEnded` belong to PAN-534.
+`qsoEnded` is described below (PAN-534).
 
 PAN-535 vendored dispensa's rig-api v1.5 schema at `875fd00`. Every
 `qsoLogged` state (`queued`, `uploaded`, `duplicate`, `held`), with `remoteId`
 as a string and as `null`, is validated against the `qsoLogged` member, the
 `serverEvent` union and `serverFrame`, with `date-time` formats asserted. This
 change implements an existing contract and makes no dispensa proposal.
+
+## rig-api v1.5 qsoEnded (PAN-534)
+
+The QSO coordinator sends one live `qsoEnded` after each terminal `QsoEvent`.
+A completed event follows the aired closing frame and logged contact (I32).
+The event is sent to the display feed for authenticated local-gateway clients
+and `status` relay peers. It is absent from Welcome, so a client that was away
+misses it; `activeQsos` remains authoritative. No new config key is needed.
+
+| Station end | Wire outcome | Wire reason | `qsoLogged` |
+|---|---|---|---|
+| Completed and logged | `completed` | `null` | Per enabled destination |
+| `Timeout` | `timedOut` | `Timeout` | None |
+| `UserCancelled`, `Superseded`, `ControlTransferred` | `aborted` | Variant name | None |
+| Every other `QsoFailureReason` | `failed` | Variant name | None |
+
+The reason is always serialized as a string or null. For tuple variants only
+the Rust variant name is sent, without its payload. `theirCallsign` falls back
+to `?` if no partner was identified. The handler stamps `at` in UTC.
+
+The station does not advertise `qsoLifecycle` yet. The cqdx console consumes
+`qsoEnded` without a capability check, while dispensa DSP-29 records an /app
+client that drops a greeting `controlState` carrying `capabilities`. Revisit
+advertisement after that client constraint clears or dispensa records the
+capability's complete obligations.
 
 ## Two trust roots (PAN-362)
 
