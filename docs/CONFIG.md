@@ -2311,6 +2311,18 @@ any other character fails loading with
 `[watchlist]` keeps its alerts but is never called; `pancetta config
 --validate` prints one `WARNING:` line per such call.
 
+In the TUI, `Shift+E` adds the focused or typed callsign or prefix* (PAN-589).
+It applies at once: the shared list refuses the station on every transmit
+path before the file is written, including a frame already queued in a
+multi-frame bundle, which is dropped while the other frames still go out.
+The entry is then appended to the file's own `[never_call] calls` array,
+keeping its comments and every entry already there, so it survives a restart.
+If the save fails, or the config file is not TOML, a warning says the
+station is blocked only until pancetta restarts. `Shift+E` only adds;
+removing an entry is a file edit that applies at restart. Band Activity marks
+a listed row with `⊘` in front of the call, and the station card shows
+`⊘ never call` and, in place of `Space=call`, why Space will not call it.
+
 ## Contest scoring
 
 Contest scoring is off when `[contest]` is absent. It is startup-only and

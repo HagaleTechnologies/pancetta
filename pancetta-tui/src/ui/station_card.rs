@@ -26,6 +26,7 @@ use ratatui::{
     Frame,
 };
 
+use super::need_display::NEVER_CALL_GLYPH;
 use super::{create_panel_block, format_distance, format_heading, format_time_ago};
 use crate::app::{App, DecodedMessageView, RecentQsoOutcome};
 use crate::dx_need::EntityStanding;
@@ -176,8 +177,9 @@ fn newest_decode_for<'a>(app: &'a App, call: &str) -> Option<&'a DecodedMessageV
 }
 
 /// Line 1: `"{call} — {entity|'---'} {ATNO★|needed|confirmed|worked-unconfirmed|worked|new}"`,
-/// plus ` LoTW` (PAN-575) when the station recently uploaded and the whole
-/// line fits `width`.
+/// plus ` ⊘ never call` (PAN-589) for a listed station and ` LoTW` (PAN-575)
+/// when the station recently uploaded, each only when the whole line fits
+/// `width`.
 /// `confirmed` / `worked-unconfirmed` come from the local logbook (PAN-347).
 fn render_line1<'a>(
     app: &App,
@@ -231,18 +233,34 @@ fn render_line1<'a>(
         })
         .unwrap_or("new");
 
+    // PAN-589: a station on the never-call list gets a muted call and the
+    // ` ⊘ never call` badge, read from the shared list at render time.
+    let never_call = app.never_call_hit(call).is_some();
+    let call_style = if never_call {
+        app.theme.muted
+    } else {
+        app.theme.callable.add_modifier(Modifier::BOLD)
+    };
     let mut line = Line::from(vec![
-        Span::styled(
-            call.to_string(),
-            app.theme.callable.add_modifier(Modifier::BOLD),
-        ),
+        Span::styled(call.to_string(), call_style),
         Span::raw(" \u{2014} "),
         Span::styled(entity, app.theme.text),
         Span::raw(" "),
         Span::styled(status_flag, app.theme.info),
     ]);
+    // Keep the complete never-call badge or omit it, the ` LoTW` rule.
+    let badge = format!(" {NEVER_CALL_GLYPH} never call");
+    let badge_shown =
+        never_call && line.width() + Span::from(badge.as_str()).width() <= width as usize;
+    if badge_shown {
+        line.spans.push(Span::styled(badge, app.theme.warning));
+    }
     // Keep the complete badge or omit it; never clip it to a stray ` Lo`.
-    if app.lotw_marked(call) && line.width() + " LoTW".len() <= width as usize {
+    // A listed station shows ` LoTW` only after its never-call badge.
+    if app.lotw_marked(call)
+        && (!never_call || badge_shown)
+        && line.width() + " LoTW".len() <= width as usize
+    {
         line.spans.push(Span::styled(" LoTW", app.theme.info));
     }
     line
@@ -274,7 +292,8 @@ fn render_line2<'a>(app: &App, last_decode: Option<&DecodedMessageView>) -> Line
 }
 
 /// Fourth content line: engaged → `"in QSO: {state}"`; else `"{E|O}-window · Space=call"`
-/// (window = newest decode's `slot_parity`).
+/// (window = newest decode's `slot_parity`), or the never-call reason in
+/// place of `Space=call` for a listed station (PAN-589).
 fn render_line3<'a>(app: &App, call: &str, last_decode: Option<&DecodedMessageView>) -> Line<'a> {
     let engaged_state = app
         .active_qsos
@@ -290,7 +309,15 @@ fn render_line3<'a>(app: &App, call: &str, last_decode: Option<&DecodedMessageVi
             Some(SlotParity::Odd) => "O",
             None => "-",
         };
-        format!("{window}-window \u{b7} Space=call")
+        // PAN-589: a listed station shows why Space will not call it, the
+        // same text the coordinator uses when it refuses that call.
+        match app.never_call_hit(call) {
+            Some(hit) => format!(
+                "{window}-window \u{b7} {}",
+                pancetta_core::never_call::status_text(call, &hit)
+            ),
+            None => format!("{window}-window \u{b7} Space=call"),
+        }
     };
 
     Line::from(Span::styled(text, app.theme.muted))

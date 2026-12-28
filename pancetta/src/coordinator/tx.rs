@@ -83,6 +83,10 @@ mod on_ptt_wait_tests;
 #[path = "tx/tests/never_call_gate_tests.rs"]
 mod never_call_gate_tests;
 
+#[cfg(test)]
+#[path = "tx/tests/never_call_bundle_worker_tests.rs"]
+mod never_call_bundle_worker_tests;
+
 /// Outcome of `interruptible_sleep_or_supersede`.
 ///
 /// Deliberately does NOT derive `PartialEq`/`Eq`: `Superseded` carries the

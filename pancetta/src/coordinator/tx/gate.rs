@@ -765,6 +765,38 @@ pub(super) fn never_call_gate_denial(
     pancetta_core::never_call::shared_check(list, partner).map(|_| FinalGateDenial::NeverCall)
 }
 
+/// PAN-589: the batch form of [`resolve_unanswered_partner`] for a multi-TX
+/// bundle, one entry per member in order. PAN-148 rule: a caller feeding the
+/// Step 4d final gate MUST call this BEFORE Step 3's final audio-trim, as
+/// [`resolve_callsigns`] is; only [`never_call_member_mask`], which never
+/// awaits, may run between the trim and the `SetPtt{true}` send.
+pub(super) async fn resolve_unanswered_partners(
+    ids: &[Option<String>],
+    qso_manager_watch: &tokio::sync::watch::Receiver<Option<pancetta_qso::QsoManager>>,
+) -> Vec<Option<(String, pancetta_core::never_call::SharedNeverCallList)>> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        out.push(resolve_unanswered_partner(id.as_deref(), qso_manager_watch).await);
+    }
+    out
+}
+
+/// PAN-589: the synchronous per-member never-call mask for a multi-TX
+/// bundle. `true` marks a member whose unanswered partner (resolved earlier
+/// by [`resolve_unanswered_partners`]) is on the list NOW; a member whose
+/// partner answered, a member with no `qso_id` and a CQ member resolve to
+/// `None` and stay `false`. A poisoned list lock fails closed: every member
+/// with an unanswered partner is `true`. It only removes transmissions and
+/// runs before PTT-on, never after it.
+pub(super) fn never_call_member_mask(
+    unanswered: &[Option<(String, pancetta_core::never_call::SharedNeverCallList)>],
+) -> Vec<bool> {
+    unanswered
+        .iter()
+        .map(|u| never_call_gate_denial(u.as_ref()).is_some())
+        .collect()
+}
+
 /// PAN-141 (Step 4b) / PAN-148 (Step 4d): resolves every id's DX callsign —
 /// the batch form of [`resolve_their_callsign`] for a multi-TX bundle.
 /// Callers running this for the Step 4d final gate MUST call it BEFORE
