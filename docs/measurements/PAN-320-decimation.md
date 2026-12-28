@@ -56,6 +56,7 @@ mis-specified-FIR failure mode (86 vs 1 decodes) cannot recur silently.
 | merged_decodes | Unique decoded message text per capture per arm after the decoder's merge, highest-SNR kept per duplicate text; summed across captures, never deduplicated across slots |
 | SNR distribution | Finite `snr_db` of those unique decodes: n, min, p10, median, p90, max (nearest-rank); nonfinite values counted separately, excluded from quantiles only |
 | paired SNR delta | FIR minus subsample `snr_db` for texts present in both arms of the same capture; FIR-only and subsample-only messages reported separately (survivor-bias guard) |
+| per-condition and aggregate summaries | `per_condition` and `aggregate` carry merged counts, arm-only counts and pooled SNR distributions, including paired arm and delta distributions; quantiles are computed from per-decode values, never from capture quantiles |
 | decode delta | FIR total merged_decodes minus subsample total; the *only* default-selecting metric |
 
 Counts are detection comparisons, not ground-truth recall claims.

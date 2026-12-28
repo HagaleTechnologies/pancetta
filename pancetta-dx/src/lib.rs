@@ -55,6 +55,7 @@
 mod body;
 pub mod cluster;
 pub mod lotw;
+pub mod lotw_activity;
 mod network_error;
 pub mod pskreporter;
 pub mod qrz_xml;

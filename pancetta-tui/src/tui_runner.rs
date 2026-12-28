@@ -575,6 +575,11 @@ fn focus_jump(app: &mut App, panel: crate::app::ActivePanel, name: &str) {
 pub enum TuiCommand {
     /// Add or remove an operator watchlist pin.
     WatchlistToggle { callsign: String },
+    /// PAN-589: add a normalized never-call entry (a callsign or `PREFIX*`).
+    /// The relay puts it on the coordinator's shared list first, so every
+    /// transmit path refuses it at once, then appends it to the config
+    /// file's `[never_call] calls`. Add only: it never removes an entry.
+    NeverCallAdd { entry: String },
     /// Change frequency
     SetFrequency { vfo: u8, frequency: u64 },
     /// Enable/disable rig split (RX dial ≠ TX dial). `tx_frequency` is the
@@ -1583,6 +1588,54 @@ impl TuiRunner {
                     app.watchlist_modal.visible = false;
                 }
             }
+
+            Action::CloseNeverCallModal => app.never_call_modal.visible = false,
+
+            Action::NeverCallBackspace => {
+                app.never_call_modal.buffer.pop();
+            }
+
+            Action::NeverCallChar(c) => app.never_call_modal.buffer.push(c),
+
+            // PAN-589: the TUI decides the local status; the relay puts the
+            // entry on the shared list first, then appends it to the file.
+            Action::SubmitNeverCall => match app.never_call_modal_hint() {
+                crate::app::NeverCallModalHint::Empty => {
+                    let text = "Enter a callsign or prefix* to never call".to_string();
+                    app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
+                }
+                crate::app::NeverCallModalHint::Invalid => {
+                    let text =
+                        pancetta_core::never_call::normalize_entry(&app.never_call_modal.buffer)
+                            .err()
+                            .map(|e| e.to_string())
+                            .unwrap_or_default();
+                    app.set_local_status(text, pancetta_core::DiagnosticLevel::Warn);
+                }
+                crate::app::NeverCallModalHint::Covered { entry, exact } => {
+                    let typed = app.never_call_modal.buffer.trim().to_string();
+                    let hit = pancetta_core::never_call::NeverCallHit {
+                        entry: entry.clone(),
+                    };
+                    let text = pancetta_core::never_call::status_text(&typed, &hit);
+                    app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
+                    // The same entry again re-sends it, so an add whose save
+                    // failed (or a file entry removed while it stays in force
+                    // until restart) can be saved again. The relay's add is
+                    // idempotent and the file writer skips an entry already
+                    // there. A call covered by another entry sends nothing.
+                    if exact {
+                        self.message_tx.send(TuiCommand::NeverCallAdd { entry })?;
+                    }
+                    app.never_call_modal.visible = false;
+                }
+                crate::app::NeverCallModalHint::Adds { entry } => {
+                    let text = format!("{entry} added to the never-call list");
+                    app.set_local_status(text, pancetta_core::DiagnosticLevel::Info);
+                    self.message_tx.send(TuiCommand::NeverCallAdd { entry })?;
+                    app.never_call_modal.visible = false;
+                }
+            },
 
             Action::CancelFreqModal => {
                 app.freq_modal.visible = false;
@@ -2626,6 +2679,19 @@ impl TuiRunner {
                     };
                 app.watchlist_modal.visible = true;
             }
+            // PAN-589: prefill from the focused row on any panel; a hash
+            // render `<DL1ABC>` prefills `DL1ABC`, an unresolved `<...>` or
+            // a panel with no focus opens empty.
+            Action::OpenNeverCallModal => {
+                app.never_call_modal.buffer = app
+                    .focused_callsign()
+                    .and_then(|call| {
+                        pancetta_core::callsign::resolve_hash_render(&call)
+                            .map(|resolved| resolved.trim().to_uppercase())
+                    })
+                    .unwrap_or_default();
+                app.never_call_modal.visible = true;
+            }
             Action::OpenOffsetModal => {
                 app.offset_modal.visible = true;
                 app.offset_modal.buffer.clear();
@@ -3431,6 +3497,14 @@ pub(crate) fn draw_frame(f: &mut Frame, app: &mut App) {
         crate::ui::render_freq_modal(f, f.area(), &app.freq_modal, &app.theme);
     } else if app.watchlist_modal.visible {
         crate::ui::render_watchlist_modal(f, f.area(), &app.watchlist_modal, &app.theme);
+    } else if app.never_call_modal.visible {
+        crate::ui::render_never_call_modal(
+            f,
+            f.area(),
+            &app.never_call_modal,
+            &app.never_call_modal_hint(),
+            &app.theme,
+        );
     } else if app.offset_modal.visible {
         crate::ui::render_offset_modal(f, f.area(), &app.offset_modal, &app.theme);
     } else if app.show_diagnostics {
@@ -3484,7 +3558,40 @@ pub async fn run_tui_with_message_bus_and_need(
     last_input_ms: Arc<std::sync::atomic::AtomicU64>,
     lookup: Option<Arc<dyn crate::dx_need::DxNeedLookup>>,
 ) -> Result<()> {
+    run_tui_with_message_bus_need_and_lotw(
+        config,
+        message_rx,
+        message_tx,
+        shutdown,
+        last_input_ms,
+        lookup,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Run with the worked-history provider, the coordinator's read-only
+/// LoTW recent-upload lookup (PAN-575) and its read-only never-call lookup
+/// (PAN-589). Each lookup is absent while its feature has no source, so no
+/// marker renders.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_tui_with_message_bus_need_and_lotw(
+    config: Config,
+    message_rx: Receiver<TuiMessage>,
+    message_tx: Sender<TuiCommand>,
+    shutdown: Arc<AtomicBool>,
+    last_input_ms: Arc<std::sync::atomic::AtomicU64>,
+    lookup: Option<Arc<dyn crate::dx_need::DxNeedLookup>>,
+    lotw_lookup: Option<crate::app::LotwRecentLookup>,
+    never_call_lookup: Option<crate::app::NeverCallLookup>,
+) -> Result<()> {
     let app = Arc::new(RwLock::new(App::new(config.clone(), None).await?));
+    {
+        let mut guard = app.write().await;
+        guard.lotw_lookup = lotw_lookup;
+        guard.never_call_lookup = never_call_lookup;
+    }
     let mut runner = TuiRunner::new(app, config, message_rx, message_tx, shutdown, last_input_ms)?;
     runner.dx_need_lookup = lookup;
     runner.run().await
@@ -4478,6 +4585,7 @@ mod key_tests {
                 app.rig_selection.bookmark_overlay_visible = scope == Scope::RigBookmarkList;
             }
             Scope::WatchlistModal => app.watchlist_modal.visible = true,
+            Scope::NeverCallModal => app.never_call_modal.visible = true,
             Scope::FreqModal => app.freq_modal.visible = true,
             Scope::OffsetModal => app.offset_modal.visible = true,
             Scope::BandFilterPrompt => app.band_filter_prompt.visible = true,
@@ -4596,6 +4704,7 @@ mod key_tests {
             Scope::RigBookmarkName,
             Scope::RigForm,
             Scope::WatchlistModal,
+            Scope::NeverCallModal,
             Scope::FreqModal,
             Scope::OffsetModal,
             Scope::BandFilterPrompt,
@@ -4624,6 +4733,7 @@ mod key_tests {
                                         Some(Action::RigModelChar(c))
                                     }
                                     Scope::WatchlistModal => Some(Action::WatchlistChar(c)),
+                                    Scope::NeverCallModal => Some(Action::NeverCallChar(c)),
                                     Scope::FreqModal if c.is_ascii_digit() || c == '.' => {
                                         Some(Action::FreqModalChar(c))
                                     }
@@ -10157,6 +10267,10 @@ mod plain_space_parity_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/band_filter_key_tests.rs"]
 mod band_filter_key_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/never_call_key_tests.rs"]
+mod never_call_key_tests;
 
 #[cfg(test)]
 #[path = "tui_runner/tests/network_spots_key_tests.rs"]

@@ -742,6 +742,10 @@ mod remote_decode_dial_hz_tests {
 mod qso_logged_tests;
 
 #[cfg(test)]
+#[path = "tests/qso_ended_tests.rs"]
+mod qso_ended_tests;
+
+#[cfg(test)]
 #[path = "tests/connection_limits_tests.rs"]
 mod connection_limits_tests;
 

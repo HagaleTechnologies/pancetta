@@ -37,6 +37,11 @@ pub struct NetworkConfig {
     #[serde(default)]
     pub lotw: LotwUploadConfig,
 
+    /// LoTW user-activity marker configuration (opt-in; default disabled;
+    /// PAN-575). Independent of the upload setting above.
+    #[serde(default)]
+    pub lotw_activity: LotwActivityConfig,
+
     /// eQSL.cc QSO upload configuration (opt-in; default disabled)
     #[serde(default)]
     pub eqsl: EqslConfig,
@@ -183,6 +188,43 @@ impl std::fmt::Debug for LotwUploadConfig {
             .field("tqsl_path", &self.tqsl_path)
             .field("station_location", &self.station_location)
             .field("password", &REDACTED)
+            .finish()
+    }
+}
+
+/// `[network.lotw_activity]`: mark stations that recently uploaded to
+/// ARRL's Logbook of the World (PAN-575).
+///
+/// Off by default because turning it on downloads a public file from
+/// ARRL (one request, at most weekly). The request carries no credentials
+/// and no station data. The marker is display only: it never changes
+/// scoring, calling or logging, and says nothing about whether a
+/// particular QSO will be confirmed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LotwActivityConfig {
+    /// Download ARRL's LoTW user-activity file and mark recent uploaders.
+    /// Full-screen TUI only; restart required.
+    pub enabled: bool,
+    /// How recent (UTC calendar days, inclusive) an upload must be for a
+    /// station to carry the marker.
+    pub max_age_days: u32,
+}
+
+impl Default for LotwActivityConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_age_days: 365,
+        }
+    }
+}
+
+impl std::fmt::Debug for LotwActivityConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LotwActivityConfig")
+            .field("enabled", &self.enabled)
+            .field("max_age_days", &self.max_age_days)
             .finish()
     }
 }
@@ -1196,6 +1238,14 @@ impl ConfigSection for NetworkConfig {
             }
         }
 
+        // PAN-575: an age limit of zero days marks nothing, so an explicit
+        // zero is rejected rather than silently disabling every marker.
+        if self.lotw_activity.max_age_days == 0 {
+            return Err(ConfigError::Validation(
+                "network.lotw_activity.max_age_days must be at least 1".to_string(),
+            ));
+        }
+
         // cqdx.io validation
         if self.cqdx.enabled {
             if self.cqdx.token.is_none() || self.cqdx.token.as_ref().is_none_or(|t| t.is_empty()) {
@@ -1404,6 +1454,7 @@ impl ConfigSection for NetworkConfig {
         self.clublog = other.clublog;
         self.qrz_logbook = other.qrz_logbook;
         self.lotw = other.lotw;
+        self.lotw_activity = other.lotw_activity;
         self.eqsl = other.eqsl;
         self.wavelog = other.wavelog;
         self.qrz_xml = other.qrz_xml;
@@ -2573,6 +2624,10 @@ mod wsjtx_decode_ingest_tests;
 #[cfg(test)]
 #[path = "network/tests/heard_by_config_tests.rs"]
 mod heard_by_config_tests;
+
+#[cfg(test)]
+#[path = "network/tests/lotw_activity_config_tests.rs"]
+mod lotw_activity_config_tests;
 
 #[cfg(test)]
 #[path = "network/tests/debug_redaction_tests.rs"]

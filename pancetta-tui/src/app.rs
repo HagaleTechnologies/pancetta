@@ -5,6 +5,7 @@ use pancetta_core::time::UtcTimestamp;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, info};
 
@@ -945,6 +946,37 @@ pub struct OffsetModalState {
     pub buffer: String,
 }
 
+/// PAN-589: what Enter would do with the never-call modal's buffer. The
+/// modal's third line and the submit status both read it, so the hint the
+/// operator sees is always what Enter does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NeverCallModalHint {
+    /// Nothing typed: Enter keeps the modal open.
+    Empty,
+    /// Not a callsign or `PREFIX*`: Enter keeps the modal open.
+    Invalid,
+    /// Already covered by `entry` (`exact` when it is the typed entry
+    /// itself): Enter closes the modal and sends nothing.
+    Covered { entry: String, exact: bool },
+    /// Enter adds this normalized entry.
+    Adds { entry: String },
+}
+
+impl NeverCallModalHint {
+    /// The modal's third line for this buffer state.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Empty => "Type a callsign or prefix*, Esc cancels".to_string(),
+            Self::Invalid => "Not a callsign or prefix* (a * may only end it)".to_string(),
+            Self::Covered { exact: true, .. } => {
+                "Already on the never-call list, Esc cancels".to_string()
+            }
+            Self::Covered { entry, .. } => format!("Already covered by {entry}, Esc cancels"),
+            Self::Adds { entry } => format!("Enter adds {entry}, Esc cancels"),
+        }
+    }
+}
+
 /// Parse an integer Hz value from a decimal string. Returns `None` for empty,
 /// non-numeric, or negative input.
 pub fn parse_hz(s: &str) -> Option<u64> {
@@ -1648,6 +1680,20 @@ pub struct QrzStationInfo {
     pub state: Option<String>,
 }
 
+/// PAN-575: answers "did this callsign upload to LoTW recently" for one
+/// row render. Built by the coordinator over its shared activity table;
+/// the App calls it per visible row and never stores its answer.
+pub type LotwRecentLookup = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+/// PAN-589: answers "is this callsign on the never-call list" for one row
+/// render, with the entry that covers it. Built by the coordinator as
+/// `move |call| shared_check(&list, call)` over its one shared list, so a
+/// file reload or a `Shift+E` add shows on the next render. A poisoned list
+/// answers every call with a hit, as the engine refuses every call then.
+/// Read only: the TUI can never write the transmit-safety list through it.
+pub type NeverCallLookup =
+    Arc<dyn Fn(&str) -> Option<pancetta_core::never_call::NeverCallHit> + Send + Sync>;
+
 pub struct App {
     pub config: Config,
     pub should_quit: bool,
@@ -1695,6 +1741,16 @@ pub struct App {
     /// PAN-569: the last heard-by snapshot the coordinator relayed. `None`
     /// while heard-by is off (no snapshot is ever sent then). Display only.
     pub heard_by: Option<crate::heard_by::HeardBySnapshot>,
+    /// PAN-575: read-only LoTW recent-upload verdict for one callsign,
+    /// cloned from the coordinator's shared activity table. `None` while
+    /// the feature is off, so no marker renders. Display only: it never
+    /// changes a score, a gate or a stored field.
+    pub lotw_lookup: Option<LotwRecentLookup>,
+    /// PAN-589: read-only never-call verdict for one callsign, read from
+    /// the coordinator's shared list at render time. `None` in `--plain`
+    /// and in tests that install none, so no marker renders. Display only:
+    /// it never changes a score, a gate or a stored field.
+    pub never_call_lookup: Option<NeverCallLookup>,
     /// PAN-569: heard-by overlay visibility.
     pub show_heard_by: bool,
     /// PAN-569: scroll cursor into the heard-by rows while the overlay is open.
@@ -1894,6 +1950,8 @@ pub struct App {
     /// TX-audio-offset modal (`o` key). See `OffsetModalState`.
     pub offset_modal: OffsetModalState,
     pub watchlist_modal: OffsetModalState,
+    /// PAN-589: the `Shift+E` never-call entry modal (callsign or `PREFIX*`).
+    pub never_call_modal: OffsetModalState,
     pub pinned_callsigns: std::collections::HashSet<String>,
     /// Held TX audio offset in Hz, or `None` when in Auto mode. Set
     /// optimistically on the TUI side when the operator applies the offset
@@ -2169,6 +2227,8 @@ impl App {
             heard_by: None,
             show_heard_by: false,
             heard_by_scroll: 0,
+            lotw_lookup: None,
+            never_call_lookup: None,
             qso_uploads: Vec::new(),
             completion_toast: None,
             session_completed: 0,
@@ -2225,6 +2285,7 @@ impl App {
             freq_modal: FreqModalState::default(),
             offset_modal: OffsetModalState::default(),
             watchlist_modal: OffsetModalState::default(),
+            never_call_modal: OffsetModalState::default(),
             pinned_callsigns: Default::default(),
             tx_offset_hold_hz: None,
             split_tx_hz: 0,
@@ -3388,6 +3449,41 @@ impl App {
         match self.dx_need_for(key).and_then(|need| need.dxcc_needed) {
             Some(listed) => (listed, atno && listed),
             None => (needed, atno),
+        }
+    }
+
+    /// PAN-575: whether `call`'s most recent LoTW upload is recent enough
+    /// to mark. `false` while the feature is off or the table is loading;
+    /// the verdict is display only and never stored.
+    pub fn lotw_marked(&self, call: &str) -> bool {
+        self.lotw_lookup.as_ref().is_some_and(|lookup| lookup(call))
+    }
+
+    /// PAN-589: the never-call entry covering `call`, read from the shared
+    /// list at render time. `None` with no lookup installed, so rows render
+    /// as before. Display only.
+    pub fn never_call_hit(&self, call: &str) -> Option<pancetta_core::never_call::NeverCallHit> {
+        self.never_call_lookup
+            .as_ref()
+            .and_then(|lookup| lookup(call))
+    }
+
+    /// PAN-589: what Enter would do with the never-call modal's buffer, a
+    /// pure function of the buffer and the read-only lookup.
+    pub fn never_call_modal_hint(&self) -> NeverCallModalHint {
+        let raw = self.never_call_modal.buffer.trim();
+        if raw.is_empty() {
+            return NeverCallModalHint::Empty;
+        }
+        let Ok(entry) = pancetta_core::never_call::normalize_entry(raw) else {
+            return NeverCallModalHint::Invalid;
+        };
+        match self.never_call_hit(&entry) {
+            Some(hit) => NeverCallModalHint::Covered {
+                exact: hit.entry == entry,
+                entry: hit.entry,
+            },
+            None => NeverCallModalHint::Adds { entry },
         }
     }
 

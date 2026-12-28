@@ -109,6 +109,12 @@ boost a score or initiate TX. Edits and completion removal converge through
 - `first_answer_at` is set only for answers to our CQ. Use `QsoProgress::partner_has_answered()` to ask whether a contact is in progress.
 - `promote_pending_manual_calls` re-queues calls that fail to start, so a deterministic refusal there must drop the call explicitly.
 
+## Never-call TUI and bundle gotchas (PAN-589)
+
+- Bundle Step 4d cannot drop one member without a second re-encode (PAN-148 forbids it), so a listing that lands after Step 4b aborts the whole bundle for that slot; only Step 4b drops single members.
+- The `Shift+E` save appends to the file's own `[never_call] calls` array. Never write the running list back: it can hold entries the file removed, which `merge_never_call_reload` keeps in force until restart.
+- A TUI save fires the config watcher, so `Config reloaded` follows a `Shift+E` add, as it does after `Shift+W`.
+
 ## Missed-RR73 re-send gotchas (PAN-630)
 
 - A stay arm sends nothing unless the state value changes, because of the reply gate in `process_message_for_qso` (`new_state != old_state || is_manual_regression`). Refreshing `started_at` fires the gate and restarts the timeout.

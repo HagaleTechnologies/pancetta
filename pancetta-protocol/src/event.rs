@@ -29,6 +29,20 @@ pub enum QsoLoggedState {
     Held,
 }
 
+/// Why a QSO ended, as named by rig-api v1.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QsoEndedOutcome {
+    /// Closing frame aired and contact logged.
+    Completed,
+    /// Operator or control-side cancellation.
+    Aborted,
+    /// Other terminal failure.
+    Failed,
+    /// Response watchdog expired.
+    TimedOut,
+}
+
 /// A server→client event, tagged by `event` on the wire (rig-api.v1
 /// `serverEvent`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +62,23 @@ pub enum ServerEvent {
         #[serde(rename = "remoteId", default)]
         remote_id: Option<String>,
         /// UTC time of this state change.
+        at: UtcTimestamp,
+    },
+    /// Live-only rig-api v1.5 QSO end (Q-0081 section 5). ActiveQsos remains
+    /// authoritative; clients never expire a QSO on a timer.
+    QsoEnded {
+        /// Identifier shared with activeQsos.
+        #[serde(rename = "qsoId")]
+        qso_id: String,
+        /// Partner callsign, or "?" if unidentified.
+        #[serde(rename = "theirCallsign")]
+        their_callsign: String,
+        /// Terminal outcome.
+        outcome: QsoEndedOutcome,
+        /// QsoFailureReason variant name on failure, else null.
+        #[serde(rename = "reason", default)]
+        reason: Option<String>,
+        /// Time of the terminal event.
         at: UtcTimestamp,
     },
     /// A single FT8 decode — nested as `{"event":"decoded","decoded":{…}}`.
@@ -376,3 +407,7 @@ mod tests {
 #[cfg(test)]
 #[path = "event/tests/qso_logged_tests.rs"]
 mod qso_logged_tests;
+
+#[cfg(test)]
+#[path = "event/tests/qso_ended_tests.rs"]
+mod qso_ended_tests;

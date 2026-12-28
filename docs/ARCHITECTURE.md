@@ -148,6 +148,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `health/` | Health checks, panic counting, audit-log retention, supervisor restart policy. |
 | `heard_by.rs` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
 | `heard_by/` | PSKReporter heard-by query task: who reports our signal, display only (PAN-569). |
+| `lotw_activity.rs` | LoTW user-activity refresh and marker table, display only (PAN-575). |
+| `lotw_activity/` | LoTW user-activity refresh and marker table, display only (PAN-575). |
 | `mod.rs` | ApplicationCoordinator: component lifecycle and startup sequencing. |
 | `mode_dial.rs` | Standard FT8/FT4 dial matching, mode-switch retune and startup dial check (PAN-532). |
 | `n1mm_udp.rs` | N1MM Logger+ contactinfo UDP broadcast of logged QSOs (PAN-382). |
@@ -160,6 +162,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `qrz_lookup/` | Interactive, session-cached QRZ station lookups. |
 | `qso.rs` | QSO state-machine component and ADIF/SQLite persistence wiring. |
 | `qso/` | QSO state-machine component and ADIF/SQLite persistence wiring. |
+| `qso_ended.rs` | Live terminal QSO events for rig-api v1.5 (PAN-534). |
+| `qso_ended/` | Live terminal QSO events for rig-api v1.5 (PAN-534). |
 | `qso_filter.rs` | QSO partner band-collapse filtering (hb-229). |
 | `qso_logged.rs` | Live per-destination QSO upload events for rig-api v1.5 (PAN-530). |
 | `qso_logged/` | Live per-destination QSO upload events for rig-api v1.5 (PAN-530). |

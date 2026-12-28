@@ -69,6 +69,8 @@ pub enum ComponentId {
     /// Display-only PSKReporter heard-by query: who reports our signal
     /// (PAN-569, I49).
     PskReporterHeardBy,
+    /// Display-only LoTW user-activity refresh and marker data (PAN-575).
+    LotwActivity,
 }
 
 impl std::fmt::Display for ComponentId {
@@ -91,6 +93,7 @@ impl std::fmt::Display for ComponentId {
             ComponentId::WsjtxUdp => write!(f, "WsjtxUdp"),
             ComponentId::WsjtxDecodeListener => write!(f, "WsjtxDecodeListener"),
             ComponentId::PskReporterHeardBy => write!(f, "PSKReporterHeardBy"),
+            ComponentId::LotwActivity => write!(f, "LotwActivity"),
         }
     }
 }
@@ -147,6 +150,15 @@ pub enum MessageType {
         destination: pancetta_dx::upload_outbox::UploadDestination,
         state: pancetta_protocol::QsoLoggedState,
         remote_id: Option<String>,
+        at: pancetta_core::time::UtcTimestamp,
+    },
+    /// Live QSO-end observation for the remote display feed only (PAN-534).
+    /// Additive to TUI sends; absent when the feed is disabled.
+    QsoEnded {
+        qso_id: String,
+        their_callsign: String,
+        outcome: pancetta_protocol::QsoEndedOutcome,
+        reason: Option<String>,
         at: pancetta_core::time::UtcTimestamp,
     },
     /// Raw audio samples from input device
