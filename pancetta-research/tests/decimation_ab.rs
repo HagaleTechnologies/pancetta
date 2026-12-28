@@ -35,7 +35,7 @@ impl Lcg {
             .0
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        ((self.0 >> 11) as f64 / (1u64 << 53) as f64)
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
     fn next_f32(&mut self) -> f32 {
         self.next_f64() as f32
@@ -62,12 +62,12 @@ fn tone_amplitude(samples: &[f32], hz: f64, fs: f64) -> f64 {
 }
 
 fn rms(samples: &[f32]) -> f64 {
-    ((samples
+    (samples
         .iter()
         .map(|s| (*s as f64) * (*s as f64))
         .sum::<f64>()
         / samples.len().max(1) as f64)
-        .sqrt())
+        .sqrt()
 }
 
 /// Write a PCM16 WAV with per-channel sample producers; returns its path
@@ -695,5 +695,93 @@ fn report_struct_shape() {
         snr: SnrDistribution::default(),
         messages: vec![],
     };
-    let _map: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    assert_eq!(pending.aggregate, None);
+    assert!(pending.per_condition.is_empty());
+    assert_eq!(
+        serde_json::to_value(&pending).unwrap()["aggregate"],
+        json!(null)
+    );
+    let _map: BTreeMap<String, decimation_ab::ScopeSummary> = BTreeMap::new();
+}
+
+#[test]
+fn scope_summaries_pool_counts_and_paired_snr() {
+    let captures: Vec<_> = ["busy", "busy", "quiet", "tx_desense"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, condition)| LoadedCapture {
+            entry: entry(&format!("{i}.wav"), &format!("{i:064x}"), condition),
+            channel_count: 1,
+            channel0: vec![0.0; CAPTURE_FRAMES],
+        })
+        .collect();
+    fn rec(text: &str, snr: f32) -> DecodeRecord {
+        DecodeRecord {
+            text: text.into(),
+            snr_db: snr,
+            frequency_hz: 100.0,
+            time_offset_s: 0.0,
+        }
+    }
+    struct Script(std::collections::VecDeque<Vec<DecodeRecord>>);
+    impl DecodeArm for Script {
+        fn decode(&mut self, _: &[f32]) -> Vec<DecodeRecord> {
+            self.0.pop_front().unwrap()
+        }
+    }
+    let mut script = Script(std::collections::VecDeque::from(vec![
+        vec![rec("A", 1.0), rec("B", 2.0)],
+        vec![rec("A", 4.0), rec("C", 5.0)],
+        vec![rec("D", 10.0)],
+        vec![rec("D", 14.0)],
+        vec![rec("E", -2.0)],
+        vec![rec("E", -1.0)],
+        vec![rec("F", 3.0)],
+        vec![rec("F", 6.0)],
+    ]));
+    let report = compare_captures(&captures, &mut script, false);
+    let busy = &report.per_condition["busy"];
+    assert_eq!(
+        (busy.captures, busy.subsample, busy.fir31, busy.decode_delta),
+        (2, 3, 3, 0)
+    );
+    assert_eq!((busy.fir_only, busy.subsample_only), (1, 1));
+    assert_eq!(busy.subsample_snr.median, Some(2.0));
+    assert_eq!(busy.fir31_snr.median, Some(5.0));
+    assert_eq!(report.captures[0].subsample.snr.median, Some(1.0));
+    assert_eq!(report.captures[1].subsample.snr.median, Some(10.0));
+    assert_eq!(report.captures[0].fir31.snr.median, Some(4.0));
+    assert_eq!(report.captures[1].fir31.snr.median, Some(14.0));
+    assert_eq!(busy.paired.n, 2);
+    assert_eq!(busy.paired.subsample.median, Some(1.0));
+    assert_eq!(busy.paired.fir31.median, Some(4.0));
+    assert_eq!(busy.paired.delta.median, Some(3.0));
+    assert_eq!(report.captures[0].paired_n, report.captures[0].paired.n);
+    assert_eq!(
+        report.captures[0].paired_snr_delta,
+        report.captures[0].paired.delta.median
+    );
+    assert!(serde_json::to_value(busy).unwrap()["subsample"].is_u64());
+    let all = report.aggregate.unwrap();
+    assert_eq!((all.captures, all.subsample, all.fir31), (4, 5, 5));
+    assert_eq!(report.per_condition["quiet"].captures, 1);
+    assert_eq!(report.per_condition["tx_desense"].captures, 1);
+    assert_eq!(all.subsample_snr.median, Some(2.0));
+    assert_eq!(all.fir31_snr.median, Some(5.0));
+    assert_eq!(all.paired.n, 4);
+    assert_eq!(all.paired.delta.median, Some(3.0));
+    assert_eq!(all.subsample, report.decision.subsample_total.unwrap());
+    assert_eq!(all.fir31, report.decision.fir31_total.unwrap());
+    assert_eq!(
+        all.subsample,
+        report
+            .per_condition
+            .values()
+            .map(|s| s.subsample)
+            .sum::<u64>()
+    );
+    assert_eq!(
+        all.fir31,
+        report.per_condition.values().map(|s| s.fir31).sum::<u64>()
+    );
 }

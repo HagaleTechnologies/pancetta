@@ -349,6 +349,86 @@ pub struct CaptureComparison {
     /// FIR minus subsample snr_db for texts present in both arms.
     pub paired_snr_delta: Option<f64>,
     pub paired_n: usize,
+    pub paired: PairedSnr,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct PairedSnr {
+    pub n: usize,
+    pub subsample: SnrDistribution,
+    pub fir31: SnrDistribution,
+    pub delta: SnrDistribution,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ScopeSummary {
+    pub captures: usize,
+    pub subsample: u64,
+    pub fir31: u64,
+    pub decode_delta: i64,
+    pub fir_only: u64,
+    pub subsample_only: u64,
+    pub subsample_snr: SnrDistribution,
+    pub fir31_snr: SnrDistribution,
+    pub paired: PairedSnr,
+}
+
+#[derive(Default)]
+struct ScopeAccumulator {
+    captures: usize,
+    subsample: u64,
+    fir31: u64,
+    fir_only: u64,
+    subsample_only: u64,
+    subsample_snr: Vec<f32>,
+    fir31_snr: Vec<f32>,
+    paired_subsample: Vec<f32>,
+    paired_fir31: Vec<f32>,
+    paired_delta: Vec<f32>,
+}
+
+impl ScopeAccumulator {
+    fn add(
+        &mut self,
+        sub: &[DecodeRecord],
+        fir: &[DecodeRecord],
+        fir_only: usize,
+        sub_only: usize,
+    ) {
+        self.captures += 1;
+        self.subsample += sub.len() as u64;
+        self.fir31 += fir.len() as u64;
+        self.fir_only += fir_only as u64;
+        self.subsample_only += sub_only as u64;
+        self.subsample_snr.extend(sub.iter().map(|r| r.snr_db));
+        self.fir31_snr.extend(fir.iter().map(|r| r.snr_db));
+        for s in sub {
+            if let Some(f) = fir.iter().find(|r| r.text == s.text) {
+                self.paired_subsample.push(s.snr_db);
+                self.paired_fir31.push(f.snr_db);
+                self.paired_delta.push(f.snr_db - s.snr_db);
+            }
+        }
+    }
+
+    fn summary(&self) -> ScopeSummary {
+        ScopeSummary {
+            captures: self.captures,
+            subsample: self.subsample,
+            fir31: self.fir31,
+            decode_delta: self.fir31 as i64 - self.subsample as i64,
+            fir_only: self.fir_only,
+            subsample_only: self.subsample_only,
+            subsample_snr: SnrDistribution::from_snrs(&self.subsample_snr),
+            fir31_snr: SnrDistribution::from_snrs(&self.fir31_snr),
+            paired: PairedSnr {
+                n: self.paired_delta.len(),
+                subsample: SnrDistribution::from_snrs(&self.paired_subsample),
+                fir31: SnrDistribution::from_snrs(&self.paired_fir31),
+                delta: SnrDistribution::from_snrs(&self.paired_delta),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -378,7 +458,9 @@ pub struct DecimationAbReport {
     /// function of (subsample_total, fir31_total): fir31 iff strictly
     /// greater; ties and losses keep subsample; missing evidence keeps
     /// subsample with a pending status.
-    pub per_condition: BTreeMap<String, serde_json::Value>,
+    pub per_condition: BTreeMap<String, ScopeSummary>,
+    #[serde(default)]
+    pub aggregate: Option<ScopeSummary>,
 }
 
 /// The strict count decision (PAN-320): the FIR becomes the default only
@@ -448,6 +530,7 @@ pub fn pending_report(reason: &str) -> DecimationAbReport {
         }),
         captures: Vec::new(),
         per_condition: BTreeMap::new(),
+        aggregate: None,
     }
     .with_pending_reason(reason)
 }
@@ -527,9 +610,8 @@ pub fn compare_captures<D: DecodeArm>(
     let mut comparisons = Vec::with_capacity(captures.len());
     let mut sub_total: u64 = 0;
     let mut fir_total: u64 = 0;
-    let mut per_condition: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let mut cond_sub: BTreeMap<String, u64> = BTreeMap::new();
-    let mut cond_fir: BTreeMap<String, u64> = BTreeMap::new();
+    let mut conditions: BTreeMap<String, ScopeAccumulator> = BTreeMap::new();
+    let mut all = ScopeAccumulator::default();
 
     for capture in captures {
         let prefix = decode_prefix_samples(capture.entry.lead_seconds);
@@ -570,22 +652,17 @@ pub fn compare_captures<D: DecodeArm>(
             .map(|t| (*t).clone())
             .collect();
 
-        // Paired SNR delta for texts present in both arms.
-        let mut deltas: Vec<f64> = Vec::new();
-        for s in &sub_unique {
-            if let Some(f) = fir_unique.iter().find(|r| r.text == s.text) {
-                deltas.push(f.snr_db as f64 - s.snr_db as f64);
-            }
-        }
-        deltas.sort_by(|a, b| a.total_cmp(b));
-        let paired_snr_delta =
-            nearest_rank_quantile(&deltas.iter().map(|d| *d as f32).collect::<Vec<_>>(), 50.0)
-                .map(|d| d as f64);
+        let condition = conditions
+            .entry(capture.entry.condition.clone())
+            .or_default();
+        condition.add(&sub_unique, &fir_unique, fir_only.len(), sub_only.len());
+        let mut capture_scope = ScopeAccumulator::default();
+        capture_scope.add(&sub_unique, &fir_unique, fir_only.len(), sub_only.len());
+        let paired = capture_scope.summary().paired;
+        all.add(&sub_unique, &fir_unique, fir_only.len(), sub_only.len());
 
         sub_total += sub_unique.len() as u64;
         fir_total += fir_unique.len() as u64;
-        *cond_sub.entry(capture.entry.condition.clone()).or_default() += sub_unique.len() as u64;
-        *cond_fir.entry(capture.entry.condition.clone()).or_default() += fir_unique.len() as u64;
 
         let sub_arm = ArmResult {
             merged_decodes: sub_unique.len(),
@@ -607,20 +684,21 @@ pub fn compare_captures<D: DecodeArm>(
             fir31: fir_arm,
             fir_only,
             subsample_only: sub_only,
-            paired_snr_delta,
-            paired_n: deltas.len(),
+            paired_snr_delta: paired.delta.median,
+            paired_n: paired.n,
+            paired,
         });
     }
 
-    for cond in CONDITIONS {
-        per_condition.insert(
-            cond.to_string(),
-            serde_json::json!({
-                "subsample": cond_sub.get(cond).copied().unwrap_or(0),
-                "fir31": cond_fir.get(cond).copied().unwrap_or(0),
-            }),
-        );
-    }
+    let per_condition = CONDITIONS
+        .into_iter()
+        .map(|cond| {
+            (
+                cond.to_string(),
+                conditions.remove(cond).unwrap_or_default().summary(),
+            )
+        })
+        .collect();
 
     let mut decision = strict_count_decision(Some(sub_total), Some(fir_total));
     if synthetic {
@@ -651,6 +729,7 @@ pub fn compare_captures<D: DecodeArm>(
         }),
         captures: comparisons,
         per_condition,
+        aggregate: Some(all.summary()),
     }
 }
 
