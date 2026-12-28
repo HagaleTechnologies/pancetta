@@ -1,7 +1,6 @@
 //! High-precision latency measurement for real-time audio
 //!
 //! Provides tools to measure and analyze audio callback latency with nanosecond precision.
-//! Critical for proving <1ms latency requirement for the Pancetta project.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -160,33 +159,6 @@ pub struct LatencyStats {
     pub target_latency_ms: f64,
 }
 
-impl LatencyStats {
-    /// Format the statistics for console output
-    pub fn format_for_display(&self) -> String {
-        format!(
-            "Latency Statistics (Target: {:.3}ms):\n\
-             • Measurements: {}\n\
-             • Average: {:.3}ms ({} ns)\n\
-             • Range: {:.3}ms - {:.3}ms\n\
-             • Excessive: {:.1}% (>{:.3}ms)\n\
-             • Meeting Target: {}",
-            self.target_latency_ms,
-            self.count,
-            self.average_ms,
-            self.average_ns,
-            self.min_ms,
-            self.max_ms,
-            self.excessive_percentage,
-            self.target_latency_ms,
-            if self.meeting_target {
-                "✅ YES"
-            } else {
-                "❌ NO"
-            }
-        )
-    }
-}
-
 /// Timer for measuring callback execution time
 ///
 /// Used within the audio callback to measure processing latency
@@ -205,10 +177,5 @@ impl CallbackTimer {
     /// Get the elapsed time in nanoseconds since the timer was started
     pub fn elapsed_ns(&self) -> u64 {
         self.start_time.elapsed().as_nanos() as u64
-    }
-
-    /// Get the elapsed time in milliseconds since the timer was started
-    pub fn elapsed_ms(&self) -> f64 {
-        self.elapsed_ns() as f64 / 1_000_000.0
     }
 }

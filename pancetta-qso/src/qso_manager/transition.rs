@@ -327,6 +327,27 @@ impl QsoManager {
             }
         }
 
+        // PAN-633: a contact opened by our CQ logs the report we sent the
+        // caller. The early-close and R-report arms estimate `our_report`
+        // from the closing or acknowledging decode, which is the right value
+        // for decoder ranking while the QSO is live but not a number that
+        // went out on the air. Correct it here, before the metadata copy and
+        // the held-completion snapshot below, so the final state, the ADIF
+        // record and every completion consumer agree. With no report on
+        // record the arm's estimate stands.
+        if let QsoState::Completed {
+            their_callsign,
+            our_report,
+            ..
+        } = &mut new_state
+        {
+            if Self::closes_cq_report_exchange(&old_state, &progress.state_history) {
+                if let Some(sent) = self.recorded_cq_report(&progress.messages, their_callsign) {
+                    *our_report = sent;
+                }
+            }
+        }
+
         // UX audit Batch 2 #8: latch the DX's grid the moment it arrives in a
         // CqResponse (the opening "<us> <them> <grid>" / "CQ <them> <grid>"
         // exchange). The common close arm (SendingReport → Completed) hard-codes
@@ -969,6 +990,55 @@ impl QsoManager {
         })
         .await;
         true
+    }
+
+    /// PAN-633: does a completion from `old_state` close the report exchange
+    /// our CQ opened? True for a close straight from `WaitingForReport` (the
+    /// caller's early RR73 or 73, or the Fox shortcut on its R-report), and
+    /// for a close from a `WaitingForConfirmation` most recently entered
+    /// from `WaitingForReport` on a received `ReportAck`. Same-state RR73
+    /// re-send entries (PAN-630) are passed over when finding that entry. A
+    /// `WaitingForConfirmation` entered from any other rung, such as after a
+    /// manual regression, keeps that rung's report rules.
+    fn closes_cq_report_exchange(old_state: &QsoState, history: &[StateTransition]) -> bool {
+        match old_state {
+            QsoState::WaitingForReport { .. } => true,
+            QsoState::WaitingForConfirmation { .. } => history
+                .iter()
+                .rev()
+                .find(|t| {
+                    matches!(t.to_state, QsoState::WaitingForConfirmation { .. })
+                        && !matches!(t.from_state, QsoState::WaitingForConfirmation { .. })
+                })
+                .is_some_and(|entry| {
+                    matches!(entry.from_state, QsoState::WaitingForReport { .. })
+                        && matches!(
+                            entry.reason,
+                            TransitionReason::MessageReceived(MessageType::ReportAck { .. })
+                        )
+                }),
+            _ => false,
+        }
+    }
+
+    /// PAN-633: the plain signal report this QSO most recently sent to
+    /// `partner`, from its typed `Sent` messages: the opening reply to the
+    /// caller, or a later keep-calling re-send of it. `None` when no such
+    /// report was recorded. A zero report is a real report, not an absence.
+    fn recorded_cq_report(&self, messages: &[QsoMessage], partner: &str) -> Option<SignalReport> {
+        messages.iter().rev().find_map(|m| match &m.message_type {
+            MessageType::SignalReport {
+                to_station,
+                from_station,
+                report,
+            } if m.direction == MessageDirection::Sent
+                && Self::is_partner(to_station, partner)
+                && self.is_us(from_station) =>
+            {
+                Some(*report)
+            }
+            _ => None,
+        })
     }
 
     /// PAN-630: RR73 re-sends this contact has made for a repeated R-report.

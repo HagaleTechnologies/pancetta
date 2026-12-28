@@ -216,6 +216,11 @@ enum Commands {
     ///
     /// With --data-dir, these files are in that directory instead.
     Export(ExportArgs),
+    /// Count QSOs, calls, DXCC entities, grids and US states per band
+    ///
+    /// Reads your logbook (~/.pancetta/qsos.adi, or the one in --data-dir)
+    /// and changes nothing, so it can run while the station is on the air.
+    Stats(StatsArgs),
     /// Import contacts from another logger's ADIF (.adi) file into your logbook
     ///
     /// Contacts are appended to ~/.pancetta/qsos.adi with every field kept as
@@ -246,6 +251,13 @@ enum Commands {
     ///
     /// zsh: save the output as `_pancetta` in a directory on your `fpath`, or add
     /// `source <(pancetta completions zsh)` to ~/.zshrc after `compinit`.
+    ///
+    /// bash: add `source <(pancetta completions bash)` to ~/.bashrc, or save the
+    /// output as ~/.local/share/bash-completion/completions/pancetta.
+    ///
+    /// PowerShell (Windows PowerShell 5.1 and PowerShell 7+): add the line
+    /// `pancetta completions powershell | Out-String | Invoke-Expression` to
+    /// $PROFILE, then open a new shell.
     Completions(CompletionsArgs),
 }
 
@@ -343,6 +355,16 @@ struct ExportArgs {
     /// Only QSOs whose callsign contains this text (ignoring case)
     #[arg(long)]
     callsign: Option<String>,
+}
+
+#[derive(Clone, Args)]
+struct StatsArgs {
+    /// Only QSOs on or after this UTC date (QSO_DATE)
+    #[arg(long, value_name = "YYYY-MM-DD", value_parser = parse_export_date)]
+    since: Option<jiff::civil::Date>,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    json: bool,
 }
 
 fn parse_export_date(value: &str) -> std::result::Result<jiff::civil::Date, String> {
@@ -587,6 +609,10 @@ async fn async_main(cli: Cli) -> Result<()> {
     if let Some(Commands::ImportConfirmations(args)) = &cli.command {
         return import_confirmations_command(args.clone()).await;
     }
+    // PAN-574: `stats` creates no file, so it returns before the log file.
+    if let Some(Commands::Stats(args)) = &cli.command {
+        return stats_command(args.clone()).await;
+    }
     // PAN-376: a live station holds the data directory's instance lock for the
     // whole of `async_main`. It is taken before logging starts and before the
     // TUI takes the terminal, so a refused second station writes nothing into
@@ -797,6 +823,7 @@ async fn handle_command(command: Commands, cli: &Cli) -> Result<()> {
         Commands::Doctor { json } => doctor_command(cli, json).await,
         Commands::TestRig(args) => test_rig_command(args, cli).await,
         Commands::Export(args) => export_command(args).await,
+        Commands::Stats(args) => stats_command(args).await,
         Commands::ImportConfirmations(args) => import_confirmations_command(args).await,
         Commands::Import(args) => match args.undo.clone() {
             Some(receipt) => undo_import_command(receipt).await,
@@ -1274,6 +1301,66 @@ async fn export_command(args: ExportArgs) -> Result<()> {
         "Exported {count} QSO(s) to {destination} ({} bytes)",
         content.len()
     ));
+    Ok(())
+}
+
+/// PAN-574: Opens nothing for writing and takes no instance lock.
+async fn stats_command(args: StatsArgs) -> Result<()> {
+    use pancetta_qso::adif::AdifProcessor;
+    use pancetta_qso::statistics::log_stats;
+    let paths = LogbookPaths::new();
+    let bytes = match tokio::fs::read(&paths.adif).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if paths.db.exists() {
+                return Err(refuse_unmigrated_index(
+                    &paths.adif,
+                    &paths.db,
+                    "stats command",
+                ));
+            }
+            Vec::new()
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Cannot read your logbook {}", paths.adif.display()))
+        }
+    };
+    let processor = AdifProcessor::new();
+    let parsed = processor.parse_bytes(&bytes);
+    let stats = log_stats(&processor, &parsed, args.since);
+    let any_readable = parsed.records.len() > stats.unreadable.len();
+    for record in &stats.unreadable {
+        let call = record
+            .call
+            .as_ref()
+            .map(|c| format!(" ({})", printable(c)))
+            .unwrap_or_default();
+        eprintln!(
+            "Record {}{}: {}; skipped.",
+            record.record_number,
+            call,
+            printable(&record.reason)
+        );
+    }
+    let empty = stats.total.qsos == 0;
+    let empty_line = args.since.filter(|_| any_readable).map_or_else(
+        || "no contacts logged".to_string(),
+        |date| format!("no contacts logged since {date}"),
+    );
+    if args.json {
+        println!("{}", serde_json::to_string(&stats)?);
+        if empty {
+            eprintln!("{empty_line}");
+        }
+    } else if empty {
+        println!("{empty_line}");
+    } else {
+        println!("Logbook: {}", paths.adif.display());
+        for line in stats.text_lines() {
+            println!("{}", printable(&line));
+        }
+    }
     Ok(())
 }
 
@@ -2003,9 +2090,9 @@ fn count_of(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Text from the import file (a CALL, a parser message quoting a field spec)
-/// with control characters escaped, so a crafted file cannot drive the
-/// terminal.
+/// Text from the import file or the logbook (a CALL, a BAND, a parser
+/// message quoting a field spec) with control characters escaped, so a
+/// crafted file cannot drive the terminal.
 fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -5223,6 +5310,8 @@ mod microphone_command_tests {
             vec!["test-audio", "--list"],
             vec!["config", "--show"],
             vec!["completions", "zsh"],
+            vec!["completions", "bash"],
+            vec!["completions", "powershell"],
         ] {
             let cli = Cli::try_parse_from(std::iter::once("pancetta").chain(args)).unwrap();
             assert!(!opens_microphone(&cli, false));

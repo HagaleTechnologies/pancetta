@@ -21,6 +21,7 @@ fn instance_lock_is_taken_only_by_a_live_station() {
         &["--wav", "x.wav"][..],
         &["--replay", "d"],
         &["export"],
+        &["stats"],
         &["import", "f.adi"],
         &["doctor"],
         &["setup"],

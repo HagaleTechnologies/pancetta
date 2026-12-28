@@ -237,6 +237,12 @@ bricked startup with no recovery path). Plan:
   or `-p pancetta-audio`). `pancetta-audio` ships its own `[[bin]]` helper that collided with
   the main `pancetta` binary for bare `cargo run`/`cargo build` at the workspace root; CI is
   unaffected since every CI lane already passes explicit `--workspace` flags.
+  2026-12-27, PAN-625: the Week 0 latency proof-of-concept binary
+  (`pancetta-audio/src/main.rs`, auto-discovered, not an explicit `[[bin]]`)
+  is deleted with the rest of the POC, so the reason above lapsed;
+  `pancetta-audio` is back in `default-members`. Bare `cargo run`/`cargo build`
+  at the root resolve to the `pancetta` binary, which remains the only bin
+  among default members.
 - **CONTRIBUTING.md truth pass:** replaced fabricated template boilerplate — wrong GitHub org
   (`pancetta-project` → `HagaleTechnologies`), a nonexistent Discord link (repo has
   `has_discussions=false`, so Issues-only), placeholder `[@username]` maintainer list (→
@@ -654,8 +660,9 @@ binary-only `doctor.rs` into `pancetta_lib` so the coordinator can use it; docto
   notes-only scan PRs into main from the existing trusted authors. It uses the review PAT
   only for thread resolution and arming. It has its own concurrency group and checks that
   Auto-Merge Trigger and Queue Retry Handler are quiet before acting, avoiding eviction
-  of a pending run in their shared lock. Stuck scans get a PR comment, a maintainer issue,
-  and a failed workflow run.
+  of a pending run in their shared lock. Stuck scans get a PR comment and a maintainer
+  issue, and the run stays green. Only unreadable state or a failed change, including a
+  report that fails to file, turns the run red, which Main Alert reports (PAN-638).
 - The shepherd may clear a handler-attached pause at most twice per head SHA. A pause
   attached by anyone except `github-actions[bot]` remains in force. Exhausting the budget
   produces a report instead of another retry.
@@ -1623,6 +1630,15 @@ the lock and paths (CI compiles both, Linux CI runs the tests).
 - Wire versions, user agents and cache keys retain bare semver. The generated zsh completion script is not checked in. It follows clap's live command tree, including global flags as `--help` lists them, and uses first-sentence descriptions. Only zsh is supported. Completions return before logging and config startup; broken pipes are tolerated.
 - No `vergen`, `clap_complete` or `clap_mangen` dependency is needed. The release gate `scripts/check-build-identity.sh` verifies the binary's identity against the checked-out commit and matrix target.
 
+## Bash and PowerShell completions (PAN-620, 2026-12-27)
+
+- The prebuilt binaries target Raspberry Pi OS and Debian (bash) and Windows 11 (PowerShell), so `pancetta completions` now also accepts `bash` and `powershell`. PAN-377's design carries over: each script is generated at run time from `Cli::command()`, nothing is checked in or shipped in release archives, no dependency is added (`clap_complete` stays out), the command returns before logging, config and the macOS relaunch, and a closed stdout exits 0. A new subcommand or flag appears in all three scripts with nothing to update.
+- Values keep `zsh` first: `[possible values: zsh, bash, powershell]`. The PowerShell variant is pinned with `#[value(name = "powershell")]`, because clap's kebab-case default accepted `power-shell` and refused `powershell`.
+- bash candidates are words only, since readline cannot show descriptions. One function per visible command path walks `COMP_WORDS`: value-taking options skip their value (an optional value only when the next word is not a flag, as clap reads it), a subcommand name hands over to its child, and `--opt=value` works whether or not `COMP_WORDBREAKS` splits it. Word lists match by literal prefix in a `_pancetta_words` helper rather than `compgen -W`, because `compgen -W` expands each word again (`a'b` came back as `ab`). File, directory and command hints use `compgen -A`; anything else falls back to filenames through `complete -o default`. No `-o nosort`, because macOS bash 3.2 rejects it.
+- PowerShell uses `Register-ArgumentCompleter -Native` and walks `$commandAst` to the deepest matching command, so it runs on Windows PowerShell 5.1 and PowerShell 7+ without PSReadLine-only APIs. Flags and subcommands carry the same first-sentence descriptions as zsh as tooltips (a missing description falls back to the name, because `CompletionResult` refuses an empty tooltip). Strings are single-quoted with `'` doubled, and any non-ASCII character becomes a `[char]` code: Windows PowerShell 5.1 reads a profile without a BOM in the ANSI code page, where UTF-8 bytes 0x91 and 0x92 decode as curly quotes that end a PowerShell string.
+- The README and `pancetta completions --help` tell PowerShell users to add `pancetta completions powershell | Out-String | Invoke-Expression` to `$PROFILE` with `Add-Content`, not to append the script with `>>`: in Windows PowerShell 5.1 `>>` writes UTF-16LE into whatever encoding the profile already has, and fails when the profile folder does not exist yet. The script is ASCII, so the OEM code page 5.1 decodes native output with reads it unchanged.
+- Unit tests check both generators against the live tree and a toy tree. In CI, `cli_surface` sources the bash script and drives `_pancetta`. With `PANCETTA_REQUIRE_BASH=1`, a missing bash fails the test. PowerShell CI coverage uses assertions on the generated script text. fish is still refused.
+
 ## Build profile notice (PAN-588, 2026-12-25)
 
 - A development build decodes about 30 % slower, so it completes fewer decode trials inside the wall-clock budget. The live station had been started by hand from one. `pancetta/build.rs` now emits Cargo's `PROFILE` as `PANCETTA_BUILD_PROFILE`, and `pancetta::build_profile` reads it: `debug` is a development build, anything else (release, release-fast, bench, and the release workflow's `CARGO_PROFILE_RELEASE_DEBUG=1`) is not. A release profile with `debug-assertions = true` still reports `release`; the operator chose that.
@@ -2061,12 +2077,13 @@ The two peeled `^{}` refs must equal the two full revisions above. Publish `panc
 
 ## CodeQL advanced setup (PAN-556, 2026-12-12)
 
-`.github/workflows/codeql.yml` analyses `rust` and `actions` on every PR, merge-group run and push to `main`, weekly (Wednesday 05:37 UTC) and on dispatch.
+`.github/workflows/codeql.yml` analyses `rust` and `actions` on every PR and push to `main`, weekly (Wednesday 05:37 UTC) and on dispatch.
 
 - **Default setup stays off.** #162 added a CodeQL workflow on 2026-07-18, and #174 removed it the next day because GitHub rejects advanced-config uploads while default setup is on. Turning default setup back on breaks this workflow the same way.
 - **Category `/language:<lang>`.** It matches default setup's category, so the alerts default setup raised close when this analysis stops reporting them. Without it, results are keyed on the workflow path and job, and those alerts never close.
 - **`build-mode: none`, no submodules, no apt packages.** Rust supports only `none`. Extraction succeeds without `ft8_lib` and without ALSA headers.
 - **Not a required check.** A Rust analysis takes about 30 minutes. The required checks stay CI, Supply Chain and Codex review.
+- **No merge-queue run (PAN-641, 2026-12-27).** The queue squashes and lands the commit it tested, so the push run analyses that same commit minutes later and uploads it for `main`. A `merge_group` run uploaded for the temporary `gh-readonly-queue/...` ref, and no branch rule reads code-scanning results, so the queue run had no consumer. Push runs share one concurrency group, so when a third merge lands while an analysis is still running, GitHub replaces the pending push run and the middle commit gets no analysis of its own; the alert list for `main` still ends on the newest commit. Section 4 of `scripts/ci/test-ci-action-pins.sh` fails if `merge_group` returns.
 - **Permissions.** The top level is `contents: read`, and only `analyze` holds `security-events: write`. Section 4 of `scripts/ci/test-ci-action-pins.sh` asserts the triggers, the languages and this split.
 - **Rust results are in test code.** A local CodeQL 2.27.6 run on 2026-12-12 found 41 `rust/hard-coded-cryptographic-value` and 8 `rust/cleartext-logging` results, none outside tests. They are dismissed as "used in tests" and are not filtered: 13 sit in inline `#[cfg(test)]` modules that no path filter reaches, and dropping the rule would also hide production code.
 

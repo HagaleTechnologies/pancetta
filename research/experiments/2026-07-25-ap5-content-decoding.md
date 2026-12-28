@@ -238,6 +238,8 @@ own hardcoded consts (`AP_LLR_MAGNITUDE = 15.0`, `MIN_AP_DECODE_CONFIDENCE = 0.5
 `max_ap_qsos`, and (as of this fix pass) `ap4_full_message_mask_enabled` are actually wired to the
 Ap5-reachable decode loop today.
 
+> 2026-12-27, PAN-636: both fields are now read by the live AP path; the `MIN_AP_DECODE_CONFIDENCE` const named here was in dead code.
+
 ## Ship-gate statement (for the operator — not a decision, per the plan's global constraint)
 
 Per `docs/ap-decoding-design.md` §4's ship gate: *"graduate `content_ap_enabled` ... only if, at a
@@ -301,6 +303,7 @@ still supports it, now for a precisely-stated reason rather than an overstated f
 - `ap_llr_magnitude` / `min_ap_decode_confidence` being config-surface-only (not wired) is a
   pre-existing, documented (Task 4) gap — not raised here as a new bug, just flagged as relevant
   context for anyone reading this harness's knob-tradeoff output.
+  (2026-12-27, PAN-636: both fields are now read by the live AP path; the `MIN_AP_DECODE_CONFIDENCE` const named here was in dead code.)
 - The large (~43 min), full-official-range, 60-trials/point corroborating run mentioned in
   "Decision" above was not re-run cleanly in the foreground for this entry (would take too long
   under current system load to fit a single foreground command); if someone wants that exact

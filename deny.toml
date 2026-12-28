@@ -2,12 +2,15 @@
 # for the full schema.
 
 [graph]
-# Workspace targets that we ship to. Linux is the primary deployment target;
-# the Mac and Windows entries match the cross-platform-check CI matrix.
+# Exactly the targets the .github/workflows/release.yml build matrix ships
+# (PAN-616), so a crate pulled in for one shipped platform only is still
+# checked. scripts/ci/test-ci-release-attestation.sh fails when the two lists
+# differ, and scripts/ci/test-dependency-policy.py checks each target here.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-apple-darwin",
-    "x86_64-pc-windows-msvc",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-gnu",
 ]
 all-features = false
 

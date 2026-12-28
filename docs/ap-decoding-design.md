@@ -207,6 +207,9 @@ with (candidates × AP levels × hypotheses). Controls, in layers:
      — trial-budget dials.
    - `content_ap_enabled: bool` (default **false**) — the whole content-AP path ships
      off, graduated only by the §4 eval.
+   PAN-636 (2026-12-27) wired `ap_llr_magnitude` and `min_ap_decode_confidence` into
+   the four live AP attempt functions. Before it they were config fields only: the
+   decoder used the hardcoded 15.0 and 0.55 whatever they held.
    A single documented "AP aggressiveness" preset can map one operator-facing level to
    this vector, but the knobs stay independent for research sweeps.
 6. **a7 note.** If cross-sequence a7 is graduated alongside, adopt the spec-

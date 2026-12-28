@@ -274,8 +274,38 @@ pub struct AdifQso {
     pub field_types: HashMap<String, String>,
 }
 
-/// ADIF field names under which an imported record's QSL status is kept in
-/// [`QsoMetadata::tags`].
+/// Application-defined ADIF field that marks a contact Pancetta opened
+/// without an operator's action (PAN-576). It is stored as a
+/// [`QsoMetadata::tags`] entry stamped when the QSO is created, so it round
+/// trips through `qsos.adi`, `qso.db` and export; only the value `true` is
+/// ever written. A record without it means manual or unknown.
+pub const APP_PANCETTA_AUTO: &str = "APP_PANCETTA_AUTO";
+
+/// ADIF fields that stay on the station: [`AdifProcessor::qso_to_adif`]
+/// writes them, [`AdifProcessor::qso_to_shared_adif`] drops them (compared
+/// ignoring letter case) from every record sent outside the station.
+pub const LOCAL_ONLY_ADIF_FIELDS: &[&str] = &[APP_PANCETTA_AUTO];
+
+/// The tags a newly created QSO starts with: `{APP_PANCETTA_AUTO: "true"}`
+/// when Pancetta opened it without an operator's action, otherwise empty.
+pub(crate) fn opening_tags(started_automatically: bool) -> HashMap<String, String> {
+    let mut tags = HashMap::new();
+    if started_automatically {
+        tags.insert(APP_PANCETTA_AUTO.to_owned(), "true".to_owned());
+    }
+    tags
+}
+
+/// Whether an ADIF record's fields carry [`APP_PANCETTA_AUTO`] = `true`,
+/// matching the name and the value ignoring letter case. Import maps this to
+/// `CallInitiation::Auto` and anything else to `CallInitiation::Manual`.
+pub fn carries_auto_mark(fields: &HashMap<String, String>) -> bool {
+    fields.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case(APP_PANCETTA_AUTO) && value.eq_ignore_ascii_case("true")
+    })
+}
+
+/// ADIF field names under which imported QSL status is kept in `QsoMetadata::tags`.
 const QSL_SENT_FIELD: &str = "QSL_SENT";
 const QSL_RCVD_FIELD: &str = "QSL_RCVD";
 
@@ -664,7 +694,8 @@ impl AdifProcessor {
         Ok(())
     }
 
-    /// Convert QSO metadata to ADIF QSO structure
+    /// Convert QSO metadata to the local ADIF record, including local-only fields.
+    /// Use `qso_to_shared_adif` for records sent outside the station.
     pub fn qso_to_adif(
         &self,
         metadata: &QsoMetadata,
@@ -804,6 +835,27 @@ impl AdifProcessor {
         }
     }
 
+    /// Render the record sent outside the station: [`Self::qso_to_adif`]
+    /// minus every [`LOCAL_ONLY_ADIF_FIELDS`] key, ignoring letter case, in
+    /// both `additional_fields` and `field_types`. The upload subscriber, the
+    /// WSJT-X `LoggedADIF` packet and the N1MM emitter use it; the local
+    /// writers keep [`Self::qso_to_adif`].
+    pub fn qso_to_shared_adif(
+        &self,
+        metadata: &QsoMetadata,
+        contest_info: Option<&ContestInfo>,
+    ) -> AdifQso {
+        let is_shared = |key: &String| {
+            !LOCAL_ONLY_ADIF_FIELDS
+                .iter()
+                .any(|field| key.eq_ignore_ascii_case(field))
+        };
+        let mut qso = self.qso_to_adif(metadata, contest_info);
+        qso.additional_fields.retain(|key, _| is_shared(key));
+        qso.field_types.retain(|key, _| is_shared(key));
+        qso
+    }
+
     /// Convert ADIF QSO to QSO metadata
     pub fn adif_to_qso(&self, adif_qso: &AdifQso) -> QsoMetadata {
         let frequency = adif_qso.freq * 1_000_000.0; // Convert MHz to Hz
@@ -882,7 +934,11 @@ impl AdifProcessor {
             adif_field_types: adif_qso.field_types.clone(),
             notes: adif_qso.comment.clone(),
             tx_parity: None,
-            initiated_by: Default::default(),
+            initiated_by: if carries_auto_mark(&adif_qso.additional_fields) {
+                crate::states::CallInitiation::Auto
+            } else {
+                crate::states::CallInitiation::Manual
+            },
             role: Default::default(),
             call_count: 0,
             first_call_at: None,
@@ -1656,6 +1712,10 @@ impl fmt::Display for AdifField {
         write!(f, "<{}:{}>{}", self.name, self.length, self.value)
     }
 }
+
+#[cfg(test)]
+#[path = "adif/tests/local_only_fields_tests.rs"]
+mod local_only_fields_tests;
 
 #[cfg(test)]
 #[path = "adif/tests/stored_timestamp_bytes_tests.rs"]

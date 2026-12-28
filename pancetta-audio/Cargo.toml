@@ -21,8 +21,6 @@ serde = { workspace = true }
 
 [features]
 default = []
-# Feature for even more aggressive real-time optimizations
-rt-optimized = []
 
 [lints]
 workspace = true

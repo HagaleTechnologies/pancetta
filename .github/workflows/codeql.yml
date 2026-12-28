@@ -8,8 +8,6 @@ name: CodeQL
 on:
   pull_request:
     branches: [main]
-  merge_group:
-    types: [checks_requested]
   push:
     branches: [main]
   schedule:
@@ -19,8 +17,9 @@ on:
 permissions:
   contents: read
 
-# A newer push to a PR cancels its older analysis; push, merge_group and
-# schedule runs are never cancelled. Reruns get their own group, as in ci.yml.
+# A newer push to a PR cancels its older analysis; a push, schedule or
+# dispatch run is never cancelled once it starts. Reruns get their own group,
+# as in ci.yml.
 concurrency:
   group: codeql-${{ github.run_attempt == 1 && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

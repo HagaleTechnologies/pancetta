@@ -23,8 +23,11 @@ for.
   already meant "or unverifiable here", so no new status value is needed.
 - **Serialized config carries every secret.** `Config` derives
   `Serialize`; `toml::to_string(&cfg)` prints every password and token.
-  Redact by field (`Config::redacted()`) before serializing, then run the
-  value pass over the result anyway.
+  Apply `Config::redacted()` first, then scrub structured values before
+  writing TOML or JSON. A matching number or boolean becomes a string so
+  the redaction marker does not break the file's syntax.
+- **A size-limited log read can start inside a secret.** Skip the first
+  line fragment before redaction. If the read contains no newline, omit it.
 - **TOML writes a quote-bearing secret raw while JSON escapes it.** A
   password like `pa"ss\word` serializes to TOML as `password = 'pa"ss\word'`
   and to JSON as `"pa\"ss\\word"`. The value pass searches each secret raw,

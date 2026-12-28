@@ -21,6 +21,7 @@ use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use toml_edit::visit_mut::{self, VisitMut};
 
 /// Total uncompressed size cap across all bundle members (PAN-568).
 pub const MAX_TOTAL_BYTES: usize = 20 * 1024 * 1024;
@@ -154,6 +155,86 @@ impl Scrubber {
             }
         }
         (text, count)
+    }
+
+    fn json(&self, report: &impl Serialize) -> String {
+        serde_json::to_value(report)
+            .and_then(|mut value| {
+                self.scrub_json(&mut value);
+                serde_json::to_string_pretty(&value)
+            })
+            .unwrap_or_else(|_| "{}".into())
+    }
+
+    /// JSON report keys are fixed schema. A redacted scalar becomes a string
+    /// so the marker can never break JSON syntax.
+    fn scrub_json(&self, value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Object(fields) => {
+                for field in fields.values_mut() {
+                    self.scrub_json(field);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.scrub_json(item);
+                }
+            }
+            Value::String(text) => *text = self.scrub(text).0,
+            scalar => {
+                let (redacted, count) = self.scrub(&scalar.to_string());
+                if count != 0 {
+                    *scalar = Value::String(redacted);
+                }
+            }
+        }
+    }
+}
+
+/// Edit parsed TOML values while retaining the config serializer's field order.
+struct TomlScrubber<'a>(&'a Scrubber);
+
+impl VisitMut for TomlScrubber<'_> {
+    fn visit_table_like_mut(&mut self, table: &mut dyn toml_edit::TableLike) {
+        // Custom service names and parameter keys can be user-supplied.
+        let mut renames = Vec::new();
+        for (key, field) in table.iter_mut() {
+            self.visit_item_mut(field);
+            let (redacted, count) = self.0.scrub(key.get());
+            if count != 0 {
+                renames.push((key.get().to_owned(), redacted));
+            }
+        }
+        for (key, mut redacted) in renames {
+            if let Some(field) = table.remove(&key) {
+                while table.contains_key(&redacted) {
+                    redacted.push('_');
+                }
+                table.insert(&redacted, field);
+            }
+        }
+    }
+
+    fn visit_value_mut(&mut self, value: &mut toml_edit::Value) {
+        use toml_edit::Value;
+        let scalar = match value {
+            Value::String(text) => std::borrow::Cow::Borrowed(text.value().as_str()),
+            Value::Integer(number) => number.display_repr(),
+            Value::Float(number) => number.display_repr(),
+            Value::Boolean(boolean) => boolean.display_repr(),
+            Value::Datetime(datetime) => datetime.display_repr(),
+            Value::Array(_) | Value::InlineTable(_) => {
+                visit_mut::visit_value_mut(self, value);
+                return;
+            }
+        };
+        let (redacted, count) = self.0.scrub(&scalar);
+        if count != 0 {
+            let mut replacement = Value::from(redacted);
+            std::mem::swap(replacement.decor_mut(), value.decor_mut());
+            *value = replacement;
+        }
     }
 }
 
@@ -325,7 +406,6 @@ pub fn collect(request: &Request) -> Bundle {
     // marked "not checked". A load failure is described without its text.
     let ctx = crate::doctor::build_ctx_for_bundle(Some(config_path.clone()));
     let report = crate::doctor::DoctorReport::collect_offline(&ctx);
-    let doctor_json = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into());
 
     // Config state drives the config member, the note and whether logs may
     // be read at all: an unparsed config's secrets cannot be read, so logs
@@ -334,7 +414,7 @@ pub fn collect(request: &Request) -> Bundle {
     let mut config_status = "included";
     let mut sources = Vec::new();
     let mut warnings = Vec::new();
-    let mut config_member: Option<String> = None;
+    let mut config_member = None;
     let mut secret_values = Vec::new();
     let mut allow_logs = true;
 
@@ -362,14 +442,7 @@ pub fn collect(request: &Request) -> Bundle {
                 config_status = "not_found";
                 allow_logs = true;
             } else {
-                let header = format!(
-                    "# pancetta support bundle: the configuration pancetta loads, with every secret replaced by \"<redacted>\".\n# Read from: {}\n\n",
-                    sources.join(", ")
-                );
-                match toml::to_string_pretty(&config.redacted()) {
-                    Ok(text) => config_member = Some(format!("{header}{text}")),
-                    Err(_) => config_member = None,
-                }
+                config_member = Some(config.redacted());
             }
         }
         Err(error) => {
@@ -397,8 +470,17 @@ pub fn collect(request: &Request) -> Bundle {
 
     let version_txt = version_txt(request, created_utc.clone());
     let (version_txt, _) = scrubber.scrub(&version_txt);
-    let (doctor_json, _) = scrubber.scrub(&doctor_json);
-    let config_toml = config_member.map(|text| scrubber.scrub(&text).0);
+    let doctor_json = scrubber.json(&report);
+    let config_toml = config_member.and_then(|config| {
+        let text = toml::to_string_pretty(&config).ok()?;
+        let mut document: toml_edit::DocumentMut = text.parse().ok()?;
+        TomlScrubber(&scrubber).visit_document_mut(&mut document);
+        let (heading, _) = scrubber.scrub(
+            "pancetta support bundle: the configuration pancetta loads, with every secret replaced by \"<redacted>\".",
+        );
+        let (source, _) = scrubber.scrub(&format!("Read from: {}", sources.join(", ")));
+        Some(format!("# {heading}\n# {}\n\n{document}", source.escape_debug()))
+    });
 
     let fixed_bytes: usize =
         version_txt.len() + doctor_json.len() + config_toml.as_ref().map_or(0, |text| text.len());
@@ -458,7 +540,8 @@ pub fn collect(request: &Request) -> Bundle {
 
     // The manifest is built last (it needs the other sizes) and passes
     // through the same redaction pass as every member.
-    let manifest_json = build_manifest_json(
+    let mut manifest_json = build_manifest_json(
+        &scrubber,
         &members,
         &report,
         created_utc.clone(),
@@ -474,7 +557,6 @@ pub fn collect(request: &Request) -> Bundle {
         request.max_total_bytes,
         request.max_log_age.as_secs() / 3600,
     );
-    let (mut manifest_json, _) = scrubber.scrub(&manifest_json);
 
     // The cap covers every member including the manifest itself: if the
     // sum is over, whole lines are cut from the front of the newest log
@@ -489,6 +571,7 @@ pub fn collect(request: &Request) -> Bundle {
                 break;
             }
             manifest_json = build_manifest_json(
+                &scrubber,
                 &members,
                 &report,
                 created_utc.clone(),
@@ -504,8 +587,6 @@ pub fn collect(request: &Request) -> Bundle {
                 request.max_total_bytes,
                 request.max_log_age.as_secs() / 3600,
             );
-            let (scrubbed, _) = scrubber.scrub(&manifest_json);
-            manifest_json = scrubbed;
         }
     }
 
@@ -543,6 +624,7 @@ fn member_total(members: &[Member]) -> usize {
 /// manifest's `files` list names every member except itself.
 #[allow(clippy::too_many_arguments)]
 fn build_manifest_json(
+    scrubber: &Scrubber,
     members: &[Member],
     report: &crate::doctor::DoctorReport,
     created_utc: String,
@@ -596,7 +678,7 @@ fn build_manifest_json(
             max_log_age_hours,
         },
     };
-    serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".into())
+    scrubber.json(&manifest)
 }
 
 /// Cut whole lines from the front of the newest log member until at least
@@ -784,19 +866,10 @@ fn collect_logs(
         // Redaction can grow the text past the budget: cut further from the
         // front, at a line boundary, keeping the newest lines.
         while text.len() > remaining {
-            match text.find('\n') {
-                Some(newline) if newline + 1 < text.len() => {
-                    text = text[newline + 1..].to_string();
-                }
-                _ => {
-                    // No line boundary left to cut at: fall back to a
-                    // char-boundary floor.
-                    let mut keep = remaining;
-                    while keep > 0 && !text.is_char_boundary(text.len() - keep) {
-                        keep -= 1;
-                    }
-                    text = text[text.len() - keep..].to_string();
-                }
+            if let Some((_, tail)) = text.split_once('\n') {
+                text = tail.to_string();
+            } else {
+                text.clear();
             }
             truncated = true;
         }
@@ -837,7 +910,8 @@ fn read_log_tail(path: &Path, budget: usize) -> Option<(Vec<u8>, bool)> {
     file.take(budget as u64).read_to_end(&mut buffer).ok()?;
     let slice = match buffer.iter().position(|byte| *byte == b'\n') {
         Some(newline) => buffer[newline + 1..].to_vec(),
-        None => buffer,
+        // Without a newline, the entire buffer could start inside a secret.
+        None => Vec::new(),
     };
     Some((slice, true))
 }

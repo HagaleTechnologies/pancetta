@@ -11,10 +11,10 @@
 #                      SHA-pinned actions;
 #   3. retirement   -- docs.yml and the five dead scripts are gone, with no
 #                      references left outside docs/ narrative;
-#   4. codeql       -- codeql.yml runs on pull_request, merge_group, push to
-#                      main and a weekly cron, analyses actions and rust, and
-#                      only its analyze job holds security-events: write
-#                      (PAN-556);
+#   4. codeql       -- codeql.yml runs on pull_request and push to main, a
+#                      weekly cron and workflow_dispatch but never merge_group
+#                      (PAN-641), analyses actions and rust, and only its
+#                      analyze job holds security-events: write (PAN-556);
 #   5. verifier     -- the actions-pins verifier, extracted textually from the
 #                      shipped supply-chain.yml, fails on an added mutable tag
 #                      (naming file:line), on an unchanged mutable tag under an
@@ -186,9 +186,15 @@ ruby -ryaml <<'RUBY' || struct_fail=1
   cq_on = cq['on'] || cq[true]
   raise 'codeql.yml has no `on:` block' unless cq_on.is_a?(Hash)
   check.call('codeql/triggers') do
-    %w[pull_request merge_group push schedule].each do |ev|
+    %w[pull_request push schedule workflow_dispatch].each do |ev|
       expect.call(cq_on.key?(ev), "codeql.yml on.#{ev} missing")
     end
+    # PAN-641: the queue lands the commit it tested, so the push run already
+    # analyses it for main; a merge_group run would only repeat that.
+    expect.call(!cq_on.key?('merge_group'),
+                'codeql.yml on.merge_group is present; the push to main already analyses the merged commit (PAN-641)')
+    expect.call(cq_on.dig('pull_request', 'branches') == ['main'],
+                "on.pull_request.branches is #{cq_on.dig('pull_request', 'branches').inspect}, want [\"main\"]")
     expect.call(cq_on.dig('push', 'branches') == ['main'],
                 "on.push.branches is #{cq_on.dig('push', 'branches').inspect}, want [\"main\"]")
     crons = Array(cq_on['schedule']).map { |e| e['cron'].to_s.split }
