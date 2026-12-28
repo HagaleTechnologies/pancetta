@@ -55,10 +55,11 @@ pub struct ConfigHotReload {
     validate_before_reload: bool,
     /// Backup of last known good configuration
     last_good_config: Arc<RwLock<Option<Config>>>,
-    /// PAN-601: the file name of the config symlink's current target. An
-    /// event naming it reloads too (see [`set_target_file`](Self::set_target_file)).
+    /// PAN-601: file names besides the config path's own whose events
+    /// reload too: the config symlink's current target, and whatever else
+    /// the caller names (see [`set_target_files`](Self::set_target_files)).
     /// A std lock: notify's callback that reads it is synchronous.
-    target_name: Arc<std::sync::RwLock<Option<OsString>>>,
+    target_names: Arc<std::sync::RwLock<Vec<OsString>>>,
 }
 
 impl ConfigHotReload {
@@ -104,7 +105,7 @@ impl ConfigHotReload {
             last_reload: Arc::new(RwLock::new(None)),
             validate_before_reload: true,
             last_good_config: Arc::new(RwLock::new(Some(config))),
-            target_name: Arc::new(std::sync::RwLock::new(None)),
+            target_names: Arc::new(std::sync::RwLock::new(Vec::new())),
         };
 
         Ok((manager, event_rx))
@@ -144,7 +145,7 @@ impl ConfigHotReload {
             self.set_target_file(&target);
         }
         let config_name = self.config_path.file_name().map(OsStr::to_os_string);
-        let target_name = self.target_name.clone();
+        let target_names = self.target_names.clone();
 
         // Capture the tokio runtime handle before entering the non-async callback
         let runtime_handle = tokio::runtime::Handle::current();
@@ -155,8 +156,9 @@ impl ConfigHotReload {
                 match result {
                     Ok(event) => {
                         let reload = {
-                            let target = target_name.read().unwrap_or_else(PoisonError::into_inner);
-                            Self::should_reload(&event, config_name.as_deref(), target.as_deref())
+                            let targets =
+                                target_names.read().unwrap_or_else(PoisonError::into_inner);
+                            Self::should_reload(&event, config_name.as_deref(), &targets)
                         };
                         if reload {
                             // Use tokio runtime to handle async operations
@@ -296,17 +298,30 @@ impl ConfigHotReload {
 
     /// Events naming `target`'s file name also reload (PAN-601): the config
     /// symlink's current target, which a save can name alone once the target
-    /// is replaced by rename. Replaces the previous target name.
+    /// is replaced by rename. Replaces the previously set names.
     pub fn set_target_file(&self, target: &Path) {
+        self.set_target_files([target]);
+    }
+
+    /// Events naming any of `files`' file names also reload (PAN-601), in
+    /// place of the previously set names: the config symlink's target, the
+    /// links its chain passes through, or other files whose change changes
+    /// what the configured path loads. Only events from a watched directory
+    /// arrive at all.
+    pub fn set_target_files<P: AsRef<Path>>(&self, files: impl IntoIterator<Item = P>) {
+        let names = files
+            .into_iter()
+            .filter_map(|file| file.as_ref().file_name().map(OsStr::to_os_string))
+            .collect();
         *self
-            .target_name
+            .target_names
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = target.file_name().map(OsStr::to_os_string);
+            .unwrap_or_else(PoisonError::into_inner) = names;
     }
 
     /// Also watch `path` (non-recursively) with the started watcher. A change
-    /// there to the config file, or to the file named by
-    /// [`set_target_file`](Self::set_target_file), triggers the same reload of
+    /// there to the config file, or to a file named by
+    /// [`set_target_files`](Self::set_target_files), triggers the same reload of
     /// the configured path. Used for the directory holding a symlinked config
     /// file's current target.
     pub fn watch_also(&mut self, path: impl AsRef<Path>) -> Result<()> {
@@ -399,7 +414,8 @@ impl ConfigHotReload {
     /// PAN-601: the parent-directory watch reports every file in that
     /// directory, so a write beside the config (a log redirected there) must
     /// not reload. The event must name a path whose file name is the
-    /// config's (`config_name`) or its symlink target's (`target_name`).
+    /// config's (`config_name`) or one of `target_names` (its symlink
+    /// target's, and the links of its symlink chain).
     /// File names, not full paths, are compared: macOS FSEvents reports
     /// canonical paths (`/private/var/...`) and a bare relative config name
     /// arrives as `./pancetta.toml`, while the watch was asked for neither.
@@ -408,7 +424,7 @@ impl ConfigHotReload {
     fn should_reload(
         event: &Event,
         config_name: Option<&OsStr>,
-        target_name: Option<&OsStr>,
+        target_names: &[OsString],
     ) -> bool {
         if !matches!(
             event.kind,
@@ -423,8 +439,9 @@ impl ConfigHotReload {
             return true;
         }
         event.paths.iter().any(|path| {
-            path.file_name()
-                .is_some_and(|name| name == config_name || Some(name) == target_name)
+            path.file_name().is_some_and(|name| {
+                name == config_name || target_names.iter().any(|target| target == name)
+            })
         })
     }
 
@@ -627,14 +644,14 @@ enabled = true
         ] {
             let event = Event::new(kind).add_path(path.clone());
             assert!(
-                ConfigHotReload::should_reload(&event, path.file_name(), None),
+                ConfigHotReload::should_reload(&event, path.file_name(), &[]),
                 "{kind:?}"
             );
         }
         assert!(!ConfigHotReload::should_reload(
             &Event::new(EventKind::Access(notify::event::AccessKind::Any)),
             path.file_name(),
-            None
+            &[]
         ));
     }
 

@@ -293,3 +293,203 @@ async fn without_config_a_lone_config_toml_is_the_target_and_reloads() {
     assert!(outcome.is_ok());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Codex review on #931: `pancetta.toml -> current.toml -> station-v1.toml`,
+/// all in the config's directory. Repointing `current.toml` by rename names
+/// only `current.toml` and touches neither the config's name nor the
+/// target's, so the links of the chain must be accepted too.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repointing_a_link_in_the_middle_of_the_symlink_chain_reloads() {
+    let root = temp_path("chain-link");
+    std::fs::create_dir_all(&root).unwrap();
+    let config = station("K1TEST");
+    std::fs::write(
+        root.join("station-v1.toml"),
+        toml::to_string(&config).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("station-v2.toml"),
+        toml::to_string(&station("K2TEST")).unwrap(),
+    )
+    .unwrap();
+    let current = root.join("current.toml");
+    std::os::unix::fs::symlink("station-v1.toml", &current).unwrap();
+    let link = root.join("pancetta.toml");
+    std::os::unix::fs::symlink("current.toml", &link).unwrap();
+    let (mut coordinator, _audit_tmp, mut rx) = watching(&config, &link).await;
+
+    let tmp = root.join(".current.toml.tmp");
+    let outcome = resave_until(
+        &mut rx,
+        |outcome| has_callsign(outcome, "K2TEST"),
+        || {
+            let _ = std::fs::remove_file(&tmp);
+            std::os::unix::fs::symlink("station-v2.toml", &tmp).unwrap();
+            std::fs::rename(&tmp, &current).unwrap();
+        },
+    )
+    .await;
+    coordinator.handle_config_reload(outcome).await;
+    assert_eq!(
+        coordinator.config_target_file,
+        Some(
+            std::fs::canonicalize(&root)
+                .unwrap()
+                .join("station-v2.toml")
+        )
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Codex review on #931: without `--config`, while the watched
+/// `pancetta.toml` is absent, creating a config file the merged loader reads
+/// from that directory reloads: first `config.json` where there was no
+/// config at all, then `config.toml`, which the loader prefers over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_config_creating_a_merged_config_file_reloads() {
+    let root = temp_path("merged-create");
+    std::fs::create_dir_all(&root).unwrap();
+    let config = station("K1TEST");
+    let (mut coordinator, _audit_tmp) = test_coordinator(config.clone()).await;
+    coordinator.set_config_reload_loader(merged_loader(vec![root.clone()]));
+    let watch_path = root.join("pancetta.toml");
+    coordinator.config_path = watch_path.clone();
+    coordinator.set_config_watch_path(watch_path);
+    coordinator
+        .start_config_reload_watcher_with_settle(Duration::from_millis(100))
+        .await
+        .unwrap();
+    let mut rx = coordinator
+        .config_reload_rx
+        .take()
+        .expect("watcher started");
+    assert_eq!(coordinator.config_target_file, None, "no config file yet");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    while rx.try_recv().is_ok() {}
+
+    let config_json = root.join("config.json");
+    let outcome = resave_until(
+        &mut rx,
+        |outcome| has_callsign(outcome, "K2TEST"),
+        || {
+            std::fs::write(
+                &config_json,
+                r#"{"station": {"callsign": "K2TEST", "grid_square": "FN42"}}"#,
+            )
+            .unwrap()
+        },
+    )
+    .await;
+    coordinator.handle_config_reload(outcome).await;
+    assert_eq!(
+        coordinator.config_target_file,
+        Some(std::fs::canonicalize(&config_json).unwrap())
+    );
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let config_toml = root.join("config.toml");
+    let outcome = resave_until(
+        &mut rx,
+        |outcome| has_callsign(outcome, "K3TEST"),
+        || {
+            std::fs::write(
+                &config_toml,
+                "[station]\ncallsign = \"K3TEST\"\ngrid_square = \"FN42\"\n",
+            )
+            .unwrap()
+        },
+    )
+    .await;
+    assert!(outcome.is_ok());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The dependency list names each link of the config's chain, and without
+/// `--config`, while `pancetta.toml` is absent, every merged candidate and
+/// the links of its own chain; with `--config`, or once `pancetta.toml`
+/// exists, no candidate.
+#[cfg(unix)]
+#[test]
+fn dependency_files_name_every_chain_link_and_the_merged_candidates() {
+    let root = temp_path("dependency-files");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("real.toml"), "").unwrap();
+    std::os::unix::fs::symlink("real.toml", root.join("current.toml")).unwrap();
+    std::os::unix::fs::symlink("current.toml", root.join("config.toml")).unwrap();
+    let path = root.join("pancetta.toml");
+    let names = |merged: bool| -> Vec<String> {
+        config_dependency_files(&path, None, merged)
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    };
+
+    let merged = names(true);
+    for name in [
+        "config.toml",
+        "current.toml",
+        "real.toml",
+        "pancetta.json",
+        "config.json",
+    ] {
+        assert!(merged.contains(&name.to_string()), "{name}: {merged:?}");
+    }
+    assert!(names(false).is_empty(), "--config: no merged candidate");
+
+    std::os::unix::fs::symlink("config.toml", &path).unwrap();
+    let chain = names(true);
+    assert!(
+        chain.contains(&"config.toml".to_string()) && chain.contains(&"current.toml".to_string()),
+        "the config's own chain: {chain:?}"
+    );
+    assert!(
+        !chain.contains(&"config.json".to_string()),
+        "pancetta.toml exists: no merged candidate: {chain:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Self-review on #931: `pancetta.toml -> current/station.toml`, with
+/// `current -> releases/v1` a directory link in the config's directory. A
+/// deploy repoints `current` by rename, which names only `current`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repointing_a_directory_link_on_the_way_to_the_config_reloads() {
+    let root = temp_path("dir-link");
+    let (v1, v2) = (root.join("releases/v1"), root.join("releases/v2"));
+    for d in [&v1, &v2] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let config = station("K1TEST");
+    std::fs::write(v1.join("station.toml"), toml::to_string(&config).unwrap()).unwrap();
+    std::fs::write(
+        v2.join("station.toml"),
+        toml::to_string(&station("K2TEST")).unwrap(),
+    )
+    .unwrap();
+    let current = root.join("current");
+    std::os::unix::fs::symlink("releases/v1", &current).unwrap();
+    let link = root.join("pancetta.toml");
+    std::os::unix::fs::symlink("current/station.toml", &link).unwrap();
+    let (mut coordinator, _audit_tmp, mut rx) = watching(&config, &link).await;
+
+    let tmp = root.join(".current.tmp");
+    let outcome = resave_until(
+        &mut rx,
+        |outcome| has_callsign(outcome, "K2TEST"),
+        || {
+            let _ = std::fs::remove_file(&tmp);
+            std::os::unix::fs::symlink("releases/v2", &tmp).unwrap();
+            std::fs::rename(&tmp, &current).unwrap();
+        },
+    )
+    .await;
+    coordinator.handle_config_reload(outcome).await;
+    assert_eq!(
+        coordinator.config_target_file,
+        Some(std::fs::canonicalize(&v2).unwrap().join("station.toml"))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

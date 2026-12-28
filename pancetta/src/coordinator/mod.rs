@@ -1092,7 +1092,8 @@ pub struct ApplicationCoordinator {
     config_target_dir: Option<PathBuf>,
     /// PAN-601: `config_watch_path`'s current symlink target file (the path
     /// itself, canonicalized, when it is not a symlink). The watcher reloads
-    /// on events naming this file or the config path's own file name.
+    /// on events naming this file, the config path's own file name, or
+    /// another file `config_dependency_files` lists.
     config_target_file: Option<PathBuf>,
     /// PAN-103: the watched file's non-fatal load warnings as last loaded.
     /// A reload shows only warnings not already in this list.

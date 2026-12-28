@@ -63,9 +63,10 @@ async fn reloaded(event_rx: &mut broadcast::Receiver<ConfigReloadEvent>, callsig
 #[test]
 fn should_reload_accepts_only_the_config_file_or_its_target() {
     let config_name = Some(OsStr::new("pancetta.toml"));
-    let target_name = Some(OsStr::new("station.toml"));
-    let accepts = |event: &Event, target: Option<&OsStr>| {
-        ConfigHotReload::should_reload(event, config_name, target)
+    let target_name: &[OsString] = &[OsString::from("station.toml")];
+    let none: &[OsString] = &[];
+    let accepts = |event: &Event, targets: &[OsString]| {
+        ConfigHotReload::should_reload(event, config_name, targets)
     };
     let reload_kinds = [
         EventKind::Create(CreateKind::File),
@@ -77,14 +78,24 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
     for kind in reload_kinds {
         for path in ["/x/pancetta.toml", "./pancetta.toml", "pancetta.toml"] {
             let event = Event::new(kind).add_path(PathBuf::from(path));
-            assert!(accepts(&event, None), "{kind:?} {path}");
+            assert!(accepts(&event, none), "{kind:?} {path}");
         }
         let target = Event::new(kind).add_path(PathBuf::from("/y/station.toml"));
         assert!(accepts(&target, target_name), "{kind:?} target");
         assert!(
-            !accepts(&target, None),
+            !accepts(&target, none),
             "{kind:?}: a target name is accepted only once set"
         );
+        // Every name set is accepted: a link in the middle of the config's
+        // symlink chain (Codex review on #931).
+        let chain: &[OsString] = &[
+            OsString::from("station.toml"),
+            OsString::from("current.toml"),
+        ];
+        let link = Event::new(kind).add_path(PathBuf::from("/x/current.toml"));
+        assert!(accepts(&link, chain), "{kind:?} chain link");
+        assert!(accepts(&target, chain), "{kind:?} chain target");
+        assert!(!accepts(&link, target_name), "{kind:?} link not set");
         for path in [
             "/x/out.log",
             "/x/.pancetta.toml.tmp",
@@ -95,11 +106,11 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
         }
         // notify reports some backends' events without a path: fail toward
         // reloading.
-        assert!(accepts(&Event::new(kind), None), "{kind:?} with no path");
+        assert!(accepts(&Event::new(kind), none), "{kind:?} with no path");
         // A config path with no file name keeps the old kind-only rule.
         let sibling = Event::new(kind).add_path(PathBuf::from("/x/out.log"));
         assert!(
-            ConfigHotReload::should_reload(&sibling, None, None),
+            ConfigHotReload::should_reload(&sibling, None, none),
             "{kind:?} with no config name"
         );
     }
@@ -130,7 +141,7 @@ fn should_reload_accepts_only_the_config_file_or_its_target() {
     ] {
         let event = Event::new(kind).add_path(PathBuf::from("/x/pancetta.toml"));
         assert!(!accepts(&event, target_name), "{kind:?}");
-        assert!(!accepts(&Event::new(kind), None), "{kind:?} with no path");
+        assert!(!accepts(&Event::new(kind), none), "{kind:?} with no path");
     }
 }
 

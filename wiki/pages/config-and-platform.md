@@ -76,7 +76,9 @@ beside `pancetta.toml` used to feed a reload loop. Names, not paths, because mac
 FSEvents reports canonical paths (`/private/var/...`) and a bare relative config
 arrives as `./pancetta.toml`. After a symlink target is replaced by rename, inotify
 names later saves only by the target's file name, so the coordinator keeps the
-target name current (`watch_config_target_dir` → `set_target_file`).
+accepted names current (`watch_config_target_dir` → `set_target_files`): the target,
+every link of the symlink chain (repointing a middle link names only that link), and,
+without `--config` while `pancetta.toml` is absent, the merged loader's other names.
 
 Second gotcha (PAN-90): **a new config struct needs container-level
 `#[serde(default)]` and a `Default` impl**, or `pancetta-config/tests/partial_tables.rs`

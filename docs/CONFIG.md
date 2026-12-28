@@ -1777,9 +1777,12 @@ from the TUI go to the file the symlink points to at the moment you save.
 The file's directory is watched even
 while the file does not exist, so creating it later is picked up too
 (when the directory itself does not exist, nothing is watched and every
-change needs a restart). Only a change to the config file, or to the file
-its symlink points to, starts a reload. Writes to other files in that
-directory, such as a log you redirect there, do not. A save is picked up within a few seconds. With
+change needs a restart). Only a change to the config file, to the file
+its symlink points to, or to a link of that symlink chain in the config's
+directory or its target's, starts a reload. Without `--config`, while
+`pancetta.toml` is absent, so does creating or saving `config.toml`,
+`pancetta.json` or `config.json` in its directory. Writes to other files
+in that directory, such as a log you redirect there, do not. A save is picked up within a few seconds. With
 `--config`, each save is compared with that file's previous content.
 Without `--config`, each save re-loads and validates every config file and
 `PANCETTA_*` environment variable the way startup does, and the merged

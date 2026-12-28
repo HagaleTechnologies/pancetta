@@ -567,6 +567,54 @@ fn merged_config_target(path: &Path) -> Option<PathBuf> {
         .and_then(|candidate| resolve_config_target(&candidate))
 }
 
+/// PAN-601: the files whose events reload the config besides `path` itself.
+/// `target` is the file `path` resolves to. Each link of `path`'s symlink
+/// chain counts too: repointing a link in the middle of the chain names
+/// only that link (Codex review on #931). Without `--config` (`merged`),
+/// while `path` does not exist, every name the merged loader tries in its
+/// directory counts, existing or not, with the links of each one's chain:
+/// creating one there changes what that directory contributes. A symlinked
+/// directory on the way to any of them counts too. Only events from a
+/// watched directory arrive.
+fn config_dependency_files(path: &Path, target: Option<&Path>, merged: bool) -> Vec<PathBuf> {
+    /// Linux's own limit on symlinks followed in one lookup.
+    const MAX_LINKS: usize = 40;
+    let mut files: Vec<PathBuf> = target.map(Path::to_path_buf).into_iter().collect();
+    let mut chains = vec![path.to_path_buf()];
+    if merged && !path.exists() {
+        if let Some(dir) = path.parent() {
+            chains.extend(MERGED_CONFIG_NAMES.iter().map(|name| dir.join(name)));
+        }
+    }
+    for mut file in chains {
+        if file != path {
+            files.push(file.clone());
+        }
+        for _ in 0..MAX_LINKS {
+            let Ok(link) = std::fs::read_link(&file) else {
+                break;
+            };
+            file = match file.parent() {
+                Some(link_dir) => link_dir.join(link),
+                None => link,
+            };
+            files.push(file.clone());
+        }
+    }
+    // A directory link on the way (`current -> releases/v1`) is repointed
+    // the same way, and its events name only itself (self-review on #931).
+    let mut dir_links = Vec::new();
+    for file in std::iter::once(path).chain(files.iter().map(PathBuf::as_path)) {
+        for dir in file.ancestors().skip(1) {
+            if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+                dir_links.push(dir.to_path_buf());
+            }
+        }
+    }
+    files.extend(dir_links);
+    files
+}
+
 /// Whether `path` exists (following symlinks), checked off the async runtime.
 async fn path_exists(path: PathBuf) -> bool {
     tokio::task::spawn_blocking(move || path.exists())
@@ -766,7 +814,8 @@ impl super::ApplicationCoordinator {
     /// after every reload, so edits to a target that a symlink repoint moved
     /// are still seen. The watcher accepts events naming the target file
     /// (PAN-601: once a target is replaced by rename, its saves name only the
-    /// target), and the target's directory is watched in place of the
+    /// target) or another of [`config_dependency_files`], and the target's
+    /// directory is watched in place of the
     /// previous target's directory. Returns `true` when the target file
     /// changed or it started watching a directory it did not watch before:
     /// an edit made there before now produced no accepted event. The config
@@ -778,14 +827,16 @@ impl super::ApplicationCoordinator {
         }
         let path = self.config_watch_path.clone();
         let merged = self.config_reload_loader.is_some();
-        let Ok(Some(target)) = tokio::task::spawn_blocking(move || {
-            resolve_config_target(&path).or_else(|| {
+        let Ok((target, dependencies)) = tokio::task::spawn_blocking(move || {
+            let target = resolve_config_target(&path).or_else(|| {
                 if merged {
                     merged_config_target(&path)
                 } else {
                     None
                 }
-            })
+            });
+            let dependencies = config_dependency_files(&path, target.as_deref(), merged);
+            (target, dependencies)
         })
         .await
         else {
@@ -794,11 +845,16 @@ impl super::ApplicationCoordinator {
         let Some(watcher) = self.config_reload_watcher.as_mut() else {
             return false;
         };
+        // Even with no target: without `--config`, creating a config file
+        // the merged loader reads must reload.
+        watcher.set_target_files(&dependencies);
+        let Some(target) = target else {
+            return false;
+        };
         // Before the directory check: a repoint within one directory
         // changes only the target's name.
         let target_changed = self.config_target_file.as_ref() != Some(&target);
         if target_changed {
-            watcher.set_target_file(&target);
             self.config_target_file = Some(target.clone());
         }
         let dir = target
