@@ -157,3 +157,19 @@ fn prior_quoted_subcommands_use_the_parsed_literal_value() {
     ));
     assert!(s.contains("else { $_.Extent.Text }"));
 }
+
+#[test]
+fn options_after_a_positional_still_offer_their_values() {
+    // `pancetta benchmark-decode recording.wav --format j`: the WAV path names no
+    // child, so the walker keeps the node and goes on reading options after it.
+    let s = script(Shell::Powershell, crate::Cli::command());
+    assert!(node(&s, "benchmark-decode")
+        .contains("@{ n = @('--format'); o = $false; v = @('text', 'json') }"));
+    assert!(!s.contains("{ break }"), "the walker stops at a positional");
+    let flag = s.find("if ($word.StartsWith('-')) {").unwrap();
+    let fixed = s.find("if ($positional) { continue }").unwrap();
+    let marks = s
+        .find("if ($child.Count -eq 0) { $positional = $true; continue }")
+        .unwrap();
+    assert!(flag < fixed && fixed < marks);
+}

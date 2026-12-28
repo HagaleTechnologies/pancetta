@@ -622,6 +622,7 @@ const POWERSHELL_WALKER: &str = r#"    $wordToComplete = [string]$wordToComplete
             else { $_.Extent.Text }
         })
     $valueOf = $null
+    $positional = $false
     for ($i = 0; $i -lt $prior.Count; $i++) {
         $word = $prior[$i]
         if ($word.StartsWith('-')) {
@@ -636,8 +637,11 @@ const POWERSHELL_WALKER: &str = r#"    $wordToComplete = [string]$wordToComplete
             }
             continue
         }
+        # A word that names no child is a positional. The node stays where it is,
+        # and later options still parse (`file.wav --format j` offers values).
+        if ($positional) { continue }
         $child = @($node.cmds | Where-Object { $_.n -eq $word })
-        if ($child.Count -eq 0) { break }
+        if ($child.Count -eq 0) { $positional = $true; continue }
         $node = $byPath[$child[0].p]
     }
     $ignoreCase = [System.StringComparison]::OrdinalIgnoreCase
