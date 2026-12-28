@@ -1777,8 +1777,15 @@ from the TUI go to the file the symlink points to at the moment you save.
 The file's directory is watched even
 while the file does not exist, so creating it later is picked up too
 (when the directory itself does not exist, nothing is watched and every
-change needs a restart). A save is picked up within a few seconds. With
-`--config`, each save is compared with that file's previous content.
+change needs a restart). Changes to the config file and its symlink target
+start a reload. In a watched directory, this includes changes to links in
+the chain and creation of the first missing directory on the target path.
+Without `--config`, while `pancetta.toml` is absent, creating or saving
+`config.toml`, `pancetta.json` or `config.json` in its directory also starts a
+reload. The watcher ignores events that name an unrelated file, such as a
+log beside the config, even if it shares the target's name. A save is picked
+up within a few seconds. With `--config`, each save is compared with that
+file's previous content.
 Without `--config`, each save re-loads and validates every config file and
 `PANCETTA_*` environment variable the way startup does, and the merged
 result is compared with the previous one: a setting a higher-priority file
