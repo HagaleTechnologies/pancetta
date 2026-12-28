@@ -2198,7 +2198,9 @@ nor closes a clock alert. `--replay` sends none. Health alerts share the
 three-failure pause and the webhook's `max_per_minute` with decode alerts;
 while every health target is paused, a due alert waits rather than being
 dropped, even if the fault clears meanwhile; its recovery then follows 60 s
-after that alert if the condition stays healthy. The webhook receives a
+after that alert if the condition stays healthy. Such a late alert's
+down_secs is how long the fault lasted, the same value its recovery reports;
+its message still says when the fault began. The webhook receives a
 health_alert JSON payload with condition, state (lost or recovered),
 down_secs, title and message; held over the cap, it keeps its type inside the
 decode_alert_summary. Messages come from a fixed table and never include
