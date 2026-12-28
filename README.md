@@ -288,7 +288,7 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 | Command | What it does |
 |---|---|
 | `pancetta --version` | Version, commit, build date and target, e.g. `pancetta 0.9.6 (50e5208 2026-11-18 x86_64-unknown-linux-gnu)`. Paste it into bug reports. |
-| `pancetta completions zsh` | Print a zsh completion script for every subcommand and flag ([Shell completions](#shell-completions)). |
+| `pancetta completions <shell>` | Print a completion script for zsh, bash or PowerShell for every subcommand and flag ([Shell completions](#shell-completions)). |
 | `pancetta` | Run the station (TUI). First run launches the setup wizard. |
 | `pancetta doctor [--json]` | Station prerequisites and fixes. Exit 0: ON-AIR READY; 1: DECODE-ONLY; 2: NOT CONFIGURED; 3: NOT READY. JSON includes all checks. |
 | `pancetta setup` | Interactive station/audio/rig/PTT wizard. Safe to re-run. |
@@ -311,9 +311,11 @@ One binary, several subcommands (`pancetta <cmd> --help` for details):
 
 ### Shell completions
 
-`pancetta completions zsh` prints a zsh completion script generated from the
+`pancetta completions <shell>` prints a completion script generated from the
 binary's own command line, so it always matches the installed version.
-Save it as `_pancetta` in a directory on your `fpath`:
+Supported shells: zsh, bash and PowerShell (fish is not supported).
+
+zsh: save it as `_pancetta` in a directory on your `fpath`:
 
     mkdir -p ~/.zfunc
     pancetta completions zsh > ~/.zfunc/_pancetta
@@ -322,7 +324,26 @@ Save it as `_pancetta` in a directory on your `fpath`:
     autoload -U compinit && compinit
 
 or add `source <(pancetta completions zsh)` to `~/.zshrc` after `compinit`.
-Regenerate the file after upgrading. Only zsh is supported for now.
+
+bash (Raspberry Pi OS, Debian, most Linux): add
+`source <(pancetta completions bash)` to `~/.bashrc`, or save the script where
+the bash-completion package loads it:
+
+    mkdir -p ~/.local/share/bash-completion/completions
+    pancetta completions bash > ~/.local/share/bash-completion/completions/pancetta
+
+bash completes subcommands, flags and flag values; it cannot show
+descriptions. zsh and PowerShell show the first sentence of each one.
+
+PowerShell (Windows PowerShell 5.1 and PowerShell 7+ on Windows 11): add one
+line to your profile that loads the script at startup, then open a new
+PowerShell window:
+
+    New-Item -Force -ItemType Directory (Split-Path $PROFILE) | Out-Null
+    Add-Content $PROFILE 'pancetta completions powershell | Out-String | Invoke-Expression'
+
+The PowerShell line and `source <(...)` always follow the installed version.
+Regenerate a saved zsh or bash file after upgrading.
 
 ### LoTW confirmations
 
