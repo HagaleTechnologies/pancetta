@@ -2,6 +2,35 @@
 
 [← Back to the README](../README.md)
 
+### Make a support bundle for a bug report
+
+`pancetta support-bundle --output pancetta-support.tar.gz` writes one
+owner-only `.tar.gz` (0600 on Linux and macOS; on Windows the file takes the
+folder's permissions) with everything a bug report needs:
+
+- `doctor.json` — an offline `pancetta doctor --json` report. The rows that
+  would use the network, audio devices or the rig say `not checked`; run
+  `pancetta doctor` at the station for those.
+- `config.toml` — the configuration pancetta loads, with every password,
+  token, API key, custom-service value, the webhook URL and the ntfy topic
+  replaced by `<redacted>`. An unset secret stays `""`.
+- `version.txt` — version, build profile, OS and data directory.
+- `logs/` — the `pancetta.log` files changed in the last 24 hours, at most
+  20 MiB in all, newest lines kept.
+- `manifest.json` — what is in the bundle, and what was left out and why.
+
+Redaction runs twice: the known secret fields are replaced, and then every
+loaded secret value is removed from every file, raw or escaped, together
+with your home directory path and its name. Your callsign, grid square,
+ClubLog email and service user names stay, because they help diagnose login
+and upload faults. If the config file cannot be parsed, its text and the
+logs are left out (the secrets in it could not be read), the manifest says
+so, and the command still exits 0. A secret is found only as written in the
+config or JSON-escaped: one that a log wrote base64- or URL-encoded is not
+found. Nothing is uploaded, an existing file is never replaced, and the
+command opens no network socket, audio device or rig. Look through the
+bundle before you attach it.
+
 ### pancetta exits at startup with `config file … failed to load`
 
 A config file pancetta found exists but does not parse (syntax error,

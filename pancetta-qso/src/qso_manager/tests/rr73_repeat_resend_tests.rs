@@ -110,7 +110,7 @@ async fn to_waiting_for_confirmation(
 ) -> (QsoId, Vec<QsoEvent>) {
     let id = if manual {
         manager
-            .start_cq_manual(FREQ, None, false, None)
+            .start_cq_manual(FREQ, None, false, None, None)
             .await
             .unwrap()
     } else {

@@ -1478,8 +1478,10 @@ impl ConfigSection for NetworkConfig {
 // cannot be classified by key name, so they print every key with every value
 // `<redacted>`. These newer impls destructure `Self` exhaustively, so a field
 // added later fails to compile until its Debug line is written.
+// PAN-568: the marker's single definition lives in [`crate::secrets`], so
+// the support bundle's field and value redaction use the same string.
 // ---------------------------------------------------------------------------
-const REDACTED: &str = "<redacted>";
+use crate::secrets::REDACTED;
 
 /// Debug view of a map that shows its keys, in sorted order for
 /// deterministic output, and prints every value as [`REDACTED`].

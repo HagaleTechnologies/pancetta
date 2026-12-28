@@ -28,6 +28,7 @@ mod completions;
 mod doctor;
 mod mic_access;
 mod responsibility;
+mod support_bundle;
 
 /// PAN-377: one build identity in the CLI, info and startup log.
 const VERSION_LINE: &str = concat!(
@@ -197,6 +198,18 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Write one redacted .tar.gz for a bug report: doctor report, config,
+    /// version and recent logs
+    ///
+    /// The bundle holds an offline `pancetta doctor --json` report, the
+    /// configuration pancetta loads with every password, token, API key,
+    /// custom-service value, the webhook URL and the ntfy topic replaced by
+    /// <redacted>, version details, the pancetta.log files changed in the
+    /// last 24 hours (at most 20 MiB in all) and a manifest. Those secret
+    /// values and your home directory are also removed from every file.
+    /// Nothing is uploaded and nothing else is written; an existing file is
+    /// never replaced.
+    SupportBundle(SupportBundleArgs),
     /// Test rig connection (serial port, CAT, PTT)
     TestRig(TestRigArgs),
     /// Export logged QSOs from your logbook (~/.pancetta/qsos.adi) to ADIF
@@ -253,6 +266,13 @@ struct CompletionsArgs {
     /// Shell to print the completion script for
     #[arg(value_enum)]
     shell: completions::Shell,
+}
+
+#[derive(Clone, Args)]
+struct SupportBundleArgs {
+    /// Where to write the bundle (.tar.gz). An existing file is never replaced
+    #[arg(short, long, value_name = "FILE")]
+    output: PathBuf,
 }
 
 #[derive(Clone, Args)]
@@ -509,6 +529,12 @@ fn main() -> Result<()> {
     // Completion output needs no logging, config, audio, or responsibility relaunch.
     if let Some(Commands::Completions(args)) = &cli.command {
         return completions_command(args);
+    }
+    // PAN-568: a support bundle writes only its output file, so it returns
+    // before logging (which would append to the logs it collects), the
+    // runtime, audio, the rig and the macOS relaunch.
+    if let Some(Commands::SupportBundle(args)) = &cli.command {
+        return support_bundle_command(args, &cli);
     }
     responsibility::prepare(opens_microphone(&cli, stub_audio_requested()));
     async_main(cli)
@@ -808,6 +834,9 @@ async fn handle_command(command: Commands, cli: &Cli) -> Result<()> {
         Commands::TrustClient(args) => trust_client_command(args, cli).await,
         Commands::UntrustClient(args) => untrust_client_command(args, cli).await,
         Commands::Completions(args) => completions_command(&args),
+        // PAN-568: `main()` returns before this arm is ever reached; a
+        // support bundle is dispatched in `main()`, before logging starts.
+        Commands::SupportBundle(args) => support_bundle_command(&args, cli),
     }
 }
 
@@ -3557,6 +3586,37 @@ async fn doctor_command(cli: &Cli, json: bool) -> Result<()> {
     if report.exit_code != 0 {
         std::process::exit(report.exit_code);
     }
+    Ok(())
+}
+
+/// `pancetta support-bundle` (PAN-568): collect the redacted bundle and
+/// write it. Never replaces an existing file; never uploads anything; opens
+/// no network socket, rigctld connection, audio device or instance lock,
+/// and returns before logging starts, so it does not append to the logs it
+/// collects.
+fn support_bundle_command(args: &SupportBundleArgs, cli: &Cli) -> Result<()> {
+    let output = &args.output;
+    if output.symlink_metadata().is_ok() {
+        anyhow::bail!(
+            "{} already exists; support-bundle never replaces a file. Choose another --output path.",
+            output.display()
+        );
+    }
+    let effective = load_config_report(cli);
+    let home = dirs::home_dir().or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+    let request = support_bundle::Request {
+        data_dir: pancetta_core::data_dir::current(),
+        config_override: cli.config.clone(),
+        effective,
+        home,
+        now: std::time::SystemTime::now(),
+        version_line: VERSION_LINE.to_string(),
+        max_total_bytes: support_bundle::MAX_TOTAL_BYTES,
+        max_log_age: support_bundle::MAX_LOG_AGE,
+    };
+    let bundle = support_bundle::collect(&request);
+    support_bundle::write(output, &bundle)?;
+    print!("{}", support_bundle::summary(&bundle, output));
     Ok(())
 }
 

@@ -329,6 +329,7 @@ async fn remote_stop_cq_cancels_the_cq_before_its_next_tx() {
         tx_parity: None,
         remote_origin: true,
         remote_client_key_id: Some("client-a".to_string()),
+        cq_modifier: None,
     })
     .await;
     let tx = collect_until(&h.tx, |m| {

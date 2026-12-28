@@ -107,7 +107,7 @@ enum Close {
 
 async fn start(manager: &QsoManager, manual: bool) -> QsoId {
     if manual {
-        manager.start_cq_manual(FREQ, None, false, None).await
+        manager.start_cq_manual(FREQ, None, false, None, None).await
     } else {
         manager.start_cq(FREQ, None, false, None).await
     }

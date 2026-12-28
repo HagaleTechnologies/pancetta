@@ -42,6 +42,7 @@ fn sample_progress(callsign: &str) -> QsoProgress {
         state_history: vec![],
         messages: vec![],
         metadata: QsoMetadata {
+            cq_modifier: None,
             qso_id: uuid::Uuid::new_v4(),
             our_callsign: "W1ABC".to_string(),
             their_callsign: Some(callsign.to_string()),

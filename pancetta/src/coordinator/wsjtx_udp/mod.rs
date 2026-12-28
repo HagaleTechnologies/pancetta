@@ -2264,6 +2264,7 @@ mod qso_logged_tests {
             .checked_add(SignedDuration::from_millis(789))
             .unwrap();
         QsoMetadata {
+            cq_modifier: None,
             qso_id: pancetta_qso::QsoId::new_v4(),
             our_callsign: "K5ARH".to_string(),
             their_callsign: Some("K1ABC".to_string()),

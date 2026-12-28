@@ -6,7 +6,9 @@
 //! mock rig (the fixture of `pan272_ptt_off_watchdog_tests`).
 
 use super::*;
-use crate::coordinator::tui_relay::{manual_ptt_feedback, manual_ptt_toggle, ManualPttPress};
+use crate::coordinator::tui_relay::{
+    emergency_stop, manual_ptt_feedback, manual_ptt_toggle, ManualPttPress, TxPolicyCmdCtx,
+};
 use crate::coordinator::tx_indicator::TxIndicator;
 use crate::message_bus::SendIfOutcome;
 use pancetta_config::Config;
@@ -233,6 +235,50 @@ async fn toggle_after_the_watchdog_keys_the_rig() {
         "after the watchdog, one press keys the rig"
     );
     assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+/// PAN-650: Shift+Q during a manual `p` key-down returns the rig to receive
+/// at once, through the real Hamlib loop, instead of leaving it keyed until
+/// the 14 s PTT safety watchdog forces it off.
+#[tokio::test]
+async fn emergency_stop_unkeys_a_manual_key_down() {
+    let s = start().await;
+    let c = &s.coordinator;
+    let gate = tokio::sync::Mutex::new(());
+    assert_eq!(
+        press(c, &gate, &c.abort_current_tx).await,
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued)
+    );
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    let ctx = TxPolicyCmdCtx {
+        bus: c.message_bus.clone(),
+        display_feed_enabled: Arc::new(AtomicBool::new(false)),
+        tx_policy: c.tx_policy.clone(),
+        abort_current_tx: c.abort_current_tx.clone(),
+        tx_halt: c.tx_halt_handles(),
+        ptt_active: c.ptt_active.clone(),
+        cq_active: Arc::new(AtomicBool::new(false)),
+        tune_until: Arc::new(tokio::sync::RwLock::new(None)),
+        calibration_until: Arc::new(tokio::sync::RwLock::new(None)),
+        tui_msg_tx: crossbeam_channel::bounded(1000).0,
+    };
+    emergency_stop(&ctx).await;
+
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(1)).await,
+        "Shift+Q must unkey a manual key-down at once, not after the watchdog"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "the acknowledged PTT-off clears the keyed level"
+    );
+    assert_eq!(
+        pancetta_core::TxPolicy::from_u8(c.tx_policy.load(Ordering::Acquire)),
+        pancetta_core::TxPolicy::Disabled
+    );
+    assert!(c.abort_current_tx.load(Ordering::Acquire));
     c.shutdown_signal.store(true, Ordering::Release);
 }
 
