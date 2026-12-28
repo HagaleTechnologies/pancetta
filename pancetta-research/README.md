@@ -213,6 +213,8 @@ cargo run --release -p pancetta-research --bin decimation-ab \
     -- --manifest /data/pan320/captures.json --output /tmp/pan320-result.json
 ```
 
+The report includes per-condition and aggregate count and paired SNR blocks.
+
 The manifest is a v1 JSON listing one capture per condition (quiet, busy,
 tx_desense): path (relative to the manifest), sha256, condition and
 lead_seconds (0.5 or 1.0). Captures are 48 kHz PCM16 WAVs of exactly

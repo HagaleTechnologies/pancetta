@@ -182,6 +182,19 @@ pub(crate) fn placement_snapshot_to_event(
 /// not relevant to remote clients.
 pub(crate) fn server_event_from_bus(msg: &MessageType) -> Option<ServerEvent> {
     match msg {
+        MessageType::QsoEnded {
+            qso_id,
+            their_callsign,
+            outcome,
+            reason,
+            at,
+        } => Some(ServerEvent::QsoEnded {
+            qso_id: qso_id.clone(),
+            their_callsign: their_callsign.clone(),
+            outcome: *outcome,
+            reason: reason.clone(),
+            at: *at,
+        }),
         MessageType::QsoUploadState {
             qso_id,
             destination,
@@ -255,6 +268,28 @@ mod tests {
                 state: pancetta_protocol::QsoLoggedState::Uploaded,
                 remote_id: Some("remote-1".into()),
                 at,
+            })
+        );
+    }
+
+    #[test]
+    fn qso_ended_translates_to_server_event() {
+        let at = UtcTimestamp::now();
+        let msg = MessageType::QsoEnded {
+            qso_id: "q1".into(),
+            their_callsign: "K1ABC".into(),
+            outcome: pancetta_protocol::QsoEndedOutcome::Failed,
+            reason: Some("ProtocolError".into()),
+            at,
+        };
+        assert_eq!(
+            server_event_from_bus(&msg),
+            Some(ServerEvent::QsoEnded {
+                qso_id: "q1".into(),
+                their_callsign: "K1ABC".into(),
+                outcome: pancetta_protocol::QsoEndedOutcome::Failed,
+                reason: Some("ProtocolError".into()),
+                at
             })
         );
     }

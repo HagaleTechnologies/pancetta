@@ -47,6 +47,7 @@ mod ptt_line;
 pub use ptt_line::{open_serial_rts_port, ptt_route, resolves_to_cat_port, PttRoute, RigctldPtt};
 mod qrz_lookup;
 mod qso;
+mod qso_ended;
 mod qso_logged;
 mod service_notify;
 #[doc(hidden)]
