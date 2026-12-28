@@ -41,6 +41,8 @@ pub enum Scope {
     RigBookmarkList,
     RigForm,
     WatchlistModal,
+    /// The `Shift+E` never-call entry modal (PAN-589).
+    NeverCallModal,
     FreqModal,
     OffsetModal,
     /// The Band Activity filter-text prompt (PAN-566).
@@ -65,6 +67,7 @@ pub struct ScopeFlags {
     pub rig_naming_bookmark: bool,
     pub rig_bookmark_list: bool,
     pub watchlist: bool,
+    pub never_call: bool,
     pub freq: bool,
     pub offset: bool,
     pub band_filter_prompt: bool,
@@ -77,7 +80,7 @@ pub struct ScopeFlags {
 }
 
 impl Scope {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Global,
         Self::OutOfBandAck,
         Self::QuitConfirm,
@@ -87,6 +90,7 @@ impl Scope {
         Self::RigBookmarkList,
         Self::RigForm,
         Self::WatchlistModal,
+        Self::NeverCallModal,
         Self::FreqModal,
         Self::OffsetModal,
         Self::BandFilterPrompt,
@@ -123,6 +127,9 @@ impl Scope {
         if f.watchlist {
             return Self::WatchlistModal;
         }
+        if f.never_call {
+            return Self::NeverCallModal;
+        }
         if f.freq {
             return Self::FreqModal;
         }
@@ -156,7 +163,7 @@ impl Scope {
         match self {
             Self::RigBookmarkName | Self::BandFilterPrompt => TextEntry::NonControl,
             Self::RigForm => TextEntry::NonControlInModelField,
-            Self::WatchlistModal | Self::Compose => TextEntry::AnyChar,
+            Self::WatchlistModal | Self::NeverCallModal | Self::Compose => TextEntry::AnyChar,
             Self::FreqModal => TextEntry::DigitOrDot,
             Self::OffsetModal => TextEntry::Digit,
             _ => TextEntry::None,
@@ -178,6 +185,7 @@ impl Scope {
             Self::RigBookmarkName => Some(Action::BookmarkNameChar(c)),
             Self::RigForm => Some(Action::RigModelChar(c)),
             Self::WatchlistModal => Some(Action::WatchlistChar(c)),
+            Self::NeverCallModal => Some(Action::NeverCallChar(c)),
             Self::FreqModal => Some(Action::FreqModalChar(c)),
             Self::OffsetModal => Some(Action::OffsetModalChar(c)),
             Self::BandFilterPrompt => Some(Action::BandFilterChar(c)),
@@ -348,6 +356,7 @@ impl KeyContext {
                 rig_naming_bookmark: app.rig_selection.naming_bookmark,
                 rig_bookmark_list: app.rig_selection.bookmark_overlay_visible,
                 watchlist: app.watchlist_modal.visible,
+                never_call: app.never_call_modal.visible,
                 freq: app.freq_modal.visible,
                 offset: app.offset_modal.visible,
                 band_filter_prompt: app.band_filter_prompt.visible,
@@ -599,6 +608,20 @@ pub const MODAL_BINDINGS: &[Chord] = &[
         Mods::Any,
         When::Always,
         Action::SubmitWatchlist,
+    ),
+    ch(
+        Scope::NeverCallModal,
+        KeyCode::Backspace,
+        Mods::Any,
+        When::Always,
+        Action::NeverCallBackspace,
+    ),
+    ch(
+        Scope::NeverCallModal,
+        KeyCode::Enter,
+        Mods::Any,
+        When::Always,
+        Action::SubmitNeverCall,
     ),
     ch(
         Scope::FreqModal,
@@ -884,6 +907,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         Category::QsoOperation,
         false,
         &[main_no_ctrl_alt(c('W'), Action::OpenWatchlistModal)],
+    ),
+    kb(
+        "Shift+E",
+        "Never call: add focused/typed callsign or prefix* (persists; marks listed rows)",
+        Category::QsoOperation,
+        false,
+        &[main_no_ctrl_alt(c('E'), Action::OpenNeverCallModal)],
     ),
     kb(
         "?",
@@ -1695,6 +1725,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 Action::CloseWatchlistModal,
             ),
             ch(
+                Scope::NeverCallModal,
+                KeyCode::Esc,
+                Mods::Any,
+                When::Always,
+                Action::CloseNeverCallModal,
+            ),
+            ch(
                 Scope::FreqModal,
                 KeyCode::Esc,
                 Mods::Any,
@@ -1886,7 +1923,7 @@ mod tests {
 
     #[test]
     fn scope_precedence_matches_the_legacy_if_chain() {
-        for mask in 0u32..(1 << 17) {
+        for mask in 0u32..(1 << 18) {
             let bit = |n: u32| mask & (1u32 << n) != 0u32;
             let f = ScopeFlags {
                 out_of_band_ack: bit(0),
@@ -1906,6 +1943,7 @@ mod tests {
                 why: bit(14),
                 band_filter_prompt: bit(15),
                 heard_by: bit(16),
+                never_call: bit(17),
             };
             let rig = if bit(5) {
                 Scope::RigBookmarkName
@@ -1921,6 +1959,7 @@ mod tests {
                 (bit(3), Scope::DevicePicker),
                 (bit(4), rig),
                 (bit(7), Scope::WatchlistModal),
+                (bit(17), Scope::NeverCallModal),
                 (bit(8), Scope::FreqModal),
                 (bit(9), Scope::OffsetModal),
                 (bit(15), Scope::BandFilterPrompt),
@@ -2129,7 +2168,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 55);
+        assert_eq!(KEYBINDINGS.len(), 56);
     }
 
     #[test]

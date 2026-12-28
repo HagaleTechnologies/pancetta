@@ -20,6 +20,7 @@ empty/band | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pance
 empty/band | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 empty/band | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/band | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/band | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -90,6 +91,7 @@ empty/qso | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancet
 empty/qso | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 empty/qso | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/qso | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/qso | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/qso | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/qso | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/qso | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -160,6 +162,7 @@ empty/callers | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pa
 empty/callers | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 empty/callers | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/callers | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/callers | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/callers | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/callers | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/callers | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -230,6 +233,7 @@ empty/dx | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancett
 empty/dx | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 empty/dx | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/dx | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/dx | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/dx | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/dx | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/dx | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "No DX station selected for Hound"
@@ -300,6 +304,7 @@ empty/placement | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "
 empty/placement | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 empty/placement | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/placement | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/placement | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/placement | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/placement | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/placement | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -368,6 +373,7 @@ empty/waterfall | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "
 empty/waterfall | Char('B') | none,shift | cmds=["SetWaterfallPalette { palette: Viridis }"]; status_message: "Pancetta TUI Ready" -> "Waterfall palette: viridis"; waterfall_palette: Classic -> Viridis
 empty/waterfall | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 empty/waterfall | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true
+empty/waterfall | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 empty/waterfall | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/waterfall | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/waterfall | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -438,6 +444,7 @@ rich/band | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancet
 rich/band | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -509,6 +516,7 @@ rich/qso | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancett
 rich/qso | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/qso | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/qso | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/qso | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "W1AW" }
 rich/qso | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/qso | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/qso | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -580,6 +588,7 @@ rich/callers | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pan
 rich/callers | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/callers | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/callers | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/callers | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/callers | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -651,6 +660,7 @@ rich/dx | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta
 rich/dx | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/dx | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/dx | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/dx | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "VK9XX" }
 rich/dx | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/dx | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/dx | Char('H') | none,shift | cmds=["EngageHound { callsign: \"VK9XX\", fox_freq: 750, dx_parity: Some(Even), fox_grid: Some(\"QH30\") }"]; status_message: "Pancetta TUI Ready" -> "Hound: engaging VK9XX as Fox..."
@@ -722,6 +732,7 @@ rich/placement | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "P
 rich/placement | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/placement | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/placement | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/placement | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/placement | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/placement | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/placement | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -792,6 +803,7 @@ rich/waterfall | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: "P
 rich/waterfall | Char('B') | none,shift | cmds=["SetWaterfallPalette { palette: Viridis }"]; status_message: "Pancetta TUI Ready" -> "Waterfall palette: viridis"; waterfall_palette: Classic -> Viridis
 rich/waterfall | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/waterfall | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/waterfall | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "" }
 rich/waterfall | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/waterfall | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/waterfall | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -863,6 +875,7 @@ rich/band/ext-off-band | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_mes
 rich/band/ext-off-band | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/ext-off-band | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band/ext-off-band | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/ext-off-band | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/ext-off-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/ext-off-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/ext-off-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -934,6 +947,7 @@ rich/callers/ext-off-band | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_
 rich/callers/ext-off-band | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/callers/ext-off-band | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/callers/ext-off-band | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/callers/ext-off-band | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/callers/ext-off-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers/ext-off-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers/ext-off-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1005,6 +1019,7 @@ rich/callers/ext-on-band | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_m
 rich/callers/ext-on-band | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/callers/ext-on-band | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/callers/ext-on-band | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/callers/ext-on-band | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/callers/ext-on-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers/ext-on-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers/ext-on-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1076,6 +1091,7 @@ rich/band/zoomed | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message: 
 rich/band/zoomed | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/zoomed | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band/zoomed | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/zoomed | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/zoomed | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/zoomed | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/zoomed | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1148,6 +1164,7 @@ rich/band/stopped | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message:
 rich/band/stopped | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/stopped | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band/stopped | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/stopped | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/stopped | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/stopped | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/stopped | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1220,6 +1237,7 @@ rich/band/zoomed+stopped | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_m
 rich/band/zoomed+stopped | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/zoomed+stopped | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band/zoomed+stopped | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/zoomed+stopped | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/zoomed+stopped | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/zoomed+stopped | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/zoomed+stopped | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1292,6 +1310,7 @@ rich/band/tx-disabled | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_mess
 rich/band/tx-disabled | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/tx-disabled | Char('C') | none,shift | status_message: "Pancetta TUI Ready" -> "Can't calibrate — TX is DISABLED (press g to re-enable)"
 rich/band/tx-disabled | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/tx-disabled | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/tx-disabled | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/tx-disabled | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/tx-disabled | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1363,6 +1382,7 @@ rich/band/tx-disabled+transmitting | Char('?') | none,shift,ctrl,alt,ctrl+shift 
 rich/band/tx-disabled+transmitting | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/tx-disabled+transmitting | Char('C') | none,shift | status_message: "Pancetta TUI Ready" -> "Can't calibrate — TX is DISABLED (press g to re-enable)"
 rich/band/tx-disabled+transmitting | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/tx-disabled+transmitting | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/tx-disabled+transmitting | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/tx-disabled+transmitting | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/tx-disabled+transmitting | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -1434,6 +1454,7 @@ rich/band/filtered | Char('?') | none,shift,ctrl,alt,ctrl+shift | status_message
 rich/band/filtered | Char('B') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
 rich/band/filtered | Char('C') | none,shift | cmds=["StartDriveCalibration"]
 rich/band/filtered | Char('D') | none,shift,ctrl,alt,ctrl+shift | show_diagnostics: false -> true; diagnostics_scroll: 0 -> 1
+rich/band/filtered | Char('E') | none,shift | never_call_modal: OffsetModalState { visible: false, buffer: "" } -> OffsetModalState { visible: true, buffer: "G8KHF" }
 rich/band/filtered | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/filtered | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/filtered | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
@@ -2200,6 +2221,201 @@ empty/watchlist | Char('}') | none,shift,ctrl,alt,ctrl+shift | watchlist_modal: 
 empty/watchlist | Char('~') | none,shift,ctrl,alt,ctrl+shift | watchlist_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "~" }
 empty/watchlist | Enter | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Enter a callsign to watch"
 empty/watchlist | Esc | none,shift,ctrl,alt,ctrl+shift | watchlist_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: false, buffer: "" }
+rich/never-call | Char(' ') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC " }
+rich/never-call | Char('!') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC!" }
+rich/never-call | Char('"') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC\"" }
+rich/never-call | Char('#') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC#" }
+rich/never-call | Char('$') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC$" }
+rich/never-call | Char('%') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC%" }
+rich/never-call | Char('&') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC&" }
+rich/never-call | Char('\'') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC'" }
+rich/never-call | Char('(') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC(" }
+rich/never-call | Char(')') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC)" }
+rich/never-call | Char('*') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC*" }
+rich/never-call | Char('+') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC+" }
+rich/never-call | Char(',') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC," }
+rich/never-call | Char('-') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC-" }
+rich/never-call | Char('.') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC." }
+rich/never-call | Char('/') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC/" }
+rich/never-call | Char('0') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC0" }
+rich/never-call | Char('1') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC1" }
+rich/never-call | Char('2') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC2" }
+rich/never-call | Char('3') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC3" }
+rich/never-call | Char('4') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC4" }
+rich/never-call | Char('5') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC5" }
+rich/never-call | Char('6') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC6" }
+rich/never-call | Char('7') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC7" }
+rich/never-call | Char('8') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC8" }
+rich/never-call | Char('9') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC9" }
+rich/never-call | Char(':') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC:" }
+rich/never-call | Char(';') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC;" }
+rich/never-call | Char('<') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC<" }
+rich/never-call | Char('=') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC=" }
+rich/never-call | Char('>') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC>" }
+rich/never-call | Char('?') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC?" }
+rich/never-call | Char('@') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC@" }
+rich/never-call | Char('A') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCA" }
+rich/never-call | Char('B') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCB" }
+rich/never-call | Char('C') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCC" }
+rich/never-call | Char('D') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCD" }
+rich/never-call | Char('E') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCE" }
+rich/never-call | Char('F') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCF" }
+rich/never-call | Char('G') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCG" }
+rich/never-call | Char('H') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCH" }
+rich/never-call | Char('I') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCI" }
+rich/never-call | Char('J') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCJ" }
+rich/never-call | Char('K') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCK" }
+rich/never-call | Char('L') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCL" }
+rich/never-call | Char('M') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCM" }
+rich/never-call | Char('N') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCN" }
+rich/never-call | Char('O') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCO" }
+rich/never-call | Char('P') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCP" }
+rich/never-call | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
+rich/never-call | Char('R') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCR" }
+rich/never-call | Char('S') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCS" }
+rich/never-call | Char('T') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCT" }
+rich/never-call | Char('U') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCU" }
+rich/never-call | Char('V') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCV" }
+rich/never-call | Char('W') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCW" }
+rich/never-call | Char('X') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCX" }
+rich/never-call | Char('Y') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCY" }
+rich/never-call | Char('Z') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCZ" }
+rich/never-call | Char('[') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC[" }
+rich/never-call | Char('\\') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC\\" }
+rich/never-call | Char(']') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC]" }
+rich/never-call | Char('^') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC^" }
+rich/never-call | Char('_') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC_" }
+rich/never-call | Char('`') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC`" }
+rich/never-call | Char('a') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCa" }
+rich/never-call | Char('b') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCb" }
+rich/never-call | Char('c') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCc" }
+rich/never-call | Char('d') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCd" }
+rich/never-call | Char('e') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCe" }
+rich/never-call | Char('f') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCf" }
+rich/never-call | Char('g') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCg" }
+rich/never-call | Char('h') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCh" }
+rich/never-call | Char('i') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCi" }
+rich/never-call | Char('j') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCj" }
+rich/never-call | Char('k') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCk" }
+rich/never-call | Char('l') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCl" }
+rich/never-call | Char('m') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCm" }
+rich/never-call | Char('n') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCn" }
+rich/never-call | Char('o') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCo" }
+rich/never-call | Char('p') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCp" }
+rich/never-call | Char('q') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCq" }
+rich/never-call | Char('r') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCr" }
+rich/never-call | Char('s') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCs" }
+rich/never-call | Char('t') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCt" }
+rich/never-call | Char('u') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCu" }
+rich/never-call | Char('v') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCv" }
+rich/never-call | Char('w') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCw" }
+rich/never-call | Char('x') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCx" }
+rich/never-call | Char('y') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCy" }
+rich/never-call | Char('z') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABCz" }
+rich/never-call | Char('{') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC{" }
+rich/never-call | Char('|') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC|" }
+rich/never-call | Char('}') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC}" }
+rich/never-call | Char('~') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1ABC~" }
+rich/never-call | Enter | none,shift,ctrl,alt,ctrl+shift | cmds=["NeverCallAdd { entry: \"K1ABC\" }"]; status_message: "Pancetta TUI Ready" -> "K1ABC added to the never-call list"; never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: false, buffer: "K1ABC" }
+rich/never-call | Esc | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: false, buffer: "K1ABC" }
+rich/never-call | Backspace | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "K1ABC" } -> OffsetModalState { visible: true, buffer: "K1AB" }
+empty/never-call | Char(' ') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: " " }
+empty/never-call | Char('!') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "!" }
+empty/never-call | Char('"') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "\"" }
+empty/never-call | Char('#') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "#" }
+empty/never-call | Char('$') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "$" }
+empty/never-call | Char('%') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "%" }
+empty/never-call | Char('&') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "&" }
+empty/never-call | Char('\'') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "'" }
+empty/never-call | Char('(') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "(" }
+empty/never-call | Char(')') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: ")" }
+empty/never-call | Char('*') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "*" }
+empty/never-call | Char('+') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "+" }
+empty/never-call | Char(',') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "," }
+empty/never-call | Char('-') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "-" }
+empty/never-call | Char('.') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "." }
+empty/never-call | Char('/') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "/" }
+empty/never-call | Char('0') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "0" }
+empty/never-call | Char('1') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "1" }
+empty/never-call | Char('2') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "2" }
+empty/never-call | Char('3') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "3" }
+empty/never-call | Char('4') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "4" }
+empty/never-call | Char('5') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "5" }
+empty/never-call | Char('6') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "6" }
+empty/never-call | Char('7') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "7" }
+empty/never-call | Char('8') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "8" }
+empty/never-call | Char('9') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "9" }
+empty/never-call | Char(':') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: ":" }
+empty/never-call | Char(';') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: ";" }
+empty/never-call | Char('<') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "<" }
+empty/never-call | Char('=') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "=" }
+empty/never-call | Char('>') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: ">" }
+empty/never-call | Char('?') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "?" }
+empty/never-call | Char('@') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "@" }
+empty/never-call | Char('A') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "A" }
+empty/never-call | Char('B') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "B" }
+empty/never-call | Char('C') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "C" }
+empty/never-call | Char('D') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "D" }
+empty/never-call | Char('E') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "E" }
+empty/never-call | Char('F') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "F" }
+empty/never-call | Char('G') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "G" }
+empty/never-call | Char('H') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "H" }
+empty/never-call | Char('I') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "I" }
+empty/never-call | Char('J') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "J" }
+empty/never-call | Char('K') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "K" }
+empty/never-call | Char('L') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "L" }
+empty/never-call | Char('M') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "M" }
+empty/never-call | Char('N') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "N" }
+empty/never-call | Char('O') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "O" }
+empty/never-call | Char('P') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "P" }
+empty/never-call | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
+empty/never-call | Char('R') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "R" }
+empty/never-call | Char('S') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "S" }
+empty/never-call | Char('T') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "T" }
+empty/never-call | Char('U') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "U" }
+empty/never-call | Char('V') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "V" }
+empty/never-call | Char('W') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "W" }
+empty/never-call | Char('X') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "X" }
+empty/never-call | Char('Y') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "Y" }
+empty/never-call | Char('Z') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "Z" }
+empty/never-call | Char('[') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "[" }
+empty/never-call | Char('\\') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "\\" }
+empty/never-call | Char(']') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "]" }
+empty/never-call | Char('^') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "^" }
+empty/never-call | Char('_') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "_" }
+empty/never-call | Char('`') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "`" }
+empty/never-call | Char('a') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "a" }
+empty/never-call | Char('b') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "b" }
+empty/never-call | Char('c') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "c" }
+empty/never-call | Char('d') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "d" }
+empty/never-call | Char('e') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "e" }
+empty/never-call | Char('f') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "f" }
+empty/never-call | Char('g') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "g" }
+empty/never-call | Char('h') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "h" }
+empty/never-call | Char('i') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "i" }
+empty/never-call | Char('j') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "j" }
+empty/never-call | Char('k') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "k" }
+empty/never-call | Char('l') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "l" }
+empty/never-call | Char('m') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "m" }
+empty/never-call | Char('n') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "n" }
+empty/never-call | Char('o') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "o" }
+empty/never-call | Char('p') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "p" }
+empty/never-call | Char('q') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "q" }
+empty/never-call | Char('r') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "r" }
+empty/never-call | Char('s') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "s" }
+empty/never-call | Char('t') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "t" }
+empty/never-call | Char('u') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "u" }
+empty/never-call | Char('v') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "v" }
+empty/never-call | Char('w') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "w" }
+empty/never-call | Char('x') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "x" }
+empty/never-call | Char('y') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "y" }
+empty/never-call | Char('z') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "z" }
+empty/never-call | Char('{') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "{" }
+empty/never-call | Char('|') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "|" }
+empty/never-call | Char('}') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "}" }
+empty/never-call | Char('~') | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: true, buffer: "~" }
+empty/never-call | Enter | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Enter a callsign or prefix* to never call"
+empty/never-call | Esc | none,shift,ctrl,alt,ctrl+shift | never_call_modal: OffsetModalState { visible: true, buffer: "" } -> OffsetModalState { visible: false, buffer: "" }
 rich/freq-modal | Char('.') | none,shift,ctrl,alt,ctrl+shift | freq_modal: FreqModalState { visible: true, rx_buffer: "14.074", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "14.074.", tx_buffer: "", field: RxDial }
 rich/freq-modal | Char('0') | none,shift,ctrl,alt,ctrl+shift | freq_modal: FreqModalState { visible: true, rx_buffer: "14.074", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "14.0740", tx_buffer: "", field: RxDial }
 rich/freq-modal | Char('1') | none,shift,ctrl,alt,ctrl+shift | freq_modal: FreqModalState { visible: true, rx_buffer: "14.074", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "14.0741", tx_buffer: "", field: RxDial }
@@ -2391,7 +2607,7 @@ rich/help | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergenc
 rich/help | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
 rich/help | Esc | none,shift,ctrl,alt,ctrl+shift | help_visible: true -> false
 rich/help | Down | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 1
-rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 65
+rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 67
 rich/help | PageDown | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 17
 rich/compose | Char(' ') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST "; tx_input_buffer: "CQ TEST" -> "CQ TEST "; tx_input_cursor: 7 -> 8
 rich/compose | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST!"; tx_input_buffer: "CQ TEST" -> "CQ TEST!"; tx_input_cursor: 7 -> 8
