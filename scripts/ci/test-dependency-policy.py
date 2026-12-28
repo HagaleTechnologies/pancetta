@@ -108,5 +108,10 @@ for member in members:
         assert requirement is not None and requirement.startswith('0.11'), (member, section, requirement)
         sha2_declarers.add(member)
 assert {'pancetta-agent', 'pancetta-ft8', 'pancetta-research'} <= sha2_declarers, sha2_declarers
-for target in [None, 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc']:
+# PAN-616: check each target Cargo Deny evaluates, which
+# scripts/ci/test-ci-release-attestation.sh holds equal to the release matrix.
+targets = tomllib.loads((ROOT / 'deny.toml').read_text())['graph']['targets']
+assert targets and all(isinstance(t, str) and t for t in targets), targets
+check(None)
+for target in targets:
     check(target)
