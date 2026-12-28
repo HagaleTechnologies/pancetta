@@ -1,5 +1,5 @@
 //! Bounds and per-peer pacing for remote rig retunes (PAN-613).
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use pancetta_config::{BandPlanConfig, FrequencyConfig};
@@ -18,7 +18,8 @@ pub(super) struct RetuneLimits {
 impl RetuneLimits {
     pub(super) fn from_config(freq: &FrequencyConfig) -> Self {
         Self {
-            min_hz: freq.limits.min_frequency,
+            // Zero denotes simplex and is never a usable RX or split TX dial.
+            min_hz: freq.limits.min_frequency.max(1),
             max_hz: freq.limits.max_frequency,
             band_plan: freq.band_plan.clone(),
         }
@@ -97,8 +98,8 @@ impl RetuneThrottle {
         self.buckets.entry(peer.to_owned()).or_default().take(now)
     }
 
-    pub(super) fn forget(&mut self, peer: &str) {
-        self.buckets.remove(peer);
+    pub(super) fn retain_admitted(&mut self, admitted: &HashSet<String>) {
+        self.buckets.retain(|peer, _| admitted.contains(peer));
     }
 
     #[cfg(test)]

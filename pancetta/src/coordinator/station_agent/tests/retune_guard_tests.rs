@@ -89,6 +89,35 @@ async fn set_split_with_a_zero_tx_frequency_is_refused() {
 }
 
 #[tokio::test]
+async fn zero_dials_are_refused_with_a_zero_minimum_and_band_checks_off() {
+    let mut config = pancetta_config::FrequencyConfig::default();
+    config.limits.min_frequency = 0;
+    config.band_plan.edge_warnings = false;
+    let mut ctx = peer();
+    ctx.retune_limits = RetuneLimits::from_config(&config);
+    let (bus, hamlib) = setup().await;
+    let (_, tui) = bus.create_channel(ComponentId::Tui).await.unwrap();
+
+    for (action, command, dial) in [
+        (qsy(0.0), "setFrequency", "frequency"),
+        (split(true, 0.0), "setSplit", "TX frequency"),
+    ] {
+        let message = error(send(&mut ctx, &bus, action, NOW).await);
+        assert_eq!(
+            message,
+            Some(format!(
+                "{command} refused — {dial} 0 Hz is outside this station's tunable range (1-440000000 Hz)"
+            ))
+        );
+    }
+    assert!(hamlib.try_recv().is_err());
+    assert!(tui.try_recv().is_err());
+    assert_eq!(ctx.split_tx_frequency_hz.load(Ordering::Relaxed), 0);
+    assert!(ctx.controller.is_none() && ctx.qso_cleanup_owed.is_none());
+    assert!(!ctx.retune_throttle.tracks(CLIENT_KEY_ID));
+}
+
+#[tokio::test]
 async fn set_frequency_to_an_unusable_dial_is_refused() {
     for (hz, display) in [
         (-5.0, "-5"),
@@ -482,13 +511,80 @@ async fn an_evicted_peer_drops_its_retune_allowance() {
 }
 
 #[tokio::test]
-async fn retune_retry_text_rounds_up_the_last_millisecond() {
+async fn a_revoked_disconnected_peer_drops_its_retune_allowance() {
+    for relay_reconnect in [false, true] {
+        let mut ctx = peer();
+        let (bus, rx) = setup().await;
+        assert!(error(send(&mut ctx, &bus, qsy(14_074_000.0), NOW).await).is_none());
+        let _ = rx.try_recv().unwrap();
+        assert!(ctx.retune_throttle.tracks(CLIENT_KEY_ID));
+        ctx.peers.remove(CLIENT_KEY_ID);
+        ctx.controller = None;
+        let still_admitted = "still-admitted";
+        ctx.tx_allow_list
+            .write()
+            .unwrap()
+            .insert(still_admitted.into());
+        assert_eq!(
+            ctx.retune_throttle.take(still_admitted, at(NOW).monotonic),
+            RetuneVerdict::Allowed
+        );
+
+        let identity = AgentIdentity::generate();
+        let ws = super::tests::scripted_ws_for_peer_down(&identity, CLIENT_KEY_ID);
+        let allow_before_revocation = ctx.tx_allow_list.read().unwrap().clone();
+        ctx.tx_allow_list.write().unwrap().remove(CLIENT_KEY_ID);
+        ctx.authz_generation.fetch_add(1, Ordering::Release);
+
+        if relay_reconnect {
+            ctx.shutdown.store(true, Ordering::Release);
+            run_one_session(
+                ws,
+                &identity,
+                &mut ctx,
+                &bus,
+                &mut None,
+                Duration::from_secs(1),
+            )
+            .await;
+        } else {
+            let mut session = MultiPeerSession::new(ws, &identity, allow_before_revocation);
+            reconcile_authorizations(&mut ctx, &mut session, at(NOW));
+        }
+
+        assert!(
+            !ctx.retune_throttle.tracks(CLIENT_KEY_ID),
+            "revoked peer remained tracked (relay reconnect: {relay_reconnect})"
+        );
+        assert!(ctx.retune_throttle.tracks(still_admitted));
+    }
+}
+
+#[tokio::test]
+async fn retune_retry_text_rounds_up_to_whole_seconds() {
     let mut ctx = peer();
     let (bus, rx) = setup().await;
     for _ in 0..2 {
         assert!(error(send(&mut ctx, &bus, qsy(14_074_000.0), NOW).await).is_none());
         let _ = rx.try_recv().unwrap();
     }
+    let mut fractional_sample = at(NOW + 999);
+    fractional_sample.monotonic += Duration::from_micros(500);
+    assert_eq!(
+        error(
+            dispatch_action(
+                qsy(14_074_000.0),
+                CLIENT_KEY_ID,
+                &mut ctx,
+                &bus,
+                SESSION_ID,
+                fractional_sample,
+            )
+            .await
+        )
+        .unwrap(),
+        "setFrequency refused — rate limited, retry in 3 s"
+    );
     assert_eq!(
         error(send(&mut ctx, &bus, qsy(14_074_000.0), NOW + 2999).await).unwrap(),
         "setFrequency refused — rate limited, retry in 1 s"

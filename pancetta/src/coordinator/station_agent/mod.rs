@@ -464,6 +464,8 @@ fn reconcile_authorizations<W: pancetta_agent::relay::WsConn>(
         .read()
         .map(|l| l.clone())
         .unwrap_or_default();
+    // A revoked key may still have an allowance after its transport closes.
+    ctx.retune_throttle.retain_admitted(&allow);
     let mut evicted = sess.replace_allowed(allow.clone());
     let mut stale: Vec<String> = ctx
         .peers
@@ -474,7 +476,6 @@ fn reconcile_authorizations<W: pancetta_agent::relay::WsConn>(
     stale.sort();
     evicted.extend(stale);
     for peer in &evicted {
-        ctx.retune_throttle.forget(peer);
         if let Some(auth) = ctx.peers.remove(peer).and_then(|pc| pc.auth) {
             ctx.revoked_jtis.insert(auth.jti);
         }
@@ -973,7 +974,7 @@ fn retune_rate_limited(
             } else {
                 debug!(target: "agent.control", peer = %peer, command, "remote retune rate limited");
             }
-            let seconds = retry_after.as_millis().div_ceil(1000).max(1);
+            let seconds = retry_after.as_nanos().div_ceil(1_000_000_000);
             Some(retune_error(
                 peer,
                 command,
@@ -2938,6 +2939,7 @@ async fn run_one_session<W: pancetta_agent::relay::WsConn>(
     // reconcile; one landing between the two costs one harmless extra one.
     ctx.authz_generation_seen = ctx.authz_generation.load(Ordering::Acquire);
     let allow_snapshot = ctx.tx_allow_list.read().unwrap().clone();
+    ctx.retune_throttle.retain_admitted(&allow_snapshot);
     let mut sess = MultiPeerSession::new(ws, identity, allow_snapshot);
     if let Err(e) = sess.authenticate(hello_timeout) {
         debug!(target: "agent", "relay authenticate failed: {e}");
