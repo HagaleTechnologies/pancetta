@@ -69,6 +69,14 @@ at every preset, `None` otherwise, keyed as `impulse_robust_llr_bits` because `f
 is not `Eq`. See
 [FT8 impulse-robust LLR knee](../../docs/DECISIONS/config-and-platform.md#ft8-impulse-robust-llr-knee-pan-162-pan-241-2026-10-27).
 
+Hot-reload gotcha (PAN-601): **the watcher matches the directory and file
+name.** It accepts the requested path and the spelling with a canonical parent,
+since macOS FSEvents can report `/private/var/...` for a watch under `/var`. The
+leaf can be absent during a save. After a rename-over save, inotify may report
+later edits only at the symlink target's path. The coordinator refreshes the
+target and its dependencies in `watch_config_target_dir`. Repointing a link or
+publishing a missing directory can produce an event only for that entry.
+
 Second gotcha (PAN-90): **a new config struct needs container-level
 `#[serde(default)]` and a `Default` impl**, or `pancetta-config/tests/partial_tables.rs`
 fails — every table must accept a partial table. Record/map entry types are the

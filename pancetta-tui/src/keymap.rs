@@ -47,6 +47,8 @@ pub enum Scope {
     OffsetModal,
     /// The Band Activity filter-text prompt (PAN-566).
     BandFilterPrompt,
+    /// The CQ modifier prompt (PAN-573).
+    CqModifierPrompt,
     Compose,
     Diagnostics,
     Health,
@@ -71,6 +73,7 @@ pub struct ScopeFlags {
     pub freq: bool,
     pub offset: bool,
     pub band_filter_prompt: bool,
+    pub cq_modifier_prompt: bool,
     pub compose: bool,
     pub diagnostics: bool,
     pub health: bool,
@@ -80,7 +83,7 @@ pub struct ScopeFlags {
 }
 
 impl Scope {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Global,
         Self::OutOfBandAck,
         Self::QuitConfirm,
@@ -94,6 +97,7 @@ impl Scope {
         Self::FreqModal,
         Self::OffsetModal,
         Self::BandFilterPrompt,
+        Self::CqModifierPrompt,
         Self::Compose,
         Self::Diagnostics,
         Self::Health,
@@ -139,6 +143,9 @@ impl Scope {
         if f.band_filter_prompt {
             return Self::BandFilterPrompt;
         }
+        if f.cq_modifier_prompt {
+            return Self::CqModifierPrompt;
+        }
         if f.compose {
             return Self::Compose;
         }
@@ -161,7 +168,9 @@ impl Scope {
     }
     pub fn text_entry(self) -> TextEntry {
         match self {
-            Self::RigBookmarkName | Self::BandFilterPrompt => TextEntry::NonControl,
+            Self::RigBookmarkName | Self::BandFilterPrompt | Self::CqModifierPrompt => {
+                TextEntry::NonControl
+            }
             Self::RigForm => TextEntry::NonControlInModelField,
             Self::WatchlistModal | Self::NeverCallModal | Self::Compose => TextEntry::AnyChar,
             Self::FreqModal => TextEntry::DigitOrDot,
@@ -189,6 +198,7 @@ impl Scope {
             Self::FreqModal => Some(Action::FreqModalChar(c)),
             Self::OffsetModal => Some(Action::OffsetModalChar(c)),
             Self::BandFilterPrompt => Some(Action::BandFilterChar(c)),
+            Self::CqModifierPrompt => Some(Action::CqModifierChar(c)),
             Self::Compose => Some(Action::ComposeChar(c)),
             _ => None,
         }
@@ -360,6 +370,7 @@ impl KeyContext {
                 freq: app.freq_modal.visible,
                 offset: app.offset_modal.visible,
                 band_filter_prompt: app.band_filter_prompt.visible,
+                cq_modifier_prompt: app.cq_modifier_prompt.visible,
                 compose: app.compose_mode,
                 diagnostics: app.show_diagnostics,
                 health: app.show_health,
@@ -678,6 +689,20 @@ pub const MODAL_BINDINGS: &[Chord] = &[
         Mods::Any,
         When::Always,
         Action::KeepBandFilterText,
+    ),
+    ch(
+        Scope::CqModifierPrompt,
+        KeyCode::Backspace,
+        Mods::Any,
+        When::Always,
+        Action::CqModifierBackspace,
+    ),
+    ch(
+        Scope::CqModifierPrompt,
+        KeyCode::Enter,
+        Mods::Any,
+        When::Always,
+        Action::KeepCqModifierText,
     ),
     ch(
         Scope::Compose,
@@ -1158,6 +1183,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
             main_no_ctrl_alt(c('c'), Action::StartCq),
             main(c('s'), Action::StopCq),
         ],
+    ),
+    kb(
+        "Shift+J",
+        "CQ modifier for the CQ key: type DX, POTA or 123; blank clears",
+        Category::QsoOperation,
+        false,
+        &[main_no_ctrl_alt(c('J'), Action::OpenCqModifierPrompt)],
     ),
     kb(
         "k",
@@ -1753,6 +1785,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
                 Action::CancelBandFilterPrompt,
             ),
             ch(
+                Scope::CqModifierPrompt,
+                KeyCode::Esc,
+                Mods::Any,
+                When::Always,
+                Action::CancelCqModifierPrompt,
+            ),
+            ch(
                 Scope::Diagnostics,
                 KeyCode::Esc,
                 Mods::Any,
@@ -1923,7 +1962,7 @@ mod tests {
 
     #[test]
     fn scope_precedence_matches_the_legacy_if_chain() {
-        for mask in 0u32..(1 << 18) {
+        for mask in 0u32..(1 << 19) {
             let bit = |n: u32| mask & (1u32 << n) != 0u32;
             let f = ScopeFlags {
                 out_of_band_ack: bit(0),
@@ -1944,6 +1983,7 @@ mod tests {
                 band_filter_prompt: bit(15),
                 heard_by: bit(16),
                 never_call: bit(17),
+                cq_modifier_prompt: bit(18),
             };
             let rig = if bit(5) {
                 Scope::RigBookmarkName
@@ -1963,6 +2003,7 @@ mod tests {
                 (bit(8), Scope::FreqModal),
                 (bit(9), Scope::OffsetModal),
                 (bit(15), Scope::BandFilterPrompt),
+                (bit(18), Scope::CqModifierPrompt),
                 (bit(10), Scope::Compose),
                 (bit(11), Scope::Diagnostics),
                 (bit(12), Scope::Health),
@@ -2168,7 +2209,7 @@ mod tests {
     fn keybinding_display_fields_are_unchanged() {
         // The drift test above guards the rendered text; this guards the
         // row count the help overlay and README essentials depend on.
-        assert_eq!(KEYBINDINGS.len(), 56);
+        assert_eq!(KEYBINDINGS.len(), 57);
     }
 
     #[test]

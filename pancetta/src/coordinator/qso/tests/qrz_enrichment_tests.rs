@@ -8,6 +8,7 @@ use pancetta_qso::{GridSquares, QsoMetadata, SignalReports};
 fn metadata(their_grid: Option<&str>, notes: Option<&str>) -> QsoMetadata {
     let now = UtcTimestamp::now();
     QsoMetadata {
+        cq_modifier: None,
         qso_id: pancetta_qso::QsoId::new_v4(),
         our_callsign: "K5ARH".to_string(),
         their_callsign: Some("JA1ABC".to_string()),

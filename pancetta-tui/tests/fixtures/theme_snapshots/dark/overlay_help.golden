@@ -41,16 +41,16 @@ r18 |│                          Hunter: details (Why)                         
 r18 s 0+27 Cyan/Black/- 27+21 White/Black/- 48+50 Cyan/Black/-
 r19 |│  c / s                   Start / stop CQ                                                       │|
 r19 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+15 White/Black/- 42+56 Cyan/Black/-
-r20 |│  k                       Abort selected QSO now, no confirm (any panel)                        │|
-r20 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+46 White/Black/- 73+25 Cyan/Black/-
-r21 |│  r                       Re-send last TX (QSO Status panel only)                               │|
-r21 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+39 White/Black/- 66+32 Cyan/Black/-
-r22 |│  Shift+H                 Engage Hound on selected DX Hunter station                            │|
-r22 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+42 White/Black/- 69+29 Cyan/Black/-
-r23 |│  TX control                                                                                    │|
-r23 s 0+1 Cyan/Black/- 1+12 Cyan/Black/BOLD 13+85 Cyan/Black/-
-r24 |│  Left / Right            TX offset −/+ ## Hz (Callers: cycle reply step)                       │|
-r24 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+47 White/Black/- 74+24 Cyan/Black/-
+r20 |│  Shift+J                 CQ modifier for the CQ key: type DX, POTA or ###; blank clears        │|
+r20 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+62 White/Black/- 89+9 Cyan/Black/-
+r21 |│  k                       Abort selected QSO now, no confirm (any panel)                        │|
+r21 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+46 White/Black/- 73+25 Cyan/Black/-
+r22 |│  r                       Re-send last TX (QSO Status panel only)                               │|
+r22 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+39 White/Black/- 66+32 Cyan/Black/-
+r23 |│  Shift+H                 Engage Hound on selected DX Hunter station                            │|
+r23 s 0+1 Cyan/Black/- 1+26 Yellow/Black/BOLD 27+42 White/Black/- 69+29 Cyan/Black/-
+r24 |│  TX control                                                                                    │|
+r24 s 0+1 Cyan/Black/- 1+12 Cyan/Black/BOLD 13+85 Cyan/Black/-
 r25 |│                                                                                                │|
 r25 s 0+98 Cyan/Black/-
 r26 |│  ↑↓ PgUp PgDn scroll · #–## of ## · Shift+Q EMERGENCY STOP · Esc close                         │|

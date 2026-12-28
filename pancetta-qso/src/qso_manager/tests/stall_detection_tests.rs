@@ -147,7 +147,7 @@ async fn manual_cq_time_on_rolls_over_utc_midnight() {
     clock.advance(SignedDuration::from_hours(23) + SignedDuration::from_mins(58));
     let manager = QsoManager::with_clock_for_test(test_config(), clock.source());
     let id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let created = clock.now();
@@ -184,7 +184,7 @@ async fn manual_cq_contest_time_survives_adif_and_index_round_trip() {
     config.contest_scoring = Some(context.clone());
     let manager = QsoManager::with_clock_for_test(config, clock.source());
     let id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     clock.advance(SignedDuration::from_mins(4) + SignedDuration::from_millis(123));
@@ -270,14 +270,14 @@ async fn creation_reads_the_injected_clock() {
     let clock = PinnedClock::new();
     let first = QsoManager::with_clock_for_test(test_config(), clock.source());
     let id = first
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let a = first.get_qso(id).await.unwrap().metadata;
     clock.advance(SignedDuration::from_secs(30));
     let second = QsoManager::with_clock_for_test(test_config(), clock.source());
     let id = second
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let b = second.get_qso(id).await.unwrap().metadata;
@@ -1569,7 +1569,7 @@ async fn cqer_flow_advance_resets_stall_cycles_and_records_known_good_offset() {
     config.timeouts.qso_stall_switch_after = 4;
     let manager = manager_auto(config);
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let opened_at = manager
@@ -2485,7 +2485,7 @@ async fn cq_stall_switch_leaves_partner_freq_none_and_keeps_answering_callers_ro
     let manager = manager_auto(config);
     let mut rx = manager.subscribe();
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let opened_at = manager
@@ -2582,7 +2582,7 @@ async fn a_caller_answering_the_pre_switch_resend_still_routes_to_the_cq() {
     let manager = manager_auto(config);
     let mut rx = manager.subscribe();
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let opened_at = manager
@@ -2684,7 +2684,7 @@ async fn an_advance_rescuing_the_pre_switch_cq_latches_the_callers_frequency() {
     config.timeouts.qso_stall_switch_after = 2;
     let manager = manager_auto(config);
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let opened_at = manager
@@ -2857,7 +2857,7 @@ async fn the_pre_switch_rx_baseline_lapses_with_its_grace() {
 
     let manager = manager_auto(test_config());
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let new_offset = FREQ + 400.0;
@@ -2999,7 +2999,7 @@ async fn an_advance_at_the_post_switch_offset_credits_the_new_offset() {
 
     let manager = manager_auto(test_config());
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
 
@@ -3790,7 +3790,7 @@ async fn an_unanswered_cq_still_credits_by_reply_frequency_whatever_aired() {
 
     let manager = manager_auto(test_config());
     let qso_id = manager
-        .start_cq_manual(FREQ, None, false, None)
+        .start_cq_manual(FREQ, None, false, None, None)
         .await
         .unwrap();
     let nudged = FREQ + 400.0;

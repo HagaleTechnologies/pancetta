@@ -122,7 +122,7 @@ If someone answers **your** CQ, they appear in the **Callers** panel
 | Key | Effect |
 |---|---|
 | `h` | **Halt current TX** — drops PTT within ~150 ms |
-| `Shift+Q` | **EMERGENCY STOP** — abort TX, autonomous off, TX policy → Disabled |
+| `Shift+Q` | **EMERGENCY STOP** — abort TX and unkey the rig, autonomous off, TX policy → Disabled |
 | `g` | Cycle TX policy: **Full → Respond-only → Disabled** |
 | `k` | Abort the selected QSO immediately, no confirmation (any panel) |
 | `r` | Re-send your last message in the selected QSO (QSO Status panel only) |
@@ -495,9 +495,9 @@ Commands (upper or lower case; `?` also means `help`):
   QSO).
 - `cq`: call CQ at your TX offset.
 - `stop`: stop the current transmission (the full-screen view's `h`).
-- `estop`: emergency stop (the full-screen view's `Shift+Q`). It stops
-  transmitting, turns autonomous off, sets the TX policy to Disabled and
-  cancels every QSO.
+- `estop`: emergency stop (the full-screen view's `Shift+Q`). It unkeys
+  the rig, stops transmitting, turns autonomous off, sets the TX policy to
+  Disabled and cancels every QSO.
 - `band 20m`: change band (`20m`, `20M` and `20` all work). Bands: 160m
   80m 60m 40m 30m 20m 17m 15m 12m 10m 6m 2m.
 - `status`: read band, dial frequency, mode, TX policy, autonomous state,

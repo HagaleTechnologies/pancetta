@@ -2207,6 +2207,7 @@ mod tests {
             state_history: vec![],
             messages: vec![],
             metadata: QsoMetadata {
+                cq_modifier: None,
                 qso_id: Uuid::new_v4(),
                 our_callsign: "W1ABC".to_string(),
                 their_callsign: Some("K2DEF".to_string()),
@@ -2341,6 +2342,7 @@ mod tests {
             state_history: vec![],
             messages: vec![],
             metadata: QsoMetadata {
+                cq_modifier: None,
                 qso_id: Uuid::new_v4(),
                 our_callsign: "W1ABC".to_string(),
                 their_callsign: Some(callsign.to_string()),
@@ -2550,6 +2552,7 @@ mod tests {
             state_history: vec![],
             messages: vec![],
             metadata: QsoMetadata {
+                cq_modifier: None,
                 qso_id: Uuid::new_v4(),
                 our_callsign: "W1ABC".to_string(),
                 their_callsign: Some("K2DEF".to_string()),
@@ -3788,6 +3791,7 @@ mod pan282_tests {
             state_history: vec![],
             messages: vec![],
             metadata: QsoMetadata {
+                cq_modifier: None,
                 qso_id: Uuid::new_v4(),
                 our_callsign: "W1ABC".to_string(),
                 their_callsign: Some("DL1ABC".to_string()),

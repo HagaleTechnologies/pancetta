@@ -127,6 +127,7 @@ impl QsoManager {
         tx_parity: Option<pancetta_core::slot::SlotParity>,
         remote_origin: bool,
         remote_client_key_id: Option<String>,
+        cq_modifier: Option<String>,
     ) -> Result<QsoId, QsoManagerError> {
         if self.config.our_callsign == "NOCALL" || self.config.our_callsign == "N0CALL" {
             return Err(QsoManagerError::Configuration {
@@ -136,6 +137,10 @@ impl QsoManager {
                 ),
             });
         }
+        // PAN-573 (D4): refuse a modifier the encoder cannot pack. Whether our
+        // callsign can carry one is decided coordinator-side with the real
+        // encoder; this is the cheap policy check every caller gets.
+        Self::check_cq_modifier(cq_modifier.as_deref())?;
         let qso_id = Uuid::new_v4();
         let now = self.now_utc();
         // BUG 1 fix (docs/archive/qso-engine-bugs.md): latch a concrete parity ONCE at
@@ -152,10 +157,12 @@ impl QsoManager {
         let message = MessageType::Cq {
             callsign: self.config.our_callsign.clone(),
             grid: self.config.our_grid.clone(),
+            modifier: cq_modifier.clone(),
         };
 
         let raw_text = self.render_sent_text(&message);
         let mut metadata = QsoMetadata {
+            cq_modifier,
             qso_id,
             our_callsign: self.config.our_callsign.clone(),
             their_callsign: None,
@@ -695,6 +702,7 @@ impl QsoManager {
         };
 
         let mut metadata = QsoMetadata {
+            cq_modifier: None,
             qso_id,
             our_callsign: self.config.our_callsign.clone(),
             their_callsign: Some(target.clone()),
@@ -1254,6 +1262,9 @@ impl QsoManager {
                     QsoState::CallingCq { .. } if is_manual => MessageType::Cq {
                         callsign: self.config.our_callsign.clone(),
                         grid: self.config.our_grid.clone(),
+                        // PAN-573: every repeat keeps the modifier the CQ
+                        // opened with.
+                        modifier: progress.metadata.cq_modifier.clone(),
                     },
                     // SM-F4: the CQer's report was sent on the CallingCq →
                     // WaitingForReport transition; if the caller never copied

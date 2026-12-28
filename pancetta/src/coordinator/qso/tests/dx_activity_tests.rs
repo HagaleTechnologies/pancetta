@@ -8,6 +8,7 @@ fn cq_summarizes_as_calling_cq() {
     let m = Mt::Cq {
         callsign: "JA1ABC".to_string(),
         grid: None,
+        modifier: None,
     };
     let (from, s) = dx_activity_summary(&m, OUR).unwrap();
     assert_eq!(from, "JA1ABC");

@@ -732,6 +732,42 @@ pub(crate) struct AutonomousQsoStart {
     /// (no CQ-streak state to roll back) or when `decide_at` didn't record a
     /// snapshot for this cycle.
     pub cq_attempt_id: Option<u64>,
+    /// PAN-573: for a self-CQ only, the live `cq_direction` after the shared
+    /// validator ([`resolve_cq_direction`]). `None` for a plain CQ and
+    /// always for a pounce.
+    pub cq_modifier: Option<String>,
+}
+
+/// PAN-573 (D5): the live `autonomous.cq_direction` through the shared CQ
+/// modifier validator. Returns the modifier a self-CQ carries and, when the
+/// configured value is not a CQ modifier, the Warn text for the diagnostic;
+/// an invalid direction degrades to a plain CQ and never fails config load.
+pub(crate) fn resolve_cq_direction(cq_direction: &str) -> (Option<String>, Option<String>) {
+    match pancetta_core::ft8_tokens::normalize_cq_modifier(cq_direction) {
+        Ok(modifier) => (modifier, None),
+        Err(_) => (
+            None,
+            Some(format!(
+                "cq_direction \"{}\" is not a CQ modifier (1 to 4 letters or exactly 3 digits); \
+                 calling plain CQ",
+                cq_direction.trim()
+            )),
+        ),
+    }
+}
+
+/// The bus message that opens one planned autonomous QSO (PAN-573: carries
+/// the self-CQ's `cq_modifier`).
+pub(crate) fn start_autonomous_qso_message(
+    start: AutonomousQsoStart,
+) -> crate::message_bus::QsoMessage {
+    crate::message_bus::QsoMessage::StartAutonomousQso {
+        callsign: start.callsign,
+        frequency: start.frequency,
+        parity: start.parity,
+        cq_attempt_id: start.cq_attempt_id,
+        cq_modifier: start.cq_modifier,
+    }
 }
 
 /// The fully-gated, routed result of one autonomous decision slot: which QSOs
@@ -1532,6 +1568,7 @@ pub(crate) fn self_cq_suppressed(
 /// Extracted as a pure function so the full gating/routing matrix is unit
 /// testable without the wall-clock slot loop. The spawned task only does I/O
 /// (logging + `send_message`) around this.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_slot_transmissions(
     mut tx_items: Vec<(crate::message_bus::TransmitRequestItem, Option<SlotParity>)>,
     runtime_gate_open: bool,
@@ -1544,6 +1581,9 @@ pub(crate) fn plan_slot_transmissions(
     // one survives every gate below) so a downstream dispatch failure can
     // be traced back to this attempt's speculative streak/offset mutations.
     self_cq_attempt_id: Option<u64>,
+    // PAN-573: the self-CQ's modifier from `resolve_cq_direction`, attached
+    // only to a CQ-shaped opening.
+    self_cq_modifier: Option<String>,
 ) -> SlotPlan {
     // (1) Shift+Q runtime gate: closed → drop everything this cycle.
     let mut runtime_gate_dropped = 0;
@@ -1596,16 +1636,17 @@ pub(crate) fn plan_slot_transmissions(
         );
         // `classify_autonomous_opening` returns `callsign: None` only for a
         // CQ-shaped opening (self-CQ) — a pounce always carries `Some(dx)`.
-        let cq_attempt_id = if callsign.is_none() {
-            self_cq_attempt_id
+        let (cq_attempt_id, cq_modifier) = if callsign.is_none() {
+            (self_cq_attempt_id, self_cq_modifier.clone())
         } else {
-            None
+            (None, None)
         };
         qso_starts.push(AutonomousQsoStart {
             callsign,
             frequency,
             parity,
             cq_attempt_id,
+            cq_modifier,
         });
     }
 
@@ -3066,6 +3107,11 @@ impl super::ApplicationCoordinator {
                             let operator_present = super::operator_present_now(
                                 &last_operator_input_ms,
                             );
+                            // PAN-573 (D5): the live cq_direction, through the
+                            // shared validator once per cycle.
+                            let (self_cq_modifier, cq_direction_warning) = resolve_cq_direction(
+                                &live_config.read().await.autonomous.cq_direction,
+                            );
                             let plan = plan_slot_transmissions(
                                 tx_items,
                                 runtime_gate_open,
@@ -3074,7 +3120,23 @@ impl super::ApplicationCoordinator {
                                 &listen_messages,
                                 operator_present,
                                 self_cq_attempt_id,
+                                self_cq_modifier,
                             );
+                            if let Some(warning) = cq_direction_warning {
+                                if plan.qso_starts.iter().any(|start| start.callsign.is_none()) {
+                                    warn!(target: "autonomous.cq_direction", "{}", warning);
+                                    crate::coordinator::tx::emit_diagnostic_full(
+                                        &message_bus,
+                                        ComponentId::Autonomous,
+                                        "autonomous.cq_direction",
+                                        pancetta_core::DiagnosticLevel::Warn,
+                                        warning,
+                                        None,
+                                        None,
+                                    )
+                                    .await;
+                                }
+                            }
 
                             // hb-161: the operator pressed Shift+Q — log the
                             // disengagement once so it is visible in journals.
@@ -3182,14 +3244,7 @@ impl super::ApplicationCoordinator {
                                 let msg = ComponentMessage::new(
                                     ComponentId::Autonomous,
                                     ComponentId::Qso,
-                                    MessageType::QsoMessage(
-                                        crate::message_bus::QsoMessage::StartAutonomousQso {
-                                            callsign: start.callsign,
-                                            frequency: start.frequency,
-                                            parity: start.parity,
-                                            cq_attempt_id: start.cq_attempt_id,
-                                        },
-                                    ),
+                                    MessageType::QsoMessage(start_autonomous_qso_message(start)),
                                     Instant::now(),
                                 );
                                 // PAN-38 round 5 (Codex): `send_message` swallows a
@@ -4027,7 +4082,8 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("VB7F K5ARH R-09", "q1"),
         ];
-        let plan = plan_slot_transmissions(items, false, TxPolicy::Full, false, &[], true, None);
+        let plan =
+            plan_slot_transmissions(items, false, TxPolicy::Full, false, &[], true, None, None);
         assert!(plan.qso_starts.is_empty(), "Shift+Q drops openings");
         assert!(plan.tx_items.is_empty(), "Shift+Q drops in-progress TX too");
         assert_eq!(plan.runtime_gate_dropped, 2);
@@ -4042,8 +4098,16 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("VB7F K5ARH R-09", "q1"),
         ];
-        let plan =
-            plan_slot_transmissions(items, true, TxPolicy::RespondOnly, false, &[], true, None);
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::RespondOnly,
+            false,
+            &[],
+            true,
+            None,
+            None,
+        );
         assert!(
             plan.qso_starts.is_empty(),
             "RespondOnly suppresses autonomous initiations (no new QSO opened)"
@@ -4068,7 +4132,16 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("VB7F K5ARH R-09", "q1"),
         ];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Disabled, false, &[], true, None);
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::Disabled,
+            false,
+            &[],
+            true,
+            None,
+            None,
+        );
         assert!(plan.qso_starts.is_empty());
         assert_eq!(plan.policy_dropped, 1);
         assert_eq!(plan.tx_items.len(), 1);
@@ -4080,8 +4153,16 @@ mod plan_slot_transmissions_tests {
     fn full_policy_pounce_becomes_qso_start_on_dx_freq() {
         let decodes = [decode("VB7F", 1500.0, SlotParity::Odd)];
         let items = vec![opening("VB7F K5ARH EM10", 600.0)];
-        let plan =
-            plan_slot_transmissions(items, true, TxPolicy::Full, false, &decodes, true, None);
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::Full,
+            false,
+            &decodes,
+            true,
+            None,
+            None,
+        );
         assert_eq!(plan.qso_starts.len(), 1, "the pounce became a QSO start");
         assert_eq!(plan.qso_starts[0].callsign.as_deref(), Some("VB7F"));
         assert_eq!(
@@ -4099,7 +4180,8 @@ mod plan_slot_transmissions_tests {
     #[test]
     fn full_policy_cq_becomes_qso_start_with_no_callsign() {
         let items = vec![opening("CQ K5ARH EM10", 1200.0)];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], true, None);
+        let plan =
+            plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], true, None, None);
         assert_eq!(plan.qso_starts.len(), 1);
         assert_eq!(
             plan.qso_starts[0].callsign, None,
@@ -4121,7 +4203,16 @@ mod plan_slot_transmissions_tests {
         // state to roll back, so it must never carry one, even when the
         // same slot also produced a self-CQ id.
         let items = vec![opening("CQ K5ARH EM10", 1200.0)];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], true, Some(42));
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::Full,
+            false,
+            &[],
+            true,
+            Some(42),
+            None,
+        );
         assert_eq!(plan.qso_starts.len(), 1);
         assert_eq!(plan.qso_starts[0].callsign, None);
         assert_eq!(
@@ -4132,8 +4223,16 @@ mod plan_slot_transmissions_tests {
 
         let decodes = [decode("VB7F", 1500.0, SlotParity::Odd)];
         let items = vec![opening("VB7F K5ARH EM10", 600.0)];
-        let plan =
-            plan_slot_transmissions(items, true, TxPolicy::Full, false, &decodes, true, Some(42));
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::Full,
+            false,
+            &decodes,
+            true,
+            Some(42),
+            None,
+        );
         assert_eq!(plan.qso_starts.len(), 1);
         assert_eq!(plan.qso_starts[0].callsign.as_deref(), Some("VB7F"));
         assert_eq!(
@@ -4145,7 +4244,8 @@ mod plan_slot_transmissions_tests {
     #[test]
     fn full_policy_in_progress_item_stays_on_raw_tx_path() {
         let items = vec![in_progress("VB7F K5ARH R-09", "q1")];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], true, None);
+        let plan =
+            plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], true, None, None);
         assert!(
             plan.qso_starts.is_empty(),
             "a qso_id=Some sequencer item is never a QSO start"
@@ -4164,8 +4264,16 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("W1AW K5ARH R-12", "q7"),
         ];
-        let plan =
-            plan_slot_transmissions(items, true, TxPolicy::Full, false, &decodes, true, None);
+        let plan = plan_slot_transmissions(
+            items,
+            true,
+            TxPolicy::Full,
+            false,
+            &decodes,
+            true,
+            None,
+            None,
+        );
         assert_eq!(plan.qso_starts.len(), 1, "the opening → start");
         assert_eq!(plan.tx_items.len(), 1, "the in-progress item → raw TX");
         assert_eq!(plan.tx_items[0].0.qso_id.as_deref(), Some("q7"));
@@ -4180,7 +4288,8 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("W1AW K5ARH R-12", "q7"),
         ];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], false, None);
+        let plan =
+            plan_slot_transmissions(items, true, TxPolicy::Full, false, &[], false, None, None);
         assert!(plan.qso_starts.is_empty());
         assert!(plan.dry_run_openings.is_empty());
         assert_eq!(plan.presence_dropped, 2);
@@ -4206,6 +4315,7 @@ mod plan_slot_transmissions_tests {
             false,
             &[],
             /*present*/ false,
+            None,
             None,
         );
         assert!(
@@ -4236,6 +4346,7 @@ mod plan_slot_transmissions_tests {
             &decodes,
             /*present*/ true,
             None,
+            None,
         );
         assert_eq!(
             plan.qso_starts.len(),
@@ -4253,7 +4364,8 @@ mod plan_slot_transmissions_tests {
             opening("VB7F K5ARH EM10", 600.0),
             in_progress("W1AW K5ARH R-12", "q7"),
         ];
-        let plan = plan_slot_transmissions(items, true, TxPolicy::Full, true, &[], true, None);
+        let plan =
+            plan_slot_transmissions(items, true, TxPolicy::Full, true, &[], true, None, None);
         assert!(plan.qso_starts.is_empty(), "dry_run opens no QSOs");
         assert_eq!(
             plan.dry_run_openings,
@@ -4274,7 +4386,8 @@ mod plan_slot_transmissions_tests {
         // Even under Full policy, a closed runtime gate drops everything and
         // nothing is attributed to the policy.
         let items = vec![opening("VB7F K5ARH EM10", 600.0)];
-        let plan = plan_slot_transmissions(items, false, TxPolicy::Full, false, &[], true, None);
+        let plan =
+            plan_slot_transmissions(items, false, TxPolicy::Full, false, &[], true, None, None);
         assert!(plan.qso_starts.is_empty());
         assert!(plan.tx_items.is_empty());
         assert_eq!(plan.runtime_gate_dropped, 1);
@@ -7831,3 +7944,7 @@ mod pan261_watchlist_tests {
 #[cfg(test)]
 #[path = "autonomous/tests/never_call_skip_tests.rs"]
 mod never_call_skip_tests;
+
+#[cfg(test)]
+#[path = "autonomous/tests/cq_direction_dispatch_tests.rs"]
+mod cq_direction_dispatch_tests;

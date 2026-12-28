@@ -24,6 +24,7 @@ empty/band | Char('E') | none,shift | never_call_modal: OffsetModalState { visib
 empty/band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+empty/band | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 empty/band | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/band | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/band | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -40,7 +41,7 @@ empty/band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pance
 empty/band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/band | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/band | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-empty/band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/band | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/band | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/band | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -95,6 +96,7 @@ empty/qso | Char('E') | none,shift | never_call_modal: OffsetModalState { visibl
 empty/qso | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/qso | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/qso | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+empty/qso | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 empty/qso | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/qso | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/qso | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -111,7 +113,7 @@ empty/qso | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancet
 empty/qso | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/qso | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/qso | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-empty/qso | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/qso | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/qso | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/qso | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/qso | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -166,6 +168,7 @@ empty/callers | Char('E') | none,shift | never_call_modal: OffsetModalState { vi
 empty/callers | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/callers | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/callers | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+empty/callers | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 empty/callers | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/callers | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/callers | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -182,7 +185,7 @@ empty/callers | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pa
 empty/callers | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/callers | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/callers | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-empty/callers | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/callers | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/callers | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/callers | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/callers | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -237,6 +240,7 @@ empty/dx | Char('E') | none,shift | never_call_modal: OffsetModalState { visible
 empty/dx | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/dx | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/dx | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "No DX station selected for Hound"
+empty/dx | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 empty/dx | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/dx | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/dx | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -253,7 +257,7 @@ empty/dx | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancett
 empty/dx | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/dx | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/dx | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-empty/dx | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/dx | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/dx | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/dx | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/dx | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -308,6 +312,7 @@ empty/placement | Char('E') | none,shift | never_call_modal: OffsetModalState { 
 empty/placement | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/placement | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/placement | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+empty/placement | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 empty/placement | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/placement | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/placement | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -324,7 +329,7 @@ empty/placement | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "
 empty/placement | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/placement | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/placement | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-empty/placement | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/placement | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/placement | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/placement | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/placement | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -377,6 +382,7 @@ empty/waterfall | Char('E') | none,shift | never_call_modal: OffsetModalState { 
 empty/waterfall | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 empty/waterfall | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 empty/waterfall | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+empty/waterfall | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: show the QSO Status panel first (Operate, Hunt or Run view, not zoomed on another panel)"
 empty/waterfall | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 empty/waterfall | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 empty/waterfall | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -393,7 +399,7 @@ empty/waterfall | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "
 empty/waterfall | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 empty/waterfall | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous toggle sent (waiting for live status)"
 empty/waterfall | Char('b') | none,shift | cmds=["SetWaterfallPalette { palette: Spectrum }"]; status_message: "Pancetta TUI Ready" -> "Waterfall palette: spectrum"; waterfall_palette: Classic -> Spectrum
-empty/waterfall | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+empty/waterfall | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 empty/waterfall | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "No audio devices reported — check coordinator connection"; device_selection: DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [], output_devices: [], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 empty/waterfall | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 empty/waterfall | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -448,6 +454,7 @@ rich/band | Char('E') | none,shift | never_call_modal: OffsetModalState { visibl
 rich/band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -465,7 +472,7 @@ rich/band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancet
 rich/band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -520,6 +527,7 @@ rich/qso | Char('E') | none,shift | never_call_modal: OffsetModalState { visible
 rich/qso | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/qso | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/qso | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/qso | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/qso | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"W1AW\" }"]
 rich/qso | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/qso | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -537,7 +545,7 @@ rich/qso | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancett
 rich/qso | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/qso | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/qso | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/qso | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/qso | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/qso | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/qso | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/qso | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -592,6 +600,7 @@ rich/callers | Char('E') | none,shift | never_call_modal: OffsetModalState { vis
 rich/callers | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/callers | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/callers | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/callers | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/callers | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -609,7 +618,7 @@ rich/callers | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pan
 rich/callers | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/callers | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/callers | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/callers | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/callers | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/callers | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/callers | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/callers | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -664,6 +673,7 @@ rich/dx | Char('E') | none,shift | never_call_modal: OffsetModalState { visible:
 rich/dx | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/dx | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/dx | Char('H') | none,shift | cmds=["EngageHound { callsign: \"VK9XX\", fox_freq: 750, dx_parity: Some(Even), fox_grid: Some(\"QH30\") }"]; status_message: "Pancetta TUI Ready" -> "Hound: engaging VK9XX as Fox..."
+rich/dx | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/dx | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"VK9XX\" }"]
 rich/dx | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/dx | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -681,7 +691,7 @@ rich/dx | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta
 rich/dx | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/dx | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/dx | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/dx | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/dx | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/dx | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/dx | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/dx | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -736,6 +746,7 @@ rich/placement | Char('E') | none,shift | never_call_modal: OffsetModalState { v
 rich/placement | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/placement | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/placement | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/placement | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/placement | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 rich/placement | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/placement | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -753,7 +764,7 @@ rich/placement | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "P
 rich/placement | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/placement | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/placement | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/placement | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/placement | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/placement | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/placement | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/placement | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -807,6 +818,7 @@ rich/waterfall | Char('E') | none,shift | never_call_modal: OffsetModalState { v
 rich/waterfall | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/waterfall | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/waterfall | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/waterfall | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: show the QSO Status panel first (Operate, Hunt or Run view, not zoomed on another panel)"
 rich/waterfall | Char('L') | none,shift | status_message: "Pancetta TUI Ready" -> "no station focused — Tab to a list, ↑/↓ to pick"
 rich/waterfall | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/waterfall | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -824,7 +836,7 @@ rich/waterfall | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: "P
 rich/waterfall | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/waterfall | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/waterfall | Char('b') | none,shift | cmds=["SetWaterfallPalette { palette: Spectrum }"]; status_message: "Pancetta TUI Ready" -> "Waterfall palette: spectrum"; waterfall_palette: Classic -> Spectrum
-rich/waterfall | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/waterfall | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/waterfall | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/waterfall | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/waterfall | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -879,6 +891,7 @@ rich/band/ext-off-band | Char('E') | none,shift | never_call_modal: OffsetModalS
 rich/band/ext-off-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/ext-off-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/ext-off-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/ext-off-band | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band/ext-off-band | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/ext-off-band | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/ext-off-band | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -896,7 +909,7 @@ rich/band/ext-off-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_mes
 rich/band/ext-off-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/ext-off-band | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/ext-off-band | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/ext-off-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/ext-off-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/ext-off-band | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/ext-off-band | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/ext-off-band | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -951,6 +964,7 @@ rich/callers/ext-off-band | Char('E') | none,shift | never_call_modal: OffsetMod
 rich/callers/ext-off-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers/ext-off-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers/ext-off-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/callers/ext-off-band | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/callers/ext-off-band | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/callers/ext-off-band | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/callers/ext-off-band | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -968,7 +982,7 @@ rich/callers/ext-off-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_
 rich/callers/ext-off-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/callers/ext-off-band | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/callers/ext-off-band | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/callers/ext-off-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/callers/ext-off-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/callers/ext-off-band | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/callers/ext-off-band | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/callers/ext-off-band | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1023,6 +1037,7 @@ rich/callers/ext-on-band | Char('E') | none,shift | never_call_modal: OffsetModa
 rich/callers/ext-on-band | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/callers/ext-on-band | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/callers/ext-on-band | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/callers/ext-on-band | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/callers/ext-on-band | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/callers/ext-on-band | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/callers/ext-on-band | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus Band Activity (1 or Tab) to filter it"
@@ -1040,7 +1055,7 @@ rich/callers/ext-on-band | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_m
 rich/callers/ext-on-band | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/callers/ext-on-band | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/callers/ext-on-band | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/callers/ext-on-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/callers/ext-on-band | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/callers/ext-on-band | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/callers/ext-on-band | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/callers/ext-on-band | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1095,6 +1110,7 @@ rich/band/zoomed | Char('E') | none,shift | never_call_modal: OffsetModalState {
 rich/band/zoomed | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/zoomed | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/zoomed | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/zoomed | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: show the QSO Status panel first (Operate, Hunt or Run view, not zoomed on another panel)"
 rich/band/zoomed | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/zoomed | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/zoomed | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1112,7 +1128,7 @@ rich/band/zoomed | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message: 
 rich/band/zoomed | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/zoomed | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/zoomed | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/zoomed | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/zoomed | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/zoomed | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/zoomed | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/zoomed | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1168,6 +1184,7 @@ rich/band/stopped | Char('E') | none,shift | never_call_modal: OffsetModalState 
 rich/band/stopped | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/stopped | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/stopped | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/stopped | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band/stopped | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/stopped | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/stopped | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1185,7 +1202,7 @@ rich/band/stopped | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message:
 rich/band/stopped | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/stopped | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; stopped_by_operator: true -> false; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/stopped | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/stopped | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/stopped | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/stopped | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/stopped | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/stopped | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1241,6 +1258,7 @@ rich/band/zoomed+stopped | Char('E') | none,shift | never_call_modal: OffsetModa
 rich/band/zoomed+stopped | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/zoomed+stopped | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/zoomed+stopped | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/zoomed+stopped | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: show the QSO Status panel first (Operate, Hunt or Run view, not zoomed on another panel)"
 rich/band/zoomed+stopped | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/zoomed+stopped | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/zoomed+stopped | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1258,7 +1276,7 @@ rich/band/zoomed+stopped | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_m
 rich/band/zoomed+stopped | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/zoomed+stopped | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; stopped_by_operator: true -> false; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/zoomed+stopped | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/zoomed+stopped | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/zoomed+stopped | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/zoomed+stopped | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/zoomed+stopped | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/zoomed+stopped | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1314,6 +1332,7 @@ rich/band/tx-disabled | Char('E') | none,shift | never_call_modal: OffsetModalSt
 rich/band/tx-disabled | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/tx-disabled | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/tx-disabled | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/tx-disabled | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band/tx-disabled | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/tx-disabled | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/tx-disabled | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1331,7 +1350,7 @@ rich/band/tx-disabled | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_mess
 rich/band/tx-disabled | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/tx-disabled | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/tx-disabled | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/tx-disabled | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/tx-disabled | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/tx-disabled | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/tx-disabled | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/tx-disabled | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1386,6 +1405,7 @@ rich/band/tx-disabled+transmitting | Char('E') | none,shift | never_call_modal: 
 rich/band/tx-disabled+transmitting | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/tx-disabled+transmitting | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/tx-disabled+transmitting | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/tx-disabled+transmitting | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band/tx-disabled+transmitting | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/tx-disabled+transmitting | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/tx-disabled+transmitting | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1403,7 +1423,7 @@ rich/band/tx-disabled+transmitting | Char(']') | none,shift,ctrl,alt,ctrl+shift 
 rich/band/tx-disabled+transmitting | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/tx-disabled+transmitting | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/tx-disabled+transmitting | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/tx-disabled+transmitting | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/tx-disabled+transmitting | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/tx-disabled+transmitting | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/tx-disabled+transmitting | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/tx-disabled+transmitting | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1458,6 +1478,7 @@ rich/band/filtered | Char('E') | none,shift | never_call_modal: OffsetModalState
 rich/band/filtered | Char('F') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Freq entry: dial MHz, Tab→split, Enter, Esc"; freq_modal: FreqModalState { visible: false, rx_buffer: "", tx_buffer: "", field: RxDial } -> FreqModalState { visible: true, rx_buffer: "", tx_buffer: "", field: RxDial }
 rich/band/filtered | Char('G') | none,shift | cmds=["SaveReceiveGainPreset"]; status_message: "Pancetta TUI Ready" -> "Saving 20m gain preset…"
 rich/band/filtered | Char('H') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus DX Hunter (H key) to engage Hound on selected station"
+rich/band/filtered | Char('J') | none,shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: type DX, POTA or 123; Enter keeps, blank clears, Esc cancels"; cq_modifier_prompt: CqModifierPrompt { visible: false, text: "" } -> CqModifierPrompt { visible: true, text: "" }
 rich/band/filtered | Char('L') | none,shift | cmds=["LookupCallsign { callsign: \"G8KHF\" }"]
 rich/band/filtered | Char('M') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleOperatingMode { dial_seq: 0 }"]
 rich/band/filtered | Char('N') | none,shift | status_message: "Pancetta TUI Ready" -> "Filter Band Activity: type part of a call, grid or entity"; band_filter_prompt: BandFilterPrompt { visible: false, text_before: "", pin_before: None } -> BandFilterPrompt { visible: true, text_before: "", pin_before: None }
@@ -1475,7 +1496,7 @@ rich/band/filtered | Char(']') | none,shift,ctrl,alt,ctrl+shift | status_message
 rich/band/filtered | Char('_') | none,shift,ctrl,alt,ctrl+shift | cmds=["SetFrequency { vfo: 0, frequency: 10136000 }"]; status_message: "Pancetta TUI Ready" -> "Band: 30M — 10.136 MHz"; current_band_index: 5 -> 4; operating_frequency: 14.074 -> 10.136
 rich/band/filtered | Char('a') | none,shift | cmds=["ToggleAutonomous"]; status_message: "Pancetta TUI Ready" -> "Autonomous mode disabled"; autonomous_status: Some(AutonomousStatus { enabled: true, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 }) -> Some(AutonomousStatus { enabled: false, state: "Hunting", slot_parity: None, listen_counter: "", active_qsos: 1, max_qsos: 2, idle_cycles: 0, band_name: "20m", tx_offset_hz: 1500.0 })
 rich/band/filtered | Char('b') | none,shift | status_message: "Pancetta TUI Ready" -> "Focus the waterfall (Monitor view, Tab) to change its gain or palette"
-rich/band/filtered | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0 }"]
+rich/band/filtered | Char('c') | none,shift | cmds=["StartCq { frequency_offset: 1500.0, modifier: None }"]
 rich/band/filtered | Char('d') | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Select audio devices (Tab to switch, Enter to confirm, Esc to cancel)"; device_selection: DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: false } -> DeviceSelectionState { input_devices: [("Fixture input", true), ("Second input", false)], output_devices: [("Fixture output", true), ("Second output", false)], selected_input_idx: 0, selected_output_idx: 0, active_panel: Input, visible: true }
 rich/band/filtered | Char('e') | none,shift,ctrl,alt,ctrl+shift | cmds=["CycleDecodeEffort"]
 rich/band/filtered | Char('f') | none,shift,ctrl,alt,ctrl+shift | cmds=["ToggleTxFreqMode"]; status_message: "Pancetta TUI Ready" -> "TX freq: AUTO"; tx_freq_mode: Hold -> Auto
@@ -1607,6 +1628,104 @@ rich/band-filter-prompt | Char('~') | none,shift,ctrl,alt,ctrl+shift | band_filt
 rich/band-filter-prompt | Enter | none,shift,ctrl,alt,ctrl+shift | band_filter_prompt: BandFilterPrompt { visible: true, text_before: "", pin_before: None } -> BandFilterPrompt { visible: false, text_before: "", pin_before: None }
 rich/band-filter-prompt | Esc | none,shift,ctrl,alt,ctrl+shift | band_filter: BandFilter { preset: All, text: "DL" } -> BandFilter { preset: All, text: "" }; band_filter_prompt: BandFilterPrompt { visible: true, text_before: "", pin_before: None } -> BandFilterPrompt { visible: false, text_before: "", pin_before: None }
 rich/band-filter-prompt | Backspace | none,shift,ctrl,alt,ctrl+shift | band_filter: BandFilter { preset: All, text: "DL" } -> BandFilter { preset: All, text: "D" }
+rich/cq-modifier-prompt | Char(' ') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA " }
+rich/cq-modifier-prompt | Char('!') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA!" }
+rich/cq-modifier-prompt | Char('"') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA\"" }
+rich/cq-modifier-prompt | Char('#') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA#" }
+rich/cq-modifier-prompt | Char('$') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA$" }
+rich/cq-modifier-prompt | Char('%') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA%" }
+rich/cq-modifier-prompt | Char('&') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA&" }
+rich/cq-modifier-prompt | Char('\'') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA'" }
+rich/cq-modifier-prompt | Char('(') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA(" }
+rich/cq-modifier-prompt | Char(')') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA)" }
+rich/cq-modifier-prompt | Char('*') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA*" }
+rich/cq-modifier-prompt | Char('+') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA+" }
+rich/cq-modifier-prompt | Char(',') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA," }
+rich/cq-modifier-prompt | Char('-') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA-" }
+rich/cq-modifier-prompt | Char('.') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA." }
+rich/cq-modifier-prompt | Char('/') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA/" }
+rich/cq-modifier-prompt | Char('0') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA0" }
+rich/cq-modifier-prompt | Char('1') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA1" }
+rich/cq-modifier-prompt | Char('2') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA2" }
+rich/cq-modifier-prompt | Char('3') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA3" }
+rich/cq-modifier-prompt | Char('4') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA4" }
+rich/cq-modifier-prompt | Char('5') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA5" }
+rich/cq-modifier-prompt | Char('6') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA6" }
+rich/cq-modifier-prompt | Char('7') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA7" }
+rich/cq-modifier-prompt | Char('8') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA8" }
+rich/cq-modifier-prompt | Char('9') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA9" }
+rich/cq-modifier-prompt | Char(':') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA:" }
+rich/cq-modifier-prompt | Char(';') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA;" }
+rich/cq-modifier-prompt | Char('<') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA<" }
+rich/cq-modifier-prompt | Char('=') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA=" }
+rich/cq-modifier-prompt | Char('>') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA>" }
+rich/cq-modifier-prompt | Char('?') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA?" }
+rich/cq-modifier-prompt | Char('@') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA@" }
+rich/cq-modifier-prompt | Char('A') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAA" }
+rich/cq-modifier-prompt | Char('B') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAB" }
+rich/cq-modifier-prompt | Char('C') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAC" }
+rich/cq-modifier-prompt | Char('D') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAD" }
+rich/cq-modifier-prompt | Char('E') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAE" }
+rich/cq-modifier-prompt | Char('F') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAF" }
+rich/cq-modifier-prompt | Char('G') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAG" }
+rich/cq-modifier-prompt | Char('H') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAH" }
+rich/cq-modifier-prompt | Char('I') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAI" }
+rich/cq-modifier-prompt | Char('J') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAJ" }
+rich/cq-modifier-prompt | Char('K') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAK" }
+rich/cq-modifier-prompt | Char('L') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAL" }
+rich/cq-modifier-prompt | Char('M') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAM" }
+rich/cq-modifier-prompt | Char('N') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAN" }
+rich/cq-modifier-prompt | Char('O') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAO" }
+rich/cq-modifier-prompt | Char('P') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAP" }
+rich/cq-modifier-prompt | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
+rich/cq-modifier-prompt | Char('R') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAR" }
+rich/cq-modifier-prompt | Char('S') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAS" }
+rich/cq-modifier-prompt | Char('T') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAT" }
+rich/cq-modifier-prompt | Char('U') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAU" }
+rich/cq-modifier-prompt | Char('V') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAV" }
+rich/cq-modifier-prompt | Char('W') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAW" }
+rich/cq-modifier-prompt | Char('X') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAX" }
+rich/cq-modifier-prompt | Char('Y') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAY" }
+rich/cq-modifier-prompt | Char('Z') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAZ" }
+rich/cq-modifier-prompt | Char('[') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA[" }
+rich/cq-modifier-prompt | Char('\\') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA\\" }
+rich/cq-modifier-prompt | Char(']') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA]" }
+rich/cq-modifier-prompt | Char('^') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA^" }
+rich/cq-modifier-prompt | Char('_') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA_" }
+rich/cq-modifier-prompt | Char('`') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA`" }
+rich/cq-modifier-prompt | Char('a') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAa" }
+rich/cq-modifier-prompt | Char('b') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAb" }
+rich/cq-modifier-prompt | Char('c') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAc" }
+rich/cq-modifier-prompt | Char('d') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAd" }
+rich/cq-modifier-prompt | Char('e') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAe" }
+rich/cq-modifier-prompt | Char('f') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAf" }
+rich/cq-modifier-prompt | Char('g') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAg" }
+rich/cq-modifier-prompt | Char('h') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAh" }
+rich/cq-modifier-prompt | Char('i') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAi" }
+rich/cq-modifier-prompt | Char('j') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAj" }
+rich/cq-modifier-prompt | Char('k') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAk" }
+rich/cq-modifier-prompt | Char('l') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAl" }
+rich/cq-modifier-prompt | Char('m') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAm" }
+rich/cq-modifier-prompt | Char('n') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAn" }
+rich/cq-modifier-prompt | Char('o') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAo" }
+rich/cq-modifier-prompt | Char('p') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAp" }
+rich/cq-modifier-prompt | Char('q') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAq" }
+rich/cq-modifier-prompt | Char('r') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAr" }
+rich/cq-modifier-prompt | Char('s') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAs" }
+rich/cq-modifier-prompt | Char('t') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAt" }
+rich/cq-modifier-prompt | Char('u') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAu" }
+rich/cq-modifier-prompt | Char('v') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAv" }
+rich/cq-modifier-prompt | Char('w') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAw" }
+rich/cq-modifier-prompt | Char('x') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAx" }
+rich/cq-modifier-prompt | Char('y') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAy" }
+rich/cq-modifier-prompt | Char('z') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTAz" }
+rich/cq-modifier-prompt | Char('{') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA{" }
+rich/cq-modifier-prompt | Char('|') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA|" }
+rich/cq-modifier-prompt | Char('}') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA}" }
+rich/cq-modifier-prompt | Char('~') | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POTA~" }
+rich/cq-modifier-prompt | Enter | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "CQ modifier: POTA"; cq_modifier: Some("DX") -> Some("POTA"); cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: false, text: "" }
+rich/cq-modifier-prompt | Esc | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: false, text: "" }
+rich/cq-modifier-prompt | Backspace | none,shift,ctrl,alt,ctrl+shift | cq_modifier_prompt: CqModifierPrompt { visible: true, text: "POTA" } -> CqModifierPrompt { visible: true, text: "POT" }
 rich/out-of-band-ack | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergencyStop"]; status_message: "Pancetta TUI Ready" -> "STOPPED BY OPERATOR — autonomous off, TX aborted (press Esc to clear banner)"; stopped_by_operator: false -> true; tx_policy: Full -> Disabled
 rich/out-of-band-ack | Enter | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Out-of-band TX acknowledged"; out_of_band_ack_visible: true -> false
 rich/out-of-band-ack | Esc | none,shift,ctrl,alt,ctrl+shift | status_message: "Pancetta TUI Ready" -> "Out-of-band TX acknowledged"; out_of_band_ack_visible: true -> false
@@ -2607,7 +2726,7 @@ rich/help | Char('Q') | none,shift,ctrl,alt,ctrl+shift | cmds=["OperatorEmergenc
 rich/help | Char('k') | none | cmds=["AbortQso { qso_id: \"qso-1\" }"]; status_message: "Pancetta TUI Ready" -> "Aborting QSO with W1AW"
 rich/help | Esc | none,shift,ctrl,alt,ctrl+shift | help_visible: true -> false
 rich/help | Down | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 1
-rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 67
+rich/help | End | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 69
 rich/help | PageDown | none,shift,ctrl,alt,ctrl+shift | help_scroll: 0 -> 17
 rich/compose | Char(' ') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST "; tx_input_buffer: "CQ TEST" -> "CQ TEST "; tx_input_cursor: 7 -> 8
 rich/compose | Char('!') | none,shift,ctrl,alt,ctrl+shift | status_message: "TX: CQ TEST" -> "TX: CQ TEST!"; tx_input_buffer: "CQ TEST" -> "CQ TEST!"; tx_input_cursor: 7 -> 8

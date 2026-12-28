@@ -600,7 +600,7 @@ recent_failure_window_secs = 1800 # Seconds after the latest failed QSO; 0 disab
 | `tx_offset_hz` | float | `1500.0` | Validated to 100–3000 Hz. |
 | `min_dx_score` | float | `0.3` | 0.0–1.0. Decoded CQs scoring below this are not answered. |
 | `min_multi_slot_score` | float | `0.7` | 0.0–1.0. Applies only to second-and-later concurrent QSOs. |
-| `cq_direction` | string | `""` | Appended to CQ (`CQ DX <call> <grid>`). |
+| `cq_direction` | string | `""` | Directed CQ modifier for autonomous CQs (`CQ DX <call> <grid>`). The same rule as the TUI's `Shift+J` prompt: 1 to 4 letters or exactly 3 digits, uppercased. An invalid value posts a warning and calls a plain CQ; it never fails config load. A callsign that cannot carry a modifier (compound, or a four-letter suffix) also calls a plain CQ with a warning. |
 | `dry_run` | bool | `false` | Autonomous TransmitRequests are logged, not sent. Manual TX unaffected. |
 
 Presence means a local console keypress within the last 120 seconds. Headless
@@ -1777,8 +1777,15 @@ from the TUI go to the file the symlink points to at the moment you save.
 The file's directory is watched even
 while the file does not exist, so creating it later is picked up too
 (when the directory itself does not exist, nothing is watched and every
-change needs a restart). A save is picked up within a few seconds. With
-`--config`, each save is compared with that file's previous content.
+change needs a restart). Changes to the config file and its symlink target
+start a reload. In a watched directory, this includes changes to links in
+the chain and creation of the first missing directory on the target path.
+Without `--config`, while `pancetta.toml` is absent, creating or saving
+`config.toml`, `pancetta.json` or `config.json` in its directory also starts a
+reload. The watcher ignores events that name an unrelated file, such as a
+log beside the config, even if it shares the target's name. A save is picked
+up within a few seconds. With `--config`, each save is compared with that
+file's previous content.
 Without `--config`, each save re-loads and validates every config file and
 `PANCETTA_*` environment variable the way startup does, and the merged
 result is compared with the previous one: a setting a higher-priority file

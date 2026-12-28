@@ -65,3 +65,24 @@ bare grid); scoring keeps the stricter `is_plausible_callsign`. The busy
 detectors classify payloads through `ft8_tokens::is_exchange_payload` and party
 identity through `callsigns_match`, so our own portable-form traffic is not
 marked a third-party exchange.
+
+## Our own directed CQ (PAN-573)
+
+- `ft8_tokens::normalize_cq_modifier` and `ft8_tokens::cq_text` are the one
+  validator and the one builder for a CQ we send. The TUI `Shift+J` prompt,
+  the coordinator gate, the exchange renderer and the autonomous operator all
+  use them. Use the packable policy here, never `ft8_tokens::cq_modifier`:
+  that reader uses the decoded policy, which accepts `12` (not packable).
+- Before PAN-573, autonomous `cq_direction` was rendered into the operator's
+  text and then dropped. `classify_autonomous_opening` keeps only "this is a
+  CQ", so the modifier now travels as a typed field
+  (`AutonomousQsoStart.cq_modifier` → `StartAutonomousQso.cq_modifier`).
+- A modifier only packs with a standard callsign. `K5TEST` (four-letter
+  suffix) and compound calls such as `PJ4/K5TEST` fall back to free text,
+  which is too long. `pancetta-qso`'s loose callsign predicates accept
+  `K5TEST`, so the coordinator decides with the real encoder
+  (`pack28` plus `encode_message`) in `admit_directed_cq`. A plain CQ never
+  passes through that gate, so `CQ K5TEST EM10` still airs as before.
+- The modifier lives on the QSO (`QsoMetadata.cq_modifier`), not only on the
+  opening message: the per-slot repeat and the nudge retransmit rebuild the CQ
+  from metadata.

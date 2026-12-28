@@ -28,7 +28,9 @@ async fn logged(metadata: &QsoMetadata) -> String {
 async fn finish_cq(m: &QsoManager, manual: bool) -> QsoMetadata {
     let mut rx = m.subscribe();
     if manual {
-        m.start_cq_manual(1500.0, None, false, None).await.unwrap();
+        m.start_cq_manual(1500.0, None, false, None, None)
+            .await
+            .unwrap();
     } else {
         m.start_cq(1500.0, None, false, None).await.unwrap();
     }

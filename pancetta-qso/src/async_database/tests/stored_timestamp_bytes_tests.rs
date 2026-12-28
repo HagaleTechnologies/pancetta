@@ -52,6 +52,7 @@ fn fixture_progress(callsign: &str, id: u128, at: UtcTimestamp) -> QsoProgress {
         state_history: vec![],
         messages: vec![],
         metadata: QsoMetadata {
+            cq_modifier: None,
             qso_id: qso_id(id),
             our_callsign: "W1ABC".to_string(),
             their_callsign: Some(callsign.to_string()),
