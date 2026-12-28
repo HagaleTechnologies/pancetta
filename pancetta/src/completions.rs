@@ -347,7 +347,7 @@ fn bash_value_action(arg: &Arg, base: &str) -> Option<String> {
         ""
     };
     Some(format!(
-        "local IFS=$'\\n'; {quote}COMPREPLY=( $(compgen -A {kind} -- \"$cur\") )"
+        "{quote}local candidate; while IFS= read -r candidate; do COMPREPLY+=( \"$candidate\" ); done < <(compgen -A {kind} -- \"$cur\")"
     ))
 }
 
@@ -355,7 +355,7 @@ fn bash_node(cmd: &Command, base: &str, path: &[String], out: &mut String) {
     let flags = visible_flags(cmd);
     let children = visible_children(cmd);
     out.push_str(&format!(
-        "{}() {{\n    local i=\"$1\"\n    while (( i < COMP_CWORD )); do\n        case \"${{COMP_WORDS[i]}}\" in\n",
+        "{}() {{\n    local i=\"$1\"\n    while (( i < cword )); do\n        case \"${{words[i]}}\" in\n",
         bash_function(base, path)
     ));
     for arg in flags.iter().filter(|a| a.get_action().takes_values()) {
@@ -366,9 +366,9 @@ fn bash_node(cmd: &Command, base: &str, path: &[String], out: &mut String) {
             .join("|");
         if optional_value(arg) {
             // An optional value is the next word unless that word is a flag, as clap reads it.
-            out.push_str(&format!("            {patterns})\n                (( i += 1 ))\n                if [[ \"${{COMP_WORDS[i]}}\" == \"=\" ]]; then\n                    (( i += 2 ))\n                elif (( i < COMP_CWORD )) && [[ \"${{COMP_WORDS[i]}}\" != -* ]]; then\n                    (( i += 1 ))\n                fi\n                continue;;\n"));
+            out.push_str(&format!("            {patterns})\n                (( i += 1 ))\n                if (( i < cword )) && [[ \"${{words[i]}}\" != -* ]]; then\n                    (( i += 1 ))\n                fi\n                continue;;\n"));
         } else {
-            out.push_str(&format!("            {patterns})\n                (( i += 2 ))\n                [[ \"${{COMP_WORDS[i-1]}}\" == \"=\" ]] && (( i += 1 ))\n                continue;;\n"));
+            out.push_str(&format!("            {patterns})\n                (( i += 2 ))\n                continue;;\n"));
         }
     }
     for child in &children {
@@ -441,15 +441,41 @@ _BASE_words() {
 }
 
 _BASE() {
-    local cur="${COMP_WORDS[COMP_CWORD]}" prev="" pre=""
+    local -a words=()
+    local line="$COMP_LINE" rest part prefix="" cur prev="" pre=""
+    local i cword=-1 is_break after_break=0
     COMPREPLY=()
-    (( COMP_CWORD > 0 )) && prev="${COMP_WORDS[COMP_CWORD-1]}"
-    # COMP_WORDBREAKS usually splits `--opt=value` into `--opt`, `=`, `value`.
-    if [[ "$cur" == "=" && "$prev" == -* ]]; then
-        cur=""
-    elif [[ "$prev" == "=" ]] && (( COMP_CWORD > 1 )); then
-        prev="${COMP_WORDS[COMP_CWORD-2]}"
-    elif [[ "$cur" == -*=* ]]; then
+    # Bash splits at unquoted ':' and '=' even inside an argument.
+    # Join pieces only where the original line has no whitespace between them.
+    for (( i = 0; i <= COMP_CWORD; i++ )); do
+        part="${COMP_WORDS[i]-}"
+        rest="${line#"${line%%[![:space:]]*}"}"
+        is_break=0
+        [[ -n "$part" && "$part" != *[!:=]* ]] && is_break=1
+        if (( cword >= 0 && (is_break || after_break) )) && [[ "$line" == "$rest" ]]; then
+            (( i == COMP_CWORD )) && prefix="${words[cword]}"
+            words[cword]+="$part"
+        else
+            (( cword += 1 ))
+            words[cword]="$part"
+        fi
+        after_break=$is_break
+        line="${rest#"$part"}"
+    done
+    # Match prior arguments enclosed in a single pair of quotes.
+    for (( i = 1; i < cword; i++ )); do
+        part="${words[i]}"
+        case "$part" in
+            \'*\'|\"*\") words[i]="${part:1:${#part}-2}";;
+        esac
+    done
+    cur="${words[cword]}"
+    (( cword > 0 )) && prev="${words[cword-1]}"
+    # At a trailing word break Readline replaces the empty text after it.
+    if (( is_break )) && [[ -z "$2" ]]; then
+        prefix="$cur"
+    fi
+    if [[ "$cur" == -*=* ]]; then
         prev="${cur%%=*}"
         pre="$prev="
         cur="${cur#*=}"
@@ -457,6 +483,12 @@ _BASE() {
     _BASE_root 1
     if [[ -n "$pre" ]]; then
         COMPREPLY=( "${COMPREPLY[@]/#/$pre}" )
+    fi
+    # Readline replaces only the part after its last word break.
+    if [[ -n "$prefix" ]]; then
+        for i in "${!COMPREPLY[@]}"; do
+            COMPREPLY[i]="${COMPREPLY[i]#"$prefix"}"
+        done
     fi
     return 0
 }
@@ -585,7 +617,10 @@ const POWERSHELL_WALKER: &str = r#"    $wordToComplete = [string]$wordToComplete
     # Words before the one being completed; element 0 is the command itself.
     $prior = @($commandAst.CommandElements | Select-Object -Skip 1 |
         Where-Object { $_.Extent.EndOffset -lt $cursorPosition } |
-        ForEach-Object { $_.Extent.Text })
+        ForEach-Object {
+            if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value }
+            else { $_.Extent.Text }
+        })
     $valueOf = $null
     for ($i = 0; $i -lt $prior.Count; $i++) {
         $word = $prior[$i]

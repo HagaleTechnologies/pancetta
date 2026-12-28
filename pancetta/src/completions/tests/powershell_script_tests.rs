@@ -148,3 +148,12 @@ fn completer_is_a_native_argument_completer() {
     }
     assert!(s.ends_with("}\n"));
 }
+
+#[test]
+fn prior_quoted_subcommands_use_the_parsed_literal_value() {
+    let s = script(Shell::Powershell, toy());
+    assert!(s.contains(
+        "if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value }"
+    ));
+    assert!(s.contains("else { $_.Extent.Text }"));
+}

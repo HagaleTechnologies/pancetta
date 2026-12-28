@@ -90,8 +90,10 @@ fn argument_kinds_map_to_bash_words() {
         "'--tag')\n                (( i += 2 ))",
         "'--seconds')\n                (( i += 1 ))",
         // Values: files, directories and possible values.
-        "'-c'|'--config') local IFS=$'\\n'; compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -A file -- \"$cur\") ); return;;",
-        "'--dir') local IFS=$'\\n'; compopt -o filenames 2>/dev/null; COMPREPLY=( $(compgen -A directory -- \"$cur\") ); return;;",
+        "'-c'|'--config') compopt -o filenames 2>/dev/null; local candidate;",
+        "'--dir') compopt -o filenames 2>/dev/null; local candidate;",
+        "done < <(compgen -A file -- \"$cur\"); return;;",
+        "done < <(compgen -A directory -- \"$cur\"); return;;",
         "'--format') _toy_words 'text' 'json'; return;;",
         "'--quote') _toy_words 'a'\\''b'; return;;",
         "'--tag') return;;",

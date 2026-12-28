@@ -832,8 +832,8 @@ fn completions_bash_script_passes_bash_checks() {
         .status()
         .unwrap()
         .success());
-    let complete = |words: &[&str]| -> Vec<String> {
-        let driver = r#"script="$1"; shift
+    let complete_line = |line: &str, words: &[&str]| -> Vec<String> {
+        let driver = r#"script="$1"; COMP_LINE="$2"; shift 2
 source "$script" || exit 3
 [[ "$(complete -p pancetta)" == "complete -o default -F _pancetta pancetta" ]] || exit 4
 COMP_WORDS=("$@"); COMP_CWORD=$(( $# - 1 )); COMPREPLY=()
@@ -842,6 +842,7 @@ printf '%s\n' "${COMPREPLY[@]}""#;
         let out = std::process::Command::new("bash")
             .args(["--norc", "--noprofile", "-c", driver, "bash"])
             .arg(&path)
+            .arg(line)
             .args(words)
             .env("HOME", scratch.home.path())
             .current_dir(scratch.cwd.path())
@@ -856,6 +857,7 @@ printf '%s\n' "${COMPREPLY[@]}""#;
             .map(str::to_owned)
             .collect()
     };
+    let complete = |words: &[&str]| complete_line(&words.join(" "), words);
     assert_eq!(complete(&["pancetta", "do"]), ["doctor"]);
     assert!(complete(&["pancetta", "--head"]).contains(&"--headless".to_owned()));
     assert_eq!(
@@ -868,10 +870,67 @@ printf '%s\n' "${COMPREPLY[@]}""#;
         ["powershell"]
     );
     assert!(complete(&["pancetta", "doctor", "--j"]).contains(&"--json".to_owned()));
+    for doctor in ["'doctor'", "\"doctor\""] {
+        assert_eq!(complete(&["pancetta", doctor, "--j"]), ["--json"]);
+    }
     assert!(complete(&["pancetta", "--config", "x.toml", "doc"]).contains(&"doctor".to_owned()));
-    assert!(
-        complete(&["pancetta", "--config", "=", "x.toml", "doc"]).contains(&"doctor".to_owned())
+    assert_eq!(
+        complete_line(
+            "pancetta --config=x.toml doc",
+            &["pancetta", "--config", "=", "x.toml", "doc"],
+        ),
+        ["doctor"]
     );
+
+    for name in [
+        "[a].toml",
+        "a.toml",
+        "[a] with space.toml",
+        "station=backup.toml",
+    ] {
+        std::fs::write(scratch.cwd.path().join(name), "").unwrap();
+    }
+    let mut files = complete(&["pancetta", "--config", "["]);
+    files.sort();
+    assert_eq!(files, ["[a] with space.toml", "[a].toml"]);
+
+    assert_eq!(
+        complete_line(
+            "pancetta --config station:backup.toml doctor --j",
+            &[
+                "pancetta",
+                "--config",
+                "station",
+                ":",
+                "backup.toml",
+                "doctor",
+                "--j"
+            ],
+        ),
+        ["--json"]
+    );
+    assert_eq!(
+        complete_line(
+            "pancetta --config=station:backup=1.toml doctor --j",
+            &[
+                "pancetta", "--config", "=", "station", ":", "backup", "=", "1.toml", "doctor",
+                "--j",
+            ],
+        ),
+        ["--json"]
+    );
+    assert_eq!(
+        complete_line(
+            "pancetta --config station=back",
+            &["pancetta", "--config", "station", "=", "back"],
+        ),
+        ["backup.toml"]
+    );
+    assert!(complete_line(
+        "pancetta --config station : backup doctor --j",
+        &["pancetta", "--config", "station", ":", "backup", "doctor", "--j"],
+    )
+    .is_empty());
 }
 #[test]
 fn completions_rejects_unknown_shells_and_run_only_flags() {
