@@ -584,6 +584,9 @@ pub enum TuiCommand {
     StartCq {
         /// Operator's TX audio offset (Hz) from the waterfall cursor.
         frequency_offset: f64,
+        /// The session CQ modifier (`DX`, `POTA`, `123`) set with `Shift+J`,
+        /// already normalised; `None` sends a plain CQ (PAN-573).
+        modifier: Option<String>,
     },
     /// Stop CQ
     StopCq,
@@ -2110,6 +2113,7 @@ impl TuiRunner {
             Action::StartCq => {
                 self.message_tx.send(TuiCommand::StartCq {
                     frequency_offset: app.tx_frequency_offset,
+                    modifier: app.cq_modifier.clone(),
                 })?;
             }
             Action::StopCq => {
@@ -2547,6 +2551,16 @@ impl TuiRunner {
             Action::BandFilterBackspace => app.band_filter_pop(),
             Action::KeepBandFilterText => app.close_band_filter_prompt(true),
             Action::CancelBandFilterPrompt => app.close_band_filter_prompt(false),
+            // PAN-573: the session CQ modifier prompt. Display only: none of
+            // these arms sends a TuiCommand; the stored value rides the next
+            // `c` (`TuiCommand::StartCq { modifier, .. }`).
+            Action::OpenCqModifierPrompt => app.open_cq_modifier_prompt(),
+            Action::CqModifierChar(c) => {
+                app.cq_modifier_prompt.push(c);
+            }
+            Action::CqModifierBackspace => app.cq_modifier_prompt.pop(),
+            Action::KeepCqModifierText => app.submit_cq_modifier_prompt(),
+            Action::CancelCqModifierPrompt => app.cancel_cq_modifier_prompt(),
             // PAN-590: show or hide DX Hunter's network-only rows. Display
             // only: sends no TuiCommand, so spot reporting is untouched.
             Action::ToggleNetworkSpots => {
@@ -4481,6 +4495,7 @@ mod key_tests {
             Scope::FreqModal => app.freq_modal.visible = true,
             Scope::OffsetModal => app.offset_modal.visible = true,
             Scope::BandFilterPrompt => app.band_filter_prompt.visible = true,
+            Scope::CqModifierPrompt => app.cq_modifier_prompt.visible = true,
             Scope::Compose => app.compose_mode = true,
             Scope::Diagnostics => app.show_diagnostics = true,
             Scope::Health => app.show_health = true,
@@ -4599,6 +4614,7 @@ mod key_tests {
             Scope::FreqModal,
             Scope::OffsetModal,
             Scope::BandFilterPrompt,
+            Scope::CqModifierPrompt,
             Scope::Compose,
         ] {
             for model in [false, true] {
@@ -4632,6 +4648,9 @@ mod key_tests {
                                     }
                                     Scope::BandFilterPrompt if !c.is_control() => {
                                         Some(Action::BandFilterChar(c))
+                                    }
+                                    Scope::CqModifierPrompt if !c.is_control() => {
+                                        Some(Action::CqModifierChar(c))
                                     }
                                     Scope::Compose => Some(Action::ComposeChar(c)),
                                     _ => None,
@@ -10169,3 +10188,7 @@ mod heard_by_key_tests;
 #[cfg(test)]
 #[path = "tui_runner/tests/manual_ptt_key_tests.rs"]
 mod manual_ptt_key_tests;
+
+#[cfg(test)]
+#[path = "tui_runner/tests/cq_modifier_key_tests.rs"]
+mod cq_modifier_key_tests;

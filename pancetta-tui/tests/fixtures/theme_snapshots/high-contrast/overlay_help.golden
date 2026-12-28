@@ -37,19 +37,19 @@ r16 |│                          Hunter: details (Why)                         
 r16 s 0+1 White/Black/BOLD 1+96 White/Black/- 97+1 White/Black/BOLD
 r17 |│  c / s                   Start / stop CQ                                                       │|
 r17 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r18 |│  k                       Abort selected QSO now, no confirm (any panel)                        │|
+r18 |│  Shift+J                 CQ modifier for the CQ key: type DX, POTA or ###; blank clears        │|
 r18 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r19 |│  r                       Re-send last TX (QSO Status panel only)                               │|
+r19 |│  k                       Abort selected QSO now, no confirm (any panel)                        │|
 r19 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r20 |│  Shift+H                 Engage Hound on selected DX Hunter station                            │|
+r20 |│  r                       Re-send last TX (QSO Status panel only)                               │|
 r20 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r21 |│  TX control                                                                                    │|
-r21 s 0+1 White/Black/BOLD 1+12 LightCyan/Black/BOLD|UNDERLINED 13+84 White/Black/- 97+1 White/Black/BOLD
-r22 |│  Left / Right            TX offset −/+ ## Hz (Callers: cycle reply step)                       │|
-r22 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r23 |│  [ / ]                   TX offset −/+ ## Hz                                                   │|
+r21 |│  Shift+H                 Engage Hound on selected DX Hunter station                            │|
+r21 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
+r22 |│  TX control                                                                                    │|
+r22 s 0+1 White/Black/BOLD 1+12 LightCyan/Black/BOLD|UNDERLINED 13+84 White/Black/- 97+1 White/Black/BOLD
+r23 |│  Left / Right            TX offset −/+ ## Hz (Callers: cycle reply step)                       │|
 r23 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
-r24 |│  = / -                   Band up / down                                                        │|
+r24 |│  [ / ]                   TX offset −/+ ## Hz                                                   │|
 r24 s 0+1 White/Black/BOLD 1+26 LightYellow/Black/BOLD 27+70 White/Black/- 97+1 White/Black/BOLD
 r25 |│                                                                                                │|
 r25 s 0+1 White/Black/BOLD 1+96 White/Black/- 97+1 White/Black/BOLD

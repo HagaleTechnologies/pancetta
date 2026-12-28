@@ -592,7 +592,10 @@ impl<W: Write> PlainFrontEnd<W> {
             }
             PlainCommand::Cq => {
                 let frequency_offset = self.app.tx_frequency_offset;
-                let _ = self.send(TuiCommand::StartCq { frequency_offset });
+                let _ = self.send(TuiCommand::StartCq {
+                    frequency_offset,
+                    modifier: self.app.cq_modifier.clone(),
+                });
             }
             PlainCommand::Stop => {
                 let delivered = self.send(TuiCommand::StopTx);
