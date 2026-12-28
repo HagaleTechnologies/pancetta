@@ -943,7 +943,7 @@ impl super::ApplicationCoordinator {
     /// should have already routed it to `DegradeOnly`).
     async fn restart_component(&mut self, id: ComponentId) -> Result<()> {
         match id {
-            ComponentId::Autonomous => self.start_autonomous_component().await,
+            ComponentId::Autonomous => self.restart_autonomous_component().await,
             ComponentId::DxCluster => self.start_dx_cluster_component().await,
             ComponentId::PskReporter => self.start_pskreporter_component().await,
             ComponentId::RemoteGateway => self.start_remote_gateway_component().await,

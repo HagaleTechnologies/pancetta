@@ -37,9 +37,12 @@
 
 - **Supervisor coverage:** the restartable set includes Dsp/Ft8Decoder (PAN-4, using retained
   `DecodePipelineHandles`), Hamlib/StationAgent (PAN-5, with pre-restart teardown) and
-  Ft8Transmitter (PAN-119, cheap restart relying on `PttGuard`'s `Drop` for PTT release). Audio
-  stays intentionally `DegradeOnly` — its in-place device-recovery path owns rollback semantics a
-  task restart cannot reproduce.
+  Ft8Transmitter (PAN-119, cheap restart relying on `PttGuard`'s `Drop` for PTT release).
+  Autonomous restarts work since PAN-604: its start used to take the coordinator's one waterfall
+  receiver, so the first restart panicked; the coordinator now keeps the receiver, each start
+  reads a clone, and the restart drops rows queued while the task was down. Audio stays
+  intentionally `DegradeOnly` — its in-place device-recovery path owns rollback semantics a task
+  restart cannot reproduce.
 
 - **Silent audio-output stall recovery is bounded and hardware-unverified (PAN-115, PAN-295):** a
   stall where output callbacks stop without a cpal error mutes TX and now requests a forced
