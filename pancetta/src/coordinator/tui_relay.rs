@@ -887,14 +887,6 @@ pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
     report_unkey(ctx, unkey, "TX policy Disabled").await;
 }
 
-/// PAN-650: the status line for a halt's PTT-off that could not be queued:
-/// Shift+Q's emergency stop, and since PAN-666 `h` and `g` landing on
-/// Disabled. It names no deadline because the safety watchdog only tries: it
-/// sends PTT-off on its first 1 s tick after 14 s keyed and retries each tick
-/// while the rig rejects it. So the line also tells the person to unkey at
-/// the rig.
-const HALT_KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
-
 /// PAN-650, PAN-666: a halt's unkey. When there is a Hamlib route and the
 /// keyed level (`spot_call::rig_is_keyed`) reads keyed, sends one PTT-off
 /// through the synchronous, lock-free `tx::send_ptt_command` (I10) and
@@ -912,7 +904,7 @@ fn unkey_if_keyed(ctx: &TxPolicyCmdCtx) -> Option<crate::message_bus::SendIfOutc
 /// PAN-650, PAN-666: reports a halt's [`unkey_if_keyed`] outcome. An enqueued
 /// PTT-off sends the bus `TxStatus { active: false }` edge so the TX badge
 /// clears at once; one rig control did not accept logs `"{halt}: …"` and
-/// shows [`HALT_KEY_UP_NOT_DELIVERED`] instead. `None` (nothing keyed, or no
+/// shows [`KEY_UP_NOT_DELIVERED`] instead. `None` (nothing keyed, or no
 /// Hamlib route) sends and shows nothing.
 async fn report_unkey(
     ctx: &TxPolicyCmdCtx,
@@ -937,14 +929,13 @@ async fn report_unkey(
             ))
             .await;
     }
-    if not_delivered.is_some() {
-        let status = HALT_KEY_UP_NOT_DELIVERED;
+    if let Some(status) = not_delivered {
         tracing::error!(target: "operator.override", "{halt}: {status}");
         let _ = ctx
             .tui_msg_tx
             .send(pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
                 component: "TX".to_string(),
-                status: status.to_string(),
+                status,
                 level: pancetta_core::DiagnosticLevel::Warn,
             });
     }
@@ -1006,7 +997,7 @@ pub(crate) async fn halt_current_tx(ctx: &TxPolicyCmdCtx) {
 /// `PttGuard::release` on the abort flag the halt stores (I12); this PTT-off
 /// is a duplicate `set_ptt(Off)` for it, as `p` during a worker frame is.
 /// An enqueued PTT-off clears the TX badge at once; one rig control did not
-/// accept shows `HALT_KEY_UP_NOT_DELIVERED` instead ([`report_unkey`]). With
+/// accept shows `KEY_UP_NOT_DELIVERED` instead ([`report_unkey`]). With
 /// no Hamlib route it sends nothing and shows nothing: the route is
 /// insert-once, so no key-down ever reached rig control and no watchdog
 /// runs, and a worker frame on a station without one stops on the abort
@@ -5761,6 +5752,11 @@ fn ptt_band_plan_refusal(
 pub(super) enum ManualPttPress {
     /// The rig read as keyed; a PTT-off was offered to Hamlib.
     KeyUp(crate::message_bus::SendIfOutcome),
+    /// The rig read as keyed, but no Hamlib route exists, so nothing was
+    /// sent. The route is insert-once: no rig-control key-down or watchdog
+    /// runs. A worker frame stops on the abort, as `PttGuard::release`
+    /// stands down with `NoRig`.
+    KeyUpNoRig,
     /// The rig read as not keyed and every gate passed; a PTT-on was offered.
     KeyDown(crate::message_bus::SendIfOutcome),
     /// The rig read as not keyed and a gate refused the key-down; the status
@@ -5772,9 +5768,11 @@ pub(super) enum ManualPttPress {
 pub(super) const MANUAL_KEY_DOWN_NOT_ACCEPTED: &str =
     "Can't key PTT — rig control did not accept the key-down";
 
-/// The status line for a PTT-off that could not be queued.
-pub(super) const MANUAL_KEY_UP_NOT_DELIVERED: &str =
-    "PTT-off was not delivered to rig control; the safety watchdog unkeys the rig within 14 s of the key-down";
+/// PAN-650/PAN-668: the shared status line for `p`, Shift+Q, `h`, and `g`
+/// landing on Disabled when PTT-off could not be queued. The watchdog only
+/// tries on its first 1 s tick after 14 s keyed, then retries each tick while
+/// the rig rejects it. The person may need to unkey at the rig.
+pub(super) const KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
 
 /// PAN-635: the TUI's manual PTT toggle (`p`). Its direction comes from the
 /// keyed level (`spot_call::rig_is_keyed`), never from a remembered flag, so
@@ -5784,7 +5782,8 @@ pub(super) const MANUAL_KEY_UP_NOT_DELIVERED: &str =
 /// receive-gain transition, restart inhibit) leaves bit 1 of `gain_tx_gate`
 /// set, an over-report in the safe direction: the next press sends PTT-off.
 ///
-/// - Keyed: sends PTT-off. When the TX worker's `ptt_active` is set (an
+/// - Keyed: sends PTT-off when a Hamlib route exists. With no route it sends
+///   nothing and shows no warning. When the TX worker's `ptt_active` is set (an
 ///   autonomous frame or tune is on the air), it first stores
 ///   `abort_current_tx`, the flag `h` sets, so the worker settles that frame
 ///   unaired instead of playing the rest into a receiving rig and reporting
@@ -5813,6 +5812,9 @@ pub(super) async fn manual_ptt_toggle(
         if ptt_active.load(Ordering::Acquire) {
             abort_current_tx.store(true, Ordering::Release);
         }
+        if !bus.has_rig_route() {
+            return ManualPttPress::KeyUpNoRig;
+        }
         return ManualPttPress::KeyUp(super::tx::send_ptt_command(
             bus,
             ComponentId::Tui,
@@ -5835,14 +5837,16 @@ pub(super) async fn manual_ptt_toggle(
 /// produces. An enqueued PTT-on or PTT-off gives the edge at once, so the
 /// badge follows the press without waiting for the relay's 2 s tick (and a
 /// person who sees no badge does not press again and unkey). An outcome that
-/// queued nothing gives no edge and a status line instead.
+/// queued nothing gives no edge and a status line instead. `KeyUpNoRig`
+/// gives neither an edge nor a line.
 pub(super) fn manual_ptt_feedback(press: &ManualPttPress) -> (Option<bool>, Option<String>) {
     use crate::message_bus::SendIfOutcome;
     match press {
         ManualPttPress::KeyDown(SendIfOutcome::Enqueued) => (Some(true), None),
         ManualPttPress::KeyUp(SendIfOutcome::Enqueued) => (Some(false), None),
         ManualPttPress::KeyDown(_) => (None, Some(MANUAL_KEY_DOWN_NOT_ACCEPTED.to_string())),
-        ManualPttPress::KeyUp(_) => (None, Some(MANUAL_KEY_UP_NOT_DELIVERED.to_string())),
+        ManualPttPress::KeyUp(_) => (None, Some(KEY_UP_NOT_DELIVERED.to_string())),
+        ManualPttPress::KeyUpNoRig => (None, None),
         ManualPttPress::Refused(status) => (None, Some(status.clone())),
     }
 }
