@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 - PAN-663: Bash flag completion now works after `doctor>out` and after `> out.txt doctor`. A redirect inside `--config a>b.toml` also leaves `doctor --j` completing to `--json`.
+=======
+- PAN-673: A deferred RR73 now gets three live-mode slots from its scheduled slot for the partner's 73; an on-time RR73 keeps the PAN-631 wait. An unanswered deferred RR73 retires up to two slots and a decode margin later (capped at three extra slots). Station logs record `PAN-673: RR73 for QSO <id> scheduled <lead> ms after the R-report decode; the wait for the 73 is extended by <extension> ms` for each extension. Verified by unit tests only, not on air.
+>>>>>>> a833de0ada7108bbe9bb86b78db9968c9fa1b90b
 - PAN-645: a reply requeued after a bundle frequency conflict now keeps its own slot parity. When a fresher reply for one contact in a multi-stream transmission arrived mid-slot and its offset was too close to another stream to re-encode the bundle, pancetta requeued the reply alone with no parity. Under the default Auto self-parity it then went to the next slot boundary, the other station's window. There the DX-parity check held it, losing a cycle, or, with no recent sighting of that station, it transmitted over the station's reply. The reply now keys in a slot of its own parity. Verified by unit tests only, not on air.
 
 - PAN-651: a spot call no longer retunes the rig behind a key-down that was queued while a PTT-off was in flight. Once the rig acknowledged that PTT-off, pancetta read the rig as not keyed until it handled the queued key-down, up to one CAT round trip, so a spot call in that window sent its retune, which reached the rig after the key-down, while transmitting. The keyed state now holds until the queued key-down is handled, so the spot call waits with `Queued: QSY to <band> <MHz> MHz after this frame, then call <call>` and retunes after the next PTT-off. Band hop, mode retune, remote QSY, the TX badge and the `p` key read the same state, and the PTT safety watchdog's forced unkey follows the same rule. Verified with a mock rig only, not on air.

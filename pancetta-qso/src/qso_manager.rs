@@ -875,7 +875,8 @@ pub struct TimeoutConfig {
     /// R-report under PAN-630) and compared in milliseconds. The default 3
     /// slots is 45 s in FT8, 22.5 s in FT4 and 9.6 s in FT2: the 73 arrives
     /// about two slots after the R-report decode, so the third slot covers
-    /// its decode-time jitter. The 5 s timeout ticker adds 0 to 5 s.
+    /// its decode-time jitter. A deferred RR73 moves the wait's start to its
+    /// scheduled slot (PAN-673). The 5 s timeout ticker adds 0 to 5 s.
     #[serde(default = "default_confirmation_timeout_slots")]
     pub confirmation_timeout_slots: u32,
 
@@ -1630,6 +1631,14 @@ impl ManualCallOutcome {
 /// FT8.
 const PENDING_COMPLETION_EXPIRY_SLOTS: i64 = 6;
 const PENDING_COMPLETION_EXPIRY_FLOOR_MS: i64 = 30_000;
+const CONFIRMATION_WAIT_MAX_EXTENSION_SLOTS: i64 = 3;
+
+/// The latest RR73 attempt whose scheduled slot can extend this wait.
+struct ConfirmationRr73 {
+    attempt_id: TxAttemptId,
+    started_at: UtcTimestamp,
+    extension: SignedDuration,
+}
 
 /// PAN-280: what a pending completion puts back when its closing frame never
 /// airs.
@@ -1801,6 +1810,9 @@ pub struct QsoManager {
     /// state. `check_timeouts_at` exempts it from every timeout for one
     /// [`COMPLETED_QSO_REWORK_GRACE`]. Same lock rules as above.
     completion_reverted_at: Arc<std::sync::Mutex<HashMap<QsoId, UtcTimestamp>>>,
+
+    /// Lock after `qsos`, never across an await or alongside another manager mutex.
+    confirmation_rr73: Arc<std::sync::Mutex<HashMap<QsoId, ConfirmationRr73>>>,
 
     /// PAN-183: allocates [`TxAttemptId`]s, shared across clones like the
     /// ledger so ids stay unique per process.
@@ -2319,6 +2331,7 @@ impl QsoManager {
             busy_hold: Arc::new(std::sync::Mutex::new(busy_hold::BusyHoldState::default())),
             pending_completions: Arc::new(std::sync::Mutex::new(HashMap::new())),
             completion_reverted_at: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            confirmation_rr73: Arc::new(std::sync::Mutex::new(HashMap::new())),
             attempt_id_counter: Arc::new(AtomicU64::new(0)),
             qsos_by_callsign: Arc::new(RwLock::new(HashMap::new())),
             event_sender,
@@ -2675,6 +2688,34 @@ impl QsoManager {
             i64::from(self.config.timeouts.confirmation_timeout_slots)
                 .saturating_mul(self.rearm_slot_millis()),
         )
+    }
+
+    pub(crate) fn note_confirmation_rr73(
+        &self,
+        qso_id: QsoId,
+        attempt_id: TxAttemptId,
+        started_at: UtcTimestamp,
+    ) {
+        self.confirmation_rr73
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                qso_id,
+                ConfirmationRr73 {
+                    attempt_id,
+                    started_at,
+                    extension: SignedDuration::ZERO,
+                },
+            );
+    }
+
+    fn confirmation_extension(&self, qso_id: QsoId, started_at: UtcTimestamp) -> SignedDuration {
+        self.confirmation_rr73
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&qso_id)
+            .filter(|entry| entry.started_at == started_at)
+            .map_or(SignedDuration::ZERO, |entry| entry.extension)
     }
 
     /// The live [`pre_switch_offset_grace_from_slot_ns`] window for the
@@ -4260,6 +4301,18 @@ impl QsoManager {
         now: UtcTimestamp,
     ) -> UnsentAttemptRollback {
         let mut qsos = self.qsos.write().await;
+        if let Some(id) = attempt_id {
+            if let Some(entry) = self
+                .confirmation_rr73
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&qso_id)
+            {
+                if entry.attempt_id == id {
+                    entry.extension = SignedDuration::ZERO;
+                }
+            }
+        }
         let Some(progress) = qsos.get_mut(&qso_id).filter(|p| p.state.is_active()) else {
             return UnsentAttemptRollback::QsoNotActive;
         };
@@ -4404,7 +4457,7 @@ impl QsoManager {
     ///
     /// A held stall trigger follows its attempt. Ids are authoritative: an id
     /// with no surviving attempt is a no-op. Repeated or late reports converge
-    /// in any order.
+    /// in any order. PAN-673 also extends the confirmation wait for a deferred RR73.
     pub async fn record_scheduled_tx_slot(
         &self,
         qso_id: QsoId,
@@ -4415,6 +4468,29 @@ impl QsoManager {
         let Some(progress) = qsos.get_mut(&qso_id).filter(|p| p.state.is_active()) else {
             return ScheduledTxSlot::QsoNotActive;
         };
+        if let QsoState::WaitingForConfirmation { started_at, .. } = progress.state {
+            let mut tracked = self
+                .confirmation_rr73
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = tracked
+                .get_mut(&qso_id)
+                .filter(|entry| entry.attempt_id == attempt_id && entry.started_at == started_at)
+            {
+                let lead = target_slot - started_at;
+                let slot_ms = self.rearm_slot_millis();
+                entry.extension = if lead > SignedDuration::from_millis(slot_ms) {
+                    lead.min(SignedDuration::from_millis(
+                        CONFIRMATION_WAIT_MAX_EXTENSION_SLOTS * slot_ms,
+                    ))
+                } else {
+                    SignedDuration::ZERO
+                };
+                if entry.extension > SignedDuration::ZERO {
+                    tracing::info!(target: "qso", "PAN-673: RR73 for QSO {} scheduled {} ms after the R-report decode; the wait for the 73 is extended by {} ms", qso_id, lead.as_millis(), entry.extension.as_millis());
+                }
+            }
+        }
         let mut ledger = self
             .keep_call_ledger
             .lock()
@@ -5374,6 +5450,7 @@ impl Clone for QsoManager {
             busy_hold: Arc::clone(&self.busy_hold),
             pending_completions: Arc::clone(&self.pending_completions),
             completion_reverted_at: Arc::clone(&self.completion_reverted_at),
+            confirmation_rr73: Arc::clone(&self.confirmation_rr73),
             attempt_id_counter: Arc::clone(&self.attempt_id_counter),
             qsos_by_callsign: Arc::clone(&self.qsos_by_callsign),
             event_sender: self.event_sender.clone(),
