@@ -1,0 +1,270 @@
+//! PAN-631: the wait after RR73 covers the slot the answer arrives in.
+//!
+//! `WaitingForConfirmation` starts when the partner's R-report is decoded.
+//! The 73 is on the air two slots later and decoded near the end of that
+//! slot, so it arrives about two slots after the state started. The wait is
+//! `confirmation_timeout_slots` (3) slots of the live mode, compared in
+//! milliseconds, and the timeout check runs on a 5 s ticker.
+use super::*;
+use jiff::SignedDuration;
+use pancetta_core::time::UtcTimestamp;
+use std::sync::atomic::Ordering;
+
+const OUR: &str = "W5AU";
+const DX: &str = "K1ABC";
+const FREQ: f64 = 1500.0;
+
+const FT8_SLOT_NS: i64 = 15_000_000_000;
+const FT4_SLOT_NS: i64 = 7_500_000_000;
+const FT2_SLOT_NS: i64 = 3_200_000_000;
+
+#[derive(Clone)]
+struct PinnedClock(Arc<std::sync::Mutex<UtcTimestamp>>);
+impl PinnedClock {
+    fn new() -> Self {
+        Self(Arc::new(std::sync::Mutex::new(
+            pancetta_core::time::slot_grid_origin(),
+        )))
+    }
+    fn now(&self) -> UtcTimestamp {
+        *self.0.lock().unwrap()
+    }
+    fn advance_secs(&self, secs: i64) {
+        *self.0.lock().unwrap() += SignedDuration::from_secs(secs);
+    }
+    fn set(&self, at: UtcTimestamp) {
+        *self.0.lock().unwrap() = at;
+    }
+    fn source(&self) -> pancetta_core::time::UtcClock {
+        let clock = self.clone();
+        Arc::new(move || clock.now())
+    }
+}
+
+/// A manager on `clock` with the live slot length set to `slot_ns`.
+fn manager(clock: &PinnedClock, slot_ns: i64) -> QsoManager {
+    let manager = QsoManager::with_clock_for_test(
+        QsoManagerConfig {
+            our_callsign: OUR.into(),
+            our_grid: Some("EM12".into()),
+            ..Default::default()
+        },
+        clock.source(),
+    );
+    manager.active_slot_ns.store(slot_ns, Ordering::Relaxed);
+    manager
+}
+
+fn drain(rx: &mut broadcast::Receiver<QsoEvent>) -> Vec<QsoEvent> {
+    let mut out = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        out.push(event);
+    }
+    out
+}
+
+fn sends_for(events: &[QsoEvent], qso_id: QsoId) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, QsoEvent::MessageToSend { qso_id: id, .. } if *id == qso_id))
+        .count()
+}
+
+fn completions_for(events: &[QsoEvent], qso_id: QsoId) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, QsoEvent::QsoCompleted { qso_id: id, .. } if *id == qso_id))
+        .count()
+}
+
+fn failures_for(events: &[QsoEvent], qso_id: QsoId) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, QsoEvent::QsoFailed { qso_id: id, .. } if *id == qso_id))
+        .count()
+}
+
+fn timeouts_for(events: &[QsoEvent], qso_id: QsoId) -> usize {
+    events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                QsoEvent::QsoFailed {
+                    qso_id: id,
+                    reason: QsoFailureReason::Timeout,
+                    ..
+                } if *id == qso_id
+            )
+        })
+        .count()
+}
+
+async fn decode(manager: &QsoManager, message: MessageType, snr: f32) {
+    let text = format!("{message:?}");
+    manager
+        .process_message(message, text, FREQ, Some(snr))
+        .await
+        .unwrap();
+}
+
+/// Drive one Auto CQ contact to `WaitingForConfirmation`: CQ, K1ABC answers
+/// with FN31 15 s later, and its R-12 is decoded 30 s after that. Returns
+/// the contact's id and T0, the instant the R-report was decoded (the
+/// state's `started_at`). The first RR73 is drained with the setup events.
+async fn to_waiting_for_confirmation(
+    manager: &QsoManager,
+    clock: &PinnedClock,
+    rx: &mut broadcast::Receiver<QsoEvent>,
+) -> (QsoId, UtcTimestamp) {
+    let id = manager.start_cq(FREQ, None, false, None).await.unwrap();
+    clock.advance_secs(15);
+    decode(
+        manager,
+        MessageType::CqResponse {
+            calling_station: OUR.into(),
+            responding_station: DX.into(),
+            grid: Some("FN31".into()),
+        },
+        -9.0,
+    )
+    .await;
+    clock.advance_secs(30);
+    decode(
+        manager,
+        MessageType::ReportAck {
+            to_station: OUR.into(),
+            from_station: DX.into(),
+            report: -12,
+        },
+        -7.0,
+    )
+    .await;
+    let setup = drain(rx);
+    let started_at = match manager.get_qso(id).await.unwrap().state {
+        QsoState::WaitingForConfirmation { started_at, .. } => started_at,
+        other => panic!("setup: expected WaitingForConfirmation, got {other:?}"),
+    };
+    assert_eq!(started_at, clock.now(), "setup: T0 is the R-report decode");
+    assert!(
+        sends_for(&setup, id) > 0,
+        "setup: the R-report sends the first RR73"
+    );
+    (id, started_at)
+}
+
+/// Ticket scenario 1. The R-report was decoded at T0 and the RR73 went out
+/// in the next slot. The 73 is decoded 31, 32 or 36 s after T0, that is
+/// 1, 2 or 6 s later in its slot than the R-report was in its own. Whatever
+/// the 5 s ticker's phase, the contact is still open when the 73 is decoded
+/// and completes exactly once.
+#[tokio::test]
+async fn a_73_decoded_up_to_six_seconds_late_completes_once_in_every_ticker_phase() {
+    for decode_after_ms in [31_000_i64, 32_000, 36_000] {
+        for phase_ms in (0..5_000_i64).step_by(250) {
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, FT8_SLOT_NS);
+            let mut rx = manager.subscribe();
+            let (id, t0) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            let decode_at = t0 + SignedDuration::from_millis(decode_after_ms);
+
+            // The ticker runs at T0 + phase + 5 s·k for every tick up to the
+            // decode.
+            let mut tick = t0 + SignedDuration::from_millis(phase_ms);
+            while tick <= decode_at {
+                manager.check_timeouts_at(tick).await;
+                tick += SignedDuration::from_secs(5);
+            }
+
+            clock.set(decode_at);
+            decode(
+                &manager,
+                MessageType::SeventyThree {
+                    to_station: OUR.into(),
+                    from_station: DX.into(),
+                },
+                -8.0,
+            )
+            .await;
+            let events = drain(&mut rx);
+            assert_eq!(
+                (completions_for(&events, id), failures_for(&events, id)),
+                (1, 0),
+                "73 at T0+{decode_after_ms} ms, ticker phase {phase_ms} ms: \
+                 (QsoCompleted, QsoFailed) for the contact"
+            );
+        }
+    }
+}
+
+/// Ticket scenario 2, in every mode. An unanswered RR73 is open for exactly
+/// three slots of the live mode after T0 and retires just past it, as a
+/// timeout, without transmitting again.
+#[tokio::test]
+async fn an_unanswered_rr73_retires_after_three_slots_of_the_live_mode() {
+    for (mode, slot_ns, wait_ms) in [
+        ("FT8", FT8_SLOT_NS, 45_000_i64),
+        ("FT4", FT4_SLOT_NS, 22_500),
+        ("FT2", FT2_SLOT_NS, 9_600),
+    ] {
+        let clock = PinnedClock::new();
+        let manager = manager(&clock, slot_ns);
+        let mut rx = manager.subscribe();
+        let (id, t0) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+
+        manager
+            .check_timeouts_at(t0 + SignedDuration::from_millis(wait_ms))
+            .await;
+        assert!(
+            matches!(
+                manager.get_qso(id).await.map(|p| p.state),
+                Ok(QsoState::WaitingForConfirmation { .. })
+            ),
+            "{mode}: still waiting at exactly T0+{wait_ms} ms"
+        );
+
+        manager
+            .check_timeouts_at(t0 + SignedDuration::from_millis(wait_ms + 100))
+            .await;
+        assert!(
+            manager.get_qso(id).await.is_err(),
+            "{mode}: retired at T0+{} ms",
+            wait_ms + 100
+        );
+
+        let events = drain(&mut rx);
+        assert_eq!(
+            sends_for(&events, id),
+            0,
+            "{mode}: nothing is transmitted while waiting for the 73"
+        );
+        assert_eq!(
+            timeouts_for(&events, id),
+            1,
+            "{mode}: exactly one QsoFailed(Timeout)"
+        );
+        assert_eq!(
+            failures_for(&events, id),
+            1,
+            "{mode}: no other failure is reported"
+        );
+    }
+}
+
+/// The wait defaults to three slots, and a serialized config from before
+/// PAN-631 (with the old seconds field and no slots field) still parses.
+#[test]
+fn confirmation_wait_defaults_to_three_slots_and_old_json_parses() {
+    let defaults = TimeoutConfig::default();
+    assert_eq!(defaults.confirmation_timeout_slots, 3);
+    assert_eq!(defaults.cq_timeout, 30);
+    assert_eq!(defaults.report_timeout, 30);
+
+    let mut old = serde_json::to_value(&defaults).unwrap();
+    let object = old.as_object_mut().unwrap();
+    assert!(object.remove("confirmation_timeout_slots").is_some());
+    object.insert("confirmation_timeout".into(), serde_json::json!(30));
+
+    let parsed: TimeoutConfig = serde_json::from_value(old).unwrap();
+    assert_eq!(parsed.confirmation_timeout_slots, 3);
+}

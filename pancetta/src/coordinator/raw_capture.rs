@@ -1748,6 +1748,8 @@ mod writer_tests {
         let w = RawSlotWriter::open(tmp.path().to_path_buf(), RAW_CAPTURE_MAX_BYTES).unwrap();
         let (gate_tx, gate_rx) = std::sync::mpsc::channel();
         let h = RawCaptureWriterHandle::spawn_gated(w, gate_rx).unwrap();
+        // Drop this sender before the handle on unwind so the writer can leave recv.
+        let release_writer = gate_tx;
         let t0 = std::time::Instant::now();
         assert_eq!(
             h.submit(slot("2026-11-10T12:00:00Z", 1, 0, false)),
@@ -1762,7 +1764,7 @@ mod writer_tests {
             SubmitOutcome::QueueFull
         );
         assert!(t0.elapsed() < std::time::Duration::from_millis(50));
-        gate_tx.send(()).unwrap();
+        drop(release_writer);
         drop(h);
         assert_eq!(wavs(tmp.path()).len(), 2);
     }

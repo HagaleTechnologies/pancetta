@@ -121,3 +121,10 @@ boost a score or initiate TX. Edits and completion removal converge through
 - Decoders emit several copies of one decode and nothing deduplicates them before the QSO manager, so a re-send arm needs a per-slot guard.
 - `determine_state_transition` runs under the `qsos` write guard and cannot read metadata or history, so the re-send count is passed in.
 - The default relevance arm routes any to-us frame within 100 Hz into an established QSO. A transition-arm `reject_sender` on such a frame shows a `qso.security` warning to the operator, so add a partner-only relevance arm first.
+
+## Confirmation wait gotchas (PAN-631)
+
+- `WaitingForConfirmation` waits `confirmation_timeout_slots` (3) slots of the live mode, read from `active_slot_ns` and compared in milliseconds. Every other state still compares whole seconds against `cq_timeout` or `report_timeout`.
+- The wait counts from the state's `started_at`, the R-report decode. The 73 is due about two slots later, so a two-slot wait leaves only the ticker phase as margin.
+- The timeout check runs on a 5 s ticker, so retirement lands 0 to 5 s after the wait runs out. Tests call `check_timeouts_at` at the boundary instead of asserting an exact retirement time.
+- A test of the rework-grace exemption must start from a contact already older than the wait, or it passes without the exemption.

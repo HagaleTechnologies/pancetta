@@ -869,8 +869,15 @@ pub struct TimeoutConfig {
     /// Timeout for waiting for report (seconds)
     pub report_timeout: u64,
 
-    /// Timeout for waiting for confirmation (seconds)
-    pub confirmation_timeout: u64,
+    /// How long `WaitingForConfirmation` waits for the partner's 73 after we
+    /// send RR73, in transmit slots of the LIVE mode (PAN-631). Measured from
+    /// the state's start (the R-report decode, restarted by a repeated
+    /// R-report under PAN-630) and compared in milliseconds. The default 3
+    /// slots is 45 s in FT8, 22.5 s in FT4 and 9.6 s in FT2: the 73 arrives
+    /// about two slots after the R-report decode, so the third slot covers
+    /// its decode-time jitter. The 5 s timeout ticker adds 0 to 5 s.
+    #[serde(default = "default_confirmation_timeout_slots")]
+    pub confirmation_timeout_slots: u32,
 
     /// Maximum QSO duration (seconds)
     pub max_qso_duration: u64,
@@ -935,6 +942,11 @@ fn default_repetitive_tx_timeout_secs() -> u64 {
 /// Default for [`TimeoutConfig::qso_stall_switch_after`] (PAN-72).
 fn default_qso_stall_switch_after() -> u32 {
     4
+}
+
+/// Default for [`TimeoutConfig::confirmation_timeout_slots`] (PAN-631).
+fn default_confirmation_timeout_slots() -> u32 {
+    3
 }
 
 /// Contest configuration
@@ -1270,7 +1282,7 @@ impl Default for TimeoutConfig {
         Self {
             cq_timeout: 30,
             report_timeout: 30,
-            confirmation_timeout: 30,
+            confirmation_timeout_slots: default_confirmation_timeout_slots(),
             max_qso_duration: 300,
             cleanup_interval: 60,
             manual_call_watchdog_minutes: 5,
@@ -2653,6 +2665,15 @@ impl QsoManager {
         rearm_slot_millis_from_ns(
             self.active_slot_ns
                 .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// How long `WaitingForConfirmation` waits for the 73 (PAN-631):
+    /// [`TimeoutConfig::confirmation_timeout_slots`] slots of the live mode.
+    fn confirmation_wait(&self) -> SignedDuration {
+        SignedDuration::from_millis(
+            i64::from(self.config.timeouts.confirmation_timeout_slots)
+                .saturating_mul(self.rearm_slot_millis()),
         )
     }
 
@@ -5497,6 +5518,10 @@ mod busy_hold_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/rr73_repeat_resend_tests.rs"]
 mod rr73_repeat_resend_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/confirmation_wait_tests.rs"]
+mod confirmation_wait_tests;
 
 #[cfg(test)]
 #[path = "qso_manager/tests/cq_modifier_tests.rs"]

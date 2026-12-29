@@ -208,7 +208,7 @@ async fn test_loopback_state_machine_driven_qso() {
         timeouts: TimeoutConfig {
             cq_timeout: 120,
             report_timeout: 120,
-            confirmation_timeout: 120,
+            confirmation_timeout_slots: 8,
             max_qso_duration: 600,
             cleanup_interval: 600,
             manual_call_watchdog_minutes: 5,
@@ -1272,7 +1272,7 @@ async fn compound_qso_exchange(
         timeouts: TimeoutConfig {
             cq_timeout: 120,
             report_timeout: 120,
-            confirmation_timeout: 120,
+            confirmation_timeout_slots: 8,
             max_qso_duration: 600,
             cleanup_interval: 600,
             manual_call_watchdog_minutes: 5,
@@ -1659,7 +1659,7 @@ async fn test_loopback_pan_49_contest_r_grid_ack_advances_qso() {
         timeouts: TimeoutConfig {
             cq_timeout: 120,
             report_timeout: 120,
-            confirmation_timeout: 120,
+            confirmation_timeout_slots: 8,
             max_qso_duration: 600,
             cleanup_interval: 600,
             manual_call_watchdog_minutes: 5,
@@ -1794,7 +1794,7 @@ async fn genuinely_unresolvable_caller_hash_never_resolves_but_retires_cleanly()
         timeouts: TimeoutConfig {
             cq_timeout: 120,
             report_timeout: 120,
-            confirmation_timeout: 120,
+            confirmation_timeout_slots: 8,
             max_qso_duration: 600,
             cleanup_interval: 600,
             manual_call_watchdog_minutes: 5,
