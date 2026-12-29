@@ -48,7 +48,6 @@
 //! (PAN-331). The cross-correlation primitive itself is pure arithmetic on
 //! LLR slices.
 
-#![allow(dead_code)]
 // rationale: template cross-correlation loops index LLR/symbol slices by
 // position; the index is load-bearing.
 #![allow(clippy::needless_range_loop)]

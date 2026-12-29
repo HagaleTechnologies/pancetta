@@ -497,6 +497,8 @@ pub struct ConfigHotReloadWithHandlers {
     /// Change handlers
     handlers: Vec<Box<dyn ConfigChangeHandler>>,
     /// Event receiver
+    // rationale: held so event_tx.send() finds a receiver before start() subscribes
+    #[allow(dead_code)]
     event_rx: broadcast::Receiver<ConfigReloadEvent>,
 }
 

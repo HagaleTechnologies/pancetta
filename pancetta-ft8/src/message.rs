@@ -1809,16 +1809,19 @@ impl HashTable {
     }
 
     /// 22-bit hash
+    #[cfg(test)]
     fn calculate_hash_22bit(&self, callsign: &str) -> u32 {
         Self::calculate_n22(callsign)
     }
 
     /// 12-bit hash = n22 >> 10
+    #[cfg(test)]
     fn calculate_hash_12bit(&self, callsign: &str) -> u32 {
         Self::calculate_n22(callsign) >> 10
     }
 
     /// 10-bit hash = n22 >> 12
+    #[cfg(test)]
     fn calculate_hash_10bit(&self, callsign: &str) -> u32 {
         Self::calculate_n22(callsign) >> 12
     }
@@ -2714,45 +2717,8 @@ impl MessageParser {
         Ok(())
     }
 
-    /// Decode grid square from 15-bit field using Maidenhead system
-    fn decode_grid_square_15bit(&self, grid_value: u32) -> Ft8Result<Option<String>> {
-        // Delegate to unpackgrid — only returns the grid component
-        let (grid, _, _) = Self::unpackgrid(grid_value as u16, 0);
-        Ok(grid)
-    }
-
-    /// Decode free text using 6-bit character encoding
-    fn decode_text_6bit(&self, bits: &BitSlice) -> Ft8Result<Option<String>> {
-        let mut text = String::new();
-
-        // Decode 6-bit characters (max 13 characters)
-        for chunk in bits.chunks(6) {
-            if chunk.len() < 6 {
-                break; // Incomplete character
-            }
-
-            let char_value = bits_to_u32(chunk) as u8;
-            let ch = self.decode_6bit_character(char_value)?;
-
-            if ch == '\0' {
-                break; // Null terminator
-            }
-
-            text.push(ch);
-
-            if text.len() >= 13 {
-                break; // Maximum length
-            }
-        }
-
-        if text.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(text.trim_end().to_string()))
-        }
-    }
-
     /// Decode 6-bit character value (WSJT-X character set)
+    #[cfg(test)]
     fn decode_6bit_character(&self, value: u8) -> Ft8Result<char> {
         // WSJT-X 6-bit character encoding
         const CHAR_SET: &[u8] = b" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
@@ -2796,37 +2762,6 @@ impl MessageParser {
             Ok(SECTIONS[code as usize].to_string())
         } else {
             Ok(format!("S{:02}", code))
-        }
-    }
-
-    /// Decode state/province code for RTTY Roundup (US states + Canadian provinces + DC/DX)
-    fn decode_state_code(&self, code: u8) -> Ft8Result<String> {
-        const STATES: [&str; 63] = [
-            // US States (0-49)
-            "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN",
-            "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV",
-            "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN",
-            "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", // DC (50)
-            "DC", // Canadian provinces (51-62)
-            "AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK",
-        ];
-
-        if (code as usize) < STATES.len() {
-            Ok(STATES[code as usize].to_string())
-        } else {
-            Ok("DX".to_string())
-        }
-    }
-
-    /// Decode prefix code for extended callsigns
-    fn decode_prefix_code(&self, code: u32) -> Ft8Result<String> {
-        // Common prefixes based on ITU regions and special operations
-        match code {
-            0..=99 => Ok(format!("K{}", code)),           // US regions
-            100..=199 => Ok(format!("VE{}", code - 100)), // Canada
-            200..=299 => Ok(format!("JA{}", code - 200)), // Japan
-            // ... more prefix mappings
-            _ => Ok(format!("PX{}", code)),
         }
     }
 }

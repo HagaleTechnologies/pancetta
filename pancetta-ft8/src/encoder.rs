@@ -2245,8 +2245,8 @@ mod tests {
     fn test_ft4_xor_symmetry() {
         // Verify that XOR scrambling → CRC → LDPC → decode → un-XOR → parse
         // gives back the original message for various message types.
-        use crate::message::{calculate_crc14, CRC_BITS, PAYLOAD_BITS};
-        use crate::protocol::{ProtocolParams, FT4_XOR_SEQUENCE};
+        use crate::message::{calculate_crc14, PAYLOAD_BITS};
+        use crate::protocol::FT4_XOR_SEQUENCE;
 
         let encoder = Ft8Encoder::new(); // FT8 encoder to get raw payloads
 

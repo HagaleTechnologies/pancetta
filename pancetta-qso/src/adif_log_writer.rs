@@ -30,6 +30,7 @@
 use crate::adif::{AdifError, AdifProcessor, AdifQso, AdifRecord};
 use crate::logbook_lock::{LogbookGuard, LogbookLock};
 use crate::QsoMetadata;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -139,7 +140,6 @@ impl AdifLogWriter {
             opts.create(true).append(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt as _;
                 opts.mode(0o600);
             }
             let mut file = opts.open(&path).await.map_err(|source| AdifLogError::Io {
