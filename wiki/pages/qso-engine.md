@@ -124,7 +124,11 @@ boost a score or initiate TX. Edits and completion removal converge through
 
 ## Confirmation wait gotchas (PAN-631)
 
+- PAN-673 keys the extension on the RR73 attempt id and its `started_at`, so a stale report never extends the wait.
+- The extension is a duration, which keeps PAN-296 watchdog anchors working.
+- An RR73 has no keep-call ledger entry, so `record_scheduled_tx_slot` still returns `NoMatchingAttempt`.
+- Count deferred RR73s on air from the PAN-673 log line, not `TX_DEFERS_COUNT`.
 - `WaitingForConfirmation` waits `confirmation_timeout_slots` (3) slots of the live mode, read from `active_slot_ns` and compared in milliseconds. Every other state still compares whole seconds against `cq_timeout` or `report_timeout`.
-- The wait counts from the state's `started_at`, the R-report decode. The 73 is due about two slots later, so a two-slot wait leaves only the ticker phase as margin.
+- The ordinary wait counts from the state's `started_at`, the R-report decode. The 73 is due about two slots later, so a two-slot wait leaves only the ticker phase as margin.
 - The timeout check runs on a 5 s ticker, so retirement lands 0 to 5 s after the wait runs out. Tests call `check_timeouts_at` at the boundary instead of asserting an exact retirement time.
 - A test of the rework-grace exemption must start from a contact already older than the wait, or it passes without the exemption.
