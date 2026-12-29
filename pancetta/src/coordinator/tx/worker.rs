@@ -3824,6 +3824,7 @@ impl super::super::ApplicationCoordinator {
                                                         bundle_remote_client_key_id,
                                                         new_origin,
                                                         new_remote_client_key_id,
+                                                        new_tx_parity: _,
                                                         new_attempt_id,
                                                     } => {
                                                         // Prefer a multi-TX bundle: encode the
@@ -4257,6 +4258,7 @@ impl super::super::ApplicationCoordinator {
                                                         bundle_remote_client_key_id,
                                                         new_origin,
                                                         new_remote_client_key_id,
+                                                        new_tx_parity: _,
                                                         new_attempt_id,
                                                     } => {
                                                         let tx_params =
