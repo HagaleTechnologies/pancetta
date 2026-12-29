@@ -56,6 +56,48 @@ async fn press_during_a_worker_frame_unkeys_and_aborts_the_frame() {
 }
 
 #[tokio::test]
+async fn press_without_a_rig_route_aborts_the_frame_without_a_warning() {
+    let bus = MessageBus::new(16).unwrap();
+    let gate = tokio::sync::Mutex::new(());
+    let ptt_active = AtomicBool::new(true);
+    let abort = AtomicBool::new(false);
+    let press = manual_ptt_toggle(&bus, &gate, &ptt_active, &abort, || {
+        panic!("an unkey must not run the key-down refusal")
+    })
+    .await;
+    assert_eq!(press, ManualPttPress::KeyUpNoRig);
+    assert!(abort.load(Ordering::Acquire));
+    assert_eq!(bus.get_statistics().dropped_messages, 0);
+    assert_eq!(manual_ptt_feedback(&press), (None, None));
+}
+
+#[tokio::test]
+async fn undelivered_key_up_shows_the_watchdog_status() {
+    let bus = MessageBus::new(16).unwrap();
+    let (_, _hamlib_rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    let gate = tokio::sync::Mutex::new(());
+    let ptt_active = AtomicBool::new(false);
+    let abort = AtomicBool::new(false);
+    let mut filled = 0;
+    while super::super::tx::send_ptt_command(&bus, ComponentId::Tui, false, || true)
+        == SendIfOutcome::Enqueued
+    {
+        filled += 1;
+        assert!(filled <= 1000, "Hamlib's channel never filled");
+    }
+    bus.gain_tx_gate.store(2, Ordering::Release);
+    let press = manual_ptt_toggle(&bus, &gate, &ptt_active, &abort, || {
+        panic!("an unkey must not run the key-down refusal")
+    })
+    .await;
+    assert_eq!(press, ManualPttPress::KeyUp(SendIfOutcome::Dropped));
+    assert_eq!(
+        manual_ptt_feedback(&press),
+        (None, Some("PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig".to_string()))
+    );
+}
+
+#[tokio::test]
 async fn press_after_a_manual_key_down_unkeys_without_abort() {
     let bus = MessageBus::new(16).unwrap();
     let (_, hamlib_rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
@@ -183,10 +225,14 @@ fn feedback_maps_each_outcome() {
         (
             None,
             Some(
-                "PTT-off was not delivered to rig control; the safety watchdog unkeys the rig within 14 s of the key-down"
+                "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig"
                     .to_string()
             )
         )
+    );
+    assert_eq!(
+        manual_ptt_feedback(&ManualPttPress::KeyUpNoRig),
+        (None, None)
     );
     assert_eq!(
         manual_ptt_feedback(&ManualPttPress::Refused(REFUSED.to_string())),
