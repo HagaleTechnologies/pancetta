@@ -1366,7 +1366,7 @@ transmission ended normally.
   key-down queued behind the retry is admitted after the clear and sets the bit again.
 - **No `unkey_failed` guard.** The clear runs on the overdue path and the retry path alike.
   `ptt_active` needs that guard because nothing re-asserts it; the next admitted key-down
-  re-asserts bit 1, and the command loop's clear is unconditional too.
+  re-asserts bit 1, and the command loop's clear was unconditional too (until PAN-651).
 - **Epoch and generation guards.** The watchdog reads `gain_tx_epoch` when it takes the tracker
   lock and clears only if no key-down was enqueued while its PTT-off was in flight. Without that,
   a key-down waiting on the lock lost bit 1 until the command loop admitted it, and a band hop,
@@ -1387,9 +1387,64 @@ transmission ended normally.
   key-down is mid-enqueue (bits 2 and up), because that enqueue sets bit 1 before it bumps the
   epoch. The counter test now expects bit 1 to stay until the next acknowledged PTT-off. See
   `tui.md`, "The TX badge follows the keyed level".
+- **Updated by PAN-651.** Neither the command loop's clear nor the watchdog's clears bit 1 while
+  a key-down is queued behind the acknowledged PTT-off; the "unconditional" command-loop clear
+  and the window it accepted are gone. See the PAN-651 section.
 - **Not changed.** Hamlib teardown's fallback PTT-off, a new generation's startup PTT-off and
   key-downs the command loop discards still leave bit 1 set until the next acknowledged
   PTT-off. They over-report "keyed", the safe direction.
+
+## An acknowledged PTT-off keeps the keyed level for a queued key-down (PAN-651, 2026-12-29)
+
+The Hamlib command loop's acknowledged bus PTT-off ran `gain_tx_gate.fetch_and(!2)` even when a
+key-down was already queued behind that PTT-off. The loop re-asserts bit 1 only when it admits
+the key-down, so until then `spot_call::rig_is_keyed` read "not keyed". A spot-call QSY in that
+window, up to one CAT round trip when the watchdog held the tracker lock, sent its `SetFrequency`
+behind the key-down, and the retune reached a keyed rig. A `MockRig` test reproduced it: the
+level read `gain_tx_gate=0` after the acknowledgement and the retune landed while keyed.
+
+- **Gate the clear on `GainSafety::key_down_pending`.** `hamlib::clear_keyed_level_after_acknowledged_unkey`
+  replaced the `fetch_and(!2)`. It clears bit 1 only when no admitted key-down is waiting for the
+  command loop and none is mid-enqueue (bits 2 and up). `pending_on` counts consumption, so it
+  has no capture-time race. The loop is serial, so a key-down still counted while it handles a
+  PTT-off is queued behind it. The ticket's alternative, an epoch stamped on the PTT-off message,
+  misses a key-down that slips ahead of the PTT-off in the queue and would leave bit 1 stuck on
+  an idle rig; it would also touch every PTT-off producer and the `SetPtt` variant.
+- **Checks inside the compare-and-swap, epoch read first.** The predicate runs inside the
+  `fetch_update`. The helper reads `gain_tx_epoch` before the swap and re-sets bit 1 if it moved,
+  which covers a key-down whose whole enqueue ran between the checks and the swap and left the
+  gate word unchanged. Re-setting on the epoch, not on `pending_on`, never sets bit 1 for a
+  key-down that failed to enqueue.
+- **No `ptt_sync_gate` in the command loop.** The PTT-off arm runs on every frame. Band hop and
+  receive-gain recovery and reserve treat a held gate as busy, so even a `try_lock` on every
+  acknowledgement would make them back off, and a blocking lock would stall the only CAT consumer.
+  The watchdog keeps its existing `try_lock`, since it runs rarely.
+- **The watchdog's clear uses the same predicate.** `clear_keyed_level_after_forced_unkey` also
+  skips the clear while a key-down is pending. That covers a key-down enqueued before the
+  watchdog read the epoch and still waiting on the tracker lock it holds, the window PAN-634 and
+  PAN-635 left open. The epoch test and the generation guard stay.
+- **A widened over-report.** A key-down queued behind an acknowledged PTT-off and then discarded
+  by the loop (data mode not ready, receive-gain transition, restart inhibit, hardware PTT
+  refusal), or drained by a Hamlib restart or the shutdown drain, leaves bit 1 set until the next
+  acknowledged PTT-off. So does a pending key-down that kept the watchdog's clear from running
+  and was then discarded. Before this change the race had already cleared it. This is the safe direction `tui.md` documents: the TX worker follows its
+  key-down with a PTT-off, and `p` sends PTT-off while the level reads keyed.
+- **Known limit.** Between a successful swap and the epoch re-set, the level reads "not keyed"
+  for a few instructions. Reaching that needs a whole gated key-down enqueue inside the loop's
+  `fetch_update` and a gated reader taking `ptt_sync_gate` inside that instant. The watchdog's
+  helper has the same shape of gap.
+- **Not changed.** The key-down arm's re-assert stays as a backstop for the gain-sweep restore's
+  `store(0)`, and its bit-0 check still discards a key-down a receive-gain transition overtook.
+  Station-agent `remote_qsy_refusal` still reads the level without `ptt_sync_gate`.
+- **Tests.** `hamlib/tests/queued_key_down_clear_tests.rs` drives the real command loop,
+  watchdog and `handle_spot_call` with a `MockRig` wrapper that holds PTT-offs in flight. It
+  queues a key-down behind an acknowledged PTT-off and checks that the spot call parks with
+  `Queued: QSY to 15M 21.074 MHz after this frame, then call ZL1ABC`, no retune lands while
+  keyed, and the call retunes once after the next PTT-off. Unit tests pin the helper: it clears
+  only with nothing pending, never drops bit 1 while a key-down is pending (a watcher thread over
+  500,000 calls), and restores bit 1 for an enqueue inside the swap. `manual_ptt_level_tests.rs`
+  `forced_unkey_keeps_the_level_while_a_key_down_waits_for_the_command_loop` pins the watchdog's
+  new skip.
 
 ## High SWR halts the station (PAN-251), 2026-11-01
 
