@@ -1849,7 +1849,7 @@ impl QsoManager {
             // copied our RR73. Stay in WaitingForConfirmation with the same call,
             // reports and grid, and refresh `started_at`. The refresh is the state
             // change that lets the reply emitter send RR73 again, and it gives that
-            // RR73 a full `confirmation_timeout` for its answer. Copies inside one
+            // RR73 a full `confirmation_timeout_slots` for its answer. Copies inside one
             // slot of the last stamp are the same decode, and a contact re-sends at
             // most RR73_REPEAT_MAX_RESENDS times. Manual and Auto alike, because the
             // bound is this arm's own (see the SM-F6 notes on REGRESSION 1 and 3).
@@ -1936,7 +1936,7 @@ impl QsoManager {
             // Manual-only (not extended to Auto) rather than adding a bounded
             // counter — WaitingForConfirmation is also outside SM-F6's scope
             // (only RespondingToCq/SendingReport get Auto resend/regression),
-            // and it already has a uniform `confirmation_timeout` bound for
+            // and it already has a uniform `confirmation_timeout_slots` bound for
             // BOTH Manual and Auto QSOs (it's not in the Manual keep-call
             // watchdog list), so an Auto QSO here is already safely bounded
             // by that timeout without this arm's help.
@@ -2057,7 +2057,7 @@ impl QsoManager {
             // `started_at: self.now_utc()` on every fire. Deliberately left
             // Manual-only for the same reason as REGRESSION 1 — it operates
             // on WaitingForConfirmation, which is outside SM-F6's scope and
-            // already carries a uniform `confirmation_timeout` bound for both
+            // already carries a uniform `confirmation_timeout_slots` bound for both
             // Manual and Auto QSOs.
             (
                 QsoState::WaitingForConfirmation {

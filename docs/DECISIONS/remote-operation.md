@@ -926,7 +926,7 @@ worker's arm gate correctly dropped the `FinalConfirmation` frame at key-time
 recorded the never-aired frame as `Sent`. `rearm_manual_calls_at` has no
 keep-call concept past RR73 by design (the DX's own next frame drives that
 stage), so nothing retried or corrected the phantom — the QSO sat until
-`confirmation_timeout` (30 s default) retired it as `Failed(Timeout)`, a
+`confirmation_timeout` (30 s default; three slots since PAN-631) retired it as `Failed(Timeout)`, a
 quietly lost QSO.
 
 The guard now covers both close steps via `step_ladder_rank(step) >= Some(2)`

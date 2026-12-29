@@ -613,7 +613,7 @@ impl QsoManager {
         // phantom `Sent` record for a frame that never aired — a state the
         // rearm loop deliberately never retries (`rearm_manual_calls_at`
         // has no keep-call concept past RR73; the DX's own next frame drives
-        // that stage), so `confirmation_timeout` retired it as a silently
+        // that stage), so `confirmation_timeout_slots` retired it as a silently
         // lost QSO. Refusing outright lets a later authorized call open it
         // fresh, and the deferred admission queue already re-queues and
         // retries the refusal within its TTL. `Report`/`ReportAck` opens are
@@ -1966,12 +1966,22 @@ impl QsoManager {
             }
 
             if let Some(duration) = state_age {
+                // PAN-631: the wait after RR73 is three slots of the LIVE mode,
+                // compared in milliseconds (45 s FT8, 22.5 s FT4, 9.6 s FT2).
+                // The 73 is due about two slots after the R-report decode that
+                // started this state, so a fixed 30 s (two FT8 slots) could
+                // retire the contact just before a slightly late 73 decoded.
+                // A negative age is never greater than the wait, so the
+                // sim-harness note below holds here too.
+                if matches!(progress.state, QsoState::WaitingForConfirmation { .. }) {
+                    if duration > self.confirmation_wait() {
+                        timeouts.push((qso_id, QsoFailureReason::Timeout));
+                    }
+                    continue;
+                }
                 let timeout_seconds = match &progress.state {
                     QsoState::CallingCq { .. } => self.config.timeouts.cq_timeout,
                     QsoState::WaitingForReport { .. } => self.config.timeouts.report_timeout,
-                    QsoState::WaitingForConfirmation { .. } => {
-                        self.config.timeouts.confirmation_timeout
-                    }
                     // Phase 5: an AUTO pounce / CQ-answer that the DX never replies
                     // to must retire so it does not pin `max_concurrent_qsos`
                     // forever. Manual QSOs in these states are governed by the

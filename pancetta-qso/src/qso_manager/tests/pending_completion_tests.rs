@@ -345,16 +345,19 @@ async fn reverted_qso_is_exempt_from_timeouts_for_one_rework_grace() {
         QsoState::WaitingForConfirmation { .. }
     ));
     let (_, advanced) = reply(&manager, ResponseStep::SeventyThree, None).await;
-    let t0 = UtcTimestamp::now();
+    // The revert lands 30 s after the RR73 step, so the restored
+    // WaitingForConfirmation is already about 30 s old.
+    let t0 = UtcTimestamp::now() + SignedDuration::from_secs(30);
     assert_eq!(
         manager
             .resolve_unsent_completion_at(id, advanced.attempt_id(), t0)
             .await,
         UnsentCompletion::Reverted(RevertedTo::Reopened)
     );
-    // confirmation_timeout is 30 s: without the exemption this retires.
+    // At revert + 20 s the contact is about 50 s old, past the 45 s FT8
+    // confirmation wait (PAN-631): without the exemption this retires.
     manager
-        .check_timeouts_at(t0 + SignedDuration::from_secs(44))
+        .check_timeouts_at(t0 + SignedDuration::from_secs(20))
         .await;
     assert!(matches!(
         manager.get_qso(id).await.map(|p| p.state),
