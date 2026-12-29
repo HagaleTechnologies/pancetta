@@ -38,8 +38,8 @@ table) overstated how much it proved.
   entire +56-truth gain is attributable to one shipped fix: Task W1.4's
   LLR-whitening dB/linear unit bug. jt9 recall — not "beats ft8_lib" — is the
   headline metric from here forward. This run predates the PAN-607 truth-text
-  fix and is understated by an amount not yet measured; see the PAN-607 note
-  under the hard-200 recall table.
+  fix, whose effect on this figure has not been measured (PAN-674); see the
+  PAN-607 note under the hard-200 recall table.
 - **False-positive cost is real and nonzero**: at current production defaults,
   Pancetta hallucinates **1 decode per 1,000 pure-noise recordings (0.1%)**
   — down from a 3/1000 baseline measured at the start of this effort (Task
@@ -329,7 +329,13 @@ count with no signal about how many were plausible vs. not.
   chrono-replay tier, `truths_with_annotations` (truths that carried
   tokens) and `annotated_truths_recovered` (how many of those it decoded).
   Before PAN-607 the tokens stayed in the cached text, so no decode could
-  match an annotated truth, and a decode of that message counted as novel.
+  match an annotated truth and it always counted as a miss. The fix moves
+  recall and the novel count separately. Recall counts jt9 truths that some
+  decode matches, so each annotated truth a decode now matches adds one
+  recovered truth. A novel is a decode that matches no truth, so a decode
+  stops being novel only if no truth matched it before the fix; a decode
+  whose message jt9 also printed without tokens in the same window was
+  already matched and was never novel.
 - **Corpora:**
   - **curated hard-200**: 200 real off-air 15-second recordings, hand-curated
     for difficulty, with 2,001 total jt9-decoded truth messages across them.
@@ -372,11 +378,15 @@ count with no signal about how many were plausible vs. not.
 
 **PAN-607 note.** The 1,251 of 2,001 (62.5%) above, and the novel counts
 in the next table, were scored on baseline caches whose truth text still
-carried jt9's `?` and `aN` tokens (see [Methodology](#methodology)). Each
-annotated truth that Pancetta decodes was counted as a miss, and its decode
-as a novel. Recall here is therefore understated, and the novel count
-overstated, by that number of truths. That number has not been measured on
-hard-200. The re-measure on rebuilt caches is PAN-674.
+carried jt9's `?` and `aN` tokens (see [Methodology](#methodology)). An
+annotated truth could not match any decode, so it counted as a miss even
+when Pancetta decoded its message. The fix changes the two counts by
+different amounts: recall gains one truth for each annotated truth a decode
+now matches, while the novel count loses only decodes that matched no truth
+before, and a decode whose message jt9 also printed without tokens in the
+same window was already matched. How many hard-200 truths carry
+annotations, and how far either count moves, has not been measured. The
+re-measure on rebuilt caches is PAN-674.
 
 The +56-truth gain is Task W1.4's fix to `whiten_llrs`: the function was
 mixing dB-scale and linear-magnitude values in the same median/floor
@@ -396,7 +406,7 @@ plan's own pre-fix baseline, from an independently-constructed corpus.
 | — verified (passes plausibility check) | 3,161 | 63.8% |
 | — unverified (does not) | 1,795 | 36.2% |
 
-These counts include decodes of annotated jt9 truths; see the PAN-607 note above.
+These counts predate the PAN-607 fix, whose effect on them has not been measured; see the PAN-607 note above.
 
 Both directions moved with the whitening fix (3,059→3,161 verified,
 1,755→1,795 unverified) — a Δunverified of +40 against a Δverified-TP of +56,
