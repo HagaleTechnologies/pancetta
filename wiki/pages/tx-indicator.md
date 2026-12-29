@@ -13,14 +13,19 @@ to get wrong when you touch it.
 `tx::send_ptt_command` sets bit 1 when it enqueues a key-down. It clears when
 the Hamlib command loop sees a PTT-off acknowledged, and (since PAN-635) when
 the PTT safety watchdog's forced unkey or its retry of a rejected unkey
-succeeds. The teardown fallback PTT-off, a new generation's startup PTT-off
-and a key-down the command loop discards leave it set. Those over-report
-"keyed": the badge stays lit and the next `p` sends a PTT-off that clears it.
-Do not add a clear without the rig's acknowledgement. The watchdog's clear
-(`hamlib::clear_keyed_level_after_forced_unkey`) runs concurrently with
-key-down enqueues, so it keeps bit 1 when `gain_tx_epoch` moved during its
-`set_ptt(Off)` or a key-down is mid-enqueue; a bare `fetch_and(!2)` there
-would read "not keyed" with a key-down in Hamlib's queue. It must not clear
+succeeds. The teardown fallback PTT-off, a new generation's startup PTT-off,
+a key-down the command loop discards, and (since PAN-651) a key-down queued
+behind an acknowledged PTT-off and then discarded or drained by a Hamlib
+restart leave it set. Those
+over-report "keyed": the badge stays lit and the next `p` sends a PTT-off that
+clears it. Do not add a clear without the rig's acknowledgement. Both clears
+(`hamlib::clear_keyed_level_after_acknowledged_unkey` in the command loop and
+`hamlib::clear_keyed_level_after_forced_unkey` in the watchdog) run
+concurrently with key-down enqueues, so both keep bit 1 while
+`GainSafety::key_down_pending()` is true or a key-down is mid-enqueue
+(PAN-651); the watchdog's also keeps it when `gain_tx_epoch` moved during its
+`set_ptt(Off)`. A bare `fetch_and(!2)` in either would read "not keyed" with a
+key-down in Hamlib's queue, and a spot call would retune behind it. It must not clear
 first and re-set after: a spot-call recheck reading in between passes and
 enqueues a retune behind the queued key-down (PR #895 review). The checks run
 inside its compare-and-swap. Keep the clear inline in the watchdog, before the

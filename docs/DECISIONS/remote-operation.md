@@ -1229,8 +1229,8 @@ key-down is enqueued. Hamlib clears it when the rig acknowledges a bus PTT-off
 or a PTT watchdog forced-off (PAN-634), and a receive-gain restore clears it
 after reading PTT off. The bounds:
 
-- An acknowledged unkey also clears the reservation of a key-down queued behind
-  it. Until Hamlib takes that key-down, the check does not see it.
+- An acknowledged unkey keeps the reservation while a key-down is queued behind
+  it (PAN-651), so the check sees that key-down before Hamlib takes it.
 - A PTT-off that fails holds the reservation until the PTT watchdog's retry
   succeeds (PAN-634). Only an unkey forced by Hamlib teardown or a new
   generation's startup PTT-off still leaves it set. Remote QSY then stays
