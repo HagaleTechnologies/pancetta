@@ -691,11 +691,11 @@ fn display_rank(
 }
 
 /// PAN-341: the context the TX-policy command handlers (`g` cycle, Shift+Q
-/// emergency stop) need. Extracted from the command-loop match arms into
-/// free functions so tests drive the exact production path (atomic stores,
-/// QSO sends, TUI echoes, gateway relay) without a terminal or a full
-/// coordinator — there is no command-loop test harness (see the note at the
-/// loop's spawn).
+/// emergency stop, and `h` halt since PAN-666) need. Extracted from the
+/// command-loop match arms into free functions so tests drive the exact
+/// production path (atomic stores, QSO sends, TUI echoes, gateway relay)
+/// without a terminal or a full coordinator — there is no command-loop test
+/// harness (see the note at the loop's spawn).
 pub(crate) struct TxPolicyCmdCtx {
     /// Bus for the QSO `StopCq`/`CancelAllQsos` sends and the additive
     /// `relay_to_gateway` policy relay.
@@ -704,13 +704,15 @@ pub(crate) struct TxPolicyCmdCtx {
     pub(crate) display_feed_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// Canonical policy atomic (`Coordinator.tx_policy`).
     pub(crate) tx_policy: Arc<std::sync::atomic::AtomicU8>,
-    /// `Coordinator.abort_current_tx` — set when a cycle lands on Disabled.
+    /// `Coordinator.abort_current_tx` — set by `h` and when a cycle lands on
+    /// Disabled.
     pub(crate) abort_current_tx: Arc<std::sync::atomic::AtomicBool>,
     /// Shift+Q's shared halt (abort + autonomous-off + Disabled).
     pub(crate) tx_halt: super::tx_halt::TxHaltHandles,
     /// The TX worker's keyed flag (`Coordinator.ptt_active`). Read with
     /// `bus.gain_tx_gate` through `spot_call::rig_is_keyed`, so Shift+Q
-    /// unkeys any key-down, a manual `p` one included (PAN-650).
+    /// (PAN-650), `h` and `g` landing on Disabled (PAN-666) unkey any
+    /// key-down, a manual `p` one included.
     pub(crate) ptt_active: Arc<std::sync::atomic::AtomicBool>,
     /// Manual-CQ bookkeeping flag, cleared on every halt-to-Disabled path.
     pub(crate) cq_active: Arc<std::sync::atomic::AtomicBool>,
@@ -821,6 +823,13 @@ fn calibration_refusal(
 /// the result is Disabled, then echo the new state to the TUI banner and —
 /// PAN-341 — relay it to already-connected remote-gateway clients (same
 /// additive dual-send pattern as ModeStatus, dispensa Q-0027).
+///
+/// PAN-666: landing on Disabled also unkeys the rig at once when the keyed
+/// level reads keyed ([`unkey_if_keyed`], taken right after the abort store
+/// and before any await), so a manual `p` key-down does not stay on the air
+/// until the 14 s PTT safety watchdog. Its outcome is reported last
+/// ([`report_unkey`]), after the `TX policy: <label>` line, so a
+/// not-delivered warning is the line left showing.
 pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
     let prev = pancetta_core::TxPolicy::from_u8(ctx.tx_policy.load(Ordering::Acquire));
     let next = prev.cycle();
@@ -836,9 +845,12 @@ pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
     // (up to 12.64s of FT8, or an active tune) stops within ~50ms via the
     // worker's interruptible_sleep. Also cancel the manual CQ QSO so it stops
     // keep-calling (clearing the bookkeeping flag alone no longer stops TX —
-    // the QSO owns it now).
+    // the QSO owns it now). PAN-666: a manual `p` key-down has no worker
+    // frame to abort, so unkey it here too, before the first await.
+    let mut unkey = None;
     if next == pancetta_core::TxPolicy::Disabled {
         ctx.abort_current_tx.store(true, Ordering::Release);
+        unkey = unkey_if_keyed(ctx);
         ctx.cq_active.store(false, Ordering::Relaxed);
         *ctx.tune_until.write().await = None;
         *ctx.calibration_until.write().await = None;
@@ -872,14 +884,112 @@ pub(crate) async fn cycle_tx_policy(ctx: &TxPolicyCmdCtx) {
             status: format!("TX policy: {}", next.label()),
             level: pancetta_core::DiagnosticLevel::Info,
         });
+    report_unkey(ctx, unkey, "TX policy Disabled").await;
 }
 
-/// PAN-650: the status line for an emergency-stop PTT-off that could not be
-/// queued. It names no deadline because the safety watchdog only tries: it
+/// PAN-650: the status line for a halt's PTT-off that could not be queued:
+/// Shift+Q's emergency stop, and since PAN-666 `h` and `g` landing on
+/// Disabled. It names no deadline because the safety watchdog only tries: it
 /// sends PTT-off on its first 1 s tick after 14 s keyed and retries each tick
 /// while the rig rejects it. So the line also tells the person to unkey at
 /// the rig.
-const EMERGENCY_STOP_KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
+const HALT_KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
+
+/// PAN-650, PAN-666: a halt's unkey. When there is a Hamlib route and the
+/// keyed level (`spot_call::rig_is_keyed`) reads keyed, sends one PTT-off
+/// through the synchronous, lock-free `tx::send_ptt_command` (I10) and
+/// returns its outcome; otherwise sends nothing and returns `None`. Call it
+/// next to the halt's abort store, before any await, so nothing suspends
+/// between the decision and the enqueue. It does not take `ptt_sync_gate`.
+/// A TX worker frame still unkeys itself through `PttGuard::release` on the
+/// abort flag (I12); this PTT-off is a duplicate `set_ptt(Off)` for it, as
+/// `p` during a worker frame is.
+fn unkey_if_keyed(ctx: &TxPolicyCmdCtx) -> Option<crate::message_bus::SendIfOutcome> {
+    (ctx.bus.has_rig_route() && super::spot_call::rig_is_keyed(&ctx.ptt_active, &ctx.bus))
+        .then(|| super::tx::send_ptt_command(&ctx.bus, ComponentId::Tui, false, || true))
+}
+
+/// PAN-650, PAN-666: reports a halt's [`unkey_if_keyed`] outcome. An enqueued
+/// PTT-off sends the bus `TxStatus { active: false }` edge so the TX badge
+/// clears at once; one rig control did not accept logs `"{halt}: …"` and
+/// shows [`HALT_KEY_UP_NOT_DELIVERED`] instead. `None` (nothing keyed, or no
+/// Hamlib route) sends and shows nothing.
+async fn report_unkey(
+    ctx: &TxPolicyCmdCtx,
+    unkey: Option<crate::message_bus::SendIfOutcome>,
+    halt: &str,
+) {
+    let Some(outcome) = unkey else {
+        return;
+    };
+    let (edge, not_delivered) = manual_ptt_feedback(&ManualPttPress::KeyUp(outcome));
+    if let Some(active) = edge {
+        // The badge clears at once, through the relay's `TxIndicator`,
+        // the same edge a second `p` press sends; the health tick heals
+        // it if this send is lost.
+        let _ = ctx
+            .bus
+            .send_message(ComponentMessage::new(
+                ComponentId::Tui,
+                ComponentId::Tui,
+                MessageType::TxStatus { active },
+                Instant::now(),
+            ))
+            .await;
+    }
+    if not_delivered.is_some() {
+        let status = HALT_KEY_UP_NOT_DELIVERED;
+        tracing::error!(target: "operator.override", "{halt}: {status}");
+        let _ = ctx
+            .tui_msg_tx
+            .send(pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                component: "TX".to_string(),
+                status: status.to_string(),
+                level: pancetta_core::DiagnosticLevel::Warn,
+            });
+    }
+}
+
+/// `TuiCommand::StopTx` (`h`, and `--plain` `stop` and end-of-input): abort
+/// the in-flight TX without exiting or changing the TX policy. A TX worker
+/// frame's interruptible sleep wakes within ~50 ms on the abort flag and
+/// unkeys through `PttGuard::release` (I12); the worker resets the flag at
+/// the start of each `try_recv` cycle so a stale `h` does not kill the next
+/// legitimate TX. Also cancels the manual CQ QSO so it does not re-arm next
+/// slot, and clears the tune and calibration trackers so their toggles
+/// re-arm cleanly.
+///
+/// PAN-666: a manual `p` key-down has no worker frame to abort, so when the
+/// keyed level reads keyed this also sends PTT-off at once
+/// ([`unkey_if_keyed`], before any await), as Shift+Q does, instead of
+/// leaving the carrier to the 14 s PTT safety watchdog.
+///
+/// The unkey comes just BEFORE the abort store. `h` leaves the policy open,
+/// and the worker clears the abort flag before each keying, so with the
+/// abort stored first a keying could clear it and then be cut by this
+/// PTT-off with no abort to settle the frame unaired. In this order, every
+/// keying whose PTT-on is ahead of this PTT-off in Hamlib's queue cleared
+/// the flag before it, so it sees the abort stored here. (`g` and Shift+Q
+/// store Disabled first, and the worker's pre-PTT hard mute refuses a
+/// keying under Disabled.)
+pub(crate) async fn halt_current_tx(ctx: &TxPolicyCmdCtx) {
+    info!("TUI StopTx: halting current TX (F8)");
+    let unkey = unkey_if_keyed(ctx);
+    ctx.abort_current_tx.store(true, Ordering::Release);
+    ctx.cq_active.store(false, Ordering::Relaxed);
+    *ctx.tune_until.write().await = None;
+    *ctx.calibration_until.write().await = None;
+    report_unkey(ctx, unkey, "Halt TX").await;
+    let msg = ComponentMessage::new(
+        ComponentId::Tui,
+        ComponentId::Qso,
+        MessageType::QsoMessage(crate::message_bus::QsoMessage::StopCq),
+        Instant::now(),
+    );
+    if let Err(e) = ctx.bus.send_message(msg).await {
+        warn!("Failed to cancel CQ QSO on StopTx: {}", e);
+    }
+}
 
 /// `TuiCommand::OperatorEmergencyStop` (Shift+Q): halt every TX path the
 /// station can drive via the shared [`super::tx_halt::TxHaltHandles::halt`]
@@ -896,20 +1006,18 @@ const EMERGENCY_STOP_KEY_UP_NOT_DELIVERED: &str = "PTT-off was not delivered to 
 /// `PttGuard::release` on the abort flag the halt stores (I12); this PTT-off
 /// is a duplicate `set_ptt(Off)` for it, as `p` during a worker frame is.
 /// An enqueued PTT-off clears the TX badge at once; one rig control did not
-/// accept shows `EMERGENCY_STOP_KEY_UP_NOT_DELIVERED` instead. With no Hamlib
-/// route it sends nothing and shows nothing: the route is insert-once, so no
-/// key-down ever reached rig control and no watchdog runs, and a worker frame
-/// on a station without one stops on the abort alone, as
-/// `PttGuard::release` stands down with `NoRig`.
+/// accept shows `HALT_KEY_UP_NOT_DELIVERED` instead ([`report_unkey`]). With
+/// no Hamlib route it sends nothing and shows nothing: the route is
+/// insert-once, so no key-down ever reached rig control and no watchdog
+/// runs, and a worker frame on a station without one stops on the abort
+/// alone, as `PttGuard::release` stands down with `NoRig`.
 pub(crate) async fn emergency_stop(ctx: &TxPolicyCmdCtx) {
     warn!(
         target: "operator.override",
         "Operator emergency stop (Shift+Q): aborting TX, disabling autonomous, stopping CQ + tune"
     );
     ctx.tx_halt.halt();
-    let unkey = (ctx.bus.has_rig_route()
-        && super::spot_call::rig_is_keyed(&ctx.ptt_active, &ctx.bus))
-    .then(|| super::tx::send_ptt_command(&ctx.bus, ComponentId::Tui, false, || true));
+    let unkey = unkey_if_keyed(ctx);
     ctx.cq_active.store(false, Ordering::Relaxed);
     *ctx.tune_until.write().await = None;
     *ctx.calibration_until.write().await = None;
@@ -918,34 +1026,7 @@ pub(crate) async fn emergency_stop(ctx: &TxPolicyCmdCtx) {
         .send(pancetta_tui::tui_runner::TuiMessage::TxPolicyUpdate {
             policy: pancetta_core::TxPolicy::Disabled,
         });
-    if let Some(outcome) = unkey {
-        let (edge, not_delivered) = manual_ptt_feedback(&ManualPttPress::KeyUp(outcome));
-        if let Some(active) = edge {
-            // The badge clears at once, through the relay's `TxIndicator`,
-            // the same edge a second `p` press sends; the health tick heals
-            // it if this send is lost.
-            let _ = ctx
-                .bus
-                .send_message(ComponentMessage::new(
-                    ComponentId::Tui,
-                    ComponentId::Tui,
-                    MessageType::TxStatus { active },
-                    Instant::now(),
-                ))
-                .await;
-        }
-        if not_delivered.is_some() {
-            let status = EMERGENCY_STOP_KEY_UP_NOT_DELIVERED;
-            tracing::error!(target: "operator.override", "Emergency stop: {status}");
-            let _ = ctx
-                .tui_msg_tx
-                .send(pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
-                    component: "TX".to_string(),
-                    status: status.to_string(),
-                    level: pancetta_core::DiagnosticLevel::Warn,
-                });
-        }
-    }
+    report_unkey(ctx, unkey, "Emergency stop").await;
     // PAN-341: peers learn the halt before the (awaiting) durable QSO
     // cancellation, after the safety gate is closed and local state cleared.
     super::remote_gateway::relay_to_gateway(
@@ -3776,32 +3857,8 @@ impl super::ApplicationCoordinator {
                             }
                         }
                         pancetta_tui::tui_runner::TuiCommand::StopTx => {
-                            // Operator F8: abort the in-flight TX without
-                            // exiting. The TX worker's interruptible_sleep
-                            // wakes within ~50ms, drops PttGuard (PTT-off),
-                            // and continues to the next message. The flag
-                            // is reset by the worker at the start of each
-                            // try_recv cycle so a stale F8 doesn't kill
-                            // the next legitimate TX.
-                            //
-                            // Also cancel the manual CQ QSO so we don't
-                            // immediately re-arm a new CQ TX next slot.
-                            // Clear the tune-until tracker so the F4 toggle
-                            // re-arms cleanly next press.
-                            info!("TUI StopTx: halting current TX (F8)");
-                            cmd_abort_current_tx.store(true, Ordering::Release);
-                            cmd_cq_active.store(false, Ordering::Relaxed);
-                            *cmd_tune_until.write().await = None;
-                            *cmd_calibration_until.write().await = None;
-                            let msg = ComponentMessage::new(
-                                ComponentId::Tui,
-                                ComponentId::Qso,
-                                MessageType::QsoMessage(crate::message_bus::QsoMessage::StopCq),
-                                Instant::now(),
-                            );
-                            if let Err(e) = cmd_message_bus.send_message(msg).await {
-                                warn!("Failed to cancel CQ QSO on StopTx: {}", e);
-                            }
+                            // `h`: abort the in-flight TX and unkey a manual key-down (PAN-666).
+                            halt_current_tx(&cmd_tx_policy_ctx).await;
                         }
                         pancetta_tui::tui_runner::TuiCommand::ToggleTune => {
                             // F4 toggle. If a tune is already in flight,
