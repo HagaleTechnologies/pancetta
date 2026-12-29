@@ -7,7 +7,9 @@
 //! The widget is purely a renderer — no derived state, no caching.
 
 use crate::app::App;
+#[cfg(test)]
 use jiff::SignedDuration;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
     layout::Rect,

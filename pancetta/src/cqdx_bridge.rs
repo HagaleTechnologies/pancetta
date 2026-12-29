@@ -1342,7 +1342,6 @@ mod tests {
     }
 
     use crate::priority_evaluator::NeedStatus;
-    use std::collections::HashSet;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

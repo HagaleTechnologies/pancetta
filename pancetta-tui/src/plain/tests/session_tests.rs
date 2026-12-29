@@ -110,10 +110,6 @@ fn type_line(fe: &mut Fe, line: &str) {
     fe.on_input(InputEvent::Line(line.to_string()));
 }
 
-fn drain(rx: &Receiver<TuiCommand>) -> Vec<String> {
-    rx.try_iter().map(|c| format!("{c:?}")).collect()
-}
-
 #[tokio::test]
 async fn stop_sends_stop_tx_and_prints_transmit_stopped() {
     let (mut fe, rx, _) = front_end().await;

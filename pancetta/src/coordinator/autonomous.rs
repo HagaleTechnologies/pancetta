@@ -13,8 +13,7 @@ use pancetta_core::time::UtcTimestamp;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::time::interval;
-use tracing::{debug, error, info, span, warn, Level};
+use tracing::{debug, info, span, warn, Level};
 
 use crate::message_bus::{ComponentId, ComponentMessage, MessageType};
 use pancetta_core::slot::SlotParity;

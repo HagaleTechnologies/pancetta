@@ -8,6 +8,7 @@
 //! No-op when `[network.dx_cluster].enabled = false` (the default).
 
 use anyhow::Result;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use pancetta_core::{Band, Mode};
 use pancetta_dx::cluster::{ClusterConfig, ClusterFilter, DxClusterClient};

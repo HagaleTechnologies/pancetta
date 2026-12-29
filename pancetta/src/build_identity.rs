@@ -21,6 +21,8 @@ pub(crate) fn git_command(manifest_dir: &Path, args: &[&str]) -> Command {
     command
 }
 
+// rationale: build.rs calls this helper. The binary includes this file for its unit tests.
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn git(manifest_dir: &Path, args: &[&str]) -> Option<String> {
     let output = git_command(manifest_dir, args).output().ok()?;
     if !output.status.success() {

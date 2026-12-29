@@ -1,5 +1,3 @@
-use super::*;
-
 #[tokio::test]
 async fn pan576_logged_adif_carries_no_local_only_field() {
     let listener = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();

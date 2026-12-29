@@ -26,6 +26,8 @@ pub(crate) struct FooterHint {
     /// `bar_fit` upgrade rank (compact to full); ignored without `compact_label`.
     pub upgrade: u8,
     /// The keys this hint names, each with the action it must resolve to.
+    // rationale: read only by unit tests
+    #[cfg_attr(not(test), allow(dead_code))]
     pub binds: &'static [HintBind],
 }
 

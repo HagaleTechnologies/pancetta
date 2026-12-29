@@ -8,6 +8,7 @@
 //! a missing entry is `Unknown`, never success, and an empty captured
 //! target set is `Disabled`, never "all accepted".
 
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 

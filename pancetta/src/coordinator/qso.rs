@@ -8208,6 +8208,7 @@ fn start_qso_upload_subscriber(
 /// other still runs.
 // Startup settings and subscriber handles are passed together.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 async fn start_local_qso_log_writers(
     replay: bool,
     adif_path: &std::path::Path,

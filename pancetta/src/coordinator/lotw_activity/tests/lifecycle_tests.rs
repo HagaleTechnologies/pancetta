@@ -3,7 +3,7 @@
 
 use super::*;
 use pancetta_dx::lotw_activity::{cache_path, day_number};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

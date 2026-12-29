@@ -491,6 +491,7 @@ impl TxFrameLog {
         Self { writer: None }
     }
 
+    #[cfg(test)]
     pub(crate) fn path(&self) -> Option<&Path> {
         self.writer.as_ref().map(|w| w.path.as_path())
     }

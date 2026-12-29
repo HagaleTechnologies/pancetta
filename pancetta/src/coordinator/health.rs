@@ -784,7 +784,7 @@ impl super::ApplicationCoordinator {
                 // will ever be attempted for this component.
                 leak_tx_inhibit = true;
             }
-            RestartPolicy::DegradeOnly | RestartPolicy::FatalAbort => {
+            RestartPolicy::DegradeOnly => {
                 // ComponentCriticality-based log-level split, preserved
                 // from the pre-restructure behavior.
                 match component_criticality(component_id) {
