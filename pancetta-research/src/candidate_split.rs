@@ -958,7 +958,7 @@ mod tests {
     #[test]
     fn jt9_cache_uses_contains_predicate_and_reports_identity() {
         let d = tempfile::tempdir().unwrap();
-        let cache = serde_json::json!({"schema_version":1,"wav_path":"a","wav_sha256":"abc","decoder_identity":"fixture",
+        let cache = serde_json::json!({"schema_version":BaselineCache::CURRENT_SCHEMA_VERSION,"wav_path":"a","wav_sha256":"abc","decoder_identity":"fixture",
             "elapsed_seconds":0.0,"decodes":[{"message":"CQ K1AAA FN42","freq_hz":1000.0,"dt_s":0.5,"snr_db":-10.0}]});
         std::fs::write(d.path().join("abc.json"), cache.to_string()).unwrap();
         assert_eq!(

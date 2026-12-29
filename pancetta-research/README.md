@@ -59,6 +59,12 @@ cargo run --release -p pancetta-research --bin compare -- \
 ./scripts/research-env.sh --preflight           # disk-cap check before eval
 ```
 
+Baseline caches are schema 2 since PAN-607: each decode's `message` is jt9's
+text without its `?` and `aN` annotation tokens, which go to `annotations`.
+`baseline` and the `baseline_parallel` example rebuild any cache older than
+schema 2 without `--force`, and `eval` refuses one, so rerun step 3 after
+upgrading. The same applies to the FT4 synth caches below.
+
 WSJT-X must be installed locally for `baseline` to find `jt9`. On macOS,
 the default expected path is `/Applications/wsjtx.app/Contents/MacOS/jt9`;
 override with `--jt9-path /path/to/jt9` if needed.
