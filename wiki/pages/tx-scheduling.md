@@ -76,8 +76,8 @@ fixes, including the open double-PTT-for-73 bug — see that doc and
 - **Pivot ownership (PAN-185):** a pivot only targets an intent whose request
   is confirmed queued (`request_queued`), and the tombstone decides who tells
   Autonomous: a refused pivot stays silent and its queued request reports; a
-  keyed pivot reports and its absorbed request drops silently. See
-  `docs/DECISIONS/tx-scheduling.md`.
+  keyed pivot reports and its absorbed request drops silently, rolling back
+  the replaced frame. See `docs/DECISIONS/tx-scheduling.md`.
 - **Supersede ownership (PAN-279):** every unaired frame settles through
   `coordinator::tx_outcome::settle_unaired_frame`. A supersede's abandoned
   frame always rolls back its own attempt with the QSO engine, and fails to
@@ -94,6 +94,18 @@ fixes, including the open double-PTT-for-73 bug — see that doc and
   unconfirmed key-down; `CoordSim::reject_key_downs` does both halves). An
   unconfirmed pivoted frame settles itself and rolls back its replaced frame,
   because the playback sleep already dropped the producing request.
+- **Absorbed pivots (PAN-649):** the Step 6/8 wait drains the inbox before
+  Step 0-dup could see a pivot's producing request, so the wait now absorbs
+  it (`absorb_pivot_duplicate`): it clears the tombstone and parks the
+  replaced frame in `PivotAbsorbed`, which the worker flushes through
+  `report_absorbed_pivot_rollbacks` at the top of both the `'worker` and the
+  `'key_and_send` loops. An existing `pivoted_this_key.take()` then finds no
+  replaced frame, which is what makes a refusal settle the frame as itself
+  with Autonomous told; no refusal site changed. To test a Step 7 `Denied`,
+  note that only the waits use the injected arm clock, while Step 7's
+  `tx_send_authorized` reads `ArmTime::now`: re-arm with a short real
+  lifetime (700 ms) just before dropping the PTT gate, so the Step 6 wait sees
+  a fresh arm and Step 7 sees it expired.
 
 A registered self-CQ opening has no accepted predecessor. The QSO forwarder
 marks it before starting the CQ and consumes that marker on its first

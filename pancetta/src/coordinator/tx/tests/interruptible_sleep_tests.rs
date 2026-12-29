@@ -34,7 +34,11 @@ async fn pan105_playback_wait_reports_aborted_by_disarm_at_capability_boundary()
         &Arc::new(AtomicBool::new(false)),
         &inbox,
         &[],
-        &std::collections::HashMap::new(),
+        WaitPivots {
+            once: &mut std::collections::HashMap::new(),
+            from: &mut PivotReplaced::new(),
+            absorbed: &mut PivotAbsorbed::new(),
+        },
         Some((&arm, Some("client-a"))),
         &|| ArmTime {
             unix_ms: base.unix_ms + 600_000,
@@ -1402,4 +1406,323 @@ async fn full_channel_cannot_lose_siphoned_messages() {
         .map(|m| pan73_text(&m))
         .collect();
     assert_eq!(order, ["old-0", "old-1", "new-0", "new-1"]);
+}
+
+// --- PAN-649: a wait that drops a pivot's producing request absorbs it ---
+
+/// The pivoted in-flight frame for the PAN-649 wait tests: `q1` at 1550 Hz,
+/// attempt 22, under `origin`/`client`.
+fn pan649_in_flight(
+    origin: crate::message_bus::TxOrigin,
+    client: Option<&str>,
+) -> crate::message_bus::TransmitRequestItem {
+    crate::message_bus::TransmitRequestItem {
+        attempt_id: Some(pancetta_qso::TxAttemptId(22)),
+        message_text: "K1ABC W9XYZ R-05".to_string(),
+        frequency_offset: 1550.0,
+        qso_id: Some("q1".to_string()),
+        origin,
+        remote_client_key_id: client.map(str::to_string),
+    }
+}
+
+/// The frame the pivot replaced: `q1` at 1500 Hz, attempt 11.
+fn pan649_replaced() -> ReplacedFrame {
+    (
+        "K1ABC W9XYZ -10".to_string(),
+        pancetta_qso::UnsentAttemptPayload {
+            frequency_hz: 1500.0,
+            remote_binding: Some((false, None)),
+        },
+        Some(pancetta_qso::TxAttemptId(11)),
+    )
+}
+
+/// The worker's pivot maps after `q1` pivoted to the in-flight frame.
+fn pan649_pivot_maps() -> (
+    std::collections::HashMap<String, (String, f64)>,
+    PivotReplaced,
+) {
+    let key = super::super::active_tx_qso_key("q1");
+    let mut once = std::collections::HashMap::new();
+    once.insert(key.clone(), ("K1ABC W9XYZ R-05".to_string(), 1550.0));
+    let mut from = PivotReplaced::new();
+    from.insert(key, pan649_replaced());
+    (once, from)
+}
+
+/// The pivot's producing request: the in-flight frame's text and offset.
+fn pan649_producing_request(
+    origin: crate::message_bus::TxOrigin,
+    client: Option<&str>,
+) -> ComponentMessage {
+    ComponentMessage::new(
+        crate::message_bus::ComponentId::Qso,
+        crate::message_bus::ComponentId::Ft8Transmitter,
+        MessageType::TransmitRequest {
+            attempt_id: Some(pancetta_qso::TxAttemptId(22)),
+            message_text: "K1ABC W9XYZ R-05".to_string(),
+            frequency_offset: 1550.0,
+            qso_id: Some("q1".to_string()),
+            tx_parity: None,
+            origin,
+            remote_client_key_id: client.map(str::to_string),
+        },
+        Instant::now(),
+    )
+}
+
+/// A queued request matching the tombstone under the in-flight frame's own
+/// authorization is the pivot's producing request: the wait drops it, clears
+/// the tombstone and parks the replaced frame, as Step 0-dup would have.
+#[tokio::test(flavor = "current_thread")]
+async fn wait_absorbs_a_pivot_duplicate_and_parks_its_replaced_frame() {
+    let (tx, rx) = crossbeam_channel::bounded(8);
+    tx.send(pan649_producing_request(
+        crate::message_bus::TxOrigin::Local,
+        None,
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let (mut once, mut from) = pan649_pivot_maps();
+    let mut absorbed = PivotAbsorbed::new();
+    let abort = Arc::new(AtomicBool::new(false));
+
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(100),
+        &Arc::new(AtomicBool::new(false)),
+        &abort,
+        &inbox,
+        &[pan649_in_flight(crate::message_bus::TxOrigin::Local, None)],
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        None,
+        &pancetta_agent::arm::ArmTime::now,
+    )
+    .await;
+
+    assert!(matches!(outcome, SleepOutcome::Completed));
+    assert!(!abort.load(Ordering::Acquire));
+    assert!(
+        inbox.try_recv().is_err(),
+        "the producing request was dropped"
+    );
+    assert!(once.is_empty(), "the tombstone is cleared");
+    assert!(
+        from.is_empty(),
+        "the replaced frame moved out of pivoted_from"
+    );
+    assert_eq!(absorbed, vec![("q1".to_string(), pan649_replaced())]);
+}
+
+/// An exact in-flight duplicate with no tombstone is still dropped, and
+/// nothing is absorbed.
+#[tokio::test(flavor = "current_thread")]
+async fn wait_absorbs_nothing_for_an_in_flight_duplicate_without_a_tombstone() {
+    let (tx, rx) = crossbeam_channel::bounded(8);
+    tx.send(pan649_producing_request(
+        crate::message_bus::TxOrigin::Local,
+        None,
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let mut once = std::collections::HashMap::new();
+    let mut from = PivotReplaced::new();
+    let mut absorbed = PivotAbsorbed::new();
+
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(100),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[pan649_in_flight(crate::message_bus::TxOrigin::Local, None)],
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        None,
+        &pancetta_agent::arm::ArmTime::now,
+    )
+    .await;
+
+    assert!(matches!(outcome, SleepOutcome::Completed));
+    assert!(inbox.try_recv().is_err(), "the duplicate is still dropped");
+    assert!(once.is_empty());
+    assert!(from.is_empty());
+    assert!(absorbed.is_empty(), "no tombstone, nothing to absorb");
+}
+
+/// A tombstone match under a different authorization is a fresh request,
+/// not the pivot's producing request: it still supersedes, and the
+/// tombstone and replaced frame stay.
+#[tokio::test(flavor = "current_thread")]
+async fn wait_keeps_the_tombstone_for_a_differently_authorized_match() {
+    let (tx, rx) = crossbeam_channel::bounded(8);
+    tx.send(pan649_producing_request(
+        crate::message_bus::TxOrigin::Remote,
+        Some("client-b"),
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let (mut once, mut from) = pan649_pivot_maps();
+    let mut absorbed = PivotAbsorbed::new();
+
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(100),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[pan649_in_flight(crate::message_bus::TxOrigin::Local, None)],
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        None,
+        &pancetta_agent::arm::ArmTime::now,
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, SleepOutcome::Superseded(_)),
+        "a differently-authorized match supersedes"
+    );
+    assert_eq!(once.len(), 1, "the tombstone stays");
+    assert_eq!(from.len(), 1, "the replaced frame stays");
+    assert!(absorbed.is_empty());
+}
+
+/// A requeued bundle carrying the tombstone match plus another QSO's item:
+/// the match is stripped and absorbed, the other item is requeued alone.
+#[tokio::test(flavor = "current_thread")]
+async fn wait_absorbs_a_stripped_bundle_item_that_matches_the_tombstone() {
+    let (tx, rx) = crossbeam_channel::bounded(8);
+    tx.send(ComponentMessage::new(
+        crate::message_bus::ComponentId::Autonomous,
+        crate::message_bus::ComponentId::Ft8Transmitter,
+        MessageType::MultiTransmitRequest {
+            items: vec![
+                pan649_in_flight(crate::message_bus::TxOrigin::Local, None),
+                crate::message_bus::TransmitRequestItem {
+                    attempt_id: Some(pancetta_qso::TxAttemptId(44)),
+                    message_text: "OTHER W9XYZ RR73".to_string(),
+                    frequency_offset: 900.0,
+                    qso_id: Some("q-other".to_string()),
+                    origin: crate::message_bus::TxOrigin::Local,
+                    remote_client_key_id: None,
+                },
+            ],
+            tx_parity: None,
+            origin: crate::message_bus::TxOrigin::Local,
+            remote_client_key_id: None,
+        },
+        Instant::now(),
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let (mut once, mut from) = pan649_pivot_maps();
+    let mut absorbed = PivotAbsorbed::new();
+
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(100),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[pan649_in_flight(crate::message_bus::TxOrigin::Local, None)],
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        None,
+        &pancetta_agent::arm::ArmTime::now,
+    )
+    .await;
+
+    assert!(matches!(outcome, SleepOutcome::Completed));
+    let requeued = inbox.try_recv().expect("the other QSO's item is requeued");
+    match requeued.message_type {
+        MessageType::MultiTransmitRequest { items, .. } => {
+            assert_eq!(items.len(), 1, "only the other item is left: {items:?}");
+            assert_eq!(items[0].qso_id.as_deref(), Some("q-other"));
+        }
+        other => panic!("expected the stripped bundle, got {other:?}"),
+    }
+    assert!(inbox.try_recv().is_err(), "requeued exactly once");
+    assert!(once.is_empty(), "the tombstone is cleared");
+    assert!(from.is_empty());
+    assert_eq!(absorbed, vec![("q1".to_string(), pan649_replaced())]);
+}
+
+/// A remote in-flight frame whose arm is already stale aborts before the
+/// wait polls the inbox: the producing request stays queued with its
+/// tombstone, so the PAN-185 pivot-aware report still applies.
+#[tokio::test(flavor = "current_thread")]
+async fn disarm_before_the_first_poll_leaves_the_producing_request_queued() {
+    use pancetta_agent::arm::{ArmState, ArmTime, ConsentChannel, VerifiedArmGrant};
+    let base = ArmTime::now();
+    let arm = Arc::new(std::sync::Mutex::new(ArmState::new()));
+    {
+        let mut state = arm.lock().unwrap();
+        state.set_channel_consent(ConsentChannel::StationAgent, true, base.unix_ms);
+        state.arm(
+            VerifiedArmGrant {
+                operator_callsign: "N0CALL".into(),
+                ttl_ms: 900_000,
+                armed_until_ms: base.unix_ms + 900_000,
+                capability_exp_ms: base.unix_ms + 600_000,
+                tx_enabled_until_ms: base.unix_ms + 600_000,
+                effective_ttl_ms: 600_000,
+                heartbeat_interval_sec: 10,
+                scope_tx: true,
+                jti: "pan649".into(),
+                client_key_id: "client-a".into(),
+            },
+            base,
+        );
+    }
+    let (tx, rx) = crossbeam_channel::bounded(8);
+    tx.send(pan649_producing_request(
+        crate::message_bus::TxOrigin::Remote,
+        Some("client-a"),
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let (mut once, mut from) = pan649_pivot_maps();
+    let mut absorbed = PivotAbsorbed::new();
+
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(100),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[pan649_in_flight(
+            crate::message_bus::TxOrigin::Remote,
+            Some("client-a"),
+        )],
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        Some((&arm, Some("client-a"))),
+        &|| ArmTime {
+            unix_ms: base.unix_ms + 600_000,
+            ..base
+        },
+    )
+    .await;
+
+    assert!(matches!(outcome, SleepOutcome::AbortedByDisarm));
+    assert!(
+        inbox.try_recv().is_ok(),
+        "the producing request is still queued"
+    );
+    assert_eq!(once.len(), 1, "the tombstone stays");
+    assert_eq!(from.len(), 1, "the replaced frame stays");
+    assert!(absorbed.is_empty());
 }
