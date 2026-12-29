@@ -1,4 +1,4 @@
-//! PAN-631: the wait after RR73 covers the slot the answer arrives in.
+//! PAN-631 and PAN-673: the wait after RR73 covers a deferred send and its answer.
 //!
 //! `WaitingForConfirmation` starts when the partner's R-report is decoded.
 //! The 73 is on the air two slots later and decoded near the end of that
@@ -116,7 +116,7 @@ async fn to_waiting_for_confirmation(
     manager: &QsoManager,
     clock: &PinnedClock,
     rx: &mut broadcast::Receiver<QsoEvent>,
-) -> (QsoId, UtcTimestamp) {
+) -> (QsoId, UtcTimestamp, TxAttemptId) {
     let id = manager.start_cq(FREQ, None, false, None).await.unwrap();
     clock.advance_secs(15);
     decode(
@@ -150,7 +150,20 @@ async fn to_waiting_for_confirmation(
         sends_for(&setup, id) > 0,
         "setup: the R-report sends the first RR73"
     );
-    (id, started_at)
+    let attempt = setup
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            QsoEvent::MessageToSend {
+                qso_id,
+                message: MessageType::FinalConfirmation { .. },
+                attempt_id: Some(attempt),
+                ..
+            } if *qso_id == id => Some(*attempt),
+            _ => None,
+        })
+        .expect("RR73 attempt");
+    (id, started_at, attempt)
 }
 
 /// Ticket scenario 1. The R-report was decoded at T0 and the RR73 went out
@@ -165,7 +178,7 @@ async fn a_73_decoded_up_to_six_seconds_late_completes_once_in_every_ticker_phas
             let clock = PinnedClock::new();
             let manager = manager(&clock, FT8_SLOT_NS);
             let mut rx = manager.subscribe();
-            let (id, t0) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            let (id, t0, _) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
             let decode_at = t0 + SignedDuration::from_millis(decode_after_ms);
 
             // The ticker runs at T0 + phase + 5 s·k for every tick up to the
@@ -210,7 +223,7 @@ async fn an_unanswered_rr73_retires_after_three_slots_of_the_live_mode() {
         let clock = PinnedClock::new();
         let manager = manager(&clock, slot_ns);
         let mut rx = manager.subscribe();
-        let (id, t0) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+        let (id, t0, _) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
 
         manager
             .check_timeouts_at(t0 + SignedDuration::from_millis(wait_ms))
@@ -267,4 +280,239 @@ fn confirmation_wait_defaults_to_three_slots_and_old_json_parses() {
 
     let parsed: TimeoutConfig = serde_json::from_value(old).unwrap();
     assert_eq!(parsed.confirmation_timeout_slots, 3);
+}
+
+fn modes() -> [(&'static str, i64, i64, i64); 3] {
+    [
+        ("FT8", FT8_SLOT_NS, 15_000, 2_000),
+        ("FT4", FT4_SLOT_NS, 7_500, 1_000),
+        ("FT2", FT2_SLOT_NS, 3_200, 1_000),
+    ]
+}
+
+#[tokio::test]
+async fn a_73_after_a_deferred_rr73_completes_once_in_every_ticker_phase() {
+    for (mode, slot_ns, slot_ms, margin) in modes() {
+        for phase_ms in (0..5_000).step_by(100) {
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, slot_ns);
+            let mut rx = manager.subscribe();
+            let (id, t0, attempt) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            manager
+                .record_scheduled_tx_slot(
+                    id,
+                    attempt,
+                    t0 + SignedDuration::from_millis(margin + 2 * slot_ms),
+                )
+                .await;
+            let decode_at = t0 + SignedDuration::from_millis(4 * slot_ms);
+            let mut tick = t0 + SignedDuration::from_millis(phase_ms);
+            while tick <= decode_at {
+                manager.check_timeouts_at(tick).await;
+                tick += SignedDuration::from_secs(5);
+            }
+            clock.set(decode_at);
+            decode(
+                &manager,
+                MessageType::SeventyThree {
+                    to_station: OUR.into(),
+                    from_station: DX.into(),
+                },
+                -8.0,
+            )
+            .await;
+            let events = drain(&mut rx);
+            assert_eq!(
+                (completions_for(&events, id), failures_for(&events, id)),
+                (1, 0),
+                "{mode} phase {phase_ms}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_rr73_schedule_sets_the_end_of_the_wait() {
+    for (mode, slot_ns, slot_ms, margin) in modes() {
+        for (case, lead, wait, not_sent) in [
+            ("on time", margin, 3 * slot_ms, false),
+            (
+                "deferred",
+                margin + 2 * slot_ms,
+                5 * slot_ms + margin,
+                false,
+            ),
+            ("cap", 10 * slot_ms, 6 * slot_ms, false),
+            (
+                "deferred, then not sent",
+                margin + 2 * slot_ms,
+                3 * slot_ms,
+                true,
+            ),
+        ] {
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, slot_ns);
+            let mut rx = manager.subscribe();
+            let (id, t0, attempt) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            manager
+                .record_scheduled_tx_slot(id, attempt, t0 + SignedDuration::from_millis(lead))
+                .await;
+            if not_sent {
+                let text = manager
+                    .get_qso(id)
+                    .await
+                    .unwrap()
+                    .messages
+                    .last()
+                    .unwrap()
+                    .raw_text
+                    .clone();
+                manager
+                    .roll_back_unsent_attempt(id, &text, None, Some(attempt))
+                    .await;
+            }
+            manager
+                .check_timeouts_at(t0 + SignedDuration::from_millis(wait))
+                .await;
+            assert!(
+                matches!(
+                    manager.get_qso(id).await.map(|p| p.state),
+                    Ok(QsoState::WaitingForConfirmation { .. })
+                ),
+                "{mode} {case} at boundary"
+            );
+            manager
+                .check_timeouts_at(t0 + SignedDuration::from_millis(wait + 100))
+                .await;
+            assert!(
+                manager.get_qso(id).await.is_err(),
+                "{mode} {case} after boundary"
+            );
+            let events = drain(&mut rx);
+            assert_eq!(
+                (
+                    timeouts_for(&events, id),
+                    failures_for(&events, id),
+                    sends_for(&events, id)
+                ),
+                (1, 1, 0),
+                "{mode} {case}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_schedule_for_a_replaced_rr73_does_not_extend_the_wait() {
+    for (mode, slot_ns, slot_ms, margin) in modes() {
+        for new_report in [false, true] {
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, slot_ns);
+            let mut rx = manager.subscribe();
+            let (id, t0, first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            let t1 = t0 + SignedDuration::from_millis(2 * slot_ms);
+            clock.set(t1);
+            decode(
+                &manager,
+                MessageType::ReportAck {
+                    to_station: OUR.into(),
+                    from_station: DX.into(),
+                    report: -12,
+                },
+                -7.0,
+            )
+            .await;
+            let events = drain(&mut rx);
+            let second = events
+                .iter()
+                .rev()
+                .find_map(|event| match event {
+                    QsoEvent::MessageToSend {
+                        qso_id,
+                        message: MessageType::FinalConfirmation { .. },
+                        attempt_id: Some(attempt),
+                        ..
+                    } if *qso_id == id => Some(*attempt),
+                    _ => None,
+                })
+                .expect("resent RR73");
+            assert_ne!(first, second);
+            manager
+                .record_scheduled_tx_slot(
+                    id,
+                    if new_report { second } else { first },
+                    t1 + SignedDuration::from_millis(margin + 2 * slot_ms),
+                )
+                .await;
+            manager
+                .check_timeouts_at(t1 + SignedDuration::from_millis(3 * slot_ms + 100))
+                .await;
+            assert_eq!(
+                manager.get_qso(id).await.is_ok(),
+                new_report,
+                "{mode} new report {new_report}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_operator_rr73_open_or_advance_gets_the_same_extension() {
+    use pancetta_core::{slot::SlotParity, ResponseStep};
+    for advance in [false, true] {
+        let clock = PinnedClock::new();
+        let manager = manager(&clock, FT2_SLOT_NS);
+        let mut rx = manager.subscribe();
+        if advance {
+            manager
+                .respond_to_caller_with_outcome(
+                    DX.into(),
+                    FREQ,
+                    Some(SlotParity::Even),
+                    ResponseStep::ReportAck,
+                    None,
+                    None,
+                    None,
+                    false,
+                    None,
+                )
+                .await
+                .unwrap();
+            drain(&mut rx);
+        }
+        let (id, outcome) = manager
+            .respond_to_caller_with_outcome(
+                DX.into(),
+                FREQ,
+                Some(SlotParity::Even),
+                ResponseStep::Rr73,
+                None,
+                None,
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+        let attempt = match (advance, outcome) {
+            (false, ManualCallOutcome::Opened(a)) | (true, ManualCallOutcome::Advanced(a)) => a,
+            other => panic!("unexpected {other:?}"),
+        };
+        let t0 = match manager.get_qso(id).await.unwrap().state {
+            QsoState::WaitingForConfirmation { started_at, .. } => started_at,
+            other => panic!("{other:?}"),
+        };
+        drain(&mut rx);
+        manager
+            .record_scheduled_tx_slot(id, attempt, t0 + SignedDuration::from_millis(7_400))
+            .await;
+        manager
+            .check_timeouts_at(t0 + SignedDuration::from_millis(17_000))
+            .await;
+        assert!(manager.get_qso(id).await.is_ok(), "advance {advance}");
+        manager
+            .check_timeouts_at(t0 + SignedDuration::from_millis(17_100))
+            .await;
+        assert!(manager.get_qso(id).await.is_err(), "advance {advance}");
+    }
 }
