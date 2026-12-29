@@ -997,6 +997,34 @@ printf '%s\n' "${COMPREPLY[@]}""#;
             "pancetta --config '2'>out doctor --j",
             vec!["pancetta", "--config", "'2'", ">", "out", "doctor", "--j"],
         ),
+        // Only a whole word of digits is an fd: bash passes `x:2` and `hw:1`
+        // as arguments, even though readline's last piece is all digits.
+        (
+            "pancetta --config x:2>out doctor --j",
+            vec![
+                "pancetta", "--config", "x", ":", "2", ">", "out", "doctor", "--j",
+            ],
+        ),
+        (
+            "pancetta --config x=2>out doctor --j",
+            vec![
+                "pancetta", "--config", "x", "=", "2", ">", "out", "doctor", "--j",
+            ],
+        ),
+        (
+            "pancetta --audio-device hw:1>out.log doctor --j",
+            vec![
+                "pancetta",
+                "--audio-device",
+                "hw",
+                ":",
+                "1",
+                ">",
+                "out.log",
+                "doctor",
+                "--j",
+            ],
+        ),
         (
             "pancetta --config '>' doctor --j",
             vec!["pancetta", "--config", "'>'", "doctor", "--j"],

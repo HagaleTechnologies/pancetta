@@ -443,7 +443,7 @@ _BASE_words() {
 _BASE() {
     local -a words=() pieces=()
     local line="$COMP_LINE" rest part prefix="" cur prev="" pre="" operator="" chunk="" char=""
-    local i j last cword=-1 is_break after_break=0 target=0 gap=0 previous_piece="" previous_argument=0 angle=0 next_angle=0
+    local i j last cword=-1 is_break after_break=0 target=0 gap=0 previous_argument=0 angle=0 next_angle=0
     COMPREPLY=()
     # A break run can contain both a redirect and argument fragments (for
     # example '>>='). Separate those boundaries without splitting quoted words.
@@ -480,8 +480,9 @@ _BASE() {
             '<'|'>'|'>>'|'<>'|'>|') operator="$part";;
         esac
         if [[ -n "$operator" ]]; then
-            # A touching, unquoted decimal word is the redirect's fd.
-            if (( ! gap && previous_argument && cword > 0 )) && [[ -n "$previous_piece" && "$previous_piece" != *[!0-9]* ]]; then
+            # A touching, unquoted decimal word is the redirect's fd. Test the
+            # whole word: bash passes `hw:1` in `hw:1>out` as an argument.
+            if (( ! gap && previous_argument && cword > 0 )) && [[ -n "${words[cword]}" && "${words[cword]}" != *[!0-9]* ]]; then
                 unset 'words[cword]'
                 (( cword -= 1 ))
             fi
@@ -489,7 +490,6 @@ _BASE() {
             target=1
             after_break=0
             line="${rest#"$part"}"
-            previous_piece="$part"
             previous_argument=0
             continue
         fi
@@ -499,7 +499,6 @@ _BASE() {
             target=2
             after_break=0
             line="${rest#"$part"}"
-            previous_piece="$part"
             previous_argument=0
             continue
         fi
@@ -514,7 +513,6 @@ _BASE() {
         fi
         after_break=$is_break
         line="${rest#"$part"}"
-        previous_piece="$part"
         previous_argument=1
     done
     # Match prior arguments enclosed in a single pair of quotes.
