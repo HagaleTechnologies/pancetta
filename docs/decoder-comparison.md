@@ -380,13 +380,21 @@ count with no signal about how many were plausible vs. not.
 in the next table, were scored on baseline caches whose truth text still
 carried jt9's `?` and `aN` tokens (see [Methodology](#methodology)). An
 annotated truth could not match any decode, so it counted as a miss even
-when Pancetta decoded its message. The fix changes the two counts by
-different amounts: recall gains one truth for each annotated truth a decode
-now matches, while the novel count loses only decodes that matched no truth
-before, and a decode whose message jt9 also printed without tokens in the
-same window was already matched. How many hard-200 truths carry
-annotations, and how far either count moves, has not been measured. The
-re-measure on rebuilt caches is PAN-674.
+when Pancetta decoded its message. That decode also counted as novel,
+unless jt9 printed the same message without tokens in the same window.
+After the fix, recall gains one truth for each annotated truth a decode
+now matches, and the novel count loses each decode that matched no truth
+before and now matches an annotated one. So when an annotated message
+appears in one truth row and Pancetta decodes it once, recall rises by one
+and the novel count falls by one. The two counts move by different amounts
+only when a message repeats in one window. Two annotated rows of one
+message add two recovered truths for the one decode that stops being
+novel. A clean row of the same message means the decode was already
+matched, so recall rises and the novel count does not change. A message
+Pancetta outputs twice takes two decodes off the novel count for one
+recovered truth. How many hard-200 truths carry annotations, and how far
+either count moves, has not been measured. The re-measure on rebuilt
+caches is PAN-674.
 
 The +56-truth gain is Task W1.4's fix to `whiten_llrs`: the function was
 mixing dB-scale and linear-magnitude values in the same median/floor

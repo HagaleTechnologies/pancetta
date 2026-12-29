@@ -3,10 +3,25 @@ use super::novel_classification_tests::{decode, StubDecoder};
 use super::*;
 use pancetta_research::chrono_replay::{ChronoReplayEntry, ChronoReplayManifest};
 use pancetta_research::curated::{CuratedEntry, CuratedManifest, ScoreBreakdown};
+use pancetta_research::BaselineDecode;
 use std::collections::HashMap;
 
 const SHA: &str = "963b1b883c546e5e0a383c7152e64f11439ebe42b9fa3f0fd14e444aab955f57";
 fn setup(schema: u32) -> (tempfile::TempDir, PathBuf, PathBuf, StubDecoder) {
+    setup_with(
+        schema,
+        pancetta_research::jt9_output::parse_jt9_stdout(
+            include_str!("../../../../../scripts/tests/fixtures/live_recall/000000_000001.jt9.txt"),
+            Mode::Ft8,
+        ),
+        &["CQ KB8CR EM79", "CQ KV4AJ EM87"],
+    )
+}
+fn setup_with(
+    schema: u32,
+    decodes: Vec<BaselineDecode>,
+    ours: &[&str],
+) -> (tempfile::TempDir, PathBuf, PathBuf, StubDecoder) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let wav = root.join("test.wav");
@@ -16,10 +31,7 @@ fn setup(schema: u32) -> (tempfile::TempDir, PathBuf, PathBuf, StubDecoder) {
         wav_path: wav.display().to_string(),
         wav_sha256: SHA.into(),
         decoder_identity: "jt9".into(),
-        decodes: pancetta_research::jt9_output::parse_jt9_stdout(
-            include_str!("../../../../../scripts/tests/fixtures/live_recall/000000_000001.jt9.txt"),
-            Mode::Ft8,
-        ),
+        decodes,
         elapsed_seconds: 0.0,
     };
     let cache_path = root
@@ -61,7 +73,7 @@ fn setup(schema: u32) -> (tempfile::TempDir, PathBuf, PathBuf, StubDecoder) {
     let decoder = StubDecoder {
         responses: HashMap::from([(
             "test.wav".to_string(),
-            vec![decode("CQ KB8CR EM79"), decode("CQ KV4AJ EM87")],
+            ours.iter().map(|m| decode(m)).collect(),
         )]),
     };
     (dir, cp, hp, decoder)
@@ -91,4 +103,57 @@ fn chrono_replay_tier_refuses_a_schema_1_cache() {
         .to_string();
     assert!(e.contains("schema_version 1 != 2"));
     assert!(e.contains("rerun baseline"));
+}
+// PAN-678: how the PAN-607 fix moves recall and the novel count, as
+// `docs/decoder-comparison.md`'s PAN-607 note states it.
+const ANNOTATED: &str = "000001 -21  0.2  500 ~  CQ KB8CR EM79                       ? a1";
+const CLEAN: &str = "000001 -15  0.2 1000 ~  CQ KB8CR EM79";
+/// (recovered, novel) on a cache written before PAN-607, whose message kept
+/// jt9's tokens, and then on one written by `parse_jt9_stdout`.
+fn counts_before_and_after(jt9: &[&str], ours: &[&str]) -> ((u32, u32), (u32, u32)) {
+    let after = pancetta_research::jt9_output::parse_jt9_stdout(&jt9.join("\n"), Mode::Ft8);
+    let before = after
+        .iter()
+        .zip(jt9)
+        .map(|(d, line)| BaselineDecode {
+            message: line
+                .split_whitespace()
+                .skip(5)
+                .collect::<Vec<_>>()
+                .join(" "),
+            annotations: Vec::new(),
+            ..d.clone()
+        })
+        .collect();
+    let score = |decodes| {
+        let (d, cp, _, decoder) = setup_with(2, decodes, ours);
+        let t = run_curated_tier(&decoder, d.path(), &cp, None, None).unwrap();
+        (t.truth_decodes_recovered.unwrap(), t.novel_decodes.unwrap())
+    };
+    (score(before), score(after))
+}
+#[test]
+fn one_annotated_row_decoded_once_moves_recall_and_novel_by_one() {
+    let r = counts_before_and_after(&[ANNOTATED], &["CQ KB8CR EM79"]);
+    assert_eq!(r, ((0, 1), (1, 0)));
+}
+#[test]
+fn an_annotated_row_with_a_clean_twin_adds_recall_but_not_novel() {
+    let r = counts_before_and_after(&[ANNOTATED, CLEAN], &["CQ KB8CR EM79"]);
+    assert_eq!(r, ((1, 0), (2, 0)));
+}
+#[test]
+fn two_annotated_rows_of_one_text_add_two_recovered_for_one_novel() {
+    let r = counts_before_and_after(&[ANNOTATED, ANNOTATED], &["CQ KB8CR EM79"]);
+    assert_eq!(r, ((0, 1), (2, 0)));
+}
+#[test]
+fn a_text_decoded_twice_leaves_novel_twice_for_one_recovered_truth() {
+    let r = counts_before_and_after(&[ANNOTATED], &["CQ KB8CR EM79", "CQ KB8CR EM79"]);
+    assert_eq!(r, ((0, 2), (1, 0)));
+}
+#[test]
+fn an_undecoded_annotated_row_changes_neither_count() {
+    let r = counts_before_and_after(&[ANNOTATED], &["CQ KV4AJ EM87"]);
+    assert_eq!(r, ((0, 1), (0, 1)));
 }
