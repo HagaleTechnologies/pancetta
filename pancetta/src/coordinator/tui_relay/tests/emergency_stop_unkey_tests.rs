@@ -2,6 +2,11 @@
 //! keyed level (`spot_call::rig_is_keyed`) reads keyed, so a manual `p`
 //! key-down drops to receive without waiting for the 14 s PTT safety
 //! watchdog, and the TX badge follows.
+//!
+//! PAN-666: `h` (`halt_current_tx`) and `g` landing on Disabled
+//! (`cycle_tx_policy`) take the same unkey through the shared
+//! `unkey_if_keyed` and `report_unkey`, and show the same warning when rig
+//! control does not accept the PTT-off.
 
 use super::*;
 use crate::message_bus::{MessageBus, QsoMessage, RigControlMessage};
@@ -100,6 +105,12 @@ fn cancel_all_sent(f: &Fixture) -> bool {
             MessageType::QsoMessage(QsoMessage::CancelAllQsos)
         )
     })
+}
+
+fn stop_cq_sent(f: &Fixture) -> bool {
+    f.qso
+        .try_iter()
+        .any(|m| matches!(m.message_type, MessageType::QsoMessage(QsoMessage::StopCq)))
 }
 
 /// The halt effects Shift+Q keeps whether or not it unkeyed anything.
@@ -215,4 +226,179 @@ async fn no_rig_route_halts_without_a_warning() {
     assert!(tx_status_edges(&f).is_empty(), "no route: no TX edge");
     assert!(status_updates(&f).is_empty(), "no route: no warning");
     assert_halted(&f, "no Hamlib route");
+}
+
+/// The Shift+Q text, pinned here rather than read from the constant.
+const WATCHDOG_STATUS: &str = "PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig";
+
+/// Fills Hamlib's channel so the next PTT command comes back `Dropped`.
+fn fill_hamlib_channel(f: &Fixture) {
+    let mut filled = 0;
+    while super::super::tx::send_ptt_command(&f.ctx.bus, ComponentId::Tui, false, || true)
+        == crate::message_bus::SendIfOutcome::Enqueued
+    {
+        filled += 1;
+        assert!(filled <= 1000, "Hamlib's channel never filled");
+    }
+}
+
+fn policy(f: &Fixture) -> pancetta_core::TxPolicy {
+    pancetta_core::TxPolicy::from_u8(f.ctx.tx_policy.load(Ordering::Acquire))
+}
+
+/// PAN-666 AC3: `h` sends one PTT-off to Hamlib whenever the keyed level
+/// reads keyed (bit 1, `ptt_active`, bits 2+), none when it does not (gate 0,
+/// bit 0 alone). An enqueued PTT-off sends one `TxStatus { active: false }`
+/// edge and no status line. In every row `h` keeps its halt: abort set,
+/// `StopCq` sent, CQ and tune cleared, and the policy unchanged.
+#[tokio::test]
+async fn halt_tx_sends_ptt_off_only_when_keyed() {
+    let rows: [(u64, bool, bool); 5] = [
+        (0, false, false),
+        (2, false, true),
+        (0, true, true),
+        (1, false, false),
+        (4, false, true),
+    ];
+    for (gate, ptt_active, expect_ptt_off) in rows {
+        let row = format!("h: gain_tx_gate {gate}, ptt_active {ptt_active}");
+        let f = fixture(true).await;
+        f.ctx.bus.gain_tx_gate.store(gate, Ordering::Release);
+        f.ctx.ptt_active.store(ptt_active, Ordering::Release);
+
+        super::halt_current_tx(&f.ctx).await;
+
+        let want: Vec<bool> = if expect_ptt_off { vec![false] } else { vec![] };
+        assert_eq!(ptt_states(&f), want, "{row}: SetPtt sent");
+        assert_eq!(tx_status_edges(&f), want, "{row}: TxStatus edges");
+        assert!(status_updates(&f).is_empty(), "{row}: no status line");
+        assert!(
+            f.ctx.abort_current_tx.load(Ordering::Acquire),
+            "{row}: abort"
+        );
+        assert!(stop_cq_sent(&f), "{row}: StopCq");
+        assert!(!f.ctx.cq_active.load(Ordering::Acquire), "{row}: cq_active");
+        assert!(f.ctx.tune_until.read().await.is_none(), "{row}: tune_until");
+        assert_eq!(
+            policy(&f),
+            pancetta_core::TxPolicy::Full,
+            "{row}: policy unchanged"
+        );
+    }
+}
+
+/// PAN-666 AC4: with the rig keyed (bit 1) before each press, `g` sends no
+/// PTT-off and no edge on Full → Respond-only or Disabled → Full, and one
+/// PTT-off and one `TxStatus { active: false }` edge on Respond-only →
+/// Disabled. Each press still shows its `TX policy: <label>` line.
+#[tokio::test]
+async fn cycle_tx_policy_unkeys_only_on_disabled() {
+    let f = fixture(true).await;
+    let presses = [
+        (pancetta_core::TxPolicy::RespondOnly, false),
+        (pancetta_core::TxPolicy::Disabled, true),
+        (pancetta_core::TxPolicy::Full, false),
+    ];
+    for (to, expect_unkey) in presses {
+        let row = format!("g -> {}", to.label());
+        f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
+
+        super::cycle_tx_policy(&f.ctx).await;
+
+        assert_eq!(policy(&f), to, "{row}: policy");
+        let want: Vec<bool> = if expect_unkey { vec![false] } else { vec![] };
+        assert_eq!(ptt_states(&f), want, "{row}: SetPtt sent");
+        assert_eq!(tx_status_edges(&f), want, "{row}: TxStatus edges");
+        assert_eq!(
+            status_updates(&f),
+            vec![(
+                "TX".to_string(),
+                format!("TX policy: {}", to.label()),
+                pancetta_core::DiagnosticLevel::Info,
+            )],
+            "{row}: status line unchanged"
+        );
+    }
+}
+
+/// PAN-666 AC5: with Hamlib's channel full the PTT-off comes back `Dropped`.
+/// `h` and `g` (to Disabled) send no edge and show Shift+Q's watchdog
+/// warning; for `g` it is the last status line, after `TX policy: DISABLED`.
+#[tokio::test]
+async fn undelivered_halt_unkey_shows_the_watchdog_status() {
+    let warn = (
+        "TX".to_string(),
+        WATCHDOG_STATUS.to_string(),
+        pancetta_core::DiagnosticLevel::Warn,
+    );
+
+    let f = fixture(true).await;
+    fill_hamlib_channel(&f);
+    f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
+    super::halt_current_tx(&f.ctx).await;
+    assert!(
+        tx_status_edges(&f).is_empty(),
+        "h: no edge for a dropped unkey"
+    );
+    assert_eq!(
+        status_updates(&f),
+        vec![warn.clone()],
+        "h: watchdog warning"
+    );
+    assert!(f.ctx.abort_current_tx.load(Ordering::Acquire), "h: abort");
+
+    let f = fixture(true).await;
+    fill_hamlib_channel(&f);
+    f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
+    super::cycle_tx_policy(&f.ctx).await;
+    super::cycle_tx_policy(&f.ctx).await;
+    assert_eq!(policy(&f), pancetta_core::TxPolicy::Disabled);
+    assert!(
+        tx_status_edges(&f).is_empty(),
+        "g: no edge for a dropped unkey"
+    );
+    let statuses = status_updates(&f);
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| s.2 == pancetta_core::DiagnosticLevel::Warn)
+            .count(),
+        1,
+        "g: one warning, got {statuses:?}"
+    );
+    assert_eq!(
+        statuses.last(),
+        Some(&warn),
+        "g: the warning is the last status line, got {statuses:?}"
+    );
+    assert!(
+        statuses.iter().any(|s| s.1 == "TX policy: DISABLED"),
+        "g: the policy line still shows, got {statuses:?}"
+    );
+}
+
+/// PAN-666 AC5: with no Hamlib route nothing ever reached rig control, so
+/// neither `h` nor `g` landing on Disabled sends an edge or a warning, even
+/// with bit 1 set.
+#[tokio::test]
+async fn halt_without_a_rig_route_shows_nothing() {
+    let f = fixture(false).await;
+    f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
+    super::halt_current_tx(&f.ctx).await;
+    assert!(tx_status_edges(&f).is_empty(), "h, no route: no TX edge");
+    assert!(status_updates(&f).is_empty(), "h, no route: no warning");
+    assert!(f.ctx.abort_current_tx.load(Ordering::Acquire), "h: abort");
+
+    let f = fixture(false).await;
+    f.ctx.bus.gain_tx_gate.store(2, Ordering::Release);
+    super::cycle_tx_policy(&f.ctx).await;
+    super::cycle_tx_policy(&f.ctx).await;
+    assert_eq!(policy(&f), pancetta_core::TxPolicy::Disabled);
+    assert!(tx_status_edges(&f).is_empty(), "g, no route: no TX edge");
+    assert!(
+        status_updates(&f)
+            .iter()
+            .all(|s| s.2 != pancetta_core::DiagnosticLevel::Warn),
+        "g, no route: no warning"
+    );
 }
