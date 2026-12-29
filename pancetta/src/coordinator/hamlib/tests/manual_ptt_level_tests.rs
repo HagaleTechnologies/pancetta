@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::coordinator::tui_relay::{
-    emergency_stop, manual_ptt_feedback, manual_ptt_toggle, ManualPttPress, TxPolicyCmdCtx,
+    cycle_tx_policy, emergency_stop, halt_current_tx, manual_ptt_feedback, manual_ptt_toggle,
+    ManualPttPress, TxPolicyCmdCtx,
 };
 use crate::coordinator::tx_indicator::TxIndicator;
 use crate::message_bus::SendIfOutcome;
@@ -111,6 +112,24 @@ async fn level_clears(c: &super::super::ApplicationCoordinator, within: Duration
             return false;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The TX-policy command context (`h`, `g`, Shift+Q) over the started
+/// coordinator's own bus, policy, abort and keyed-level atomics, as the
+/// production command loop builds it.
+fn policy_ctx(c: &super::super::ApplicationCoordinator) -> TxPolicyCmdCtx {
+    TxPolicyCmdCtx {
+        bus: c.message_bus.clone(),
+        display_feed_enabled: Arc::new(AtomicBool::new(false)),
+        tx_policy: c.tx_policy.clone(),
+        abort_current_tx: c.abort_current_tx.clone(),
+        tx_halt: c.tx_halt_handles(),
+        ptt_active: c.ptt_active.clone(),
+        cq_active: Arc::new(AtomicBool::new(false)),
+        tune_until: Arc::new(tokio::sync::RwLock::new(None)),
+        calibration_until: Arc::new(tokio::sync::RwLock::new(None)),
+        tui_msg_tx: crossbeam_channel::bounded(1000).0,
     }
 }
 
@@ -252,18 +271,7 @@ async fn emergency_stop_unkeys_a_manual_key_down() {
     );
     assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
 
-    let ctx = TxPolicyCmdCtx {
-        bus: c.message_bus.clone(),
-        display_feed_enabled: Arc::new(AtomicBool::new(false)),
-        tx_policy: c.tx_policy.clone(),
-        abort_current_tx: c.abort_current_tx.clone(),
-        tx_halt: c.tx_halt_handles(),
-        ptt_active: c.ptt_active.clone(),
-        cq_active: Arc::new(AtomicBool::new(false)),
-        tune_until: Arc::new(tokio::sync::RwLock::new(None)),
-        calibration_until: Arc::new(tokio::sync::RwLock::new(None)),
-        tui_msg_tx: crossbeam_channel::bounded(1000).0,
-    };
+    let ctx = policy_ctx(c);
     emergency_stop(&ctx).await;
 
     assert!(
@@ -277,6 +285,77 @@ async fn emergency_stop_unkeys_a_manual_key_down() {
     assert_eq!(
         pancetta_core::TxPolicy::from_u8(c.tx_policy.load(Ordering::Acquire)),
         pancetta_core::TxPolicy::Disabled
+    );
+    assert!(c.abort_current_tx.load(Ordering::Acquire));
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+/// PAN-666: `h` during a manual `p` key-down returns the rig to receive at
+/// once, through the real Hamlib loop, instead of leaving it keyed until the
+/// 14 s PTT safety watchdog forces it off. `h` leaves the TX policy alone.
+#[tokio::test]
+async fn halt_tx_unkeys_a_manual_key_down() {
+    let s = start().await;
+    let c = &s.coordinator;
+    let gate = tokio::sync::Mutex::new(());
+    let before = c.tx_policy.load(Ordering::Acquire);
+    assert_eq!(
+        press(c, &gate, &c.abort_current_tx).await,
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued)
+    );
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    let ctx = policy_ctx(c);
+    halt_current_tx(&ctx).await;
+
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(1)).await,
+        "h must unkey a manual key-down at once, not after the watchdog"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "the acknowledged PTT-off clears the keyed level"
+    );
+    assert_eq!(
+        c.tx_policy.load(Ordering::Acquire),
+        before,
+        "h leaves the TX policy alone"
+    );
+    assert!(c.abort_current_tx.load(Ordering::Acquire));
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+/// PAN-666: pressing `g` until the TX policy reads Disabled during a manual
+/// `p` key-down returns the rig to receive at once, through the real Hamlib
+/// loop.
+#[tokio::test]
+async fn cycling_to_disabled_unkeys_a_manual_key_down() {
+    let s = start().await;
+    let c = &s.coordinator;
+    let gate = tokio::sync::Mutex::new(());
+    assert_eq!(
+        press(c, &gate, &c.abort_current_tx).await,
+        ManualPttPress::KeyDown(SendIfOutcome::Enqueued)
+    );
+    assert!(rig_reports(&s.rig, PttState::On, Duration::from_secs(3)).await);
+
+    let ctx = policy_ctx(c);
+    let mut presses = 0;
+    while pancetta_core::TxPolicy::from_u8(c.tx_policy.load(Ordering::Acquire))
+        != pancetta_core::TxPolicy::Disabled
+    {
+        presses += 1;
+        assert!(presses <= 3, "the cycle never reached Disabled");
+        cycle_tx_policy(&ctx).await;
+    }
+
+    assert!(
+        rig_reports(&s.rig, PttState::Off, Duration::from_secs(1)).await,
+        "g landing on Disabled must unkey a manual key-down at once"
+    );
+    assert!(
+        level_clears(c, Duration::from_secs(1)).await,
+        "the acknowledged PTT-off clears the keyed level"
     );
     assert!(c.abort_current_tx.load(Ordering::Acquire));
     c.shutdown_signal.store(true, Ordering::Release);
