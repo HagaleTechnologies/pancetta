@@ -3155,6 +3155,9 @@ impl super::ApplicationCoordinator {
                                         // A key-down enqueued while `set_ptt` was in
                                         // flight keeps the bit (it waits on this lock in
                                         // the command loop before re-asserting it).
+                                        // PAN-651: so does any key-down the command
+                                        // loop has not taken yet, even one enqueued
+                                        // before the epoch read.
                                         // PR #895 review (Codex P1): the clear never drops
                                         // bit 1 for a key-down enqueued meanwhile, even for
                                         // an instant. It runs here, before the tracker lock
@@ -3178,6 +3181,7 @@ impl super::ApplicationCoordinator {
                                                 &gain_tx_gate_watchdog,
                                                 &gain_tx_epoch_watchdog,
                                                 gain_tx_epoch_at_lock,
+                                                || overload_watchdog_safety.key_down_pending(),
                                             );
                                         }
                                     }
@@ -3695,8 +3699,11 @@ impl super::ApplicationCoordinator {
                                             continue;
                                         }
                                         // Revalidate queued key-downs at the rig owner too.
-                                        // An acknowledged earlier unkey may have retired the
-                                        // producer's reservation while this command waited.
+                                        // Since PAN-651 an acknowledged earlier unkey keeps
+                                        // the reservation while this key-down is pending, so
+                                        // re-asserting bit 1 is a backstop for the gain-sweep
+                                        // restore's `store(0)`. The bit-0 check still discards
+                                        // a key-down that a receive-gain transition overtook.
                                         if *state
                                             && gain_tx_gate
                                                 .fetch_update(
@@ -3805,7 +3812,17 @@ impl super::ApplicationCoordinator {
                                                         .confirmed_off(
                                                             UtcTimestamp::now().as_millisecond(),
                                                         );
-                                                    gain_tx_gate.fetch_and(!2, Ordering::AcqRel);
+                                                    // PAN-651: keep the keyed level while a
+                                                    // key-down is queued behind this PTT-off.
+                                                    clear_keyed_level_after_acknowledged_unkey(
+                                                        &gain_tx_gate,
+                                                        &message_bus_for_connect.gain_tx_epoch,
+                                                        || {
+                                                            message_bus_for_connect
+                                                                .receive_gain
+                                                                .key_down_pending()
+                                                        },
+                                                    );
                                                     confirm_ptt_off(
                                                         &ptt_off_unconfirmed,
                                                         &ptt_off_confirmations,
@@ -5139,18 +5156,53 @@ pub(crate) fn confirm_ptt_off(
 /// holds `ptt_sync_gate` here when it is free, which keeps gated key-downs out
 /// of that gap. Keeping the bit set is the safe direction: the command loop
 /// re-asserts it on admission anyway, and a later acknowledged PTT-off clears
-/// it.
+/// it. PAN-651: the clear is also skipped while a key-down is pending
+/// (`key_down_pending`, `GainSafety::key_down_pending` in production). That
+/// covers a key-down enqueued before `epoch_before` was read and still waiting
+/// on the tracker lock the watchdog holds, which the epoch test misses.
 pub(crate) fn clear_keyed_level_after_forced_unkey(
     gain_tx_gate: &std::sync::atomic::AtomicU64,
     gain_tx_epoch: &std::sync::atomic::AtomicU64,
     epoch_before: u64,
+    key_down_pending: impl Fn() -> bool,
 ) {
     let cleared = gain_tx_gate
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
             if value & 2 == 0
                 || value & !3 != 0
+                || key_down_pending()
                 || gain_tx_epoch.load(Ordering::Acquire) != epoch_before
             {
+                None
+            } else {
+                Some(value & !2)
+            }
+        })
+        .is_ok();
+    if cleared && gain_tx_epoch.load(Ordering::Acquire) != epoch_before {
+        gain_tx_gate.fetch_or(2, Ordering::AcqRel);
+    }
+}
+
+/// PAN-651: after the rig acknowledges a command-loop PTT-off, clear the
+/// keyed level, bit 1 of `gain_tx_gate`, unless a key-down is queued
+/// behind that PTT-off (`key_down_pending`, `GainSafety::key_down_pending`
+/// in production) or still mid-enqueue (bits 2+). A bare `fetch_and(!2)`
+/// read "not keyed" with the key-down in Hamlib's queue, so a spot-call
+/// recheck could enqueue a retune behind it. The checks run inside the
+/// compare-and-swap. An enqueue that runs start to finish between the checks
+/// and the swap leaves the gate word unchanged but moves `gain_tx_epoch`,
+/// read before the swap, so the bit is re-set at once. Bit 0 and the count
+/// bits are never touched.
+pub(crate) fn clear_keyed_level_after_acknowledged_unkey(
+    gain_tx_gate: &std::sync::atomic::AtomicU64,
+    gain_tx_epoch: &std::sync::atomic::AtomicU64,
+    key_down_pending: impl Fn() -> bool,
+) {
+    let epoch_before = gain_tx_epoch.load(Ordering::Acquire);
+    let cleared = gain_tx_gate
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            if value & 2 == 0 || value & !3 != 0 || key_down_pending() {
                 None
             } else {
                 Some(value & !2)
@@ -12428,3 +12480,7 @@ mod manual_ptt_level_tests;
 #[cfg(test)]
 #[path = "hamlib/tests/watchdog_unkey_gate_tests.rs"]
 mod watchdog_unkey_gate_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/queued_key_down_clear_tests.rs"]
+mod queued_key_down_clear_tests;

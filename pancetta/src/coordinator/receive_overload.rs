@@ -232,6 +232,13 @@ impl GainSafety {
             .fetch_update(SeqCst, SeqCst, |count| count.checked_sub(1));
     }
 
+    /// Whether an admitted key-down has not yet been taken by the Hamlib
+    /// command loop (PAN-651). The loop is the only consumer and is serial,
+    /// so one still counted while it handles a PTT-off is queued behind it.
+    pub fn key_down_pending(&self) -> bool {
+        self.pending_on.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+
     /// Only a hardware-acknowledged unkey may establish receive state. A queued
     /// key after that unkey remains an intent even before hardware handles it.
     pub fn confirmed_off(&self, now_ms: i64) {

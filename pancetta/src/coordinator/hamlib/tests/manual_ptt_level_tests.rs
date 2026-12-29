@@ -371,29 +371,56 @@ fn forced_unkey_keeps_the_level_for_a_key_down_sent_meanwhile() {
     let epoch = AtomicU64::new(7);
 
     // Nothing enqueued since the snapshot: the level clears.
-    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7, || false);
     assert_eq!(gate.load(Ordering::Acquire), 0);
 
     // A key-down enqueued during the unkey bumped the epoch: bit 1 stays.
     gate.store(2, Ordering::Release);
     epoch.store(8, Ordering::Release);
-    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7, || false);
     assert_eq!(gate.load(Ordering::Acquire) & 2, 2);
 
     // A key-down still mid-enqueue (bits 2+) keeps the level keyed through
     // its count; the clear leaves the gate as it is (PR #895 review), and the
     // enqueue sets bit 1 itself if Hamlib accepts it.
     gate.store(4 | 2, Ordering::Release);
-    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8, || false);
     assert_eq!(gate.load(Ordering::Acquire), 4 | 2);
     gate.store(4, Ordering::Release);
-    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8, || false);
     assert_eq!(gate.load(Ordering::Acquire), 4);
 
     // A receive-gain transition (bit 0) is left alone.
     gate.store(1 | 2, Ordering::Release);
-    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8);
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 8, || false);
     assert_eq!(gate.load(Ordering::Acquire), 1);
+}
+
+/// PAN-651: a key-down enqueued before the watchdog read the epoch, and
+/// waiting on the tracker lock the watchdog holds, is still pending in
+/// `GainSafety`. The forced unkey's clear must keep the level for it even
+/// though the epoch did not move.
+#[test]
+fn forced_unkey_keeps_the_level_while_a_key_down_waits_for_the_command_loop() {
+    use crate::coordinator::receive_overload::GainSafety;
+    use std::sync::atomic::AtomicU64;
+    let safety = GainSafety::default();
+    let gate = AtomicU64::new(2);
+    let epoch = AtomicU64::new(7);
+    assert!(safety.admit_ptt(0));
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7, || safety.key_down_pending());
+    assert_eq!(
+        gate.load(Ordering::Acquire),
+        2,
+        "a pending key-down keeps bit 1"
+    );
+    safety.ptt_command_consumed();
+    super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7, || safety.key_down_pending());
+    assert_eq!(
+        gate.load(Ordering::Acquire),
+        0,
+        "once taken, the clear proceeds"
+    );
 }
 
 /// PR #895 review (Codex P1): the watchdog clears the keyed level inline,
@@ -449,7 +476,7 @@ fn forced_unkey_never_drops_the_level_for_a_key_down_sent_meanwhile() {
         std::hint::spin_loop();
     }
     for _ in 0..500_000 {
-        super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7);
+        super::clear_keyed_level_after_forced_unkey(&gate, &epoch, 7, || false);
     }
     stop.store(true, Ordering::Release);
     assert!(
