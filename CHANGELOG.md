@@ -7,11 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 - PAN-663: Bash flag completion now works after `doctor>out` and after `> out.txt doctor`. A redirect inside `--config a>b.toml` also leaves `doctor --j` completing to `--json`.
-=======
 - PAN-645: a reply requeued after a bundle frequency conflict now keeps its own slot parity. When a fresher reply for one contact in a multi-stream transmission arrived mid-slot and its offset was too close to another stream to re-encode the bundle, pancetta requeued the reply alone with no parity. Under the default Auto self-parity it then went to the next slot boundary, the other station's window. There the DX-parity check held it, losing a cycle, or, with no recent sighting of that station, it transmitted over the station's reply. The reply now keys in a slot of its own parity. Verified by unit tests only, not on air.
->>>>>>> 80cb92e61b3e7b40d49d8d69dd855c5a45ad99cd
 
 - PAN-651: a spot call no longer retunes the rig behind a key-down that was queued while a PTT-off was in flight. Once the rig acknowledged that PTT-off, pancetta read the rig as not keyed until it handled the queued key-down, up to one CAT round trip, so a spot call in that window sent its retune, which reached the rig after the key-down, while transmitting. The keyed state now holds until the queued key-down is handled, so the spot call waits with `Queued: QSY to <band> <MHz> MHz after this frame, then call <call>` and retunes after the next PTT-off. Band hop, mode retune, remote QSY, the TX badge and the `p` key read the same state, and the PTT safety watchdog's forced unkey follows the same rule. Verified with a mock rig only, not on air.
 - PAN-668: If rig control does not accept `p`'s PTT-off, `p` now shows the same warning as `Shift+Q`: `PTT-off was not delivered to rig control. The safety watchdog tries to unkey the rig after 14 s keyed; if it is still transmitting, unkey it at the rig`. The old line promised an unkey within 14 s of key-down. The watchdog only tries after 14 s keyed and retries every second while the rig rejects it. With no rig control running (as in `--replay`), `p` during an autonomous frame still aborts the frame but sends nothing to the rig and shows no warning. Verified with unit tests only, not on air.
