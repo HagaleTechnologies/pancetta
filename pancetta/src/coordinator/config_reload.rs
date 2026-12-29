@@ -842,6 +842,9 @@ impl super::ApplicationCoordinator {
             return false;
         }
         let path = self.config_watch_path.clone();
+        // The first directory is the spelling passed to notify; the second
+        // is its resolved form. Linux reports events using the first one.
+        let watched_dirs = self.config_link_dirs.clone();
         let merged = self.config_reload_loader.is_some();
         let Ok((target, dependencies)) = tokio::task::spawn_blocking(move || {
             let target = resolve_config_target(&path).or_else(|| {
@@ -851,7 +854,26 @@ impl super::ApplicationCoordinator {
                     None
                 }
             });
-            let dependencies = config_dependency_files(&path, target.as_deref(), merged);
+            let mut dependencies = config_dependency_files(&path, target.as_deref(), merged);
+            if let (Some(requested), Some(resolved)) = (watched_dirs.first(), watched_dirs.get(1)) {
+                if requested != resolved {
+                    let aliases: Vec<_> = dependencies
+                        .iter()
+                        .filter_map(|entry| {
+                            let parent = entry.parent()?;
+                            let name = entry.file_name()?;
+                            if parent == resolved
+                                || std::fs::canonicalize(parent).ok().as_deref() == Some(resolved)
+                            {
+                                Some(requested.join(name))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    dependencies.extend(aliases);
+                }
+            }
             (target, dependencies)
         })
         .await
@@ -3729,6 +3751,9 @@ mod tests {
 
     #[path = "config_file_filter_tests.rs"]
     mod config_file_filter_tests;
+    #[cfg(target_os = "linux")]
+    #[path = "watched_directory_alias_tests.rs"]
+    mod watched_directory_alias_tests;
 
     #[test]
     fn reload_load_returns_the_loader_warnings() {
