@@ -260,7 +260,9 @@ async fn repeat_restarts_the_confirmation_wait() {
     decode(&manager, r_report(DX, OUR, -12), FREQ, -7.0).await;
     assert_eq!(rr73_sends_for(&drain(&mut rx), id), 1);
 
-    for alive_at in [31, 60] {
+    // PAN-631: the wait is three FT8 slots (45 s). T0+46 s would retire
+    // the contact without the restart at T0+30 s.
+    for alive_at in [46, 75] {
         manager
             .check_timeouts_at(t0 + SignedDuration::from_secs(alive_at))
             .await;
@@ -277,7 +279,7 @@ async fn repeat_restarts_the_confirmation_wait() {
     );
 
     manager
-        .check_timeouts_at(t0 + SignedDuration::from_secs(61))
+        .check_timeouts_at(t0 + SignedDuration::from_secs(76))
         .await;
     assert!(
         manager.get_qso(id).await.is_err(),
@@ -392,14 +394,14 @@ async fn fourth_repeat_sends_nothing_and_the_contact_times_out() {
     );
 
     manager
-        .check_timeouts_at(third_resend_at + SignedDuration::from_secs(30))
+        .check_timeouts_at(third_resend_at + SignedDuration::from_secs(45))
         .await;
     assert!(
         manager.get_qso(id).await.is_ok(),
-        "still open at the third re-send + 30 s"
+        "still open at the third re-send + 45 s"
     );
     manager
-        .check_timeouts_at(third_resend_at + SignedDuration::from_secs(31))
+        .check_timeouts_at(third_resend_at + SignedDuration::from_secs(46))
         .await;
     assert!(manager.get_qso(id).await.is_err());
     let events = drain(&mut rx);

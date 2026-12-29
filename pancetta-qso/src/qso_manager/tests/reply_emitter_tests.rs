@@ -670,7 +670,7 @@ async fn respond_to_caller_seventy_three_completes_and_logs() {
 /// mutated first: the TX worker correctly dropped the unauthorized frame
 /// at key-time, but the QSO then sat in `WaitingForConfirmation` — a
 /// state `rearm_manual_calls_at` deliberately never retries (`_ =>
-/// continue`) — until `confirmation_timeout` retired it as a silently
+/// continue`) — until `confirmation_timeout_slots` retired it as a silently
 /// lost QSO.
 #[tokio::test]
 async fn denied_remote_rr73_open_is_refused_before_any_mutation() {
