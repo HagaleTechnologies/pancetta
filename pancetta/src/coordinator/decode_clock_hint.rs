@@ -1,8 +1,7 @@
 //! PAN-578 / I51: display-only clock or audio-delay evidence from live FT8 decodes.
 //! This table cannot change the clock, slot timing, or transmit gate.
-//! Native AP decodes without confidence telemetry can read one symbol (0.16 s)
-//! low because origin detection uses `confidence_features.is_none()`. The
-//! per-station and cross-station medians reduce that uncertainty.
+//! FT8 DT conversion delegates to `wsjtx_dt::wsjtx_scale_dt_s`; A7 decodes
+//! are dropped before conversion.
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,8 +15,6 @@ const HINT_WINDOW: Duration = Duration::from_secs(300);
 const HINT_MIN_STATIONS: usize = 8;
 const HINT_RAISE_S: f64 = 0.6;
 const HINT_CLEAR_S: f64 = 0.5;
-const FT8_TX_START_S: f64 = 0.5;
-const FT8_SYMBOL_PERIOD_S: f64 = 0.16;
 const MAX_SIGHTINGS_PER_STATION: usize = 16;
 const MAX_STATIONS: usize = 512;
 
@@ -57,13 +54,7 @@ pub(crate) struct ClockHintEstimate {
 /// Pancetta's corrected DT is relative to the slot boundary. Native decodes
 /// include the 0.5 s FT8 start; ft8_lib adds one 0.16 s symbol as well.
 pub(crate) fn wsjtx_scale_dt_s(decode: &DecodedMessage) -> f64 {
-    decode.time_offset
-        - FT8_TX_START_S
-        - if decode.confidence_features.is_none() {
-            FT8_SYMBOL_PERIOD_S
-        } else {
-            0.0
-        }
+    super::wsjtx_dt::wsjtx_scale_dt_s(decode, Protocol::Ft8)
 }
 
 fn station_key(decode: &DecodedMessage) -> Option<String> {

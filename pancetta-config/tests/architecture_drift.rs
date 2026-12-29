@@ -40,7 +40,7 @@ fn coordinator_dir() -> PathBuf {
 /// One concise, accurate role per immediate coordinator module. Keys are
 /// names without the directory suffix. Keep in sync with the module docs.
 fn roles() -> BTreeMap<&'static str, &'static str> {
-    let entries: [(&str, &str); 63] = [
+    let entries: [(&str, &str); 64] = [
         ("adif_backup", "Changed startup ADIF snapshots and independent retention."),
         (
             "alerts",
@@ -244,6 +244,7 @@ fn roles() -> BTreeMap<&'static str, &'static str> {
         ),
         ("util", "Linear resampling for WAV playback."),
         ("wav_playback", "WAV file playback for offline testing."),
+        ("wsjtx_dt", "FT8 decode DT conversion for WSJT-X-compatible outputs (PAN-656)."),
         ("wsjtx_udp", "WSJT-X-compatible UDP interop component."),
     ];
     BTreeMap::from(entries)
