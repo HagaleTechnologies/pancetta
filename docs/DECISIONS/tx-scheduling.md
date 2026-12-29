@@ -775,7 +775,10 @@ reports the frame it abandons whether it re-keys (`Replace`), folds it into a bu
 single-frame re-key cannot fold, comes back inside `NotViable` and is requeued
 at the front of the TX inbox, so it airs in its own next slot (PAN-279). Only
 the over-cap request of a multi-TX supersede is still dropped (requeueing it
-behind the preserved bundle livelocks); it reports as not sent. Rule D6
+behind the preserved bundle livelocks); it reports as not sent. The single
+frame a multi-TX `Bundle` collision fallback requeues keeps the new request's
+own `tx_parity`, as a `Replace` or `NotViable` successor does, so an Auto station
+cannot re-resolve it mid-slot to the opposite parity (PAN-645). Rule D6
 (PAN-279) decides each abandoned in-flight frame's Autonomous outcome in every
 supersede outcome: a frame the successor carries unchanged is not settled; a
 frame whose QSO the successor carries settles with the QSO engine only, because
