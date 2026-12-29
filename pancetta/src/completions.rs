@@ -441,19 +441,71 @@ _BASE_words() {
 }
 
 _BASE() {
-    local -a words=()
-    local line="$COMP_LINE" rest part prefix="" cur prev="" pre=""
-    local i cword=-1 is_break after_break=0
+    local -a words=() pieces=()
+    local line="$COMP_LINE" rest part prefix="" cur prev="" pre="" operator="" chunk="" char=""
+    local i j last cword=-1 is_break after_break=0 target=0 gap=0 previous_argument=0 angle=0 next_angle=0
     COMPREPLY=()
-    # Bash splits at unquoted ':', '=', '@', '<' and '>' even inside an argument.
-    # Join pieces only where the original line has no whitespace between them.
+    # A break run can contain both a redirect and argument fragments (for
+    # example '>>='). Separate those boundaries without splitting quoted words.
     for (( i = 0; i <= COMP_CWORD; i++ )); do
         part="${COMP_WORDS[i]-}"
+        if [[ -n "$part" && "$part" != *[!:=@\<\>]* ]]; then
+            chunk=""
+            for (( j = 0; j < ${#part}; j++ )); do
+                char="${part:j:1}"
+                next_angle=0
+                [[ "$char" == '<' || "$char" == '>' ]] && next_angle=1
+                if [[ -n "$chunk" ]] && (( angle != next_angle )); then
+                    pieces+=( "$chunk" )
+                    chunk=""
+                fi
+                chunk+="$char"
+                angle=$next_angle
+            done
+            pieces+=( "$chunk" )
+        else
+            pieces+=( "$part" )
+        fi
+    done
+    last=$(( ${#pieces[@]} - 1 ))
+    # Readline splits unquoted operators and argument breaks into raw pieces.
+    # Remove completed shell redirects before walking the command tree.
+    for (( i = 0; i <= last; i++ )); do
+        part="${pieces[i]}"
         rest="${line#"${line%%[![:space:]]*}"}"
+        gap=0
+        [[ "$line" != "$rest" ]] && gap=1
+        operator=""
+        case "$part" in
+            '<'|'>'|'>>'|'<>'|'>|') operator="$part";;
+        esac
+        if [[ -n "$operator" ]]; then
+            # A touching, unquoted decimal word is the redirect's fd. Test the
+            # whole word: bash passes `hw:1` in `hw:1>out` as an argument.
+            if (( ! gap && previous_argument && cword > 0 )) && [[ -n "${words[cword]}" && "${words[cword]}" != *[!0-9]* ]]; then
+                unset 'words[cword]'
+                (( cword -= 1 ))
+            fi
+            (( i == last )) && return 0
+            target=1
+            after_break=0
+            line="${rest#"$part"}"
+            previous_argument=0
+            continue
+        fi
+        if (( target == 2 && gap )); then target=0; fi
+        if (( target )); then
+            (( i == last )) && return 0
+            target=2
+            after_break=0
+            line="${rest#"$part"}"
+            previous_argument=0
+            continue
+        fi
         is_break=0
-        [[ -n "$part" && "$part" != *[!:=@\<\>]* ]] && is_break=1
-        if (( cword >= 0 && (is_break || after_break) )) && [[ "$line" == "$rest" ]]; then
-            (( i == COMP_CWORD )) && prefix="${words[cword]}"
+        [[ -n "$part" && "$part" != *[!:=@]* ]] && is_break=1
+        if (( cword >= 0 && (is_break || after_break) )) && (( ! gap )); then
+            (( i == last )) && prefix="${words[cword]}"
             words[cword]+="$part"
         else
             (( cword += 1 ))
@@ -461,6 +513,7 @@ _BASE() {
         fi
         after_break=$is_break
         line="${rest#"$part"}"
+        previous_argument=1
     done
     # Match prior arguments enclosed in a single pair of quotes.
     for (( i = 1; i < cword; i++ )); do
