@@ -167,7 +167,7 @@ cargo test -p <crate> <test_name>
 # Check formatting
 cargo fmt --all -- --check
 
-# Run clippy -- the exact command CI's Clippy step runs (no -D warnings)
+# Run clippy -- the exact command CI's Clippy step runs (no -D warnings; dead_code and unused_imports are denied by [workspace.lints.rust], PAN-626)
 cargo clippy --workspace --exclude pancetta-research --features transmit
 
 # Or run the local pre-flight: a fast subset of CI plus a compile check of
@@ -297,6 +297,25 @@ document it. When you add one to an `allow` crate, you should still
 document it — the lint is silenced for the existing backlog, not new
 work. As coverage grows, please flip the crate from `allow` → `warn`
 → `deny` and remove the TODO comment.
+
+**Dead code and unused imports (PAN-626).** The root `Cargo.toml` denies
+both lints in `[workspace.lints.rust]`, so an unused private item or import
+fails `cargo check`, clippy and every CI lane that compiles it. Fix a report
+by deleting the item; by `#[cfg(test)]` when only tests use it
+(`#[cfg_attr(not(test), allow(dead_code))]` for a field or variant only tests
+read or construct); or by an item-level `#[allow(dead_code)]` with a
+`// rationale:` line when it must stay for another reason, such as a value
+held for its `Drop`. Code that only some platforms call gets a `cfg_attr`
+allow scoped to the other platforms, with a rationale. Never add a crate- or
+module-wide `#![allow(...)]` for these lints, never use
+`#[expect(dead_code)]` (it fails on the platform that uses the item), and
+never run `cargo fix` across `--all-targets` (it removes imports that tests
+reach through `use super::*`). `pancetta-research` is outside the deny: its
+manifest restates only the clippy table. `scripts/ci/test-ci-dead-code-lints.sh`
+enforces all of this. Its `PENDING` list names the crate roots
+(`pancetta-tui`, the `pancetta` library and binary) that still carry the old
+crate-wide allow until the PAN-626 follow-up removes them; the list only
+shrinks.
 
 ## Pre-push verification
 

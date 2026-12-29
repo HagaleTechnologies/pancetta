@@ -94,10 +94,8 @@ pub struct TimeSync {
 /// Internal sync measurement
 #[derive(Debug, Clone)]
 struct SyncMeasurement {
-    timestamp: SystemTime,
     offset: f64,
     correlation: f64,
-    confidence: f64,
 }
 
 impl TimeSync {
@@ -179,7 +177,6 @@ impl TimeSync {
                 candidates.push(SyncCandidate {
                     sample_position: peak.position,
                     time_offset: timing_offset,
-                    correlation: peak.value,
                     symbol_alignment,
                     confidence: self.calculate_sync_confidence(peak.value, symbol_alignment),
                 });
@@ -300,10 +297,8 @@ impl TimeSync {
     fn update_sync_history(&mut self, sync_result: &SyncResult) {
         if sync_result.synchronized {
             let measurement = SyncMeasurement {
-                timestamp: SystemTime::now(),
                 offset: sync_result.time_offset,
                 correlation: sync_result.quality_metrics.peak_correlation,
-                confidence: sync_result.confidence,
             };
 
             self.sync_history.push_back(measurement);
@@ -399,7 +394,6 @@ impl Default for TimeSync {
 struct SyncCandidate {
     sample_position: usize,
     time_offset: f64,
-    correlation: f64,
     symbol_alignment: f64,
     confidence: f64,
 }

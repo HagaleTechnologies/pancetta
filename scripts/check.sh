@@ -112,7 +112,9 @@ else
     run "fmt"           cargo fmt --all -- --check
 fi
 
-# Match the CI `Clippy` job exactly — no `-D warnings` flag. The
+# Match the CI `Clippy` job exactly — no `-D warnings` flag.
+# `dead_code` and `unused_imports` fail anyway: `[workspace.lints.rust]`
+# denies them (PAN-626). The
 # workspace currently carries pre-existing warnings (mostly minor:
 # missing-docs, large-Result-variants) that are tracked but not gated.
 # If we made `check.sh` stricter than CI, every contributor would

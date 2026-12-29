@@ -38,7 +38,6 @@ fn pan302_qso_late_cap_refreshes_before_slot_acceptance() {
         8000
     );
 }
-use tokio_test;
 
 #[test]
 fn bound_to_other_remote_client_preserves_local_and_unbound_qsos() {

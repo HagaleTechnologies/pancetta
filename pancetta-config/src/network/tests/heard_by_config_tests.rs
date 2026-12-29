@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::Config;
-use crate::ConfigSection;
 
 fn parse(toml_text: &str) -> Config {
     toml::from_str(toml_text).expect("the table must parse")

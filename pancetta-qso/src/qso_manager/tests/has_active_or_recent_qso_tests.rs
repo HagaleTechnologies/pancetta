@@ -4,7 +4,7 @@
 use super::*;
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 fn manager() -> QsoManager {

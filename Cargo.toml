@@ -179,3 +179,11 @@ debug = true
 
 [workspace.lints.clippy]
 too_many_arguments = "warn"
+
+# PAN-626: an unused private item or import fails the build in every member
+# that inherits these lints (all but pancetta-research). Keep an item with an
+# item-level allow and a `// rationale:` line; never a crate-wide allow
+# (scripts/ci/test-ci-dead-code-lints.sh).
+[workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"

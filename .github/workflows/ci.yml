@@ -912,6 +912,8 @@ jobs:
       # every test target (cfg(test), tests/, examples, benches) for the host
       # target, so a macOS-only libc signature break in a test file (PAN-501)
       # fails the PR. Check-only: no test binary links or runs. No -D warnings.
+      # dead_code and unused_imports still fail: [workspace.lints.rust] denies
+      # them (PAN-626).
       - name: Check workspace test targets on macOS (PAN-516)
         if: runner.os == 'macOS'
         run: cargo check --workspace --exclude pancetta-research --all-targets --features transmit
@@ -925,7 +927,8 @@ jobs:
 
       # PAN-286: the maintainer's station platform. --all-targets also compiles
       # cfg(test), tests/, examples and benches; pancetta-research never builds
-      # in CI. No -D warnings: Windows-only warnings exist today.
+      # in CI. No -D warnings: Windows-only warnings exist today. dead_code and
+      # unused_imports still fail: [workspace.lints.rust] denies them (PAN-626).
       - name: Check workspace for x86_64-pc-windows-gnu (PAN-286)
         if: runner.os == 'Windows'
         run: cargo check --target ${{ matrix.target }} --workspace --exclude pancetta-research --all-targets --features transmit

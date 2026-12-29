@@ -46,6 +46,8 @@ const SYNTAX_ERROR_LINE_2: &str = "# PAN-301\n[station\n";
 
 /// Parses, then fails `Config::validate()`: the brick-by-values counterpart
 /// to a parse error (same fixture the show/doctor tests use).
+// rationale: only the cfg(unix) wizard test reads it
+#[cfg_attr(not(unix), allow(dead_code))]
 const VALIDATION_ERROR: &str = "[autonomous]\ncq_after_idle_cycles = 0\n";
 
 /// A scratch `$HOME` and an empty scratch working directory.

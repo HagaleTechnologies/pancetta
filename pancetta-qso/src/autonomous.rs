@@ -16,7 +16,9 @@ use crate::frequency::{
     DecodeHistory, DecodeRecord, FrequencyAllocatorConfig, FrequencyCandidate, PlacementSnapshot,
     SmartFrequencyAllocator, SpectralSnapshot, TimeSlot,
 };
-use crate::priority::{PriorityTier, TieredScore};
+use crate::priority::PriorityTier;
+#[cfg(test)]
+use crate::priority::TieredScore;
 use crate::states::MessageType;
 use crate::watchlist::DxWatchlist;
 use pancetta_core::callsign::{callsigns_match, is_plausible_callsign};

@@ -5,6 +5,7 @@
 
 use crate::states::*;
 use lazy_static::lazy_static;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use regex::Regex;
 use std::path::{Path, PathBuf};
