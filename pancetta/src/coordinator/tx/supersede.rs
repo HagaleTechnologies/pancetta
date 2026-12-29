@@ -426,6 +426,9 @@ pub(super) enum SupersedeOutcome {
         new_origin: crate::message_bus::TxOrigin,
         /// The NEW request's OWN `remote_client_key_id`, mirroring `new_origin`.
         new_remote_client_key_id: Option<String>,
+        /// PAN-645: the NEW request's OWN parity for the multi-TX collision
+        /// fallback, as with `Replace::tx_parity`.
+        new_tx_parity: Option<pancetta_core::slot::SlotParity>,
         /// The NEW request's OWN ledger attempt, for the single-item replace
         /// fallback (PAN-183). Each item in `items` keeps its own.
         new_attempt_id: Option<pancetta_qso::TxAttemptId>,
@@ -708,6 +711,7 @@ pub(super) async fn supersede_and_rekey_or_bundle(
                 bundle_remote_client_key_id,
                 new_origin,
                 new_remote_client_key_id,
+                new_tx_parity,
                 new_attempt_id,
             };
         } else {
@@ -1042,6 +1046,7 @@ pub(super) async fn supersede_multi_reenqueue(
             bundle_remote_client_key_id,
             new_origin,
             new_remote_client_key_id,
+            new_tx_parity,
             new_attempt_id,
         } => {
             let bundle_outcome = encode_and_modulate_multi_tx_with_fox(
@@ -1072,7 +1077,7 @@ pub(super) async fn supersede_multi_reenqueue(
                 // Frequency collision: fall back to requeueing only the new
                 // item (always the last element of the candidate bundle). This
                 // transmits ONLY the new stream, so it re-enters with the NEW
-                // request's own origin, not the in-flight bundle's.
+                // request's own origin and parity, not the in-flight bundle's.
                 let new_item = items
                     .last()
                     .cloned()
@@ -1082,7 +1087,7 @@ pub(super) async fn supersede_multi_reenqueue(
                     message_text: new_item.message_text,
                     frequency_offset: new_item.frequency_offset,
                     qso_id: new_item.qso_id,
-                    tx_parity: None,
+                    tx_parity: new_tx_parity,
                     origin: new_origin,
                     remote_client_key_id: new_remote_client_key_id,
                 }
