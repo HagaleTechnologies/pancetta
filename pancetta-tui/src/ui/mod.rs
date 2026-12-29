@@ -4840,6 +4840,7 @@ mod lotw_marker_tests;
 #[path = "tests/never_call_marker_tests.rs"]
 mod never_call_marker_tests;
 
+#[cfg(test)]
 #[path = "tests/heading_format_tests.rs"]
 mod heading_format_tests;
 

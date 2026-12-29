@@ -7,6 +7,7 @@
 //! Mirrors the DX-Hunter panel's Table + TableState structure.
 
 use anyhow::Result;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
     layout::{Constraint, Rect},

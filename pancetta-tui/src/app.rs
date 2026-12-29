@@ -6,7 +6,6 @@ use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use tokio::sync::mpsc;
 use tracing::{debug, info};
 
 use crate::config::Config;

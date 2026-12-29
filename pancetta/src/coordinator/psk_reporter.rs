@@ -15,9 +15,9 @@
 
 use anyhow::Result;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::time::{interval, sleep};
-use tracing::{debug, error, info, span, warn, Level};
+use tracing::{debug, info, warn};
 
 use crate::message_bus::{ComponentId, MessageType};
 

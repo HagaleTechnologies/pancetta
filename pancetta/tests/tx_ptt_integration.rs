@@ -1,4 +1,6 @@
 //! Real-worker gate tests and QSO-manager event ordering.
+// rationale: coord_sim uses every helper in this shared module. This binary uses a subset.
+#[allow(dead_code)]
 mod common;
 use common::CoordSim;
 use pancetta_lib::coordinator::active_tx_qso_key;

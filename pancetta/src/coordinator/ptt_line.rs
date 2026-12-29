@@ -115,6 +115,7 @@ pub fn open_serial_rts_port(device: &str) -> Result<Box<dyn serialport::SerialPo
 /// the rig (CAT or managed rigctld). Only a live rig (`rig_enabled`:
 /// interface on, not `PANCETTA_MOCK_RIG`) with `serial_rts` on a non-blank
 /// device that is not the CAT port has a line ([`PttRoute::Line`]).
+#[cfg(test)]
 pub(crate) fn line_target(rig: &RigConfig, rig_enabled: bool) -> Option<String> {
     match ptt_route(rig, rig_enabled) {
         PttRoute::Line(device) => Some(device),

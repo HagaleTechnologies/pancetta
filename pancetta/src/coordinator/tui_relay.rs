@@ -37,6 +37,7 @@
 
 use anyhow::Result;
 use geographiclib_rs::InverseGeodesic;
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use std::sync::atomic::Ordering;
@@ -122,6 +123,7 @@ impl<K: std::hash::Hash + Eq + Clone, V> RelayCache<K, V> {
             .map(|(key, (value, _))| (key, value))
     }
 
+    #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.len()
     }

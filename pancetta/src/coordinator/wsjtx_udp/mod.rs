@@ -21,7 +21,7 @@
 pub mod codec;
 pub(crate) mod ingest;
 
-use jiff::civil;
+#[cfg(test)]
 use jiff::SignedDuration;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

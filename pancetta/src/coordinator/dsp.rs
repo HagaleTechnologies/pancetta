@@ -33,7 +33,6 @@ use pancetta_core::slot_timer::{Reanchor, SlotTimer};
 use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use tracing::{debug, info, span, warn, Level};
 
 use crate::message_bus::ComponentId;

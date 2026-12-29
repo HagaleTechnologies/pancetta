@@ -1,4 +1,5 @@
 //! Formatting and geometry only. Scoring is owned by pancetta-qso.
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use pancetta_qso::contest::ledger::{ContestScoreState, ContestScoreUpdate};
 use ratatui::{layout::Rect, widgets::Paragraph, Frame};

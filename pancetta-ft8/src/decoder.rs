@@ -11615,7 +11615,7 @@ fn par_decode_candidate_part(
     let freq_offsets: [f64; 3] = [0.0, -0.5, 0.5];
     let sub_bin_offset = candidate.freq_sub as f64 * (tone_spacing / FREQ_OSR as f64);
 
-    for &dt in time_deltas.iter() {
+    for (_dt_index, &dt) in time_deltas.iter().enumerate() {
         let time_offset = coarse_offset + dt;
         if time_offset < 0 {
             continue;

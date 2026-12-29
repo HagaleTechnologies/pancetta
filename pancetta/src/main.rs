@@ -7,8 +7,6 @@
 //! rig control through rigctld, and per-QSO logbook upload in one process.
 //! What each capability has been proven to do: README.md § Capability status.
 
-#![allow(dead_code, unused_imports)]
-
 use anyhow::{Context, Result};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use pancetta_config::Config;
@@ -3628,7 +3626,7 @@ async fn test_rig_command(args: TestRigArgs, cli: &Cli) -> Result<()> {
 
 async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
     use pancetta_config::rig::PttMethod;
-    use pancetta_hamlib::{PttState, RigControl, RigctldClient, RigctldConfig, Vfo};
+    use pancetta_hamlib::{RigControl, RigctldClient, RigctldConfig, Vfo};
     use std::io::Write;
 
     println!("=== Pancetta Rig Test ===");

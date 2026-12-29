@@ -928,7 +928,7 @@ pub(crate) fn data_dir_for(home_override: Option<&std::path::Path>) -> Option<Pa
     }
 }
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use jiff::SignedDuration;
 use pancetta_config::Config;
 use pancetta_core::time::SignedDurationExt as _;
@@ -946,6 +946,7 @@ use tracing::{error, info, span, warn, Level};
 use crate::message_bus::{ComponentId, ComponentMessage, MessageBus, MessageType};
 
 use restart_budget::RestartBudget;
+#[cfg(test)]
 use util::resample_linear;
 
 /// Decoder frequency hints, with read-time expiry for a recently vacated offset.
@@ -967,9 +968,6 @@ pub struct ApplicationCoordinator {
     gain_sweep_original: Arc<std::sync::Mutex<Option<pancetta_hamlib::ReceiveGain>>>,
     gain_sweep_options: Option<gain_sweep_runtime::GainSweepOptions>,
     pub(crate) sweep_capture: Arc<std::sync::Mutex<pipeline::GainCaptureRegistry>>,
-    /// Unique instance identifier
-    id: uuid::Uuid,
-
     /// Application configuration (hot-reloadable)
     config: Arc<RwLock<Config>>,
 
@@ -2201,11 +2199,6 @@ pub(crate) enum RestartPolicy {
     Restartable,
     /// Never auto-restart; log and leave `Failed` (today's behavior).
     DegradeOnly,
-    /// Unrecoverable in-process (e.g. a native C abort); document the
-    /// external OS-supervisor as the backstop. Treated identically to
-    /// `DegradeOnly` by the supervisor loop — the distinction is purely
-    /// for the log message and for future extension, not behavior.
-    FatalAbort,
 }
 
 /// Per-component restart policy (spec: docs/superpowers/specs/2026-07-25-task-supervision-design.md §4.1).
@@ -2612,7 +2605,6 @@ impl ApplicationCoordinator {
         let config_watch_path = config_path.clone();
 
         let coordinator = Self {
-            id,
             config,
             message_bus: message_bus.clone(),
             tui_failure: Arc::new(std::sync::Mutex::new(None)),
@@ -3221,7 +3213,7 @@ impl ApplicationCoordinator {
     /// - Per-QSO logbook uploads (`qso.rs`) — ClubLog/QRZ/LoTW/eQSL/cqdx.io
     ///   subscriber never spawned, so a QSO "completed" off replayed traffic
     ///   can't be filed as a real contact.
-    /// - Local ADIF source of truth (`qso.rs`, `start_local_qso_log_writers`)
+    /// - Local ADIF source of truth (`qso.rs`)
     ///   — the `~/.pancetta/qsos.adi` appender is not opened and its
     ///   `QsoCompleted` subscriber is not spawned. This one is not an outbound
     ///   integration, but the ADIF file is what every outbound integration is
@@ -3229,7 +3221,7 @@ impl ApplicationCoordinator {
     ///   and ADIF has no standard "not a real contact" field to tag a replayed
     ///   record with — only `APP_<PROGRAMID>_*`, which no other tool honours.
     ///   So it is dropped, not tagged.
-    /// - Local SQLite QSO index (`qso.rs`, `start_local_qso_log_writers`) —
+    /// - Local SQLite QSO index (`qso.rs`) —
     ///   the `~/.pancetta/qso.db` logger is not constructed, so a replayed
     ///   contact never lands in the index either (nor in the duplicate/worked
     ///   history rebuilt from it on the next run). The startup

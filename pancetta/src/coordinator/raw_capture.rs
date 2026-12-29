@@ -405,6 +405,7 @@ impl RawSlotCutter {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn in_progress(&self) -> usize {
         self.in_progress.len()
     }

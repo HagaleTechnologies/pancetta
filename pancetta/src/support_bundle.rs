@@ -67,8 +67,6 @@ pub struct Bundle {
     home_redacted: bool,
     unparsed_note: Option<String>,
     created_unix: u64,
-    max_total_bytes: usize,
-    max_log_age_hours: u64,
 }
 
 /// Where every loaded secret value and the operator's home directory are
@@ -652,8 +650,6 @@ pub fn collect(request: &Request) -> Bundle {
         home_redacted: request.home.is_some(),
         unparsed_note,
         created_unix,
-        max_total_bytes: request.max_total_bytes,
-        max_log_age_hours: request.max_log_age.as_secs() / 3600,
     }
 }
 

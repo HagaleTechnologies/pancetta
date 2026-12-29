@@ -23,6 +23,7 @@
 //! Fox response envelope. They use the standard sync threshold so a new
 //! stream is not disadvantaged relative to the previous stream.
 
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use std::ops::RangeInclusive;
@@ -109,6 +110,7 @@ pub fn filter_disabled_by_env() -> bool {
 /// full bandwidth. Pure function — no I/O, no locks — so it composes
 /// cleanly with the FT8 hot loop that already holds the RwLock guard
 /// for `active_qso_freq_hz`.
+#[cfg(test)]
 pub fn compute_narrow_filter_bins(
     partner_freq_hz: Option<f64>,
     half_window_hz: f64,
@@ -125,6 +127,7 @@ pub fn compute_narrow_filter_bins(
 /// Convenience wrapper that uses pancetta-ft8's `TONE_SPACING` as the
 /// bin spacing and the default 60 Hz half-window. The FT8 hot loop
 /// calls this for the common case.
+#[cfg(test)]
 pub fn compute_narrow_filter_bins_default(
     partner_freq_hz: Option<f64>,
     override_off: bool,
@@ -138,7 +141,7 @@ pub fn compute_narrow_filter_bins_default(
 }
 
 /// PAN-72 round-8 redesign (fix 2): dual-center variant of
-/// [`compute_narrow_filter_bins`]. Takes a PRIMARY center frequency (today's
+/// `compute_narrow_filter_bins`. Takes a PRIMARY center frequency (today's
 /// single hint) plus an optional SECONDARY center frequency — the offset a
 /// `CallingCq` QSO recently vacated, while a reply to the last frame
 /// transmitted there is still credible (see
@@ -149,7 +152,7 @@ pub fn compute_narrow_filter_bins_default(
 /// inclusive range covering both), not their intersection — a caller
 /// answering EITHER offset must decode. With only one frequency present
 /// (the other `None`), this is byte-identical to
-/// [`compute_narrow_filter_bins`] called with that single frequency — the
+/// `compute_narrow_filter_bins` called with that single frequency — the
 /// existing single-frequency callers and tests are unaffected.
 pub fn compute_narrow_filter_bins_dual(
     primary_freq_hz: Option<f64>,
@@ -180,6 +183,7 @@ pub fn compute_narrow_filter_bins_dual(
 /// Convenience wrapper for [`compute_narrow_filter_bins_dual`] using
 /// pancetta-ft8's `TONE_SPACING` and the default 60 Hz half-window — the
 /// dual-center sibling of [`compute_narrow_filter_bins_default`].
+#[cfg(test)]
 pub fn compute_narrow_filter_bins_default_dual(
     primary_freq_hz: Option<f64>,
     secondary_freq_hz: Option<f64>,
@@ -241,7 +245,7 @@ pub fn compute_narrow_filter_bins_dual_with_expiry(
 
 /// Convenience wrapper for [`compute_narrow_filter_bins_dual_with_expiry`]
 /// using pancetta-ft8's `TONE_SPACING` and the default 60 Hz half-window —
-/// the expiry-aware sibling of [`compute_narrow_filter_bins_default_dual`].
+/// the expiry-aware sibling of `compute_narrow_filter_bins_default_dual`.
 pub fn compute_narrow_filter_bins_default_dual_with_expiry(
     primary_freq_hz: Option<f64>,
     secondary: Option<(f64, UtcTimestamp)>,

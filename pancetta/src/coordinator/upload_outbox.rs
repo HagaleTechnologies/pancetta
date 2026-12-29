@@ -25,6 +25,7 @@
 //! State changes are published as [`UploadHealth`] for the readiness strip and
 //! emitted as one Diagnostics row each. LoTW uses this same queue and retry policy.
 
+#[cfg(all(test, unix))]
 use jiff::SignedDuration;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;

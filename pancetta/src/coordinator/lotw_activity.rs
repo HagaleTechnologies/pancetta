@@ -36,9 +36,6 @@ use tracing::{info, warn};
 
 use super::ComponentId;
 
-/// How often a download may be attempted: one week, like ARRL's cadence.
-pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_secs(7 * 86_400);
-
 /// How often the loop rechecks the deadlines.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -148,6 +145,7 @@ impl LotwActivityTask {
 
     /// Load and publish any usable saved copy (call off the async path).
     /// Returns whether a table was published.
+    #[cfg(test)]
     pub(crate) fn startup_load(&mut self) -> bool {
         match lotw_activity::load_saved(&self.data_dir) {
             Ok(table) => {
@@ -180,6 +178,7 @@ impl LotwActivityTask {
     }
 
     /// The shared table's current value.
+    #[cfg(test)]
     pub(crate) fn table(&self) -> Option<Arc<ActivityTable>> {
         self.shared
             .lock()
@@ -233,7 +232,7 @@ impl LotwActivityTask {
     }
 }
 
-/// [`REFRESH_INTERVAL`] in whole seconds.
+/// One week, ARRL's cadence, in whole seconds.
 const REFRESH_INTERVAL_SECS: i64 = 7 * 86_400;
 
 /// A file's age in seconds, saturating at zero for a future mtime; `None`

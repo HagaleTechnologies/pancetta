@@ -82,8 +82,6 @@ pub struct Waterfall<'a> {
     tx_offset: Option<f64>,
     /// Recent decoded signal frequencies (Hz) — shown as tick marks
     signal_freqs: Vec<f64>,
-    /// Number of data rows per FT8 cycle (for drawing cycle boundary markers)
-    rows_per_cycle: usize,
     /// Number of data rows combined into each display row (vertical compression)
     compression: usize,
     /// Terminal color capability — controls waterfall color palette
@@ -113,7 +111,6 @@ impl<'a> Waterfall<'a> {
             freq_range: (0.0, 3000.0),
             tx_offset: None,
             signal_freqs: Vec::new(),
-            rows_per_cycle: 15,
             compression: 2,
             color_capability: ColorCapability::TwoFiftySix,
             decoded_for_occupancy: &[],
@@ -393,7 +390,6 @@ mod tests {
     fn occupancy_own_parity_when_decode_in_own_parity() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         let now = crate::render_time::now();
         let decoded = vec![(
             1500.0,
@@ -408,7 +404,6 @@ mod tests {
     fn occupancy_other_parity_when_decode_in_other_parity_only() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         let now = crate::render_time::now();
         let decoded = vec![(1500.0, SlotParity::Odd, now - SignedDuration::from_secs(10))];
         let c = occupancy(40, 80, (0.0, 3000.0), &decoded, Some(SlotParity::Even), now);
@@ -419,7 +414,6 @@ mod tests {
     fn occupancy_drops_decodes_older_than_60s() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         let now = crate::render_time::now();
         let decoded = vec![(
             1500.0,
@@ -436,7 +430,6 @@ mod tests {
     fn occupancy_drops_decodes_outside_band() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         let now = crate::render_time::now();
         let decoded = vec![(
             2000.0,
@@ -454,7 +447,6 @@ mod tests {
     fn waterfall_renders_occupancy_strip_top_row() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         use ratatui::buffer::Buffer;
         use ratatui::layout::Rect;
         use ratatui::widgets::Widget;
@@ -499,7 +491,6 @@ mod tests {
     fn occupancy_other_parity_when_no_tx_parity_known() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         let now = crate::render_time::now();
         let decoded = vec![(
             1500.0,
@@ -516,7 +507,6 @@ mod tests {
     fn cursor_own_parity_when_offset_overlaps_busy_own_parity() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         use ratatui::buffer::Buffer;
         use ratatui::layout::Rect;
         use ratatui::widgets::Widget;
@@ -548,7 +538,6 @@ mod tests {
     fn tx_cursor_suffix_follows_occupancy_not_colour() {
         use jiff::SignedDuration;
         use pancetta_core::slot::SlotParity;
-        use pancetta_core::time::UtcTimestamp;
         use ratatui::buffer::Buffer;
         use ratatui::layout::Rect;
         use ratatui::widgets::Widget;
