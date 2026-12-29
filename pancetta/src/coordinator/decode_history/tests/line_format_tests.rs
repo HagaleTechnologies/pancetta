@@ -14,8 +14,15 @@ fn at_ms(h: u32, m: u32, s: u32, ms: i64) -> UtcTimestamp {
     UtcTimestamp::from_millisecond(at(h, m, s).as_millisecond() + ms).unwrap()
 }
 
-fn decode(text: &str, snr_db: f32, dt: f64, hz: f64) -> DecodedMessage {
-    let mut d = DecodedMessage::new(Ft8Message::from_text(text), snr_db, 1.0, hz, dt);
+fn decode(protocol: Protocol, text: &str, snr_db: f32, dt: f64, hz: f64) -> DecodedMessage {
+    let mut d = DecodedMessage::new(
+        Ft8Message::from_text(text),
+        snr_db,
+        1.0,
+        hz,
+        dt + if protocol == Protocol::Ft8 { 0.5 } else { 0.0 },
+    );
+    d.stamp_decode_origin(0);
     d.text = text.to_string();
     d
 }
@@ -33,7 +40,7 @@ fn rx(
         utc,
         dial_hz,
         protocol,
-        &decode(text, snr, dt, hz),
+        &decode(protocol, text, snr, dt, hz),
     ))
 }
 
@@ -198,4 +205,22 @@ fn file_name_is_the_utc_month_of_the_line() {
         file_name_for(UtcTimestamp::from_ymd_hms(2027, 2, 1, 0, 0, 0).unwrap()),
         "2027-02-ALL.TXT"
     );
+}
+
+#[test]
+fn ft8_rx_dt_is_on_wsjtx_scale_for_both_backends() {
+    use crate::coordinator::wsjtx_dt::test_support::{backend_decodes, synthesized_ft8_window};
+    for (_, d) in backend_decodes(&synthesized_ft8_window("CQ DL1ABC JO31", 1450.0, 0.5)) {
+        if d.text != "CQ DL1ABC JO31" {
+            continue;
+        }
+        let line = format_line(&HistoryLine::rx(
+            at(12, 30, 15),
+            14_074_000,
+            Protocol::Ft8,
+            &d,
+        ));
+        let dt: f64 = line[37..42].trim().parse().unwrap();
+        assert!(dt.abs() <= 0.1, "{line}");
+    }
 }

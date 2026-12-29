@@ -892,6 +892,8 @@ The title-bar ` TX ` badge (`App::is_transmitting`, also the `--plain` `transmit
 
 Live FT8 decodes feed a bounded, five-minute station-median table after the false-positive filter. The decode DT is converted to WSJT-X scale by subtracting the FT8 start offset, plus one symbol for ft8_lib. A warning appears only when SNTP is unavailable and at least eight station medians agree beyond 0.6 s. The clock-fast label includes audio input delay as another cause; early signals say clock slow. Band, mode, audio-device and slot-clock epoch changes clear the table. The hint has no transmit effect. See `pancetta/src/coordinator/decode_clock_hint/tests/` and `pancetta-tui/src/readiness/tests/decode_clock_hint_tests.rs`.
 
+PAN-656 converts FT8 DT only at the decode list, WSJT-X UDP and ALL.TXT outputs, leaving `DecodedMessage.time_offset` unchanged. It distinguishes ft8_lib by missing confidence telemetry unless the A7 native flag is set; the decode list leaves ingested WSJT-X DT untouched. FT4 conversion awaits calibration. See `pancetta/src/coordinator/wsjtx_dt/tests/`.
+
 ## Station card heading (PAN-577, 2026-12)
 
 The station card's grid line gains a short-path beam heading so an operator
