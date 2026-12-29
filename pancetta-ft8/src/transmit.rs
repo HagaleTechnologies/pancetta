@@ -82,7 +82,7 @@ impl Ft8Transmitter {
 
         let audio_output = Arc::new(Mutex::new(AudioOutput::new(config.audio_config.clone())?));
 
-        let safety_monitor = Arc::new(SafetyMonitor::new(config.safety_config.clone()));
+        let safety_monitor = Arc::new(SafetyMonitor::new());
 
         Ok(Self {
             encoder,
@@ -832,7 +832,9 @@ impl AudioOutput {
 
         // Convert bytes to f32 samples
         let samples: Vec<f32> = audio_data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
             .collect();
 
@@ -895,16 +897,14 @@ impl AudioOutput {
 
 /// Safety monitor for FCC compliance and protection
 struct SafetyMonitor {
-    config: SafetyConfig,
     transmission_log: Arc<Mutex<Vec<TransmissionRecord>>>,
     total_tx_time: Arc<AtomicU64>,
     last_reset: Arc<Mutex<Instant>>,
 }
 
 impl SafetyMonitor {
-    fn new(config: SafetyConfig) -> Self {
+    fn new() -> Self {
         Self {
-            config,
             transmission_log: Arc::new(Mutex::new(Vec::new())),
             total_tx_time: Arc::new(AtomicU64::new(0)),
             last_reset: Arc::new(Mutex::new(Instant::now())),
@@ -935,11 +935,7 @@ impl SafetyMonitor {
     }
 
     fn record_transmission(&self, start_time: Instant, duration: Duration) {
-        let record = TransmissionRecord {
-            start_time,
-            duration,
-            timestamp: SystemTime::now(),
-        };
+        let record = TransmissionRecord { start_time };
 
         if let Ok(mut log) = self.transmission_log.lock() {
             log.push(record);
@@ -1298,8 +1294,6 @@ pub struct FrequencyTestResult {
 #[derive(Debug, Clone)]
 struct TransmissionRecord {
     start_time: Instant,
-    duration: Duration,
-    timestamp: SystemTime,
 }
 
 #[cfg(test)]
@@ -1316,8 +1310,7 @@ mod tests {
 
     #[test]
     fn test_safety_monitor() {
-        let config = SafetyConfig::default();
-        let monitor = SafetyMonitor::new(config);
+        let monitor = SafetyMonitor::new();
 
         assert!(monitor.is_transmission_allowed());
 

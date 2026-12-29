@@ -2,7 +2,7 @@ use super::*;
 use crate::states::{GridSquares, SignalReports};
 use pancetta_core::slot::SlotParity;
 use pancetta_core::time::UtcTimestamp;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 // ── QsoMetadata default field values ────────────────────────────────────

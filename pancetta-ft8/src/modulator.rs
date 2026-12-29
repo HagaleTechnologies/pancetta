@@ -678,6 +678,7 @@ impl Default for Ft8Modulator {
 }
 
 /// Complementary error function approximation (Abramowitz & Stegun 7.1.26)
+#[cfg(test)]
 fn erfc(x: f64) -> f64 {
     let t = 1.0 / (1.0 + 0.3275911 * x.abs());
     let poly = t

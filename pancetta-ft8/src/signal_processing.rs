@@ -49,8 +49,6 @@ pub struct FftProcessor {
     output_buffer: Vec<Complex<f64>>,
     /// Window function coefficients
     window_coeffs: Vec<f64>,
-    /// Window function type
-    window_type: WindowFunction,
 }
 
 impl FftProcessor {
@@ -69,7 +67,6 @@ impl FftProcessor {
             input_buffer: vec![Complex::new(0.0, 0.0); fft_size],
             output_buffer: vec![Complex::new(0.0, 0.0); fft_size],
             window_coeffs,
-            window_type,
         })
     }
 
@@ -247,10 +244,6 @@ pub struct BandpassFilter {
     delay_line: Vec<f64>,
     /// Current delay line index
     delay_index: usize,
-    /// Center frequency
-    center_freq: f64,
-    /// Bandwidth
-    bandwidth: f64,
 }
 
 impl BandpassFilter {
@@ -263,8 +256,6 @@ impl BandpassFilter {
             coefficients,
             delay_line,
             delay_index: 0,
-            center_freq,
-            bandwidth,
         })
     }
 

@@ -251,8 +251,14 @@ fn busy_window_samples() -> crate::Ft8Result<Vec<f32>> {
 #[derive(Debug)]
 struct BusyWindowDecode {
     elapsed: Duration,
+    // rationale: read only by unit tests, which the ft8lib_stub build compiles out
+    #[cfg_attr(any(not(test), ft8lib_stub), allow(dead_code))]
     reference: Vec<crate::DecodedMessage>,
+    // rationale: read only by unit tests, which the ft8lib_stub build compiles out
+    #[cfg_attr(any(not(test), ft8lib_stub), allow(dead_code))]
     native: Vec<crate::DecodedMessage>,
+    // rationale: read only by unit tests, which the ft8lib_stub build compiles out
+    #[cfg_attr(any(not(test), ft8lib_stub), allow(dead_code))]
     delivered: Vec<crate::DecodedMessage>,
 }
 

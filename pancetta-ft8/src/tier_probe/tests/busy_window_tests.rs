@@ -3,17 +3,18 @@
 //! embedded off-air recording, not a synthetic CQ in silence.
 
 use super::*;
-use crate::{
-    ap::ApContext, merge, DecodeBudget, DecodedMessage, Ft8Config, Ft8Decoder, Protocol,
-    WINDOW_SAMPLES,
-};
+use crate::WINDOW_SAMPLES;
+#[cfg(not(ft8lib_stub))]
+use crate::{ap::ApContext, merge, DecodeBudget, DecodedMessage, Ft8Config, Ft8Decoder, Protocol};
 
 /// Collapse whitespace so formatting differences between backends cannot
 /// hide (or fake) an ordering difference.
+#[cfg(not(ft8lib_stub))]
 fn normalized(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[cfg(not(ft8lib_stub))]
 fn texts(messages: &[DecodedMessage]) -> Vec<String> {
     messages.iter().map(|m| normalized(&m.text)).collect()
 }
