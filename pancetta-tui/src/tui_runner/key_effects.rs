@@ -747,23 +747,12 @@ async fn golden_runner(
     let (cmd_tx, cmd_rx) = unbounded::<TuiCommand>();
     let runner = TuiRunner::new_for_test(
         Arc::clone(&app),
-        Config::default(),
         tui_msg_rx,
         cmd_tx,
         Arc::new(AtomicBool::new(false)),
     )
     .unwrap();
     (runner, cmd_rx, app)
-}
-
-impl Scenario {
-    /// True for the main-view scenarios (no dialog or overlay open).
-    pub(super) fn is_main_view(&self) -> bool {
-        matches!(
-            self.name.split('/').nth(1),
-            Some("band" | "qso" | "callers" | "dx" | "placement" | "waterfall")
-        )
-    }
 }
 
 /// A scratch directory for per-press state files, removed first if stale.

@@ -7,6 +7,7 @@
 //! and the active mode's slot grid from the tables here. A `pancetta` test
 //! (`tui_slot_tables_match_dsp_timing`) pins both tables to the DSP's
 //! `derive_dsp_timing`.
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::slot::{current_slot_start_with_period, SlotParity, SLOT_NS};
 use pancetta_core::time::SignedDurationExt as _;

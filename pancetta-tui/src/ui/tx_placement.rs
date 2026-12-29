@@ -14,7 +14,6 @@
 //! Spec: `docs/superpowers/specs/2026-07-03-tui-redesign-design.md` §2.
 
 use anyhow::Result;
-use pancetta_core::time::UtcTimestamp;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::Modifier,

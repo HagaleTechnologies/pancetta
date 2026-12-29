@@ -100,6 +100,7 @@ impl TxDriveAttempt {
             }
         }
     }
+    #[cfg(test)]
     pub(crate) fn finish(&self) -> Vec<TxMeterReading> {
         self.summary().unwrap_or_default()
     }

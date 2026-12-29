@@ -34,7 +34,6 @@
 //! - Sends to: `pancetta` coordinator (user commands: start CQ, set frequency, etc.)
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
-#![allow(dead_code, unused_imports)]
 
 pub mod app;
 pub mod band_filter;

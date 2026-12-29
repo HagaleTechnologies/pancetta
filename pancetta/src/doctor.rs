@@ -901,12 +901,18 @@ pub(crate) fn check_submodule() -> DoctorCheck {
     }
 }
 
+// rationale: used by the Unix free-disk check.
+#[cfg_attr(not(unix), allow(dead_code))]
 const MIB: u64 = 1024 * 1024;
 
+// rationale: used by the Unix free-disk check.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn log_directory() -> PathBuf {
     pancetta_core::data_dir::current().join("logs")
 }
 
+// rationale: used by the Unix free-disk check.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn existing_ancestor(path: &std::path::Path) -> std::io::Result<PathBuf> {
     let mut current = path;
     loop {
@@ -935,6 +941,8 @@ fn available_log_bytes(path: &std::path::Path) -> std::io::Result<u64> {
     Ok((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
+// rationale: used by the Unix free-disk check.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn disk_outcome(path: &std::path::Path, result: std::io::Result<u64>) -> CheckOutcome {
     match result {
         Ok(bytes) => {

@@ -16,7 +16,7 @@
 
 use pancetta_core::time::UtcTimestamp;
 
-use crate::app::{App, RigConnDisplay};
+use crate::app::App;
 
 /// Most sticky error alerts kept at once; the oldest is evicted past this.
 pub const ALERT_CAP: usize = 8;

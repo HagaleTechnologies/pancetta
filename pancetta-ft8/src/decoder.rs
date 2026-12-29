@@ -11615,7 +11615,9 @@ fn par_decode_candidate_part(
     let freq_offsets: [f64; 3] = [0.0, -0.5, 0.5];
     let sub_bin_offset = candidate.freq_sub as f64 * (tone_spacing / FREQ_OSR as f64);
 
-    for &dt in time_deltas.iter() {
+    for (dt_index, &dt) in time_deltas.iter().enumerate() {
+        #[cfg(not(feature = "decode-counters"))]
+        let _ = dt_index;
         let time_offset = coarse_offset + dt;
         if time_offset < 0 {
             continue;
@@ -11820,7 +11822,7 @@ fn par_decode_candidate_part(
             // trial ordinal of this success, for the local opt_profile
             // collector. Behaviour-neutral in default builds.
             #[cfg(feature = "decode-counters")]
-            crate::decode_counters::record_sweep_success(_dt_index, df_index, trials_attempted);
+            crate::decode_counters::record_sweep_success(dt_index, df_index, trials_attempted);
             return Some(decoded_message);
         }
     }

@@ -5,13 +5,14 @@
 
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender};
+#[cfg(test)]
+use crossterm::event::{KeyCode, KeyModifiers};
 use crossterm::{
-    event::{
-        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
-    },
+    event::{self, Event, KeyEvent},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
@@ -102,8 +103,6 @@ pub struct TuiRunner {
     /// Application state
     app: Arc<RwLock<App>>,
     dx_need_lookup: Option<Arc<dyn crate::dx_need::DxNeedLookup>>,
-    /// TUI configuration
-    config: Config,
     /// Terminal instance. `None` only in unit tests built via
     /// `new_for_test`, where constructing a `CrosstermBackend(stdout)`
     /// on CI hits EAGAIN on the terminal-size ioctl. The render and
@@ -939,10 +938,10 @@ fn synchronized_frame<T, R>(
 }
 
 impl TuiRunner {
-    /// Create new TUI runner
+    /// Create a TUI runner. The app owns the configuration.
     pub fn new(
         app: Arc<RwLock<App>>,
-        config: Config,
+        _: Config,
         message_rx: Receiver<TuiMessage>,
         message_tx: Sender<TuiCommand>,
         shutdown: Arc<AtomicBool>,
@@ -972,7 +971,6 @@ impl TuiRunner {
         Ok(Self {
             app,
             dx_need_lookup: None,
-            config,
             terminal: Some(terminal),
             terminal_guard: Some(terminal_guard),
             message_rx,
@@ -997,7 +995,6 @@ impl TuiRunner {
     #[cfg(test)]
     fn new_for_test(
         app: Arc<RwLock<App>>,
-        config: Config,
         message_rx: Receiver<TuiMessage>,
         message_tx: Sender<TuiCommand>,
         shutdown: Arc<AtomicBool>,
@@ -1005,7 +1002,6 @@ impl TuiRunner {
         Ok(Self {
             app,
             dx_need_lookup: None,
-            config,
             terminal: None,
             terminal_guard: None,
             message_rx,
@@ -4471,14 +4467,8 @@ mod key_tests {
         let (_tui_msg_tx, tui_msg_rx) = unbounded::<TuiMessage>();
         let (cmd_tx, cmd_rx) = unbounded::<TuiCommand>();
         let shutdown = Arc::new(AtomicBool::new(false));
-        let runner = TuiRunner::new_for_test(
-            Arc::clone(&app),
-            Config::default(),
-            tui_msg_rx,
-            cmd_tx,
-            shutdown,
-        )
-        .unwrap();
+        let runner =
+            TuiRunner::new_for_test(Arc::clone(&app), tui_msg_rx, cmd_tx, shutdown).unwrap();
         (runner, cmd_rx, app)
     }
 
@@ -10102,14 +10092,7 @@ mod decode_log_level_tests {
         ));
         let (_msg_tx, msg_rx) = crossbeam_channel::unbounded::<TuiMessage>();
         let (cmd_tx, _cmd_rx) = crossbeam_channel::unbounded::<TuiCommand>();
-        TuiRunner::new_for_test(
-            app,
-            Config::default(),
-            msg_rx,
-            cmd_tx,
-            Arc::new(AtomicBool::new(false)),
-        )
-        .unwrap()
+        TuiRunner::new_for_test(app, msg_rx, cmd_tx, Arc::new(AtomicBool::new(false))).unwrap()
     }
 
     #[tokio::test]

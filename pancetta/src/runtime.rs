@@ -469,11 +469,6 @@ fn set_thread_priority(priority: i32) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-fn set_thread_priority(_priority: i32) {
-    debug!("Thread priority setting not supported on this platform");
-}
-
 /// Set CPU affinity for current thread
 fn set_cpu_affinity(cpus: &[usize]) {
     // This is a simplified implementation

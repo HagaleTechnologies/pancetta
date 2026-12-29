@@ -2,7 +2,6 @@
 
 use crate::app::{App, DxStation, RankOrigin};
 use crate::dx_need::{canonical_grid_square, DxNeedStatus};
-use jiff::SignedDuration;
 use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 use pancetta_qso::priority::{NeedSource, PortableSuffix, PriorityTier, TIER_BAND_WIDTH};

@@ -112,8 +112,9 @@ else
     run "fmt"           cargo fmt --all -- --check
 fi
 
-# Match the CI `Clippy` job exactly — no `-D warnings` flag. The
-# workspace currently carries pre-existing warnings (mostly minor:
+# Match the CI Clippy job. The workspace lint table denies `dead_code`
+# and `unused_imports` (PAN-626). Other warnings remain warnings.
+# The workspace still carries pre-existing warnings (mostly minor:
 # missing-docs, large-Result-variants) that are tracked but not gated.
 # If we made `check.sh` stricter than CI, every contributor would
 # trip the gap on day one. CI is the source of truth; if you want to

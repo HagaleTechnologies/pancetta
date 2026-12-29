@@ -1,4 +1,5 @@
 use anyhow::Result;
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
@@ -508,6 +509,7 @@ mod status_badge_glyphs {
 /// panel width, leaving ~19 columns for badges + watchdog together.
 /// Pure so the column-budget math below is testable without a terminal
 /// backend, mirroring `tx_rx_status_height`'s pattern.
+#[cfg(test)]
 const MULTI_QSO_TABLE_FIXED_COLUMNS: usize = 12 + 9 + 13 + 8 + 6 + 3;
 
 /// Worst-case display-column width of the status badges — both present —
@@ -516,6 +518,7 @@ const MULTI_QSO_TABLE_FIXED_COLUMNS: usize = 12 + 9 + 13 + 8 + 6 + 3;
 /// `" [DRIFT 2900Hz]"`); the compact form is `" H"` (2) plus
 /// `status_badge_glyphs::drift` at its own worst case (4-digit Hz, 6).
 /// Returns `(old_worst_case, new_worst_case)`.
+#[cfg(test)]
 fn multi_qso_table_badge_widths() -> (usize, usize) {
     let old = " [HOUND]".len() + " [DRIFT 2900Hz]".len();
     let new = status_badge_glyphs::HOUND.len() + status_badge_glyphs::drift(2900.0).len();
@@ -1498,7 +1501,6 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_entity_falls_back_to_offline_table() {
-        use crate::app::DxStation;
         let mut app = crate::app::App::new(crate::config::Config::default(), None)
             .await
             .unwrap();

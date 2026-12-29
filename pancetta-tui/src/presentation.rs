@@ -357,6 +357,7 @@ mod scanner_tests {
 }
 
 pub(crate) const TX_MARKER: &str = "*";
+#[cfg(test)]
 pub(crate) const BUDGET_MARKER: &str = "!";
 pub(crate) const PAUSE_MARKER: &str = "|";
 

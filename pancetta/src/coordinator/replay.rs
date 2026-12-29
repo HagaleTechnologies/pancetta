@@ -4,6 +4,7 @@ use pancetta_core::slot_clock::SlotReading;
 use pancetta_core::time::UtcTimestamp;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};

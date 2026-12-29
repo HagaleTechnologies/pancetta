@@ -3,6 +3,7 @@
 //! Bridges `pancetta_qso::PriorityScorer` with the QSO database for
 //! duplicate checking and DXCC need lookups.
 
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use pancetta_qso::priority::{NeedSource, WorkedStationLookup};

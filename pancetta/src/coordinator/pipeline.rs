@@ -1,14 +1,10 @@
 use super::audio::TxAudioCommand;
 use anyhow::Result;
-use geographiclib_rs::InverseGeodesic;
-use pancetta_audio::{AudioManager, AudioManagerConfig};
 use pancetta_core::time::UtcTimestamp;
-use pancetta_ft8::{Ft8Config, Ft8Decoder};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::time::interval;
-use tracing::{debug, error, info, span, warn, Level};
+use tracing::{debug, info, warn};
 
 use crate::message_bus::{ComponentId, ComponentMessage, MessageType};
 
