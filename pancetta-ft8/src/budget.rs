@@ -20,24 +20,24 @@
 //! FFT refinement can be skipped. Checks happen between work items, so an
 //! in-flight attempt can overrun the deadline.
 //!
-//! PAN-592 scheduling policy (FT8 only): the a-priori (AP) retries (AP1, one
-//! AP2 per recent call, AP3, the AP4 tokens, AP4) are OPTIONAL work too.
+//! PAN-592/PAN-600 scheduling policy (FT8 and FT4): the a-priori (AP)
+//! retries (AP1, one AP2 per recent call, AP3, the AP4 tokens, AP4) are
+//! OPTIONAL work too.
 //! They no longer run inside each candidate's attempt; the `ap-retry` stage
 //! runs them after `S2-rest` for every candidate whose ordinary attempt
 //! failed, checking the budget before each candidate, each frequency trial
 //! and each belief-propagation (BP) run. Candidates within 31.25 Hz of the
 //! QSO partner's frequency go first. With an unlimited budget the decodes
 //! are the same as before. At Eco (1 ms) no budget is left after
-//! `S1-floor`, so Eco runs no AP retries. FT4 and FT2 keep the AP retry
-//! inside the candidate attempt with no budget check (for FT4 floor
-//! candidates that is the `S1-sweep` follow-up, below).
+//! the floor, so Eco runs no AP retries on either protocol. FT2 keeps
+//! its in-attempt AP retry without a budget check.
 //!
 //! PAN-591 (FT4 only): the FT4 floor runs every candidate's coarse attempt
 //! first ("S1-floor"), then the failed floor candidates' follow-ups
 //! best-first ("S1-sweep": candidates clear of every coarse decode before
 //! those next to one, higher sync score first). A follow-up is the budgeted
-//! sweep and then the AP retry; the sweep obeys the budget, the AP retry
-//! does not yet. FT8 keeps its whole-attempt floor and its stage rows.
+//! sweep; PAN-600 defers its AP retry to `ap-retry`. FT8 keeps its
+//! whole-attempt floor and its stage rows.
 
 use std::time::{Duration, Instant};
 
@@ -98,12 +98,14 @@ pub struct DecodeBudgetReport {
     ///
     /// Slots by label:
     /// * `S1-floor`, `S2-rest`: (wall ms, decodes, candidates skipped).
+    /// * `S1-sweep` (FT4): (wall ms, follow-up sweep decodes, sweeps
+    ///   refused or cut short).
     /// * `fft-fallback` (PAN-313): (summed worker ms inside admitted sweeps,
     ///   extraction attempts, sweeps refused or cut short).
-    /// * `ap-retry` (PAN-592, FT8 only, one per pass after `S2-rest`):
+    /// * `ap-retry` (PAN-592/PAN-600, FT8 and FT4, one per pass after `S2-rest`):
     ///   (wall ms, candidates an AP retry decoded, eligible candidates
     ///   refused at entry or cut short, once each).
-    /// * `ap-retry-work` (PAN-592, FT8 only, directly after `ap-retry`):
+    /// * `ap-retry-work` (PAN-592/PAN-600, FT8 and FT4, directly after `ap-retry`):
     ///   (summed worker ms inside the AP retries, a CPU-time quantity not
     ///   additive to the wall rows; candidates retried; BP runs). The
     ///   fourth slot counts BP runs, not skips.
