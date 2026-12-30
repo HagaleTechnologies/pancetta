@@ -5,6 +5,10 @@
 //! slot, so it arrives about two slots after the state started. The wait is
 //! `confirmation_timeout_slots` (3) slots of the live mode, compared in
 //! milliseconds, and the timeout check runs on a 5 s ticker.
+//!
+//! PAN-684: an operator re-send of the RR73 during the wait (the resend key
+//! or Space) takes over the tracked attempt, so the wait is measured from the
+//! replacement's scheduled slot and its start does not move.
 use super::*;
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
@@ -515,4 +519,311 @@ async fn an_operator_rr73_open_or_advance_gets_the_same_extension() {
             .await;
         assert!(manager.get_qso(id).await.is_err(), "advance {advance}");
     }
+}
+
+/// The newest RR73 the contact queued in `events`, by attempt id.
+fn rr73_attempt(events: &[QsoEvent], id: QsoId) -> Option<TxAttemptId> {
+    events.iter().rev().find_map(|event| match event {
+        QsoEvent::MessageToSend {
+            qso_id,
+            message: MessageType::FinalConfirmation { .. },
+            attempt_id: Some(attempt),
+            ..
+        } if *qso_id == id => Some(*attempt),
+        _ => None,
+    })
+}
+
+/// The TX worker reports `attempt` not sent.
+async fn report_not_sent(manager: &QsoManager, id: QsoId, attempt: TxAttemptId) {
+    let text = manager
+        .get_qso(id)
+        .await
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .raw_text
+        .clone();
+    manager
+        .roll_back_unsent_attempt(id, &text, None, Some(attempt))
+        .await;
+}
+
+/// The operator presses the resend key at `at`; returns the replacement
+/// RR73's attempt id.
+async fn resend_rr73(
+    manager: &QsoManager,
+    clock: &PinnedClock,
+    rx: &mut broadcast::Receiver<QsoEvent>,
+    id: QsoId,
+    at: UtcTimestamp,
+) -> TxAttemptId {
+    clock.set(at);
+    manager.resend_last_tx(id).await.unwrap();
+    let events = drain(rx);
+    assert_eq!(sends_for(&events, id), 1, "the re-send queues one frame");
+    rr73_attempt(&events, id).expect("re-sent RR73")
+}
+
+fn waiting_since(progress: Result<QsoProgress, QsoManagerError>) -> Option<UtcTimestamp> {
+    match progress.map(|p| p.state) {
+        Ok(QsoState::WaitingForConfirmation { started_at, .. }) => Some(started_at),
+        _ => None,
+    }
+}
+
+/// Open at exactly `t0 + wait_ms`, retired as one timeout 100 ms later.
+async fn assert_wait_ends_at(
+    manager: &QsoManager,
+    rx: &mut broadcast::Receiver<QsoEvent>,
+    id: QsoId,
+    t0: UtcTimestamp,
+    wait_ms: i64,
+    label: &str,
+) {
+    drain(rx);
+    manager
+        .check_timeouts_at(t0 + SignedDuration::from_millis(wait_ms))
+        .await;
+    assert!(
+        waiting_since(manager.get_qso(id).await).is_some(),
+        "{label}: still waiting at T0+{wait_ms} ms"
+    );
+    manager
+        .check_timeouts_at(t0 + SignedDuration::from_millis(wait_ms + 100))
+        .await;
+    assert!(
+        manager.get_qso(id).await.is_err(),
+        "{label}: retired at T0+{} ms",
+        wait_ms + 100
+    );
+    let events = drain(rx);
+    assert_eq!(
+        (timeouts_for(&events, id), failures_for(&events, id)),
+        (1, 1),
+        "{label}: exactly one QsoFailed(Timeout) and no other failure"
+    );
+}
+
+/// PAN-684 ticket scenario 1, resend key. The first RR73 is scheduled two
+/// slots late; the operator re-sends it one slot after T0, before it airs.
+/// The TX worker reports the replacement's (equally late) slot and the
+/// original as not sent, in either order. The wait still ends at
+/// T0 + 5 slots + margin, and its start stays at T0.
+#[tokio::test]
+async fn a_resent_late_rr73_keeps_the_longer_wait_in_either_report_order() {
+    for (mode, slot_ns, slot_ms, margin) in modes() {
+        for not_sent_first in [true, false] {
+            let label = format!("{mode} not-sent first {not_sent_first}");
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, slot_ns);
+            let mut rx = manager.subscribe();
+            let (id, t0, first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            let deferred = t0 + SignedDuration::from_millis(margin + 2 * slot_ms);
+            manager.record_scheduled_tx_slot(id, first, deferred).await;
+
+            let at = t0 + SignedDuration::from_millis(slot_ms);
+            let second = resend_rr73(&manager, &clock, &mut rx, id, at).await;
+            assert_ne!(first, second, "{label}: the re-send is a new attempt");
+
+            if not_sent_first {
+                report_not_sent(&manager, id, first).await;
+                manager.record_scheduled_tx_slot(id, second, deferred).await;
+            } else {
+                manager.record_scheduled_tx_slot(id, second, deferred).await;
+                report_not_sent(&manager, id, first).await;
+            }
+            assert_eq!(
+                waiting_since(manager.get_qso(id).await),
+                Some(t0),
+                "{label}: the wait's start does not move"
+            );
+            assert_wait_ends_at(&manager, &mut rx, id, t0, 5 * slot_ms + margin, &label).await;
+        }
+    }
+}
+
+/// PAN-684 ticket scenario 1, Space. An FT2 operator RR73 opens the contact
+/// and is scheduled 7.4 s after its start; Space again re-sends it on the
+/// same contact. The original is reported not sent and the replacement
+/// scheduled 7.4 s after the start: the wait still ends at 17 s.
+#[tokio::test]
+async fn space_on_a_late_rr73_keeps_the_longer_wait() {
+    use pancetta_core::{slot::SlotParity, ResponseStep};
+    let clock = PinnedClock::new();
+    let manager = manager(&clock, FT2_SLOT_NS);
+    let mut rx = manager.subscribe();
+    let respond = || {
+        manager.respond_to_caller_with_outcome(
+            DX.into(),
+            FREQ,
+            Some(SlotParity::Even),
+            ResponseStep::Rr73,
+            None,
+            None,
+            None,
+            false,
+            None,
+        )
+    };
+    let (id, outcome) = respond().await.unwrap();
+    let first = match outcome {
+        ManualCallOutcome::Opened(a) => a,
+        other => panic!("first Space: expected Opened, got {other:?}"),
+    };
+    let t0 = waiting_since(manager.get_qso(id).await).expect("waiting for the 73");
+    drain(&mut rx);
+    let deferred = t0 + SignedDuration::from_millis(7_400);
+    manager.record_scheduled_tx_slot(id, first, deferred).await;
+
+    let (again, outcome) = respond().await.unwrap();
+    assert_eq!(again, id, "Space re-sends on the same contact");
+    let second = match outcome {
+        ManualCallOutcome::Resent(a) => a,
+        other => panic!("second Space: expected Resent, got {other:?}"),
+    };
+    assert_ne!(first, second);
+    report_not_sent(&manager, id, first).await;
+    manager.record_scheduled_tx_slot(id, second, deferred).await;
+    assert_eq!(waiting_since(manager.get_qso(id).await), Some(t0));
+    assert_wait_ends_at(&manager, &mut rx, id, t0, 17_000, "FT2 Space").await;
+}
+
+/// PAN-684: only the newest RR73 attempt moves the wait. A replacement
+/// reported not sent drops the extension; a late report for the replaced
+/// original, or for a replacement that was itself replaced, changes nothing.
+#[tokio::test]
+async fn only_the_newest_rr73_attempt_moves_the_wait() {
+    for (mode, slot_ns, slot_ms, margin) in modes() {
+        for case in [
+            "replacement not sent",
+            "stale original schedule",
+            "two re-sends",
+        ] {
+            let label = format!("{mode} {case}");
+            let clock = PinnedClock::new();
+            let manager = manager(&clock, slot_ns);
+            let mut rx = manager.subscribe();
+            let (id, t0, first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+            let deferred = t0 + SignedDuration::from_millis(margin + 2 * slot_ms);
+            let stale = t0 + SignedDuration::from_millis(10 * slot_ms);
+            let at = t0 + SignedDuration::from_millis(slot_ms);
+            let second = resend_rr73(&manager, &clock, &mut rx, id, at).await;
+            let wait_ms = match case {
+                "replacement not sent" => {
+                    manager.record_scheduled_tx_slot(id, second, deferred).await;
+                    report_not_sent(&manager, id, second).await;
+                    3 * slot_ms
+                }
+                "stale original schedule" => {
+                    manager.record_scheduled_tx_slot(id, first, stale).await;
+                    manager.record_scheduled_tx_slot(id, second, deferred).await;
+                    5 * slot_ms + margin
+                }
+                _ => {
+                    let third = resend_rr73(&manager, &clock, &mut rx, id, at).await;
+                    assert_ne!(second, third, "{label}: each re-send is a new attempt");
+                    manager.record_scheduled_tx_slot(id, second, stale).await;
+                    report_not_sent(&manager, id, second).await;
+                    report_not_sent(&manager, id, first).await;
+                    manager.record_scheduled_tx_slot(id, third, deferred).await;
+                    5 * slot_ms + margin
+                }
+            };
+            assert_eq!(
+                waiting_since(manager.get_qso(id).await),
+                Some(t0),
+                "{label}"
+            );
+            assert_wait_ends_at(&manager, &mut rx, id, t0, wait_ms, &label).await;
+        }
+    }
+}
+
+/// PAN-684 ticket scenario 2. A re-send before the R-report creates no
+/// confirmation wait, and a re-send of the RR73 after the contact completed
+/// on the 73 does not move the wait it left behind.
+#[tokio::test]
+async fn a_resend_outside_the_73_wait_creates_no_confirmation_wait() {
+    let tracked = |manager: &QsoManager, id: QsoId| {
+        manager
+            .confirmation_rr73
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|entry| entry.attempt_id)
+    };
+
+    // (a) Waiting for the partner's report.
+    {
+        let clock = PinnedClock::new();
+        let manager = manager(&clock, FT8_SLOT_NS);
+        let mut rx = manager.subscribe();
+        let id = manager.start_cq(FREQ, None, false, None).await.unwrap();
+        clock.advance_secs(15);
+        decode(
+            &manager,
+            MessageType::CqResponse {
+                calling_station: OUR.into(),
+                responding_station: DX.into(),
+                grid: Some("FN31".into()),
+            },
+            -9.0,
+        )
+        .await;
+        assert!(
+            matches!(
+                manager.get_qso(id).await.map(|p| p.state),
+                Ok(QsoState::WaitingForReport { .. })
+            ),
+            "(a) setup: waiting for the report"
+        );
+        drain(&mut rx);
+        clock.advance_secs(15);
+        manager.resend_last_tx(id).await.unwrap();
+        assert_eq!(sends_for(&drain(&mut rx), id), 1, "(a) the re-send airs");
+        assert!(
+            manager.confirmation_rr73.lock().unwrap().is_empty(),
+            "(a) no confirmation wait is created"
+        );
+    }
+
+    // (b) Completed on the partner's 73, with the RR73 the last frame sent.
+    let clock = PinnedClock::new();
+    let manager = manager(&clock, FT8_SLOT_NS);
+    let mut rx = manager.subscribe();
+    let (id, t0, first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+    clock.set(t0 + SignedDuration::from_millis(2 * 15_000));
+    decode(
+        &manager,
+        MessageType::SeventyThree {
+            to_station: OUR.into(),
+            from_station: DX.into(),
+        },
+        -8.0,
+    )
+    .await;
+    let progress = manager.get_qso(id).await.unwrap();
+    assert!(
+        matches!(progress.state, QsoState::Completed { .. }),
+        "(b) setup: completed on the 73, got {:?}",
+        progress.state
+    );
+    assert!(
+        matches!(
+            QsoManager::last_sent_frame(&progress),
+            Some(MessageType::FinalConfirmation { .. })
+        ),
+        "(b) setup: the RR73 is the last frame sent"
+    );
+    assert_eq!(tracked(&manager, id), Some(first), "(b) setup");
+    drain(&mut rx);
+    manager.resend_last_tx(id).await.unwrap();
+    assert_eq!(sends_for(&drain(&mut rx), id), 1, "(b) the re-send airs");
+    assert_eq!(
+        tracked(&manager, id),
+        Some(first),
+        "(b) the finished wait does not follow the re-send"
+    );
 }
