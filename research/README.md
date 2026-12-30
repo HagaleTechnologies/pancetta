@@ -133,8 +133,10 @@ Manifest schema 1:
   null).
 - An imported truth entry is
   `{"snr_db": -21, "dt_s": 0.2, "freq_hz": 500.0, "text": "CQ KB8CR EM79", "annotations": ["?", "a1"], "i3n3": "1.", "type_name": "Standard msg"}`.
-  jt9's trailing `?` and `aN` tokens go into `annotations`, never into
-  `text`. `i3n3` comes from `ft8code`, which ships with jt9.
+  jt9's trailing `aN` token goes into `annotations`, and so does a `?`
+  directly before it. A free-text message ending in `?` with no `aN`
+  keeps it in `text` (PAN-675). `i3n3` comes from `ft8code`, which ships
+  with jt9.
 - The set-level `jt9` records how the truth was made: `args`, the
   binary's `binary_sha256`, an operator `label` (jt9 has no version
   flag), `imported_at` in UTC (the latest import), `ft8code_sha256` and
