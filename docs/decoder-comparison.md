@@ -616,7 +616,7 @@ cargo build --release -p pancetta-research
 ./target/release/eval --tier synth-clean --mode ft8 \
   --output research/scorecards/my-snr-run.json
 
-# Compare two scorecards (A/B, with bootstrap CIs + standing gates):
+# Compare two scorecards (A/B, with bootstrap CIs + standing gates); prints BASELINE CACHE SCHEMA MISMATCH when a shared tier was scored on a different baseline cache schema (PAN-679):
 ./target/release/compare research/scorecards/control.json research/scorecards/variant.json
 
 # Shipped pipeline (ft8_lib + native merge, receipt-anchored budget) — PAN-110:
