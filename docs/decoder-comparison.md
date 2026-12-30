@@ -31,24 +31,25 @@ table) overstated how much it proved.
   candidate in the gate but did not decode, 11 had no candidate, 0 were
   the time budget and 0 the merge. The sophon 2026-12-05 set awaits its truth
   import. See [Shipped pipeline against jt9 on off-air audio](#shipped-pipeline-against-jt9-on-off-air-audio-pan-533).
-- **Recall against jt9 on real off-air recordings (native decoder alone)**: Pancetta recovers **62.5%**
-  of what `jt9 -d 3` decodes on the curated hard-200 corpus (1,251 of 2,001
-  jt9-verified truth messages, current production defaults) — up from a
-  59.7% baseline (1,195/2,001) measured at the start of this effort. The
-  entire +56-truth gain is attributable to one shipped fix: Task W1.4's
-  LLR-whitening dB/linear unit bug. jt9 recall — not "beats ft8_lib" — is the
-  headline metric from here forward. This run predates the PAN-607 truth-text
-  fix, whose effect on this figure has not been measured (PAN-674); see the
-  PAN-607 note under the hard-200 recall table.
+- **Recall against jt9 on real off-air recordings (native decoder alone)**: Pancetta recovers **59.8%**
+  of what `jt9 -d 3` decodes on the curated hard-200 corpus (5,437 of 9,094
+  jt9 truth messages, production defaults, re-measured 2026-12-30). This note
+  used to give 62.5% (1,251 of 2,001). That run had jt9 truth for only 45 of
+  the 200 recordings. On those same 45, recall is now 62.7% (1,255 of 2,001),
+  so 59.8% is a wider set of recordings, not a drop. The largest fix behind
+  these figures is Task W1.4's LLR-whitening dB/linear unit bug, worth +56
+  truths on the 45 recordings and not yet re-measured on all 200. jt9 recall
+  — not "beats ft8_lib" — is the headline metric from here forward. See the
+  [recall table](#recall-against-jt9--native-decoder-only-real-off-air-recordings-curated-hard-200).
 - **False-positive cost is real and nonzero**: at current production defaults,
   Pancetta hallucinates **1 decode per 1,000 pure-noise recordings (0.1%)**
   — down from a 3/1000 baseline measured at the start of this effort (Task
   W0.1), improved as a side effect of the same whitening fix. This number is
   reported explicitly alongside recall so a higher recall claim can never be
   read without its FP price.
-- **Novel decodes are split, not lumped**: of the 4,956 decodes on hard-200
-  that jt9's own truth set doesn't confirm, 3,161 (63.8%) pass an independent
-  plausibility check and 1,795 (36.2%) don't (Task W0.3's report-only
+- **Novel decodes are split, not lumped**: of the 789 decodes on hard-200
+  that jt9's own truth set doesn't confirm, 714 (90.5%) pass an independent
+  plausibility check and 75 (9.5%) don't (Task W0.3's report-only
   classification) — see [Methodology](#methodology) for exactly what
   "verified" means here (a proxy signal, not a correctness proof).
 - **Calibrated SNR-sensitivity gap (native decoder alone)**: on a synthetic AWGN corpus using the
@@ -337,10 +338,11 @@ count with no signal about how many were plausible vs. not.
   whose message jt9 also printed without tokens in the same window was
   already matched and was never novel.
 - **Corpora:**
-  - **curated hard-200**: 200 real off-air 15-second recordings, hand-curated
-    for difficulty, with 2,001 total jt9-decoded truth messages across them.
-    This is where the headline recall number and the novel-decode split come
-    from.
+  - **curated hard-200**: 200 real off-air recordings, hand-curated for
+    difficulty, with 9,094 total jt9-decoded truth messages. jt9 decodes
+    nothing in three of them, which are 90 seconds long; another 62 are
+    13.5 to 13.9 seconds long. This is where the headline recall number and
+    the novel-decode split come from.
   - **noise_1000**: 1,000 pure-noise WAVs (`gen-noise --count 1000 --seed
     20260706 --birdie-fraction 0.3`), deterministic/seeded, no signal present
     by construction — **any** decode on this tier is a false positive, full
@@ -369,34 +371,34 @@ count with no signal about how many were plausible vs. not.
 
 ### Recall against jt9 — native decoder only (real off-air recordings, curated hard-200)
 
-| Metric | Value |
-|---|---:|
-| jt9 truth messages (200 files) | 2,001 |
-| Pancetta recovered — **current production defaults** | **1,251 (62.5%)** |
-| Pancetta recovered — measurement-start baseline (pre-Task-W1.4) | 1,195 (59.7%) |
-| Improvement | **+56 truths**, bootstrap 95% CI **[+34, +80]** (excludes zero) |
+Re-measured 2026-12-30 (PAN-674) at commit `02328034`: release build,
+production defaults, WSJT-X 3.0.1 `jt9 -8 -d 3`, macOS on Apple Silicon.
 
-**PAN-607 note.** The 1,251 of 2,001 (62.5%) above, and the novel counts
-in the next table, were scored on baseline caches whose truth text still
-carried jt9's `?` and `aN` tokens (see [Methodology](#methodology)). An
-annotated truth could not match any decode, so it counted as a miss even
-when Pancetta decoded its message. That decode also counted as novel,
-unless jt9 printed the same message without tokens in the same window.
-After the fix, recall gains one truth for each annotated truth a decode
-now matches, and the novel count loses each decode that matched no truth
-before and now matches an annotated one. So when an annotated message
-appears in one truth row and Pancetta decodes it once, recall rises by one
-and the novel count falls by one. The two counts move by different amounts
-only when a message repeats in one window. Two annotated rows of one
-message add two recovered truths for the one decode that stops being
-novel. A clean row of the same message means the decode was already
-matched, so recall rises and the novel count does not change. A message
-Pancetta outputs twice takes two decodes off the novel count for one
-recovered truth. How many hard-200 truths carry annotations, and how far
-either count moves, has not been measured. The re-measure on rebuilt
-caches is PAN-674.
+| Metric | All 200 recordings | The 45 the July run scored |
+|---|---:|---:|
+| Recordings with jt9 truth | 197 | 45 |
+| jt9 truth messages | 9,094 | 2,001 |
+| Pancetta recovered — **production defaults, 2026-12-30** | **5,437 (59.8%)** | 1,255 (62.7%) |
+| Pancetta recovered — July 2026, after Task W1.4 | not measured | 1,251 (62.5%) |
+| Pancetta recovered — July 2026, before Task W1.4 | not measured | 1,195 (59.7%) |
+| Truths carrying jt9 annotations | 109 | not recorded |
+| — of those, recovered | 1 | not recorded |
 
-The +56-truth gain is Task W1.4's fix to `whiten_llrs`: the function was
+**Why the published figure changed.** This note used to give 62.5% as the
+recall on 200 recordings. The July run had jt9 truth for only 45 of them.
+`eval` then read a missing truth file as "jt9 found nothing", so the other 155
+added no truths. It now refuses to run without the files. Compare 62.5% only
+with 62.7%, which covers the same 45 recordings; 59.8% covers a wider set and
+is not a drop. The WSJT-X version behind the July run was not recorded.
+
+**PAN-607 effect.** The July run also predates the fix that removed jt9's `?`
+and `aN` tokens from the truth text (see [Methodology](#methodology)). On all
+200 recordings, 109 truths carry those tokens and Pancetta recovers one of
+them, so the fix adds at most one recovered truth.
+
+The +56-truth gain (bootstrap 95% CI [+34, +80], excludes zero) was measured
+on the 45 recordings only, and has not been re-measured on all 200. It is
+Task W1.4's fix to `whiten_llrs`: the function was
 mixing dB-scale and linear-magnitude values in the same median/floor
 computation. Fixing the unit bug and re-measuring is, so far, this entire
 plan's single largest verified recall win — larger than any per-candidate
@@ -410,16 +412,17 @@ plan's own pre-fix baseline, from an independently-constructed corpus.
 
 | | Count | Share of novels |
 |---|---:|---:|
-| Novel decodes (no jt9-truth match) | 4,956 | 100% |
-| — verified (passes plausibility check) | 3,161 | 63.8% |
-| — unverified (does not) | 1,795 | 36.2% |
+| Novel decodes (no jt9-truth match) | 789 | 100% |
+| — verified (passes plausibility check) | 714 | 90.5% |
+| — unverified (does not) | 75 | 9.5% |
 
-These counts predate the PAN-607 fix, whose effect on them has not been measured; see the PAN-607 note above.
+The three 90-second recordings, where jt9 decodes nothing, add 245 of the 789.
 
-Both directions moved with the whitening fix (3,059→3,161 verified,
-1,755→1,795 unverified) — a Δunverified of +40 against a Δverified-TP of +56,
-comfortably inside the plan's own standing gate (unverified-novel growth must
-not exceed 2× the verified true-positive gain it rode in on).
+This note used to give 4,956 novels (3,161 verified, 1,795 unverified). Of
+those, 4,825 came from recordings that had no jt9 truth file, so every decode
+in them counted as novel. On the 45 recordings that had truth, the count is
+131 both then and now. The July split between verified and unverified is not
+comparable with the one above.
 
 ### SNR-sensitivity curve — native decoder only (2500 Hz-calibrated, matches the WSJT-X convention)
 
@@ -550,7 +553,7 @@ files that turned out unable to exercise the mechanism they were meant to
 test). A small number of real production changes did ship:
 
 - **Task W1.4** — the LLR-whitening dB/linear unit fix above (the plan's
-  single biggest verified win, +56 truths, `llr_whitening_enabled` flipped
+  single biggest verified win, +56 truths on 45 hard-200 recordings, `llr_whitening_enabled` flipped
   off by default).
 - **Task W1.7** — fixed a real, pre-existing bug where AP1–AP4's
   callsign-field injection had the addressee/sender bit-field placement
