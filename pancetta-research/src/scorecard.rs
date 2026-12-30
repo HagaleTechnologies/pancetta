@@ -174,6 +174,13 @@ pub struct TierResult {
     /// Annotated jt9 truths recovered by message text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotated_truths_recovered: Option<u32>,
+    /// PAN-679: `schema_version` of the jt9 baseline caches this tier's
+    /// truths came from; `eval` refuses any other. `None` on tiers not
+    /// scored against jt9 caches, on empty tiers, and on scorecards written
+    /// before PAN-679 (`compare` reads `truths_with_annotations` on those
+    /// as schema 2, the only schema PAN-607's `eval` read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_cache_schema: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decode_rate: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -676,3 +683,7 @@ mod tests {
 #[cfg(test)]
 #[path = "scorecard/tests/annotation_count_tests.rs"]
 mod annotation_count_tests;
+
+#[cfg(test)]
+#[path = "scorecard/tests/baseline_cache_schema_tests.rs"]
+mod baseline_cache_schema_tests;
