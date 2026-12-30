@@ -193,20 +193,38 @@ fn split_rechecks_only_no_candidate_misses_when_asked() {
         );
     }
 }
-#[test]
-fn split_refuses_when_a_jt9_baseline_is_missing() {
-    let d = tempfile::tempdir().unwrap();
-    let m = fixture(d.path());
-    let p = std::fs::read_dir(d.path().join("baselines"))
+/// Path of one fixture cache; any one will do, since `fixture` makes all four valid.
+fn one_baseline(dir: &std::path::Path) -> std::path::PathBuf {
+    std::fs::read_dir(dir.join("baselines"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
-        .path();
-    std::fs::remove_file(p).unwrap();
+        .path()
+}
+#[test]
+fn split_refuses_when_a_jt9_baseline_is_missing() {
+    let d = tempfile::tempdir().unwrap();
+    let m = fixture(d.path());
+    std::fs::remove_file(one_baseline(d.path())).unwrap();
     let out = run(d.path(), &m, &[]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("jt9 baseline"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("jt9 baseline missing"), "{stderr}");
+    assert!(!d.path().join("split.json").exists());
+}
+#[test]
+fn split_refuses_a_jt9_baseline_one_schema_behind() {
+    let d = tempfile::tempdir().unwrap();
+    let m = fixture(d.path());
+    let p = one_baseline(d.path());
+    let mut cache: BaselineCache = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    cache.schema_version = BaselineCache::CURRENT_SCHEMA_VERSION - 1;
+    std::fs::write(&p, serde_json::to_string(&cache).unwrap()).unwrap();
+    let out = run(d.path(), &m, &[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("schema/hash mismatch"), "{stderr}");
     assert!(!d.path().join("split.json").exists());
 }
 #[test]
