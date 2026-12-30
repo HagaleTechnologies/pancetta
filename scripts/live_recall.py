@@ -85,18 +85,32 @@ class UsageError(Exception):
 # jt9 output parsing and text normalisation
 # ---------------------------------------------------------------------------
 
-# `HHMMSS SNR DT FREQ ~  MESSAGE [annotations]`; `~` marks FT8.
+# `HHMMSS SNR DT FREQ ~  MESSAGE [? aN]`; `~` marks FT8. jt9's annotations are
+# a trailing `aN` (a-priori decode) and, before it, an optional low-confidence
+# `?`; a `?` with no `aN` after it is message text (PAN-675).
 DECODE_LINE = re.compile(r"^\s*(\d{4,6})\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+~\s+(.*?)\s*$")
-ANNOTATION = re.compile(r"^(\?|a\d)$")
+AP_TOKEN = re.compile(r"^a\d$")
 HASH_RENDERING = re.compile(r"<[^<>]*>")
 
 
 def split_annotations(message: str) -> Tuple[str, List[str]]:
-    """Move trailing `?` and `a<digit>` tokens out of a jt9 message."""
+    """Move jt9's trailing `aN` token, and a `?` directly before it, out of a jt9 message.
+
+    jt9 writes `?` only on an a-priori decode, with `aN` (WSJT-X `ft8_decoded`,
+    `if(nap.ne.0)`), so a free-text `?` with no `aN` stays. Same rule as
+    `pancetta-research`'s `split_jt9_annotations` (PAN-607).
+    """
     tokens = message.split()
     annotations: List[str] = []
-    while len(tokens) > 1 and ANNOTATION.match(tokens[-1]):
-        annotations.insert(0, tokens.pop())
+    if len(tokens) > 1 and AP_TOKEN.match(tokens[-1]):
+        ap = tokens.pop()
+        if tokens[-1] == "?":
+            tokens.pop()
+            annotations.append("?")
+        elif len(tokens[-1]) > 1 and tokens[-1].endswith("?"):
+            tokens[-1] = tokens[-1][:-1]
+            annotations.append("?")
+        annotations.append(ap)
     return " ".join(tokens), annotations
 
 
@@ -123,7 +137,7 @@ def parse_jt9_output(text: str) -> List[dict]:
 
 
 def normalise(text: str) -> str:
-    """Collapse whitespace, drop jt9 annotations, map every `<...>` hash rendering to `<...>`."""
+    """Collapse whitespace, drop jt9's `aN` and its `?`, map every `<...>` hash rendering to `<...>`."""
     message, _ = split_annotations(text)
     return HASH_RENDERING.sub("<...>", message)
 
