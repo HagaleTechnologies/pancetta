@@ -1,7 +1,7 @@
 //! baseline_parallel — generate jt9 baselines for a manifest in parallel.
 //!
 //! Same on-disk format as `pancetta-research --bin baseline`. Skips WAVs
-//! whose sha256 already has a cached baseline at
+//! whose sha256 already has a current (schema 2) cached baseline at
 //! `research/baselines/ft8/<sha>.json`. Runs N worker threads (default 6;
 //! jt9 itself is single-threaded so this scales linearly to core count).
 //!
@@ -16,51 +16,13 @@
 
 use anyhow::Context;
 use pancetta_research::curated::load_curated_corpus;
-use serde::Serialize;
+use pancetta_research::{jt9_output, BaselineCache, BaselineDecode, Mode};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-
-#[derive(Clone, Debug, Serialize)]
-struct BaselineDecode {
-    message: String,
-    freq_hz: f64,
-    dt_s: f64,
-    snr_db: f64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct BaselineCache {
-    schema_version: u32,
-    wav_path: String,
-    wav_sha256: String,
-    decoder_identity: String,
-    decodes: Vec<BaselineDecode>,
-    elapsed_seconds: f64,
-}
-
-fn parse_jt9_line(line: &str) -> Option<BaselineDecode> {
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 6 {
-        return None;
-    }
-    let snr: f64 = parts[1].parse().ok()?;
-    let dt: f64 = parts[2].parse().ok()?;
-    let freq: f64 = parts[3].parse().ok()?;
-    if parts[4] != "~" {
-        return None;
-    }
-    let message = parts[5..].join(" ");
-    Some(BaselineDecode {
-        message,
-        freq_hz: freq,
-        dt_s: dt,
-        snr_db: snr,
-    })
-}
 
 fn sha256_file(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path)?;
@@ -88,7 +50,7 @@ fn run_jt9(jt9_path: &Path, wav: &Path) -> anyhow::Result<(Vec<BaselineDecode>, 
         );
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let decodes = stdout.lines().filter_map(parse_jt9_line).collect();
+    let decodes = jt9_output::parse_jt9_stdout(&stdout, Mode::Ft8);
     Ok((decodes, elapsed))
 }
 
@@ -106,12 +68,12 @@ fn process_one(
     let out = workspace
         .join("research/baselines/ft8")
         .join(format!("{sha}.json"));
-    if out.exists() {
+    if BaselineCache::is_current(&out) {
         return Ok((false, 0)); // skipped
     }
     let (decodes, elapsed) = run_jt9(jt9_path, wav)?;
     let cache = BaselineCache {
-        schema_version: 1,
+        schema_version: BaselineCache::CURRENT_SCHEMA_VERSION,
         wav_path: wav
             .strip_prefix(workspace)
             .unwrap_or(wav)

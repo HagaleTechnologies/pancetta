@@ -168,6 +168,12 @@ pub struct TierResult {
     pub truth_decodes_total: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truth_decodes_recovered: Option<u32>,
+    /// jt9 truths carrying AP or low-confidence annotation tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truths_with_annotations: Option<u32>,
+    /// Annotated jt9 truths recovered by message text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotated_truths_recovered: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decode_rate: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -666,3 +672,7 @@ mod tests {
         assert!((d.mean_seconds - 3.0).abs() < 1e-9);
     }
 }
+
+#[cfg(test)]
+#[path = "scorecard/tests/annotation_count_tests.rs"]
+mod annotation_count_tests;
