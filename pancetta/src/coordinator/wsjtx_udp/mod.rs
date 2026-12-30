@@ -937,7 +937,8 @@ pub(crate) struct StoredKey {
 /// OUT table). Pure — no atomics, no I/O, `mode` passed in explicitly — so
 /// field mapping is exhaustively unit-tested without a running component.
 ///
-/// FT4 uses the published "+" glyph; FT2 has no supported UDP glyph.
+/// FT8 DeltaTime uses WSJT-X's scale. FT4 uses the published "+" glyph;
+/// FT2 has no supported UDP glyph.
 pub(crate) fn decode_to_msg(
     d: &pancetta_ft8::DecodedMessage,
     mode: pancetta_config::OperatingMode,
@@ -951,7 +952,10 @@ pub(crate) fn decode_to_msg(
         new: true,
         time_ms: time_ms_since_midnight_utc(d.timestamp),
         snr: d.snr_db.round() as i32,
-        delta_time: d.time_offset,
+        delta_time: crate::coordinator::wsjtx_dt::wsjtx_scale_dt_s(
+            d,
+            crate::coordinator::protocol_from_mode(mode),
+        ),
         delta_freq: d.frequency_offset as u32,
         mode: glyph.to_string(),
         message: d.text.clone(),
@@ -1909,7 +1913,8 @@ mod decode_tests {
 
     #[test]
     fn ft8_mode_emits_decode_with_tilde_glyph_and_text() {
-        let d = decoded(-5.0, 1302.0, 0.2, "CQ K1ABC FN42", known_timestamp());
+        let mut d = decoded(-5.0, 1302.0, 0.7, "CQ K1ABC FN42", known_timestamp());
+        d.stamp_decode_origin(0);
         let out = decode_to_msg(&d, OperatingMode::Ft8).expect("FT8 mode must emit a Decode");
         let OutMsg::Decode {
             new,
@@ -1929,7 +1934,7 @@ mod decode_tests {
             "protocol notes §8: only \"~\" is byte-verified for FT8"
         );
         assert_eq!(message, "CQ K1ABC FN42");
-        assert_eq!(delta_time, 0.2);
+        assert!((delta_time - 0.2).abs() < 1e-9);
         assert!(!low_confidence);
         assert!(!off_air);
     }
@@ -3930,3 +3935,6 @@ mod pan312_component_tests {
 #[cfg(test)]
 #[path = "tests/auto_contact_mark_tests.rs"]
 mod auto_contact_mark_tests;
+#[cfg(test)]
+#[path = "tests/decode_dt_scale_tests.rs"]
+mod decode_dt_scale_tests;

@@ -3829,6 +3829,9 @@ mod window_slot_tests;
 #[cfg(test)]
 #[path = "ft8/tests/decode_history_tap_tests.rs"]
 mod decode_history_tap_tests;
+#[cfg(test)]
+#[path = "ft8/tests/dt_scale_tap_tests.rs"]
+mod dt_scale_tap_tests;
 
 #[cfg(test)]
 #[path = "ft8/tests/compound_partner_seed_tests.rs"]
