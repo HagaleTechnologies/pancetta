@@ -668,11 +668,29 @@ pub(super) async fn interruptible_sleep_or_supersede(
         abort,
         inbox,
         in_flight_items,
-        pivoted_once,
+        WaitPivots {
+            once: &mut pivoted_once.clone(),
+            from: &mut PivotReplaced::new(),
+            absorbed: &mut PivotAbsorbed::new(),
+        },
         remote_tx_arm,
         &pancetta_agent::arm::ArmTime::now,
     )
     .await
+}
+
+/// The worker's pivot bookkeeping, lent to a Step 6/8 wait (PAN-649).
+///
+/// `once` is the pivot tombstone map (`pivoted_once`) the wait classifies
+/// against; `from` holds the frames those pivots replaced (`pivoted_from`).
+/// When the wait drops a pivot's producing request, it does what Step 0-dup
+/// would have done for it: it clears the tombstone and moves the replaced
+/// frame into `absorbed`, which the worker rolls back at the start of its
+/// next pass ([`report_absorbed_pivot_rollbacks`]).
+pub(super) struct WaitPivots<'a> {
+    pub(super) once: &'a mut std::collections::HashMap<String, (String, f64)>,
+    pub(super) from: &'a mut PivotReplaced,
+    pub(super) absorbed: &'a mut PivotAbsorbed,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -682,7 +700,9 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
     abort: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     inbox: &TxInbox,
     in_flight_items: &[crate::message_bus::TransmitRequestItem],
-    pivoted_once: &std::collections::HashMap<String, (String, f64)>,
+    // PAN-649: the pivot tombstones and replaced frames, mutable so a
+    // dropped pivot duplicate is absorbed rather than lost (see `WaitPivots`).
+    mut pivots: WaitPivots<'_>,
     // PAN-92: the in-flight frame's own origin/identity, re-checked against
     // the live arm on every poll tick (below) so an explicit disarm — or the
     // dead-man/heartbeat/TTL/local-kill gates ArmState already enforces —
@@ -714,7 +734,8 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
     // bundle.
     let strip_already_sent_items =
         |message_type: MessageType,
-         in_flight_items: &[crate::message_bus::TransmitRequestItem]|
+         in_flight_items: &[crate::message_bus::TransmitRequestItem],
+         pivots: &mut WaitPivots<'_>|
          -> Option<MessageType> {
             let MessageType::MultiTransmitRequest {
                 items,
@@ -725,22 +746,37 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
             else {
                 return Some(message_type);
             };
-            let filtered: Vec<_> = items
-                .into_iter()
-                .filter(|it| {
-                    let key = it.qso_id.as_deref().map(super::super::active_tx_qso_key);
-                    !in_flight_items.iter().any(|fi| {
-                        fi.qso_id.as_deref().map(super::super::active_tx_qso_key) == key
-                            && fi.message_text == it.message_text
-                            && fi.frequency_offset == it.frequency_offset
-                            // PAN-136 (Codex P2 on PR #456): a same-content item
-                            // re-bound to a different authority was never sent
-                            // under that authority — not "already sent".
-                            && fi.origin == it.origin
-                            && fi.remote_client_key_id == it.remote_client_key_id
-                    })
-                })
-                .collect();
+            let mut filtered: Vec<_> = Vec::with_capacity(items.len());
+            for it in items {
+                let key = it.qso_id.as_deref().map(super::super::active_tx_qso_key);
+                let already_sent = in_flight_items.iter().any(|fi| {
+                    fi.qso_id.as_deref().map(super::super::active_tx_qso_key) == key
+                        && fi.message_text == it.message_text
+                        && fi.frequency_offset == it.frequency_offset
+                        // PAN-136 (Codex P2 on PR #456): a same-content item
+                        // re-bound to a different authority was never sent
+                        // under that authority — not "already sent".
+                        && fi.origin == it.origin
+                        && fi.remote_client_key_id == it.remote_client_key_id
+                });
+                if !already_sent {
+                    filtered.push(it);
+                    continue;
+                }
+                // PAN-649: a stripped item that also matches the tombstone
+                // is a pivot's producing item, as the bundle-arm Step 0-dup
+                // treats it. It will never reach Step 0-dup, so absorb it.
+                if let Some(qso_id) = it.qso_id.as_deref() {
+                    if super::super::is_pivot_duplicate(
+                        Some(qso_id),
+                        &it.message_text,
+                        it.frequency_offset,
+                        pivots.once,
+                    ) {
+                        absorb_pivot_duplicate(qso_id, pivots.once, pivots.from, pivots.absorbed);
+                    }
+                }
+            }
             if filtered.is_empty() {
                 None
             } else {
@@ -762,87 +798,121 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
     // keying the stale in-flight frame for the whole slot. Draining
     // everything currently available before going back to the caller (and
     // ultimately to `sleep()`) closes that window.
-    let check_once =
-        |inbox: &TxInbox, siphoned: &mut Vec<ComponentMessage>| -> Option<SleepOutcome> {
-            loop {
-                if shutdown.load(Ordering::Acquire) {
-                    return Some(SleepOutcome::AbortedByShutdown);
-                }
-                if abort.load(Ordering::Acquire) {
-                    return Some(SleepOutcome::AbortedByOperator);
-                }
-                // PAN-92: re-check the remote-TX arm gate on every tick for a
-                // Remote in-flight frame — a disarm (explicit, dead-man,
-                // heartbeat-lost, TTL-expired, or local-kill) must stop a
-                // transmission ALREADY keyed, not just block the next one.
-                if let Some((arm, client_key_id)) = remote_tx_arm {
-                    if !remote_tx_permitted_for(arm, arm_clock, client_key_id) {
-                        return Some(SleepOutcome::AbortedByDisarm);
-                    }
-                }
-                let Ok(message) = inbox.try_recv() else {
-                    return None;
-                };
-                let is_supersede_candidate = matches!(
-                    message.message_type,
-                    MessageType::TransmitRequest { .. } | MessageType::MultiTransmitRequest { .. }
-                );
-                if is_supersede_candidate {
-                    // The in-flight side's own authorization: `remote_tx_arm`
-                    // being `Some` means the in-flight frame is Remote (with
-                    // this client_key_id); `None` means Local (see this
-                    // function's own param doc above).
-                    let (in_flight_origin, in_flight_remote_client_key_id) = match remote_tx_arm {
-                        Some((_, client_key_id)) => {
-                            (crate::message_bus::TxOrigin::Remote, client_key_id)
-                        }
-                        None => (crate::message_bus::TxOrigin::Local, None),
-                    };
-                    match classify_incoming_during_tx(
-                        &message.message_type,
-                        in_flight_items,
-                        pivoted_once,
-                        in_flight_origin,
-                        in_flight_remote_client_key_id,
-                    ) {
-                        // Silent to Autonomous: the keyed pivoted frame owns the
-                        // QSO's outcome (ownership rule: `report_unaired_frame`,
-                        // PAN-185).
-                        IncomingDuringTx::Drop => {}
-                        // PAN-73 round 2: not a match for any in-flight QSO —
-                        // requeue rather than discard (see IncomingDuringTx::Requeue).
-                        IncomingDuringTx::Requeue => {
-                            if let Some(message_type) =
-                                strip_already_sent_items(message.message_type, in_flight_items)
-                            {
-                                siphoned.push(ComponentMessage {
-                                    message_type,
-                                    ..message
-                                });
-                            }
-                        }
-                        IncomingDuringTx::Supersede { .. } => {
-                            abort.store(true, Ordering::Release);
-                            return Some(SleepOutcome::Superseded(message.message_type));
-                        }
-                    }
-                } else {
-                    // Not a supersede candidate (e.g. TuneRequest). Siphon it so
-                    // it is put back after the sleep instead of being lost.
-                    siphoned.push(message);
+    let check_once = |inbox: &TxInbox,
+                      siphoned: &mut Vec<ComponentMessage>,
+                      pivots: &mut WaitPivots<'_>|
+     -> Option<SleepOutcome> {
+        loop {
+            if shutdown.load(Ordering::Acquire) {
+                return Some(SleepOutcome::AbortedByShutdown);
+            }
+            if abort.load(Ordering::Acquire) {
+                return Some(SleepOutcome::AbortedByOperator);
+            }
+            // PAN-92: re-check the remote-TX arm gate on every tick for a
+            // Remote in-flight frame — a disarm (explicit, dead-man,
+            // heartbeat-lost, TTL-expired, or local-kill) must stop a
+            // transmission ALREADY keyed, not just block the next one.
+            if let Some((arm, client_key_id)) = remote_tx_arm {
+                if !remote_tx_permitted_for(arm, arm_clock, client_key_id) {
+                    return Some(SleepOutcome::AbortedByDisarm);
                 }
             }
-        };
+            let Ok(message) = inbox.try_recv() else {
+                return None;
+            };
+            let is_supersede_candidate = matches!(
+                message.message_type,
+                MessageType::TransmitRequest { .. } | MessageType::MultiTransmitRequest { .. }
+            );
+            if is_supersede_candidate {
+                // The in-flight side's own authorization: `remote_tx_arm`
+                // being `Some` means the in-flight frame is Remote (with
+                // this client_key_id); `None` means Local (see this
+                // function's own param doc above).
+                let (in_flight_origin, in_flight_remote_client_key_id) = match remote_tx_arm {
+                    Some((_, client_key_id)) => {
+                        (crate::message_bus::TxOrigin::Remote, client_key_id)
+                    }
+                    None => (crate::message_bus::TxOrigin::Local, None),
+                };
+                match classify_incoming_during_tx(
+                    &message.message_type,
+                    in_flight_items,
+                    pivots.once,
+                    in_flight_origin,
+                    in_flight_remote_client_key_id,
+                ) {
+                    // Silent to Autonomous: the keyed pivoted frame owns the
+                    // QSO's outcome (ownership rule: `report_unaired_frame`,
+                    // PAN-185).
+                    //
+                    // PAN-649: a dropped request that matches the tombstone
+                    // is the pivot's producing request. It will never reach
+                    // Step 0-dup, the only other place that clears the
+                    // tombstone and rolls back the replaced frame, so do
+                    // that here: clear the tombstone and park the replaced
+                    // frame for the worker's next pass. The wait's poll
+                    // stays synchronous, so no await delays a disarm's
+                    // PTT-off. A drop with no tombstone match (an exact
+                    // in-flight or untracked duplicate) is unchanged.
+                    IncomingDuringTx::Drop => {
+                        if let MessageType::TransmitRequest {
+                            message_text,
+                            frequency_offset,
+                            qso_id: Some(qso_id),
+                            ..
+                        } = &message.message_type
+                        {
+                            if super::super::is_pivot_duplicate(
+                                Some(qso_id),
+                                message_text,
+                                *frequency_offset,
+                                pivots.once,
+                            ) {
+                                absorb_pivot_duplicate(
+                                    qso_id,
+                                    pivots.once,
+                                    pivots.from,
+                                    pivots.absorbed,
+                                );
+                            }
+                        }
+                    }
+                    // PAN-73 round 2: not a match for any in-flight QSO —
+                    // requeue rather than discard (see IncomingDuringTx::Requeue).
+                    IncomingDuringTx::Requeue => {
+                        if let Some(message_type) =
+                            strip_already_sent_items(message.message_type, in_flight_items, pivots)
+                        {
+                            siphoned.push(ComponentMessage {
+                                message_type,
+                                ..message
+                            });
+                        }
+                    }
+                    IncomingDuringTx::Supersede { .. } => {
+                        abort.store(true, Ordering::Release);
+                        return Some(SleepOutcome::Superseded(message.message_type));
+                    }
+                }
+            } else {
+                // Not a supersede candidate (e.g. TuneRequest). Siphon it so
+                // it is put back after the sleep instead of being lost.
+                siphoned.push(message);
+            }
+        }
+    };
 
     let outcome = 'sleep: {
-        if let Some(outcome) = check_once(inbox, &mut siphoned) {
+        if let Some(outcome) = check_once(inbox, &mut siphoned, &mut pivots) {
             break 'sleep outcome;
         }
 
         let chunk = Duration::from_millis(50);
         let deadline = tokio::time::Instant::now() + total;
         while tokio::time::Instant::now() < deadline {
-            if let Some(outcome) = check_once(inbox, &mut siphoned) {
+            if let Some(outcome) = check_once(inbox, &mut siphoned, &mut pivots) {
                 break 'sleep outcome;
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -1573,10 +1643,16 @@ impl super::super::ApplicationCoordinator {
                 let mut pivoted_once: std::collections::HashMap<String, (String, f64)> =
                     std::collections::HashMap::new();
                 // PAN-75: the text and payload each tombstoned pivot replaced.
-                // Written with every `pivoted_once` insert and read only on a
+                // Written with every `pivoted_once` insert and read on a
                 // Step 0-dup hit, so entries left behind when a tombstone is
-                // cleared are inert.
+                // cleared are inert. A Step 6/8 wait that drops a pivot's
+                // producing request also moves its entry out (PAN-649).
                 let mut pivoted_from = PivotReplaced::new();
+                // PAN-649: replaced frames a Step 6/8 wait parked when it
+                // dropped a pivot's producing request. Rolled back at the top
+                // of the next `'worker` iteration or `'key_and_send` pass, so
+                // the rollback follows the in-flight frame's own report.
+                let mut pivot_absorbed = PivotAbsorbed::new();
 
                 // One live read of the supersede bundle cap (PAN-76 Fox raise),
                 // evaluated at each mid-TX supersede call.
@@ -1599,6 +1675,9 @@ impl super::super::ApplicationCoordinator {
                     // (A mid-TX supersede sets this flag too; the 'key_and_send
                     // retry re-clears it before re-keying — see Steps 6/8.)
                     abort_current_tx.store(false, Ordering::Release);
+                    // PAN-649: the previous frame has settled; roll back what
+                    // its pivot replaced if a wait absorbed the producing request.
+                    report_absorbed_pivot_rollbacks(&message_bus, &mut pivot_absorbed).await;
 
                     // Re-check the live mode atomic every cycle. Encoder
                     // construction is cheap (no per-request TX happens more
@@ -1940,7 +2019,8 @@ impl super::super::ApplicationCoordinator {
                                     // (e.g. a keep-call rearm) is never wrongly suppressed.
                                     // Autonomous hears nothing: the pivoted frame keyed and
                                     // reported (ownership rule: `report_unaired_frame`,
-                                    // PAN-185).
+                                    // PAN-185). A request a Step 6/8 wait dropped never
+                                    // gets here: the wait absorbs it instead (PAN-649).
                                     if super::super::is_pivot_duplicate(
                                         qso_id.as_deref(),
                                         &message_text,
@@ -2184,6 +2264,13 @@ impl super::super::ApplicationCoordinator {
                                     // inside the body now targets 'worker explicitly, since
                                     // 'key_and_send is the innermost loop.
                                     'key_and_send: loop {
+                                        // PAN-649: a supersede re-key's parked pivot rollback
+                                        // goes out before the re-keyed frame waits for its slot.
+                                        report_absorbed_pivot_rollbacks(
+                                            &message_bus,
+                                            &mut pivot_absorbed,
+                                        )
+                                        .await;
                                         // --- Step 1: Encode + modulate up front ---
                                         // Do this BEFORE any timing-critical work so encoding
                                         // latency can't push us past the slot boundary.
@@ -3609,7 +3696,11 @@ impl super::super::ApplicationCoordinator {
                                                         .clone(),
                                                 },
                                             ),
-                                            &pivoted_once,
+                                            WaitPivots {
+                                                once: &mut pivoted_once,
+                                                from: &mut pivoted_from,
+                                                absorbed: &mut pivot_absorbed,
+                                            },
                                             remote_arm_gate(
                                                 origin,
                                                 &remote_tx_arm,
@@ -4100,7 +4191,11 @@ impl super::super::ApplicationCoordinator {
                                                         .clone(),
                                                 },
                                             ),
-                                            &pivoted_once,
+                                            WaitPivots {
+                                                once: &mut pivoted_once,
+                                                from: &mut pivoted_from,
+                                                absorbed: &mut pivot_absorbed,
+                                            },
                                             remote_arm_gate(
                                                 origin,
                                                 &remote_tx_arm,
@@ -6877,7 +6972,11 @@ impl super::super::ApplicationCoordinator {
                                         // not just the first -- a fresher message for the
                                         // bundle's 2nd+ QSO must match here too.
                                         &items,
-                                        &pivoted_once,
+                                        WaitPivots {
+                                            once: &mut pivoted_once,
+                                            from: &mut pivoted_from,
+                                            absorbed: &mut pivot_absorbed,
+                                        },
                                         remote_arm_gate(
                                             origin,
                                             &remote_tx_arm,
@@ -7162,7 +7261,11 @@ impl super::super::ApplicationCoordinator {
                                         // not just the first -- a fresher message for the
                                         // bundle's 2nd+ QSO must match here too.
                                         &items,
-                                        &pivoted_once,
+                                        WaitPivots {
+                                            once: &mut pivoted_once,
+                                            from: &mut pivoted_from,
+                                            absorbed: &mut pivot_absorbed,
+                                        },
                                         remote_arm_gate(
                                             origin,
                                             &remote_tx_arm,

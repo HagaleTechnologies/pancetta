@@ -398,22 +398,23 @@ sync candidates ranked by sync score
         |       ap-retry (PAN-592); on FT4 S1-floor is coarse only
         v
   S1-sweep   -- FT4 only (PAN-591): each failed floor candidate's
-        |       follow-up (budgeted FFT sweep, then the AP retry),
+        |       budgeted FFT sweep,
         |       best-first -- clear of every coarse decode before next
         |       to one, then by sync score -- dispatched in that order
         v
   S2-rest    -- remaining candidates, gated by DecodeBudget.has_time()
         |       (skipped once the budget is exhausted)
         v
-  ap-retry   -- FT8 only (PAN-592): a-priori (AP1/AP2/AP3/AP4) retries
+  ap-retry   -- FT8 and FT4 (PAN-592, PAN-600): a-priori (AP1/AP2/AP3/AP4) retries
         |       for candidates whose ordinary attempt failed, gated per
         |       candidate, per frequency trial and per BP run. Candidates
         |       within 31.25 Hz of the QSO partner go first. Rows
         |       ("ap-retry", wall ms, decodes, skipped) and
         |       ("ap-retry-work", worker ms, candidates, BP runs). Eco
         |       (1 ms) has no budget left here, so it runs no AP retries.
-        |       FT4/FT2 keep the AP retry, unbudgeted, inside the
-        |       candidate attempt (FT4 floor: in the S1-sweep follow-up)
+        |       FT2 keeps the AP retry unbudgeted inside the candidate attempt.
+        |       On a busy FT4 slot at Standard, S1-sweep and S2-rest
+        |       can spend the budget before ap-retry starts (PAN-600)
         v
   S3         -- BP escalation ladder: candidates that fail LDPC at a
         |       floor iteration count get a continued (not restarted)

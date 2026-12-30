@@ -117,7 +117,7 @@ pub fn preflight_curated_corpus(
                     Ok(cache) => {
                         if cache.schema_version != BaselineCache::CURRENT_SCHEMA_VERSION {
                             missing.push(format!(
-                                "baseline cache schema_version {} != {} (expected): {}",
+                                "baseline cache schema_version {} != {} (expected): {}; rerun baseline for this tier to rebuild it",
                                 cache.schema_version,
                                 BaselineCache::CURRENT_SCHEMA_VERSION,
                                 baseline.display()
@@ -242,3 +242,7 @@ mod tests {
         assert!(error.contains("wav_sha256 mismatch"));
     }
 }
+
+#[cfg(test)]
+#[path = "curated/tests/stale_baseline_tests.rs"]
+mod stale_baseline_tests;

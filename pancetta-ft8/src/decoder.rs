@@ -4397,7 +4397,7 @@ impl Ft8Decoder {
             // after the parallel candidate work joins below.
             let fft_fallback_stats = FftFallbackStats::default();
             // PAN-592: fresh per-pass AP-retry accumulator, drained into the
-            // `ap-retry` and `ap-retry-work` rows after the FT8 `ap-retry`
+            // `ap-retry` and `ap-retry-work` rows after the FT8/FT4 `ap-retry`
             // stage joins.
             let ap_retry_stats = ApRetryStats::default();
             let ctx = DecodeContext {
@@ -4634,7 +4634,7 @@ impl Ft8Decoder {
                     high
                 }
             }
-            // PAN-592: FT8 defers the AP retry to the `ap-retry` stage.
+            // PAN-592/PAN-600: FT8 and FT4 defer AP retries to `ap-retry`.
             let defer_ap_retry = ap_retry_deferred(&ctx);
             let decode_candidate_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
@@ -4690,10 +4690,8 @@ impl Ft8Decoder {
                         AttemptPart::CoarseOnly,
                     )
                 };
-            // ...and the rest of it for "S1-sweep": the budgeted sweep, then
-            // the AP retry, exactly as `decode_candidate_op` runs them after
-            // a failed coarse attempt (the Bessel retry is FT8-only, see
-            // `floor_follow_up_deferred`).
+            // ...and the budgeted sweep for "S1-sweep" after a failed
+            // coarse attempt. PAN-600 defers its AP retry to `ap-retry`.
             let follow_up_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
                     LdpcDecoder,
@@ -4718,7 +4716,13 @@ impl Ft8Decoder {
                                 AttemptPart::FollowUpOnly,
                             )
                         },
-                        || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
+                        || {
+                            if defer_ap_retry {
+                                None
+                            } else {
+                                par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass)
+                            }
+                        },
                     )
                 };
 
@@ -4759,7 +4763,7 @@ impl Ft8Decoder {
             // PAN-591 (FT4 only, `floor_follow_up_deferred`): S1-floor
             // runs every floor candidate's coarse attempt alone, and a new
             // "S1-sweep" stage then runs the rest of each failed floor
-            // candidate's attempt (the budgeted sweep, then the AP retry)
+            // candidate's budgeted sweep (AP retries move to `ap-retry`)
             // best-first (`follow_up_order`, dispatched by
             // `claim_in_order`), so a finite budget is spent on every
             // coarse attempt before any sweep and on the likeliest sweeps
@@ -4789,10 +4793,9 @@ impl Ft8Decoder {
 
             // PAN-591 "S1-sweep" (FT4 only): every failed floor candidate
             // gets its follow-up, even after the budget is spent — the
-            // sweep then refuses at its entry check (one clock read) and
-            // the AP retry runs as it always has. Row: (wall ms, decodes
-            // the follow-ups recovered, sweeps refused or cut short during
-            // the stage). `drain()` only reads, so the refusal count is a
+            // sweep then refuses at its entry check (one clock read). Row:
+            // (wall ms, decodes the sweeps recovered, sweeps refused or
+            // cut short during the stage). `drain()` only reads, so the refusal count is a
             // before/after difference; each refusal already marks the pass
             // exhausted through the `fft-fallback` drain below.
             if defer_follow_up {
@@ -4820,9 +4823,9 @@ impl Ft8Decoder {
                     refused,
                 ));
                 // S1-sweep is part of FT4's unconditional floor prefix (every
-                // failed floor candidate gets its follow-up, and the AP retry
-                // is unbudgeted), so the next pass's gate and the subtraction
-                // headroom must price it in, as FT8's whole-attempt floor is.
+                // failed floor candidate gets its sweep), so the next pass's
+                // gate and subtraction headroom must price it in, as FT8's
+                // whole-attempt floor is.
                 // No-op under an unlimited budget.
                 pass_floor_cost = pass_floor_cost.max(pass_start.elapsed());
             }
@@ -4894,9 +4897,8 @@ impl Ft8Decoder {
                     (results, attempted)
                 };
 
-            // PAN-592: the FT8 `ap-retry` stage. The a-priori retries that
-            // FT4 and FT2 still run inside each candidate's attempt run here
-            // instead, after the ordinary attempts, and only while the
+            // PAN-592/PAN-600: FT8 and FT4 defer a-priori retries here,
+            // after the ordinary attempts, and only while the
             // budget lasts: checked before each candidate here, and before
             // each frequency trial and each BP run inside
             // `par_try_ap_decode`. Candidates near the QSO partner go first.
@@ -10558,11 +10560,10 @@ impl FftFallbackStats {
 
 /// PAN-592: per-pass telemetry accumulator for the a-priori (AP) retries
 /// (`par_try_ap_decode`). Shared by every candidate context of one decode
-/// pass through [`DecodeContext::ap_retry_stats`], then drained by the FT8
-/// stage driver into the `ap-retry` and `ap-retry-work` rows after the
-/// `ap-retry` stage joins. FT4 and FT2 run their AP retries inside the
-/// candidate attempt and never drain it. Relaxed ordering throughout: these
-/// are counters, never synchronization.
+/// pass through [`DecodeContext::ap_retry_stats`], then drained by the
+/// FT8 and FT4 stage driver into the `ap-retry` and `ap-retry-work` rows
+/// after the `ap-retry` stage joins. FT2 keeps its in-attempt retry.
+/// Relaxed ordering throughout: these are counters, never synchronization.
 #[derive(Debug, Default)]
 struct ApRetryStats {
     /// Summed worker nanoseconds inside `par_try_ap_decode` (a CPU-time
@@ -10602,15 +10603,19 @@ impl ApRetryStats {
     }
 }
 
-/// PAN-592: true when this pass defers the AP retries into the budgeted
-/// `ap-retry` stage. FT8 only; FT4 and FT2 keep the AP retry inside the
-/// candidate attempt with no budget check (I22).
+/// PAN-592/PAN-600: true when this pass defers AP retries into the
+/// budgeted `ap-retry` stage: FT8 since PAN-592, FT4 since PAN-600.
+/// FT2 keeps the in-attempt retry without a budget check.
 fn ap_retry_deferred(ctx: &DecodeContext) -> bool {
-    matches!(ctx.protocol_params.protocol, crate::Protocol::Ft8)
+    match ctx.protocol_params.protocol {
+        crate::Protocol::Ft8 | crate::Protocol::Ft4 => true,
+        #[cfg(feature = "ft2")]
+        crate::Protocol::Ft2 => false,
+    }
 }
 
 /// PAN-592: the one AP-retry eligibility rule, shared by the in-attempt
-/// path (`decode_candidate_with_bessel_fallback`) and the FT8 `ap-retry`
+/// path (`decode_candidate_with_bessel_fallback`) and the FT8/FT4 `ap-retry`
 /// stage so the two cannot drift.
 fn ap_retry_eligible(ctx: &DecodeContext, candidate: &CostasCandidate) -> bool {
     ctx.ap_active && candidate.sync_score >= 3.0
@@ -11189,8 +11194,8 @@ fn escalation_instrument(parity_errors: usize, ok: bool) {
 
 /// Try the existing AP0 path first, then one candidate-local Bessel AP0 retry.
 /// The AP closure retains its original ordering and eligibility gates. On
-/// FT8 the production AP closure is a no-op: PAN-592 moved the AP retry
-/// into the budget-gated `ap-retry` stage after `S2-rest`.
+/// FT8 and FT4 the production AP closure is a no-op: PAN-592/PAN-600
+/// moved the AP retry into the budget-gated `ap-retry` stage after `S2-rest`.
 fn decode_candidate_with_bessel_fallback<T>(
     ctx: &DecodeContext,
     candidate: &CostasCandidate,
@@ -11218,9 +11223,9 @@ fn decode_candidate_with_bessel_fallback<T>(
         }
     }
     // The pre-existing AP path only admits candidates with sufficient sync.
-    // PAN-592: on FT8 the caller's `ap` closure returns `None`; the AP
-    // retry runs later in the budgeted `ap-retry` stage instead, so it is
-    // not part of the unconditional `S1-floor` work.
+    // PAN-592/PAN-600: on FT8 and FT4 the caller's `ap` closure
+    // returns `None`; the AP retry runs later in the budgeted
+    // `ap-retry` stage instead, so it is not part of the unconditional `S1-floor` work.
     if ap_retry_eligible(ctx, candidate) {
         ap()
     } else {
@@ -12476,11 +12481,11 @@ fn order_and_cap_content_hypotheses(
 
 /// Try AP-enhanced decoding for a single candidate (parallel-safe).
 ///
-/// PAN-592: on FT8 ([`ap_retry_deferred`]) every frequency trial and every
+/// PAN-592/PAN-600: on FT8 and FT4 ([`ap_retry_deferred`]) every trial and every
 /// hypothesis that calls an AP helper is admitted only while the budget has
 /// time (or the [`DecodeContext::ap_retry_admission`] seam says so); a
-/// refusal ends this candidate's retry and counts it once as skipped. FT4
-/// and FT2 admit everything, as before. Candidates, decodes, skips and
+/// refusal ends this candidate's retry and counts it once as skipped. FT2
+/// admits everything, as before. Candidates, decodes, skips and
 /// worker time go to [`DecodeContext::ap_retry_stats`]; BP runs are counted
 /// at the AP helpers' `decode_soft` calls.
 fn par_try_ap_decode(

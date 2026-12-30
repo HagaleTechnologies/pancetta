@@ -18,9 +18,9 @@ use pancetta_research::scorecard::{
     TierResult, TtfdDistribution, WindowTimingSummary,
 };
 use pancetta_research::truth::{FixtureCategory, FixtureTruth};
-use pancetta_research::Mode;
+use pancetta_research::{BaselineCache, Mode};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[derive(Debug)]
@@ -1941,6 +1941,30 @@ fn run_synth_pair_tier(
     })
 }
 
+/// A baseline truth and whether jt9 marked it with an AP annotation.
+struct Truth {
+    message: String,
+    annotated: bool,
+}
+
+fn read_baseline_truth(path: &Path) -> anyhow::Result<Vec<Truth>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let cache: BaselineCache = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    anyhow::ensure!(cache.schema_version == BaselineCache::CURRENT_SCHEMA_VERSION,
+        "baseline cache schema_version {} != {} (expected): {}; rerun baseline for this tier to rebuild it",
+        cache.schema_version, BaselineCache::CURRENT_SCHEMA_VERSION, path.display());
+    Ok(cache
+        .decodes
+        .into_iter()
+        .map(|d| Truth {
+            message: d.message,
+            annotated: !d.annotations.is_empty(),
+        })
+        .collect())
+}
+
 /// Chronological-replay tier (2026-06-01) — processes WAVs in
 /// `slot_index` order from a [`pancetta_research::chrono_replay::ChronoReplayManifest`].
 ///
@@ -1973,6 +1997,8 @@ fn run_chrono_replay_tier(
     }
     let mut truth_decodes_total = 0u32;
     let mut truth_recovered = 0u32;
+    let mut annotated_total = 0u32;
+    let mut annotated_recovered = 0u32;
     let mut novel_decodes = 0u32;
     // Task W0.3: see the identical counters in `run_curated_tier` — same
     // report-only semantics.
@@ -2000,24 +2026,10 @@ fn run_chrono_replay_tier(
         let baseline_path = workspace
             .join("research/baselines/ft8")
             .join(format!("{}.json", entry.wav_sha256));
-        let baseline_decodes: Vec<String> = if baseline_path.exists() {
-            let s = std::fs::read_to_string(&baseline_path)?;
-            let cache: serde_json::Value = serde_json::from_str(&s)?;
-            cache
-                .get("decodes")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|d| d.get("message").and_then(|m| m.as_str()))
-                        .map(|s| s.to_string())
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let baseline_decodes = read_baseline_truth(&baseline_path)?;
         wsjtx_total += baseline_decodes.len() as u32;
         truth_decodes_total += baseline_decodes.len() as u32;
+        annotated_total += baseline_decodes.iter().filter(|t| t.annotated).count() as u32;
 
         let mut our_decodes = decoder
             .decode_wav(&entry.wav_path)
@@ -2039,9 +2051,12 @@ fn run_chrono_replay_tier(
         for truth_msg in &baseline_decodes {
             if our_decodes
                 .iter()
-                .any(|d| d.message.trim() == truth_msg.trim())
+                .any(|d| d.message.trim() == truth_msg.message.trim())
             {
                 recovered_here += 1;
+                if truth_msg.annotated {
+                    annotated_recovered += 1;
+                }
             }
         }
         truth_recovered += recovered_here;
@@ -2050,7 +2065,7 @@ fn run_chrono_replay_tier(
         for ours in &our_decodes {
             if !baseline_decodes
                 .iter()
-                .any(|t| t.trim() == ours.message.trim())
+                .any(|t| t.message.trim() == ours.message.trim())
             {
                 novel_decodes += 1;
                 novel_here += 1;
@@ -2149,10 +2164,13 @@ fn run_chrono_replay_tier(
         );
     }
 
+    eprintln!("chrono-replay tier: {annotated_total} of {truth_decodes_total} jt9 truths carry annotations (? or aN), {annotated_recovered} of them recovered");
     Ok(TierResult {
         wavs_processed: total,
         truth_decodes_total: Some(truth_decodes_total),
         truth_decodes_recovered: Some(truth_recovered),
+        truths_with_annotations: Some(annotated_total),
+        annotated_truths_recovered: Some(annotated_recovered),
         decode_rate: Some(decode_rate),
         novel_decodes: Some(novel_decodes),
         novels_verified: novel_classifier.map(|_| novels_verified),
@@ -2187,6 +2205,8 @@ fn run_curated_tier(
     }
     let mut truth_decodes_total = 0u32;
     let mut truth_recovered = 0u32;
+    let mut annotated_total = 0u32;
+    let mut annotated_recovered = 0u32;
     let mut novel_decodes = 0u32;
     // Task W0.3: report-only classification of novel decodes (does NOT
     // filter/drop anything — see `novel_classifier` doc at the call site
@@ -2207,25 +2227,10 @@ fn run_curated_tier(
         let baseline_path = workspace
             .join("research/baselines/ft8")
             .join(format!("{}.json", entry.wav_sha256));
-        let baseline_decodes: Vec<String> = if baseline_path.exists() {
-            let s = std::fs::read_to_string(&baseline_path)?;
-            let cache: serde_json::Value = serde_json::from_str(&s)?;
-            cache
-                .get("decodes")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|d| d.get("message").and_then(|m| m.as_str()))
-                        .map(|s| s.to_string())
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            // No baseline cached — treat as 0 truth decodes for this WAV.
-            Vec::new()
-        };
+        let baseline_decodes = read_baseline_truth(&baseline_path)?;
         wsjtx_total += baseline_decodes.len() as u32;
         truth_decodes_total += baseline_decodes.len() as u32;
+        annotated_total += baseline_decodes.iter().filter(|t| t.annotated).count() as u32;
 
         let mut our_decodes = decoder
             .decode_wav(&entry.wav_path)
@@ -2249,9 +2254,12 @@ fn run_curated_tier(
         for truth_msg in &baseline_decodes {
             if our_decodes
                 .iter()
-                .any(|d| d.message.trim() == truth_msg.trim())
+                .any(|d| d.message.trim() == truth_msg.message.trim())
             {
                 recovered_here += 1;
+                if truth_msg.annotated {
+                    annotated_recovered += 1;
+                }
             }
         }
         truth_recovered += recovered_here;
@@ -2261,7 +2269,7 @@ fn run_curated_tier(
         for ours in &our_decodes {
             if !baseline_decodes
                 .iter()
-                .any(|t| t.trim() == ours.message.trim())
+                .any(|t| t.message.trim() == ours.message.trim())
             {
                 novel_decodes += 1;
                 novel_here += 1;
@@ -2324,10 +2332,13 @@ fn run_curated_tier(
         );
     }
 
+    eprintln!("curated tier: {annotated_total} of {truth_decodes_total} jt9 truths carry annotations (? or aN), {annotated_recovered} of them recovered");
     Ok(TierResult {
         wavs_processed: total,
         truth_decodes_total: Some(truth_decodes_total),
         truth_decodes_recovered: Some(truth_recovered),
+        truths_with_annotations: Some(annotated_total),
+        annotated_truths_recovered: Some(annotated_recovered),
         decode_rate: Some(decode_rate),
         novel_decodes: Some(novel_decodes),
         novels_verified: novel_classifier.map(|_| novels_verified),
@@ -3950,8 +3961,8 @@ mod novel_classification_tests {
 
     /// A decoder stub that returns canned decodes keyed by the WAV's file
     /// name, ignoring actual file content — no real audio needed.
-    struct StubDecoder {
-        responses: HashMap<String, Vec<Decode>>,
+    pub(super) struct StubDecoder {
+        pub(super) responses: HashMap<String, Vec<Decode>>,
     }
 
     impl DecoderUnderTest for StubDecoder {
@@ -3973,7 +3984,7 @@ mod novel_classification_tests {
         }
     }
 
-    fn decode(message: &str) -> Decode {
+    pub(super) fn decode(message: &str) -> Decode {
         Decode {
             message: message.to_string(),
             freq_hz: 1500.0,
@@ -4038,6 +4049,7 @@ mod novel_classification_tests {
                 .iter()
                 .map(|m| BaselineDecode {
                     message: m.to_string(),
+                    annotations: Vec::new(),
                     freq_hz: 1500.0,
                     dt_s: 0.0,
                     snr_db: -10.0,
@@ -4218,3 +4230,7 @@ mod pan160_flag_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "eval/tests/annotated_truth_tests.rs"]
+mod annotated_truth_tests;

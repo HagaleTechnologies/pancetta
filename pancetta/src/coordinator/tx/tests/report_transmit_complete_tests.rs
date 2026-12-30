@@ -402,6 +402,74 @@ async fn pivot_duplicate_drop_rolls_back_the_replaced_frame() {
     assert!(qso.try_recv().is_err());
 }
 
+/// PAN-649: the absorbed-pivot flush rolls back each frame a pivot replaced
+/// whose producing request a Step 6/8 wait dropped, once, in parking order,
+/// with Autonomous withheld (the pivoted frame owns the QSO's outcome).
+#[tokio::test]
+async fn absorbed_pivot_rollbacks_report_each_replaced_frame_once() {
+    let bus = MessageBus::new(16).unwrap();
+    let (_, autonomous) = bus.create_channel(ComponentId::Autonomous).await.unwrap();
+    let (_, qso) = bus.create_channel(ComponentId::Qso).await.unwrap();
+    let payload_1 = pancetta_qso::UnsentAttemptPayload {
+        frequency_hz: 1500.0,
+        remote_binding: Some((false, None)),
+    };
+    let payload_2 = pancetta_qso::UnsentAttemptPayload {
+        frequency_hz: 2200.0,
+        remote_binding: Some((false, None)),
+    };
+    let mut absorbed: PivotAbsorbed = vec![
+        (
+            "q1".to_string(),
+            (
+                "K1ABC W9XYZ -10".to_string(),
+                payload_1.clone(),
+                Some(pancetta_qso::TxAttemptId(7)),
+            ),
+        ),
+        (
+            "q2".to_string(),
+            (
+                "N0CALL W9XYZ R-12".to_string(),
+                payload_2.clone(),
+                Some(pancetta_qso::TxAttemptId(9)),
+            ),
+        ),
+    ];
+
+    report_absorbed_pivot_rollbacks(&bus, &mut absorbed).await;
+
+    assert!(absorbed.is_empty(), "the flush drains the parked list");
+    assert!(matches!(
+        qso.try_recv().unwrap().message_type,
+        MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
+            attempt_id: Some(pancetta_qso::TxAttemptId(7)),
+            ref qso_id,
+            ref message_text,
+            replaced: Some(ref payload),
+        }) if qso_id == "q1" && message_text == "K1ABC W9XYZ -10" && *payload == payload_1
+    ));
+    assert!(matches!(
+        qso.try_recv().unwrap().message_type,
+        MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
+            attempt_id: Some(pancetta_qso::TxAttemptId(9)),
+            ref qso_id,
+            ref message_text,
+            replaced: Some(ref payload),
+        }) if qso_id == "q2" && message_text == "N0CALL W9XYZ R-12" && *payload == payload_2
+    ));
+    assert!(qso.try_recv().is_err(), "one rollback per parked frame");
+    assert!(
+        autonomous.try_recv().is_err(),
+        "Autonomous is withheld: the pivoted frame owns the outcome"
+    );
+
+    // A second flush finds nothing parked and sends nothing.
+    report_absorbed_pivot_rollbacks(&bus, &mut absorbed).await;
+    assert!(qso.try_recv().is_err());
+    assert!(autonomous.try_recv().is_err());
+}
+
 /// A refused bundle clears only its own pivots' tombstones and hands back
 /// each replaced frame once, keyed by QSO (Codex P2 on PR #418).
 #[test]

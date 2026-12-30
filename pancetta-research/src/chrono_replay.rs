@@ -226,12 +226,13 @@ mod pan160_tests {
             .collect::<String>();
         let cache_path = dir.path().join(format!("{sha}.json"));
         let cache = BaselineCache {
-            schema_version: 1,
+            schema_version: BaselineCache::CURRENT_SCHEMA_VERSION,
             wav_path: "sample.wav".into(),
             wav_sha256: sha.clone(),
             decoder_identity: "jt9 test".into(),
             decodes: vec![BaselineDecode {
                 message: "CQ W1AW FN31".into(),
+                annotations: Vec::new(),
                 freq_hz: 1000.,
                 dt_s: 0.3,
                 snr_db: -10.,

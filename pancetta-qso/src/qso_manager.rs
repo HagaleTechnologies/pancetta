@@ -1634,6 +1634,7 @@ const PENDING_COMPLETION_EXPIRY_FLOOR_MS: i64 = 30_000;
 const CONFIRMATION_WAIT_MAX_EXTENSION_SLOTS: i64 = 3;
 
 /// The latest RR73 attempt whose scheduled slot can extend this wait.
+/// An operator re-send of the RR73 takes it over (PAN-684).
 struct ConfirmationRr73 {
     attempt_id: TxAttemptId,
     started_at: UtcTimestamp,
@@ -4763,6 +4764,24 @@ impl QsoManager {
                 remote_client_key_id: progress.metadata.remote_client_key_id.clone(),
             },
         );
+        // PAN-684: an operator re-send of the RR73 during the wait for the 73
+        // takes over the tracked attempt. The wait's start and its current
+        // extension stay until a report for the new attempt updates them.
+        if let (
+            QsoState::WaitingForConfirmation { started_at, .. },
+            MessageType::FinalConfirmation { .. },
+        ) = (&progress.state, &message)
+        {
+            if let Some(entry) = self
+                .confirmation_rr73
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&qso_id)
+                .filter(|entry| entry.started_at == *started_at)
+            {
+                entry.attempt_id = attempt_id;
+            }
+        }
         // PAN-280: a FIX B re-key of a completion still waiting on its 73
         // joins the pending set; whichever of them airs logs the QSO.
         if let Some(pending) = self

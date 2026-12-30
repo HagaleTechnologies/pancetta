@@ -3,7 +3,7 @@
 //! Decodes FT4 (or FT8) slots through the production budgeted entry point
 //! `decode_window_with_ap_scoped_partner_budgeted` at a list of decode
 //! budgets and prints, per budget: mean and p95 native-pass wall time,
-//! native decode count, FFT sweep trials (the `fft-fallback` row), summed
+//! native decode count, `ap_decodes` (native AP-level > 0), FFT sweep trials (the `fft-fallback` row), summed
 //! sweep worker ms, a digest of every `text|snr|freq|dt`, and with
 //! `MERGE_REF=1` the delivered count (reference texts united with native
 //! texts) and how many texts native adds over the reference. The union
@@ -24,9 +24,10 @@
 //!   BUDGETS     comma list of ms; 0 = unlimited (default 1,250,800,0)
 //!   AP          recent-call count; setting it adds my call K1ABC
 //!   TO_MY       1 = synthetic messages addressed to K1ABC (else CQ)
+//!   MY_EVERY    every n-th synthetic message addressed to K1ABC (default 0)
 //!   MERGE_REF   1 = also run the ft8_lib reference decoder and merge
 //!   PRINT_TEXTS 1 = print every native text per slot and budget
-//!   PRINT_STAGES 1 = print every slot's stage rows
+//!   PRINT_STAGES 1 = print native elapsed nanoseconds and stage rows per slot and budget
 //!   CORPUS      directory of WAVs (walked recursively, sorted)
 //!   EVERY_NTH   keep every n-th corpus file (default 1)
 //!
@@ -112,6 +113,7 @@ fn synth_slots(params: &ProtocolParams, slot_len: usize, lead: f64) -> (Vec<Slot
     let snr_lo: f64 = env_or("SNR_LO", -16.0);
     let snr_hi: f64 = env_or("SNR_HI", -4.0);
     let to_my = flag("TO_MY");
+    let my_every: usize = env_or("MY_EVERY", 0);
     let mut rng = SplitMix(env_or("SEED", 20_261_224u64));
     let mut senders = Vec::new();
     let mut out = Vec::new();
@@ -122,7 +124,7 @@ fn synth_slots(params: &ProtocolParams, slot_len: usize, lead: f64) -> (Vec<Slot
         for i in 0..signals {
             let call = random_call(&mut rng);
             let grid = random_grid(&mut rng);
-            let text = if to_my {
+            let text = if to_my || (my_every > 0 && i % my_every == 0) {
                 format!("K1ABC {call} {grid}")
             } else {
                 format!("CQ {call} {grid}")
@@ -275,6 +277,7 @@ fn main() {
     for &budget_ms in &budgets {
         let mut times = Vec::new();
         let mut decodes = 0usize;
+        let mut ap_decodes = 0usize;
         let mut trials = 0u64;
         let mut sweep_ms = 0u64;
         let mut delivered = 0usize;
@@ -302,8 +305,10 @@ fn main() {
                     budget,
                 )
                 .expect("decode");
-            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            let native_elapsed = start.elapsed();
+            times.push(native_elapsed.as_secs_f64() * 1000.0);
             decodes += msgs.len();
+            ap_decodes += msgs.iter().filter(|m| m.ap_level > 0).count();
             for st in &report.stages {
                 if st.0 == "fft-fallback" {
                     trials += st.2 as u64;
@@ -311,7 +316,12 @@ fn main() {
                 }
             }
             if print_stages {
-                println!("  {} {}: {:?}", budget_ms, slot.name, report.stages);
+                println!(
+                    "  slot budget_ms={budget_ms} native_ns={} name={:?} stages={:?}",
+                    native_elapsed.as_nanos(),
+                    slot.name,
+                    report.stages
+                );
             }
             let native: BTreeSet<String> = msgs.iter().map(|m| m.text.trim().to_string()).collect();
             for m in &msgs {
@@ -355,7 +365,7 @@ fn main() {
             .unwrap_or(0.0);
         let max = sorted.last().copied().unwrap_or(0.0);
         print!(
-            "budget={budget_ms} mean_ms={mean:.0} p95_ms={p95:.0} max_ms={max:.0} decodes={decodes} \
+            "budget={budget_ms} mean_ms={mean:.0} p95_ms={p95:.0} max_ms={max:.0} decodes={decodes} ap_decodes={ap_decodes} \
              sweep_trials={trials} sweep_cpu_ms={sweep_ms} digest={:016x}",
             h.finish()
         );

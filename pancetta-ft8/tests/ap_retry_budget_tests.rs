@@ -1,4 +1,5 @@
 //! PAN-592: the FT8 a-priori (AP) retry stage keeps to the decode budget.
+//! FT4 retry coverage lives in `ft4_budget_tests.rs` (PAN-600).
 //!
 //! Before PAN-592 every FT8 candidate ran its AP retries (AP1, one AP2 per
 //! recent call, AP3, the AP4 tokens, AP4) inside its ordinary attempt, so the
@@ -30,7 +31,7 @@
 use pancetta_ft8::ap::{ApContext, MyCallAp, QsoAp, QsoApProgress, RecentCallAp};
 use pancetta_ft8::{
     DecodeBudget, DecodeBudgetReport, DecodedMessage, Ft8Config, Ft8Decoder, Ft8Encoder,
-    Ft8Modulator, Protocol, SAMPLE_RATE,
+    Ft8Modulator, SAMPLE_RATE,
 };
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -294,34 +295,6 @@ fn expired_budget_runs_no_ap_retries() {
     a.sort_unstable();
     b.sort_unstable();
     assert_eq!(a, b);
-}
-
-/// AC6: FT4 keeps the AP retry inside the candidate attempt and gets no new
-/// stage rows.
-#[test]
-fn ft4_report_has_no_ap_retry_rows() {
-    let config = Ft8Config {
-        protocol: Protocol::Ft4,
-        ..Ft8Config::default()
-    };
-    let mut decoder = Ft8Decoder::new(config).expect("ft4 decoder");
-    let mut samples = vec![0.0f32; pancetta_ft8::WINDOW_SAMPLES];
-    test_signal_generator::add_gaussian_noise(&mut samples, 0.0);
-    let ap = context(true, &POOL_20, None);
-    let (_, report) = decode(
-        &mut decoder,
-        &samples,
-        &ap,
-        DecodeBudget::until(Instant::now()),
-    );
-    assert!(
-        !report
-            .stages
-            .iter()
-            .any(|(l, ..)| l.starts_with("ap-retry")),
-        "{:?}",
-        report.stages
-    );
 }
 
 // ---------------------------------------------------------------------------
