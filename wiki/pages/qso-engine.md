@@ -125,6 +125,7 @@ boost a score or initiate TX. Edits and completion removal converge through
 ## Confirmation wait gotchas (PAN-631)
 
 - PAN-673 keys the extension on the RR73 attempt id and its `started_at`, so a stale report never extends the wait.
+- PAN-684: an operator re-send of the RR73 retargets the tracked attempt in `charge_frame_locked` and keeps the current extension until the new attempt's report sets or clears it.
 - The extension is a duration, which keeps PAN-296 watchdog anchors working.
 - An RR73 has no keep-call ledger entry, so `record_scheduled_tx_slot` still returns `NoMatchingAttempt`.
 - Count deferred RR73s on air from the PAN-673 log line, not `TX_DEFERS_COUNT`.
