@@ -72,7 +72,7 @@ Shutdown unkeys through the Hamlib loop (PAN-277): the shutdown flag starts an u
 <a id="i14"></a>
 ### I14. PTT watchdog clears on acknowledged unkey (PAN-272)
 
-The Hamlib command loop clears the PTT watchdog tracker only after the rig acknowledges a PTT-off. A failed unkey keeps the original key-down time, latches `ptt_off_unconfirmed`, and makes the watchdog retry every tick; a later key-down starts a fresh timer (PAN-272). Its acknowledged forced-off also clears bit 1 of `gain_tx_gate`, and only that bit, as the command loop's acknowledged PTT-off does, unless a key-down was enqueued while that PTT-off was in flight, one is still mid-enqueue, or the watchdog belongs to an older Hamlib generation (PAN-634, PAN-635).
+The Hamlib command loop clears the PTT watchdog tracker only after the rig acknowledges a PTT-off. A failed unkey keeps the original key-down time, latches `ptt_off_unconfirmed`, and makes the watchdog retry every tick; a later key-down starts a fresh timer (PAN-272). The command loop's acknowledged PTT-off and the watchdog's acknowledged forced-off clear bit 1 of `gain_tx_gate`, and only that bit, unless an admitted key-down has not yet been taken by the command loop (`GainSafety::key_down_pending`) or one is still mid-enqueue (PAN-651). The watchdog also skips the clear when a key-down was enqueued while its PTT-off was in flight, or when it belongs to an older Hamlib generation (PAN-634, PAN-635). The checks run inside the clear's compare-and-swap; the bit is re-set at once only for an enqueue that runs start to finish inside the swap.
 
 <a id="i15"></a>
 ### I15. PTT method (PAN-357, PAN-476, PAN-540, PAN-542)

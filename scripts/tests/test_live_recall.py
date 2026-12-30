@@ -216,6 +216,12 @@ class Recall(unittest.TestCase):
         m, r = one_window(truths, {"delivered": [D("CQ KB8CR EM79")]})
         self.assertEqual(live_recall.score(m, r)["recall"]["recovered"], 1)
 
+    def test_free_text_question_mark_matches(self):
+        # PAN-675: a free-text `?` with no `aN` after it is message text on both sides.
+        self.assertEqual(live_recall.normalise("WHO IS THAT ?"), "WHO IS THAT ?")
+        m, r = one_window([T("WHO IS THAT ?", i3n3="0.0")], {"delivered": [D("WHO IS THAT ?")]})
+        self.assertEqual(live_recall.score(m, r)["recall"]["recovered"], 1)
+
     def test_hash_renderings_match(self):
         self.assertEqual(live_recall.normalise("<PJ4/K1ABC> W9XYZ -11"), "<...> W9XYZ -11")
         truths = [T("<PJ4/K1ABC> W9XYZ -11"), T("K1ABC <W9XYZ/P> RR73")]
@@ -471,6 +477,30 @@ class Parser(unittest.TestCase):
                           ("CQ UW5EJX/MM", [])])
         self.assertEqual(got[2]["dt_s"], 0.0)
 
+    def test_parse_keeps_free_text_question_mark(self):
+        # PAN-675: jt9 writes its `?` only with an `aN` token; a free-text `?` stays.
+        line = "000001  -8  0.0 1500 ~  WHO IS THAT ?"
+        for text in (line + "\n", line + " " * 30 + "\n"):
+            got = live_recall.parse_jt9_output(text)
+            self.assertEqual([(t["text"], t["annotations"]) for t in got],
+                             [("WHO IS THAT ?", [])], repr(text))
+
+    def test_split_matches_pan607_rule(self):
+        # Same split as pancetta-research's `split_jt9_annotations` (PAN-607).
+        glued = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        cases = [
+            ("CQ HB9EVC JN47 a1", "CQ HB9EVC JN47", ["a1"]),
+            (glued + "? a1", glued, ["?", "a1"]),
+            ("CQ K1ABC A1", "CQ K1ABC A1", []),
+            ("?", "?", []),
+            ("? a1", "", ["?", "a1"]),
+            ("WHO IS THAT ? ?", "WHO IS THAT ? ?", []),
+        ]
+        for message, text, annotations in cases:
+            self.assertEqual(live_recall.split_annotations(message), (text, annotations),
+                             message)
+        self.assertEqual(live_recall.parse_jt9_output("000001 -21  0.2  500 ~  ? a1\n"), [])
+
     def test_parse_ignores_non_decode_lines(self):
         text = ("<DecodeFinished>   0   5        0\n\n"
                 "some diagnostic text\n"
@@ -723,6 +753,23 @@ class Truth(unittest.TestCase):
         w = m["windows"][0]
         self.assertEqual(w["jt9_count"], 5)
         self.assertEqual(w["truth"][0]["i3n3"], "1.")
+
+    def test_truth_keeps_free_text_question_mark(self):
+        # PAN-675: the manifest stores a free-text `?` as text, and an AP `? aN` as annotations.
+        self.write_manifest([("2026-12-05T23:53:00Z", "ft8_20261205_235313_20m.wav", None)])
+        write_wav(os.path.join(self.wavs, "ft8_20261205_235313_20m.wav"))
+        outdir = os.path.join(self.root, "jt9out")
+        os.makedirs(outdir)
+        with open(os.path.join(outdir, "ft8_20261205_235313_20m.txt"), "w") as dst:
+            dst.write("000001  -8  0.0 1500 ~  WHO IS THAT ?\n"
+                      "000001 -21  0.2  500 ~  CQ KB8CR EM79                       ? a1\n"
+                      "<DecodeFinished>   0   2        0\n")
+        code, out, err = self.truth("--jt9-output-dir", outdir, "--ft8code", self.ft8code)
+        self.assertEqual(code, 0, err)
+        w = self.read_manifest()["windows"][0]
+        self.assertEqual(w["jt9_count"], 2)
+        self.assertEqual([(t["text"], t["annotations"]) for t in w["truth"]],
+                         [("WHO IS THAT ?", []), ("CQ KB8CR EM79", ["?", "a1"])])
 
     def test_ft8code_defaults_next_to_jt9(self):
         self.write_manifest([("2026-12-05T23:53:00Z", "ft8_20261205_235313_20m.wav", None)])
