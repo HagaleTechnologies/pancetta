@@ -16,6 +16,13 @@
 //! - `--max-elapsed-regression-pct P` sets the elapsed-time budget (default
 //!   20 %). Enforced as a hard gate when both runs share a host and core
 //!   count; reported but not enforced otherwise.
+//!
+//! PAN-679: before any delta, `compare` prints `BASELINE CACHE SCHEMA
+//! MISMATCH` when a tier both cards share was scored against jt9 baseline
+//! caches of different schemas, since truth recall and the unverified-novel
+//! allowance can then move with no decoder change. A tier with neither
+//! `baseline_cache_schema` nor `truths_with_annotations` counts as
+//! pre-PAN-607. The warning changes no gate and no exit code.
 
 use anyhow::Context;
 use pancetta_research::bootstrap_ci::{bootstrap_novel_delta, bootstrap_recall_delta, DeltaCi};
@@ -502,6 +509,81 @@ fn unverified_novel_standing_gate(a: &Scorecard, b: &Scorecard) -> Vec<String> {
     out
 }
 
+/// PAN-679: the jt9 baseline cache schema PAN-607's `eval` required. A
+/// card carrying `truths_with_annotations` but no `baseline_cache_schema`
+/// was written by that `eval`, so its truths came from schema-2 caches,
+/// whatever `BaselineCache::CURRENT_SCHEMA_VERSION` later becomes.
+const PAN_607_BASELINE_SCHEMA: u32 = 2;
+
+/// PAN-679: which jt9 baseline cache schema a tier's truths came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BaselineSchema {
+    /// Not scored against jt9 caches (synth, fixtures, noise, empty tiers),
+    /// so it has no jt9 truth text to disagree on.
+    NotScored,
+    /// Scored against jt9 caches by an `eval` older than PAN-607, which
+    /// recorded no schema.
+    Unrecorded,
+    /// Scored against jt9 caches of this `schema_version`, recorded by
+    /// `eval` or inferred from PAN-607's annotation counts.
+    Schema(u32),
+}
+
+/// PAN-679: classify one tier. A recorded `baseline_cache_schema` wins;
+/// otherwise `truths_with_annotations` means PAN-607's schema 2; otherwise
+/// `wsjtx_decoded` or `novels_unverified` (set only by the jt9-scored
+/// curated and chrono-replay tiers) means a pre-PAN-607 card.
+fn baseline_schema(t: &TierResult) -> BaselineSchema {
+    if let Some(v) = t.baseline_cache_schema {
+        BaselineSchema::Schema(v)
+    } else if t.truths_with_annotations.is_some() {
+        BaselineSchema::Schema(PAN_607_BASELINE_SCHEMA)
+    } else if t.wsjtx_decoded.is_some() || t.novels_unverified.is_some() {
+        BaselineSchema::Unrecorded
+    } else {
+        BaselineSchema::NotScored
+    }
+}
+
+/// PAN-679: how the mismatch section names one side of a tier.
+fn baseline_schema_label(t: &TierResult) -> String {
+    match baseline_schema(t) {
+        BaselineSchema::NotScored => "not scored against jt9 caches".to_string(),
+        BaselineSchema::Unrecorded => "unrecorded (predates PAN-607)".to_string(),
+        BaselineSchema::Schema(v) => {
+            match (t.annotated_truths_recovered, t.truths_with_annotations) {
+                (Some(r), Some(n)) => {
+                    format!("schema {v} ({r} of {n} annotated truths recovered)")
+                }
+                _ => format!("schema {v}"),
+            }
+        }
+    }
+}
+
+/// PAN-679: one line per tier both cards share whose two sides were scored
+/// against different jt9 baseline cache schemas, in tier-name order. A side
+/// not scored against jt9 caches never mismatches; two pre-PAN-607 sides
+/// scored annotated truths alike, so they match.
+fn baseline_schema_mismatches(a: &Scorecard, b: &Scorecard) -> Vec<String> {
+    let mut out = Vec::new();
+    for (tier, at) in &a.tiers {
+        let Some(bt) = b.tiers.get(tier) else {
+            continue;
+        };
+        let (sa, sb) = (baseline_schema(at), baseline_schema(bt));
+        if sa == BaselineSchema::NotScored || sb == BaselineSchema::NotScored || sa == sb {
+            continue;
+        }
+        out.push(format!(
+            "  {tier:<20}  A: {}  B: {}",
+            baseline_schema_label(at),
+            baseline_schema_label(bt)
+        ));
+    }
+    out
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse()?;
     let a = Scorecard::load(&args.a).with_context(|| format!("loading A: {}", args.a.display()))?;
@@ -526,6 +608,25 @@ fn main() -> anyhow::Result<()> {
         fmt_pct(b.composite.score - a.composite.score),
     );
     println!();
+
+    // PAN-679: ahead of every delta and gate, so it is read first.
+    let schema_mismatches = baseline_schema_mismatches(&a, &b);
+    if !schema_mismatches.is_empty() {
+        println!("BASELINE CACHE SCHEMA MISMATCH:");
+        for line in &schema_mismatches {
+            println!("{line}");
+        }
+        println!(
+            "  These tiers were scored against different jt9 baseline caches, so their truth recall,"
+        );
+        println!(
+            "  decode_rate and unverified-novel allowance (2×ΔTP) can move with no decoder change."
+        );
+        println!(
+            "  Re-score the older card on current caches (`baseline`, then `eval`) before crediting the decoder."
+        );
+        println!();
+    }
 
     let mut wins: Vec<String> = Vec::new();
     let mut regressions: Vec<String> = Vec::new();
@@ -715,7 +816,7 @@ mod tests {
         BuildInfo, CompositeInfo, ConfigInfo, GitInfo, HarnessInfo, RegressionFlags,
     };
 
-    fn card(host: &str, cores: usize, elapsed: f64) -> Scorecard {
+    pub(super) fn card(host: &str, cores: usize, elapsed: f64) -> Scorecard {
         Scorecard {
             schema_version: Scorecard::CURRENT_SCHEMA_VERSION,
             generated_at: pancetta_core::time::UtcTimestamp::now(),
@@ -919,3 +1020,7 @@ mod tests {
         assert!(!better.iter().any(|l| l.contains("caveat")), "{better:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "compare/tests/baseline_schema_tests.rs"]
+mod baseline_schema_tests;

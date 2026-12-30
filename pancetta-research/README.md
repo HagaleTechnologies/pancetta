@@ -69,6 +69,13 @@ curated and chrono-replay tiers refuse an older cache, and so does
 schema: they read an older cache and look for the encoded message as a
 substring of each cached message, which the tokens do not prevent.
 
+Since PAN-679, curated and chrono-replay tiers record the cache schema they
+were scored on as `baseline_cache_schema`. `compare` prints
+`BASELINE CACHE SCHEMA MISMATCH` when a tier both scorecards share was scored
+on different schemas, because truth recall can then move with no decoder
+change. A tier with neither `baseline_cache_schema` nor
+`truths_with_annotations` counts as pre-PAN-607.
+
 WSJT-X must be installed locally for `baseline` to find `jt9`. On macOS,
 the default expected path is `/Applications/wsjtx.app/Contents/MacOS/jt9`;
 override with `--jt9-path /path/to/jt9` if needed.
