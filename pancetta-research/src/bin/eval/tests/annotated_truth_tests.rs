@@ -84,6 +84,11 @@ fn assert_counts(t: TierResult) {
     assert_eq!(t.novel_decodes, Some(0));
     assert_eq!(t.truths_with_annotations, Some(4));
     assert_eq!(t.annotated_truths_recovered, Some(1));
+    // PAN-679: `compare` reads this to tell caches of different schemas apart.
+    assert_eq!(
+        t.baseline_cache_schema,
+        Some(BaselineCache::CURRENT_SCHEMA_VERSION)
+    );
 }
 #[test]
 fn curated_tier_recovers_an_annotated_truth_by_its_message() {
@@ -94,6 +99,28 @@ fn curated_tier_recovers_an_annotated_truth_by_its_message() {
 fn chrono_replay_tier_recovers_an_annotated_truth_by_its_message() {
     let (d, _, hp, decoder) = setup(2);
     assert_counts(run_chrono_replay_tier(&decoder, d.path(), &hp, None, None).unwrap());
+}
+// PAN-679: an empty tier scored no truths, so it names no cache schema.
+#[test]
+fn an_empty_curated_tier_records_no_baseline_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let cp = dir.path().join("curated.json");
+    CuratedManifest {
+        schema_version: 1,
+        label: "empty".into(),
+        generated_at: "2026-07-07T00:00:00Z".into(),
+        scoring_decoder: "stub".into(),
+        entries: vec![],
+    }
+    .save(&cp)
+    .unwrap();
+    let decoder = StubDecoder {
+        responses: HashMap::new(),
+    };
+    let t = run_curated_tier(&decoder, dir.path(), &cp, None, None).unwrap();
+    assert_eq!(t.wavs_processed, 0);
+    assert_eq!(t.baseline_cache_schema, None);
+    assert_eq!(t.truths_with_annotations, None);
 }
 #[test]
 fn chrono_replay_tier_refuses_a_schema_1_cache() {
