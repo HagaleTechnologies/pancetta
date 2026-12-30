@@ -3,13 +3,14 @@
 [project]
 linear_team = "PAN"
 
-# Rust implement phases peak at 33-38 GiB (workspace target/ for the workspace and
-# research crates), so the self-hosted per-slot default (20, then 24 GiB) stops them
-# (slot_disk_exceeded). 48 leaves ~25% headroom over that peak. It was 42 only while
-# rigel's workspaces shared its 512 GB boot drive (up-front reservations were refused);
-# since 2026-11-30 they live on a 3.6 TB NVMe, so the extra headroom is cheap. Self-hosted only.
+# Rust implement phases used to peak at 33-38 GiB (workspace target/ for the workspace and
+# research crates), so the self-hosted per-slot default (24 GiB) stops them
+# (slot_disk_exceeded). They outgrew 48: one ticket's implement phase was stopped three
+# times on 2026-12-30, at 49, 50 and 52 GiB. 64 leaves about 20% headroom over that.
+# rigel's workspaces live on a 3.6 TB NVMe with about 3 TB free, and four phases at 64
+# fit the runner's 600 GiB total. Self-hosted only.
 [runner]
-disk_budget_gib = 48
+disk_budget_gib = 64
 
 # Mirrors .github/workflows/ci.yml and rust-toolchain.toml. No secrets or
 # configuration variables are declared. The workspace lane links the whole tree
