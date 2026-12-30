@@ -36,15 +36,16 @@ table) overstated how much it proved.
   jt9 truth messages, production defaults, re-measured 2026-12-30). This note
   used to give 62.5% (1,251 of 2,001). That run had jt9 truth for only 45 of
   the 200 recordings. On those same 45, recall is now 62.7% (1,255 of 2,001),
-  so 59.8% is a wider set of recordings, not a drop. The largest fix behind
-  these figures is Task W1.4's LLR-whitening dB/linear unit bug, worth +56
-  truths on the 45 recordings and not yet re-measured on all 200. jt9 recall
+  so 59.8% is a wider set of recordings, not a drop. It is also about level
+  with the decoder before Task W1.4, the start of this effort: +7 truths on
+  all 200, 95% CI [−3, +18]. The +56 this note used to credit to that task
+  compared two settings of the corrected code, not old against new. jt9 recall
   — not "beats ft8_lib" — is the headline metric from here forward. See the
   [recall table](#recall-against-jt9--native-decoder-only-real-off-air-recordings-curated-hard-200).
 - **False-positive cost is real and nonzero**: at current production defaults,
   Pancetta hallucinates **1 decode per 1,000 pure-noise recordings (0.1%)**
   — down from a 3/1000 baseline measured at the start of this effort (Task
-  W0.1), improved as a side effect of the same whitening fix. This number is
+  W0.1), improved by Task W1.4's whitening change. This number is
   reported explicitly alongside recall so a higher recall claim can never be
   read without its FP price.
 - **Novel decodes are split, not lumped**: of the 789 decodes on hard-200
@@ -379,8 +380,7 @@ production defaults, WSJT-X 3.0.1 `jt9 -8 -d 3`, macOS on Apple Silicon.
 | Recordings with jt9 truth | 197 | 45 |
 | jt9 truth messages | 9,094 | 2,001 |
 | Pancetta recovered — **production defaults, 2026-12-30** | **5,437 (59.8%)** | 1,255 (62.7%) |
-| Pancetta recovered — July 2026, after Task W1.4 | not measured | 1,251 (62.5%) |
-| Pancetta recovered — July 2026, before Task W1.4 | not measured | 1,195 (59.7%) |
+| Pancetta recovered — July 2026, production defaults | not measured | 1,251 (62.5%) |
 | Truths carrying jt9 annotations | 109 | not recorded |
 | — of those, recovered | 1 | not recorded |
 
@@ -396,17 +396,38 @@ and `aN` tokens from the truth text (see [Methodology](#methodology)). On all
 200 recordings, 109 truths carry those tokens and Pancetta recovers one of
 them, so the fix adds at most one recovered truth.
 
-The +56-truth gain (bootstrap 95% CI [+34, +80], excludes zero) was measured
-on the 45 recordings only, and has not been re-measured on all 200. It is
-Task W1.4's fix to `whiten_llrs`: the function was
-mixing dB-scale and linear-magnitude values in the same median/floor
-computation. Fixing the unit bug and re-measuring is, so far, this entire
-plan's single largest verified recall win — larger than any per-candidate
-sync/demod change attempted in Workstreams 3–5. This is directionally
-consistent with the measurement that motivated the whole effort: an earlier,
-larger hard-200 corpus (`research/scorecards/main.json`, dated 2026-06-06,
-5,253/8,853 truths) put Pancetta at ~59.3% of jt9 — the same ballpark as this
-plan's own pre-fix baseline, from an independently-constructed corpus.
+**What Task W1.4 gained.** This note used to say Task W1.4 raised recall from
+1,195 to 1,251 truths (+56) over the start of this effort. That was wrong. Task
+W1.4 made two changes to LLR whitening: it fixed `whiten_llrs`, which mixed
+dB-scale and linear-magnitude values in one median/floor computation, and it
+turned whitening off by default. The 1,195 was scored with the fix in place and
+whitening on, so it was never the old decoder's score. A July scorecard
+from before the fix (`fine-fft-rect-window-control.json`) reads 1,248 of 2,001. All three settings were
+re-measured on 2026-12-30 (PAN-685) at commit `02328034`:
+
+| Whitening | All 200 recordings (of 9,094) | The July 45 (of 2,001) |
+|---|---:|---:|
+| Off — **production default** | **5,437 (59.8%)** | 1,255 (62.7%) |
+| On, original code (before Task W1.4) | 5,430 (59.7%) | 1,252 (62.6%) |
+| On, corrected code | 5,252 (57.8%) | 1,198 (59.9%) |
+
+| Gain of the production default over | All 200 recordings | The July 45 |
+|---|---:|---:|
+| Original code (what Task W1.4 changed for users) | +7, 95% CI [−3, +18] | +3, 95% CI [−4, +11] |
+| Corrected code with whitening on (what the +56 measured) | +185, 95% CI [+149, +221] | +57, 95% CI [+40, +80] |
+
+So Task W1.4 made no measurable difference to recall against the decoder it
+replaced; what it improved is the
+[false-positive count](#false-positive-cost--native-decoder-only-pure-noise-tier). Whitening with the corrected code costs recall, so off stays the
+right default. The original-code row runs the old whitening inside today's
+decoder: a patch at that commit turned the old default back on and removed the
+dB-to-linear conversion. Each setting ran twice with identical counts for every
+recording. The intervals are `compare`'s paired bootstrap by recording, with
+1,000 resamples.
+
+An earlier, larger hard-200 run (`research/scorecards/main.json`, dated
+2026-06-06, 5,253/8,853 truths) put Pancetta at ~59.3% of jt9, in line with
+these figures.
 
 ### Novel decodes: verified vs. unverified split (same hard-200 run)
 
@@ -472,9 +493,11 @@ not investigated further here.
 | Measurement-start baseline (Task W0.1) | 3 / 1,000 | 0.3% |
 | Current production defaults | 1 / 1,000 | 0.1% |
 
-The one recall-improving default flip this plan shipped (Task W1.4) also
-*reduced* the false-positive rate — recall and FP cost moved the same
-direction, not traded off against each other. But **1/1000 is not zero**:
+Task W1.4's whitening change accounts for the drop. The July noise scorecards
+in `research/scorecards/` read 3 with the original whitening code
+(`fine-fft-rect-window-noise-control.json`), 2 with the corrected code still on
+and 1 with whitening off (`w14-whitening-noise-{control,variant}.json`). Its
+effect on recall is not distinguishable from zero. But **1/1000 is not zero**:
 every future recall-improving change in this decoder is gated on this number
 not going up (see the plan's standing `[A/B]` gate, "FP-on-noise tier = 0 new
 decodes" — read as a *delta* requirement against whatever the current
@@ -552,9 +575,10 @@ e.g. a design-spec statistic that had already been superseded, and corpus
 files that turned out unable to exercise the mechanism they were meant to
 test). A small number of real production changes did ship:
 
-- **Task W1.4** — the LLR-whitening dB/linear unit fix above (the plan's
-  single biggest verified win, +56 truths on 45 hard-200 recordings, `llr_whitening_enabled` flipped
-  off by default).
+- **Task W1.4** — the LLR-whitening dB/linear unit fix above, with
+  `llr_whitening_enabled` flipped off by default. Its recall gain over the
+  decoder it replaced is not distinguishable from zero (+7 of 9,094 truths,
+  95% CI [−3, +18]; PAN-685).
 - **Task W1.7** — fixed a real, pre-existing bug where AP1–AP4's
   callsign-field injection had the addressee/sender bit-field placement
   backwards.
@@ -567,7 +591,9 @@ test). A small number of real production changes did ship:
 
 Two separate mechanisms were measured as real, positive, and still unshipped
 — they are easy to conflate (an earlier draft of this section did) but come
-from different tasks with different, non-interchangeable numbers:
+from different tasks with different, non-interchangeable numbers. All of them
+were scored in July on the 45 hard-200 recordings that had jt9 truth, and none
+has been re-measured on all 200:
 
 - **Task W3.3 / W3.3b — per-candidate matched-demodulation fine sync.**
   Task W3.3 measured a genuine **+54-truth win** on hard-200 under an
