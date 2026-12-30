@@ -307,8 +307,7 @@ with a `// rationale:` comment. For code that must stay, use an item-level
 platforms where the code has no caller. Avoid inner lint allowances,
 `#[expect(dead_code)]` and workspace-wide `cargo fix --all-targets`. Tests
 can use imports through `use super::*`. The local `pancetta-research` crate
-keeps its existing lint levels. The `pancetta-tui` library and the `pancetta`
-library and binary still allow both lints crate-wide until PAN-676. CI runs `scripts/ci/test-ci-dead-code-lints.sh`
+keeps its existing lint levels. CI runs `scripts/ci/test-ci-dead-code-lints.sh`
 to check the policy.
 
 ## Pre-push verification

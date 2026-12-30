@@ -126,7 +126,9 @@ use pancetta_agent::capability::CapabilityVerifier;
 use pancetta_agent::control::{map_client_frame, ControlAction, TxKind};
 use pancetta_agent::keys::AgentIdentity;
 use pancetta_agent::multi_session::{MultiPeerSession, Poll};
-use pancetta_agent::pairing::{IdpKey, PairedState};
+#[cfg(test)]
+use pancetta_agent::pairing::IdpKey;
+use pancetta_agent::pairing::PairedState;
 
 use crate::message_bus::{
     ComponentId, ComponentMessage, MessageBus, MessageType, RigControlMessage,

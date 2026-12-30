@@ -1,6 +1,4 @@
 use super::*;
-use jiff::SignedDuration;
-use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
 /// FT8 nominal pre-roll: audio starts 500ms past the slot boundary.

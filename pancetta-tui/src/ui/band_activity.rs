@@ -3,7 +3,6 @@ use super::need_display::{
 };
 use crate::dx_need::canonical_grid_square;
 use anyhow::Result;
-use pancetta_core::time::UtcTimestamp;
 use ratatui::{
     layout::{Constraint, Rect},
     style::Modifier,

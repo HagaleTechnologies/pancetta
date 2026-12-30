@@ -136,6 +136,7 @@ pub(super) struct MultiTxEncodeOutcome {
 /// the WRONG (unrelated, earlier-indexed) frequency. Here, each item's
 /// frequency offset is pushed in the SAME loop iteration as its
 /// successful encode, so nothing can misalign.
+#[cfg(test)]
 pub(super) fn encode_and_modulate_multi_tx(
     encoder: &mut Ft8Encoder,
     active_protocol: pancetta_ft8::Protocol,

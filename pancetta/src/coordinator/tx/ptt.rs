@@ -1,6 +1,5 @@
 use super::*;
 use jiff::SignedDuration;
-use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
 /// One evaluation of the pre-PTT wait (PAN-114, moved onto the shared

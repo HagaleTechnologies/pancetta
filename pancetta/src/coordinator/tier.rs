@@ -206,11 +206,15 @@ pub(crate) fn evaluate_cache(
 
 /// Parse the 1-minute field of a `/proc/loadavg` line. `None` for a
 /// missing, malformed, negative or non-finite value.
+// rationale: only the Linux one_minute_load calls it outside unit tests
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_loadavg(contents: &str) -> Option<f64> {
     let load: f64 = contents.split_whitespace().next()?.parse().ok()?;
     valid_load(load)
 }
 
+// rationale: only the Linux and macOS one_minute_load call it outside unit tests
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 fn valid_load(load: f64) -> Option<f64> {
     (load.is_finite() && load >= 0.0).then_some(load)
 }
@@ -406,6 +410,7 @@ pub(crate) async fn apply_tier(
 /// and only necessary — when the live preset is still `Auto`. A `false`
 /// here means the operator has explicitly cycled to a non-Auto preset
 /// since startup and that choice must not be clobbered.
+#[cfg(test)]
 fn probe_completion_should_reseed_budget(live_effort: DecodeEffort) -> bool {
     live_effort == DecodeEffort::Auto
 }

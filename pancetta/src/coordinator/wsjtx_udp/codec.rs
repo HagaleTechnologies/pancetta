@@ -52,6 +52,7 @@ impl Writer {
         Writer(Vec::new())
     }
 
+    #[cfg(test)]
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.0
     }
@@ -95,6 +96,7 @@ impl Writer {
 
     /// Null-string sentinel: length `0xFFFFFFFF`, no bytes follow. Distinct
     /// from `utf8("")` only on the wire — both decode to `""`.
+    #[cfg(test)]
     pub(crate) fn utf8_null(&mut self) {
         self.u32(u32::MAX);
     }
@@ -191,6 +193,7 @@ impl<'a> Reader<'a> {
     /// `QDateTime`. Tolerates timespec `2` (offset-from-UTC) by additionally
     /// consuming the trailing i32 offset field, per protocol notes §3;
     /// pancetta never emits it but py-wsjtx confirms peers do.
+    #[cfg(test)]
     pub(crate) fn read_qdatetime_utc(&mut self) -> Option<QDateTimeUtc> {
         let jdn = self.read_u64()?;
         let ms = self.read_u32()?;

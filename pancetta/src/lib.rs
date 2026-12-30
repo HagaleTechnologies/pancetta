@@ -27,7 +27,6 @@
 //!   `pancetta-tui` (display updates), `pancetta-qso` (decoded messages)
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
-#![allow(dead_code, unused_imports)]
 
 pub mod build_profile;
 pub mod clock_skew;

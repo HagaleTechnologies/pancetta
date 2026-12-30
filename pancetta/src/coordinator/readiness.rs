@@ -8,6 +8,7 @@
 //! falling edge of `ptt_off_unconfirmed`. The relay itself only wires these
 //! together (`tui_relay.rs`).
 
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use std::cell::RefCell;
 use std::collections::HashMap;

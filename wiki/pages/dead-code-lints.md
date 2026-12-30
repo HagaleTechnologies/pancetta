@@ -20,7 +20,3 @@ copies the workspace's Clippy table to keep Rust lint defaults, and CI
 checks that the copy matches. Cargo caps lints for Git and registry
 dependencies. A path dependency can enforce the deny. Rustdoc permits
 unused code in doctest wrappers.
-
-Three crate roots still allow both lints: the `pancetta-tui` library and
-the `pancetta` library and binary. The CI guard lists them in `PENDING` and
-fails when an entry goes stale. PAN-676 removes them.

@@ -6924,7 +6924,7 @@ mod teardown_stall_tests {
     //! diagnostic log, it never shortens or skips a wait.
     use super::*;
     use pancetta_config::Config;
-    use pancetta_hamlib::{MockRig, RigControl};
+    use pancetta_hamlib::MockRig;
     use std::sync::atomic::AtomicBool;
 
     async fn test_coordinator() -> super::super::ApplicationCoordinator {
@@ -9070,8 +9070,6 @@ mod teardown_replay_tests {
 
 #[cfg(test)]
 mod device_path_tests {
-    use super::*;
-
     #[test]
     fn accepts_real_serial_and_network_shapes() {
         let ok = [
@@ -9306,7 +9304,7 @@ mod pan_59_reconnect_tests {
     }
 
     async fn check_remote_frequency_while_keyed(bus_key: bool, worker_key: bool) {
-        use pancetta_hamlib::{PttState, RigControl, Vfo};
+        use pancetta_hamlib::{PttState, Vfo};
         let mut coordinator = test_coordinator().await;
         coordinator.start_hamlib_component().await.unwrap();
         let rig = coordinator.rig_handle.clone().unwrap();

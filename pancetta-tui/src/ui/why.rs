@@ -1,7 +1,9 @@
 //! Scrollable explanation for the station selected in any panel.
 use crate::app::App;
 use crate::dx_reason::{self, FocusedReason};
+#[cfg(test)]
 use jiff::SignedDuration;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use ratatui::{
     layout::Rect,

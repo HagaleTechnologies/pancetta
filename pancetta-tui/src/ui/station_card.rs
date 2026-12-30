@@ -14,6 +14,7 @@
 //! proves too thin.
 
 use anyhow::Result;
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::callsign::callsigns_match;
 use pancetta_core::slot::SlotParity;

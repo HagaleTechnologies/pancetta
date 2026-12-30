@@ -1452,7 +1452,6 @@ struct ChannelTx {
 struct ComponentChannel {
     tx: ChannelTx,
     receiver: Receiver<ComponentMessage>,
-    component_id: ComponentId,
     last_heartbeat: Arc<RwLock<Option<Instant>>>,
 }
 
@@ -1816,8 +1815,6 @@ pub struct MessageBus {
     /// write lock (PAN-202). Table entries are never removed or replaced, so
     /// this is always the channel the table holds.
     rig_route: Arc<OnceLock<ChannelTx>>,
-    /// Global message counter
-    message_counter: Arc<AtomicU64>,
     /// Bus metrics
     total_messages: Arc<AtomicU64>,
     dropped_messages: Arc<AtomicU64>,
@@ -1853,7 +1850,6 @@ impl MessageBus {
             gain_tx_intents: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             channels: Arc::new(RwLock::new(HashMap::new())),
             rig_route: Arc::new(OnceLock::new()),
-            message_counter: Arc::new(AtomicU64::new(0)),
             total_messages: Arc::new(AtomicU64::new(0)),
             dropped_messages: Arc::new(AtomicU64::new(0)),
             expired_messages: Arc::new(AtomicU64::new(0)),
@@ -1880,7 +1876,6 @@ impl MessageBus {
             gain_tx_intents: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             channels: Arc::new(RwLock::new(HashMap::new())),
             rig_route: Arc::new(OnceLock::new()),
-            message_counter: Arc::new(AtomicU64::new(0)),
             total_messages: Arc::new(AtomicU64::new(0)),
             dropped_messages: Arc::new(AtomicU64::new(0)),
             expired_messages: Arc::new(AtomicU64::new(0)),
@@ -1918,7 +1913,6 @@ impl MessageBus {
                 wake: Arc::new(Notify::new()),
             },
             receiver: receiver.clone(),
-            component_id,
             last_heartbeat: Arc::new(RwLock::new(None)),
         };
 

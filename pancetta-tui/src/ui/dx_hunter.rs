@@ -9,7 +9,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{create_panel_block, format_bearing, format_distance, format_time_ago};
+use super::{create_panel_block, format_time_ago};
 use crate::app::{ActivePanel, App, DxStation, SpotSource};
 
 /// Format the DX Hunter SNR cell. A pure NETWORK spot that carried no SNR

@@ -4,9 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(crate) const BUNDLE_ID: &str = "net.hagale.pancetta";
+// rationale: used by the macOS microphone gate (I1); elsewhere only its unit tests use it
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const USAGE_DESCRIPTION: &str =
     "pancetta listens to your radio's USB audio so it can decode FT8 and FT4 signals.";
 
+// rationale: used by the macOS microphone gate (I1); elsewhere only its unit tests use it
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct EmbeddedIdentity {
     pub(crate) bundle_id: String,
@@ -29,11 +33,8 @@ pub(crate) fn embedded_identity() -> Option<EmbeddedIdentity> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn embedded_identity() -> Option<EmbeddedIdentity> {
-    None
-}
-
+// rationale: used by the macOS microphone gate (I1); elsewhere only its unit tests use it
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn identity_line(identity: Option<&EmbeddedIdentity>) -> String {
     match identity.filter(|v| v.has_usage_description) {
         Some(v) => format!("Microphone identity: {} (embedded Info.plist)", v.bundle_id),
@@ -44,8 +45,12 @@ pub(crate) fn identity_line(identity: Option<&EmbeddedIdentity>) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MicrophoneAuthorization {
     Authorized,
+    // rationale: used by the macOS microphone gate (I1); elsewhere only its unit tests use it
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Denied,
     NotDetermined,
+    // rationale: used by the macOS microphone gate (I1); elsewhere only its unit tests use it
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Restricted,
     Unknown,
 }

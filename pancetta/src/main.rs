@@ -7,8 +7,6 @@
 //! rig control through rigctld, and per-QSO logbook upload in one process.
 //! What each capability has been proven to do: README.md § Capability status.
 
-#![allow(dead_code, unused_imports)]
-
 use anyhow::{Context, Result};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use pancetta_config::Config;
@@ -3628,7 +3626,7 @@ async fn test_rig_command(args: TestRigArgs, cli: &Cli) -> Result<()> {
 
 async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
     use pancetta_config::rig::PttMethod;
-    use pancetta_hamlib::{PttState, RigControl, RigctldClient, RigctldConfig, Vfo};
+    use pancetta_hamlib::{RigControl, RigctldClient, RigctldConfig, Vfo};
     use std::io::Write;
 
     println!("=== Pancetta Rig Test ===");
@@ -5460,15 +5458,15 @@ mod pan333_panic_tests {
         });
         let rt = tokio::runtime::Runtime::new().unwrap();
         let runner = rt.block_on(async {
-            let config = pancetta_tui::Config::default();
             let app = Arc::new(tokio::sync::RwLock::new(
-                pancetta_tui::App::new(config.clone(), None).await.unwrap(),
+                pancetta_tui::App::new(pancetta_tui::Config::default(), None)
+                    .await
+                    .unwrap(),
             ));
             let (_tx, rx) = crossbeam_channel::unbounded();
             let (tx, _rx) = crossbeam_channel::unbounded();
             pancetta_tui::tui_runner::TuiRunner::new(
                 app,
-                config,
                 rx,
                 tx,
                 Arc::new(AtomicBool::new(false)),

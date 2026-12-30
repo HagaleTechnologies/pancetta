@@ -1,7 +1,11 @@
 //! Pre-runtime macOS responsibility selection and a single-threaded thin parent.
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
+// rationale: only macOS computes these outcomes (I1); elsewhere only its unit tests build them
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum Outcome {
     NotMacOs,
@@ -105,8 +109,10 @@ fn compute_outcome(_: bool) -> Outcome {
     Outcome::NotMacOs
 }
 
+#[cfg(target_os = "macos")]
+use supervisor::SetDisclaim;
 #[cfg(any(target_os = "macos", all(test, unix)))]
-use supervisor::{spawn_and_supervise, SetDisclaim, SpawnSpec};
+use supervisor::{spawn_and_supervise, SpawnSpec};
 
 #[cfg(target_os = "macos")]
 type ResponsibleFor = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;

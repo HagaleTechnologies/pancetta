@@ -9,6 +9,7 @@ pub(crate) mod auth;
 pub(crate) mod serve;
 pub(crate) mod translate;
 
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;

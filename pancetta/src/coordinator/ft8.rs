@@ -78,11 +78,13 @@ mod timing {
         }
 
         /// Total samples recorded (must always equal the bucket sum).
+        #[cfg(test)]
         pub(super) fn total(&self) -> u64 {
             self.total
         }
 
         /// Samples in bucket `i` (the last is overflow).
+        #[cfg(test)]
         pub(super) fn bucket(&self, i: usize) -> u64 {
             self.counts[i.min(self.counts.len() - 1)]
         }

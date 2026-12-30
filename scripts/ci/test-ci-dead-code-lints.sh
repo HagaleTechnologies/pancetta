@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # PAN-626: the workspace denies dead_code and unused_imports, every member
 # except pancetta-research inherits that table, no source file re-allows either
-# lint for a whole crate or module unless PENDING lists it, and
-# pancetta-research restates only the workspace clippy table so it stays
-# outside the deny. A PENDING entry that no longer matches fails the check, so
-# the list can only shrink (PAN-676 empties it).
+# lint for a whole crate or module, and pancetta-research restates only the
+# workspace clippy table so it stays outside the deny.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -41,13 +39,6 @@ for member in members:
 
 inner = re.compile(r"#!\[[^\]]*?\b(?:allow|expect)\s*\(([^)]*)\)")
 named = re.compile(r"\b(dead_code|unused_imports|unused|warnings)\b")
-# PAN-676: crate roots whose dead code is not cleaned up yet.
-PENDING = {
-    "pancetta-tui/src/lib.rs",
-    "pancetta/src/lib.rs",
-    "pancetta/src/main.rs",
-}
-seen = set()
 hits = []
 for member in members:
     if member == "pancetta-research":
@@ -58,14 +49,8 @@ for member in members:
         text = path.read_text(encoding="utf-8", errors="replace")
         for match in inner.finditer(text):
             if named.search(match.group(1)):
-                if path.as_posix() in PENDING and path.as_posix() not in seen:
-                    seen.add(path.as_posix())
-                    continue
                 line = text.count("\n", 0, match.start()) + 1
                 hits.append(f"{path}:{line}: {text.splitlines()[line - 1].strip()}")
-stale = sorted(PENDING - seen)
-if stale:
-    sys.exit("PENDING lists crate roots that no longer allow the lints; remove: " + ", ".join(stale))
 if hits:
     sys.exit(
         "crate- or module-wide allow of dead_code or unused_imports (PAN-626); "
@@ -103,4 +88,4 @@ fi
 grep -qF "function \`pan626_unused_probe\` is never used" <<<"$out" || { echo "FAIL: the error does not name the unused function:"; echo "$out"; exit 1; }
 grep -qF "unused import: \`std::collections::HashMap\`" <<<"$out" || { echo "FAIL: the error does not name the unused import:"; echo "$out"; exit 1; }
 
-echo 'PASS: dead_code and unused_imports are denied workspace-wide; crate-wide allows only in PENDING (PAN-626, PAN-676)'
+echo 'PASS: dead_code and unused_imports are denied workspace-wide with no crate-wide allow (PAN-626)'

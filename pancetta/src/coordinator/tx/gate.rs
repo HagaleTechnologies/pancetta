@@ -1,5 +1,4 @@
 use super::*;
-use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
 /// Read the current global TX policy from the shared atomic.
@@ -404,6 +403,7 @@ pub(super) fn tx_qso_is_live(
 /// `TxSchedule` (timing doesn't depend on which items are in the bundle)
 /// instead of either transmitting the stale audio or dropping the whole
 /// bundle outright.
+#[cfg(test)]
 pub(super) fn multi_tx_bundle_still_fully_live(
     qso_ids: &[Option<String>],
     active_tx_qsos: &std::sync::Arc<std::sync::RwLock<std::collections::HashSet<String>>>,

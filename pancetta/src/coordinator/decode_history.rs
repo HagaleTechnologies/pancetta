@@ -539,6 +539,7 @@ impl DecodeHistory {
     }
 
     /// The history directory, `None` when disabled.
+    #[cfg(test)]
     pub(crate) fn dir(&self) -> Option<&Path> {
         self.inner.as_ref().map(|i| i.dir.as_path())
     }
