@@ -7,7 +7,7 @@ use pancetta_research::synth::{
     add_awgn_2500hz_ref, modulate_message_at_protocol, place_in_slot, signal_rms, SynthChannel,
     SynthConfig, SynthEntry, SynthManifest,
 };
-use pancetta_research::Mode;
+use pancetta_research::{BaselineCache, Mode};
 use sha2::{Digest, Sha256};
 use std::process::Command;
 
@@ -112,7 +112,7 @@ fn fixture(dir: &std::path::Path) -> std::path::PathBuf {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let cache = serde_json::json!({"schema_version":1,"wav_path":e.wav_path,"wav_sha256":sha,
+        let cache = serde_json::json!({"schema_version":BaselineCache::CURRENT_SCHEMA_VERSION,"wav_path":e.wav_path,"wav_sha256":sha,
             "decoder_identity":"test fixture (not jt9)","elapsed_seconds":0.0,
             "decodes":[{"message":e.encoded_message,"freq_hz":e.base_freq_hz,"dt_s":e.dt_s,"snr_db":e.snr_db}]});
         std::fs::write(

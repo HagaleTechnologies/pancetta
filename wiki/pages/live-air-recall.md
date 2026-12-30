@@ -22,18 +22,9 @@
   `000001 -21  0.2  500 ~  CQ KB8CR EM79   ? a1`. A parser that keeps them
   in the text never matches pancetta's decode. jt9 writes `?` only on an
   a-priori decode, together with `aN`, and free text can end in `?`.
-<<<<<<< HEAD
-  `pancetta-research`'s `baseline` (PAN-607, cache schema 2) moves `?`
-  into `annotations` only when an `aN` follows it. `live_recall` moves
-  any trailing `?` and `aN`, so it still strips a free-text `?` from
-  imported truth text (PAN-675); matching is unaffected because
-  `normalise` strips both sides.
-=======
-  `live_recall` moves `aN` into `annotations`, and a `?` only when an
-  `aN` follows it, so `WHO IS THAT ?` keeps its `?` (PAN-675).
-  `pancetta-research`'s `baseline` still keeps them in its cached text
-  (PAN-607).
->>>>>>> f83f244f72cf902c63836726a9eb38fe45f0b050
+  `live_recall` (PAN-675) and `pancetta-research`'s `baseline` (PAN-607,
+  cache schema 2) both move `aN` into `annotations`, and a `?` only when
+  an `aN` follows it, so `WHO IS THAT ?` keeps its `?`.
 
 - jt9 truth changes with window geometry. The in-repo fixtures are
   180,000-sample recordings and the station's FT8 window is 162,000
