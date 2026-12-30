@@ -1,5 +1,6 @@
 # pancetta wiki index
 
+- [What will bite you about the dead-code deny?](pages/dead-code-lints.md) covers platform-only code, test-only imports, and integration tests with required features (PAN-626).
 - [What will bite you about the support bundle?](pages/support-bundle.md) — PAN-568: TOML errors quote the source line and type errors quote the value; any subcommand after `init_logging` appends to today's log; doctor's audio enumeration opens ALSA devices; serialized config carries every secret, so redact before serializing; TOML writes a quote-bearing secret raw while JSON escapes it; `pancetta-core` publishes, so `redact_all` is public API.
 - [What will bite you about the TX indicator?](pages/tx-indicator.md) — PAN-635: bit 1 of `gain_tx_gate` clears only on an acknowledged or watchdog-forced unkey; the level lags a PTT-off enqueue by milliseconds, hence the 1.5 s grace; the relay's first tick sends `TxStatus { active: false }`; no harness builds `TuiRelayLoop`; a `TxStatus` bus message from any source reaches the badge.
 - The callsign hash table keeps only the 512 most recently heard callsigns plus pinned ones; a test that needs a hash to resolve after many learned callsigns must pin it or learn it recently (PAN-610).
