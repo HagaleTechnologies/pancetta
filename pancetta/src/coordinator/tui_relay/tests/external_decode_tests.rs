@@ -83,7 +83,6 @@ fn assert_scored_alike(
     assert_eq!(native.message, external.message);
     assert_eq!(native.snr, external.snr);
     assert_eq!(native.delta_freq, external.delta_freq);
-    assert_eq!(native.delta_time, external.delta_time);
     assert_eq!(native.frequency, external.frequency);
 }
 

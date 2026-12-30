@@ -207,6 +207,8 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `upload_outbox/` | Persistent pending-upload worker with per-destination retry lanes (PAN-57). |
 | `util.rs` | Linear resampling for WAV playback. |
 | `wav_playback.rs` | WAV file playback for offline testing. |
+| `wsjtx_dt.rs` | FT8 decode DT conversion for WSJT-X-compatible outputs (PAN-656). |
+| `wsjtx_dt/` | FT8 decode DT conversion for WSJT-X-compatible outputs (PAN-656). |
 | `wsjtx_udp/` | WSJT-X-compatible UDP interop component. |
 <!-- coordinator-modules:end -->
 

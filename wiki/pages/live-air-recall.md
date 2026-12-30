@@ -20,9 +20,12 @@
 
 - jt9's annotation tokens trail the message, after the message column:
   `000001 -21  0.2  500 ~  CQ KB8CR EM79   ? a1`. A parser that keeps them
-  in the text never matches pancetta's decode. `live_recall` moves `?`
-  and `aN` into `annotations`; `pancetta-research`'s `baseline` still
-  keeps them in its cached text (PAN-607).
+  in the text never matches pancetta's decode. jt9 writes `?` only on an
+  a-priori decode, together with `aN`, and free text can end in `?`.
+  `live_recall` moves `aN` into `annotations`, and a `?` only when an
+  `aN` follows it, so `WHO IS THAT ?` keeps its `?` (PAN-675).
+  `pancetta-research`'s `baseline` still keeps them in its cached text
+  (PAN-607).
 
 - jt9 truth changes with window geometry. The in-repo fixtures are
   180,000-sample recordings and the station's FT8 window is 162,000

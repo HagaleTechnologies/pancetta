@@ -6,6 +6,7 @@ status: current
 maintainer: agent
 sources:
   - pancetta/src/coordinator/decode_clock_hint.rs
+  - pancetta/src/coordinator/wsjtx_dt.rs
   - pancetta-ft8/src/dt_history.rs
   - pancetta-ft8/src/decoder.rs
   - pancetta-research/src/chrono_replay.rs
@@ -36,4 +37,4 @@ The production coordinator does not attach this research timing history to
 its native decoder. Native research results therefore do not establish
 on-air station improvement. Both timing-history switches remain off by default.
 
-Pancetta corrected decode DT is zero at the slot boundary, while WSJT-X zero is 0.5 s later. ft8_lib adds one 0.16 s symbol. Convert with `decode_clock_hint::wsjtx_scale_dt_s` before comparing against an operator's or jt9's DT.
+Pancetta corrected `DecodedMessage.time_offset` stays boundary-relative; WSJT-X zero is 0.5 s later. ft8_lib adds one 0.16 s symbol. `pancetta/src/coordinator/wsjtx_dt.rs` (`wsjtx_scale_dt_s`, `is_ft8lib_origin`) converts the decode list, WSJT-X UDP `Decode`, `ALL.TXT`, and clock hint. A decode ingested from WSJT-X is already on that scale and must not be converted.
