@@ -1,5 +1,5 @@
-//! PAN-592: the a-priori (AP) retry's counting, its FT8 budget admission,
-//! the `ap-retry` stage's partner-first order, and FT4/FT2 unchanged.
+//! PAN-592/PAN-600: AP retry counting and FT8/FT4 budget admission,
+//! the `ap-retry` stage's partner-first order, and FT2 unchanged.
 //!
 //! One BP run is one `LdpcDecoder::decode_soft` call made by an AP helper.
 //! These tests call `par_try_ap_decode` directly with an `ApRetryStats`
@@ -258,12 +258,71 @@ fn ap_retry_order_puts_partner_neighbourhood_first() {
     assert_eq!(others, vec![0, 3, 4, 7, 9, 12, 15]);
 }
 
-fn assert_ap_retry_ignores_the_budget(protocol: crate::Protocol) {
-    let decoder = Ft8Decoder::new(Ft8Config {
+fn decoder_for(protocol: crate::Protocol) -> Ft8Decoder {
+    Ft8Decoder::new(Ft8Config {
         protocol,
         ..Ft8Config::default()
     })
-    .expect("decoder");
+    .expect("decoder")
+}
+
+#[test]
+fn ft4_expired_budget_admits_no_ap_bp_run() {
+    let decoder = decoder_for(crate::Protocol::Ft4);
+    let window = prepare(&decoder, &noise_window());
+    let ap = context(true, &POOL_20, true);
+    let (result, (_, candidates, runs, decodes, skipped)) = retry(
+        &decoder,
+        &window,
+        &window.candidates[0],
+        &ap,
+        DecodeBudget::until(Instant::now()),
+        None,
+    );
+    assert!(result.is_none());
+    assert_eq!((candidates, runs, decodes, skipped), (1, 0, 0, 1));
+}
+
+#[test]
+fn ft4_admission_stops_between_hypotheses() {
+    let decoder = decoder_for(crate::Protocol::Ft4);
+    let window = prepare(&decoder, &noise_window());
+    let ap = context(true, &POOL_20, false);
+    let admission = |admitted| admitted < 5;
+    let (result, (_, candidates, runs, decodes, skipped)) = retry(
+        &decoder,
+        &window,
+        &window.candidates[0],
+        &ap,
+        DecodeBudget::unlimited(),
+        Some(&admission),
+    );
+    assert!(result.is_none());
+    assert_eq!((candidates, runs, decodes, skipped), (1, 5, 0, 1));
+}
+
+#[test]
+fn ft4_unlimited_runs_the_whole_ladder() {
+    let decoder = decoder_for(crate::Protocol::Ft4);
+    let window = prepare(&decoder, &noise_window());
+    for (qso, expected) in [(false, 42), (true, 52)] {
+        let ap = context(true, &POOL_20, qso);
+        let (result, (_, candidates, runs, decodes, skipped)) = retry(
+            &decoder,
+            &window,
+            &window.candidates[0],
+            &ap,
+            DecodeBudget::unlimited(),
+            None,
+        );
+        assert!(result.is_none());
+        assert_eq!((candidates, runs, decodes, skipped), (1, expected, 0, 0));
+    }
+}
+
+#[cfg(feature = "ft2")]
+fn assert_ap_retry_ignores_the_budget(protocol: crate::Protocol) {
+    let decoder = decoder_for(protocol);
     let window = prepare(&decoder, &noise_window());
     let ap = context(true, &POOL_20, false);
     let (result, (_, candidates, bp_runs, _, skipped)) = retry(
@@ -280,14 +339,7 @@ fn assert_ap_retry_ignores_the_budget(protocol: crate::Protocol) {
     assert_eq!(bp_runs, 42, "{protocol:?}: 2 x (1 + 20) BP runs");
 }
 
-/// AC6: FT4 keeps the AP retry inside the candidate attempt with no budget
-/// check: an expired budget still runs all 42 BP runs.
-#[test]
-fn ft4_ap_retry_ignores_the_budget() {
-    assert_ap_retry_ignores_the_budget(crate::Protocol::Ft4);
-}
-
-/// AC6: the FT2 twin of `ft4_ap_retry_ignores_the_budget`.
+/// FT2 still admits the full AP ladder under an expired budget.
 #[cfg(feature = "ft2")]
 #[test]
 fn ft2_ap_retry_ignores_the_budget() {

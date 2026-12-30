@@ -1,4 +1,4 @@
-//! PAN-591: the FT4 native decode pass keeps to its decode budget.
+//! PAN-591/PAN-600: the FT4 native decode pass and AP retries keep to the budget.
 //!
 //! Before PAN-591 the budget checks inside the 21-trial FFT timing sweep
 //! applied to FT8 only, so every FT4 floor candidate whose coarse attempt
@@ -11,7 +11,9 @@
 //! - an expired budget on FT4 runs zero sweep trials but still delivers
 //!   the coarse decodes;
 //! - each FT4 pass reports one `S1-sweep` row between `S1-floor` and
-//!   `S2-rest`.
+//!   `S2-rest`;
+//! - PAN-600 expired AP budgets admit no BP retries, and unlimited budgets
+//!   report the retry work and preserve the frozen AP decodes.
 //!
 //! FT4 audio is synthesised (no FT4 WAV fixture is committed): GFSK
 //! signals from the production encoder and modulator, scaled to an SNR in
@@ -571,6 +573,17 @@ fn ft4_report_has_one_s1_sweep_row_between_floor_and_rest() {
             Some("S2-rest"),
             "{key}: {labels:?}"
         );
+        assert_eq!(
+            &labels[..6],
+            [
+                "S1-floor",
+                "S1-sweep",
+                "S2-rest",
+                "ap-retry",
+                "ap-retry-work",
+                "fft-fallback"
+            ]
+        );
         let sweep = row(&report, "S1-sweep");
         let fallback = row(&report, "fft-fallback");
         if key == "expired" {
@@ -584,5 +597,82 @@ fn ft4_report_has_one_s1_sweep_row_between_floor_and_rest() {
         } else {
             assert_eq!(sweep.3, 0, "{key}: unlimited never refuses");
         }
+    }
+}
+
+#[test]
+fn ft4_expired_budget_runs_no_ap_retries() {
+    let case = ft4_ap_case();
+    for (slot, samples) in case.slots.iter().enumerate() {
+        let (with_ap, report) = decode_slot(
+            Protocol::Ft4,
+            samples,
+            &case.ap,
+            DecodeBudget::until(Instant::now()),
+        );
+        assert_eq!(row(&report, "ap-retry-work").2, 0, "slot {slot}");
+        assert_eq!(row(&report, "ap-retry-work").3, 0, "slot {slot}");
+        assert!(row(&report, "ap-retry").3 > 0, "slot {slot}");
+        assert!(report.budget_exhausted);
+        let (without_ap, _) = decode_slot(
+            Protocol::Ft4,
+            samples,
+            &ApContext::default(),
+            DecodeBudget::until(Instant::now()),
+        );
+        let mut a: Vec<_> = with_ap.iter().map(|m| m.text.as_str()).collect();
+        let mut b: Vec<_> = without_ap.iter().map(|m| m.text.as_str()).collect();
+        a.sort_unstable();
+        b.sort_unstable();
+        assert_eq!(a, b, "slot {slot}");
+    }
+}
+
+#[test]
+fn ft4_ap_retry_rows_count_the_retries() {
+    let case = ft4_ap_case();
+    let mut total_decodes = 0;
+    for (slot, samples) in case.slots.iter().enumerate() {
+        let (_, report) = decode_slot(Protocol::Ft4, samples, &case.ap, DecodeBudget::unlimited());
+        let labels = stage_labels(&report);
+        assert_eq!(labels.iter().filter(|l| *l == "ap-retry").count(), 1);
+        assert_eq!(labels.iter().filter(|l| *l == "ap-retry-work").count(), 1);
+        let at = labels.iter().position(|l| l == "ap-retry").unwrap();
+        assert!(matches!(labels[at - 1].as_str(), "S2-rest" | "S1-sweep"));
+        assert_eq!(labels[at + 1], "ap-retry-work");
+        assert_eq!(labels[at + 2], "fft-fallback");
+        let retries = row(&report, "ap-retry");
+        let work = row(&report, "ap-retry-work");
+        assert_eq!(retries.3, 0, "slot {slot}");
+        assert!(work.2 > 0, "slot {slot}");
+        assert!(
+            42 * (work.2 - retries.2) <= work.3 && work.3 <= 42 * work.2,
+            "slot {slot}: {:?}",
+            report.stages
+        );
+        total_decodes += retries.2;
+    }
+    assert!(total_decodes >= 1);
+    let neutral = ft4_cq_case(0);
+    for budget in [
+        DecodeBudget::until(Instant::now()),
+        DecodeBudget::unlimited(),
+    ] {
+        let (_, report) = decode_slot(Protocol::Ft4, &neutral.slots[0], &neutral.ap, budget);
+        assert_eq!(
+            (
+                row(&report, "ap-retry").1,
+                row(&report, "ap-retry").2,
+                row(&report, "ap-retry").3
+            ),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (
+                row(&report, "ap-retry-work").2,
+                row(&report, "ap-retry-work").3
+            ),
+            (0, 0)
+        );
     }
 }

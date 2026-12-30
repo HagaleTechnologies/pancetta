@@ -40,19 +40,22 @@ Four constraints shape any per-candidate retry:
   QSO partner first. Results go back into each candidate's slot, so an
   unlimited budget gives the same decodes. Keep each candidate's whole AP
   ladder together: splitting levels across the two frequency trials
-  reorders attempts and can move a reported frequency by 3.125 Hz. This
-  is FT8 only; FT4's AP retry still runs unbudgeted (in `S1-sweep` for
-  floor candidates).
+  reorders attempts and can move a reported frequency by 3.125 Hz.
+  PAN-600 extends this to FT4. With 20 recent calls on synthetic busy slots,
+  Eco fell from 203–208 ms to 19–28 ms, and Standard from 262–273 ms to
+  252–253 ms on the same loaded x86 host at four threads. Eco runs no AP
+  retries; a busy Standard slot can spend its budget before the retry stage.
+  On an AP-dense set this cost two delivered texts at both budgets.
 - **On FT4 the floor runs coarse first, then sweeps best-first (PAN-591).**
   Until PAN-591 the sweep's budget checks applied to FT8 only, so on FT4 every
   failed floor candidate ran its whole sweep at every budget, and Eco cost what
   Standard cost. The FT4 sweep now uses FT8's checks and estimates. The FT4
   floor is split: `S1-floor` runs every floor candidate's coarse attempt, then
-  `S1-sweep` runs each failed candidate's follow-up (the sweep, then the AP
-  retry) from one shared cursor, candidates clear of every coarse decode
-  (1 tone, 2 time steps) first, then by sync score. Under an unlimited budget
-  the results are identical. The FT4 AP retry is still unbudgeted. Do not
-  apply the split to FT8: its Bessel retry re-invokes the attempt closure, and
+  `S1-sweep` runs each failed candidate's budgeted sweep from one shared
+  cursor, candidates clear of every coarse decode (1 tone, 2 time steps)
+  first, then by sync score. Under an unlimited budget
+  the results are identical. PAN-600 budgets the FT4 AP retry in the later
+  `ap-retry` stage. Do not apply the split to FT8: its Bessel retry re-invokes the attempt closure, and
   a follow-up-only closure would skip the coarse trials.
 - **A stage admitted by bare `has_time()` can overrun a short tail.**
   `S4-cross-cycle` checks only `has_time()`, and costs 27-39 ms per FT4 slot
@@ -76,4 +79,5 @@ Sources: `research/experiments/2026-10-26-pan155-bessel-fallback.md`,
 `research/experiments/2026-11-13-pan313-fft-fallback-budget.md`,
 `research/experiments/2026-12-24-pan592-ap-retry-budget.md`,
 `research/experiments/2026-12-24-pan591-ft4-budget.md`,
+`research/experiments/2026-12-29-pan600-ft4-ap-retry-budget.md`,
 `research/hypothesis_bank.md` hb-253. Code and docs win any conflict.
