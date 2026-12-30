@@ -238,7 +238,7 @@ pub(crate) async fn request(h: &Harness, text: &str) {
     h.coordinator.message_bus.send_message(msg).await.unwrap();
 }
 
-fn is_ptt_on(msg: &ComponentMessage) -> bool {
+pub(super) fn is_ptt_on(msg: &ComponentMessage) -> bool {
     matches!(
         msg.message_type,
         MessageType::RigControl(RigControlMessage::SetPtt { state: true })
@@ -324,7 +324,9 @@ fn relocation_epoch_stale_is_per_qso_and_skips_none_ids() {
     assert!(super::relocation_epoch_stale(&epochs, &current));
 }
 
-async fn relocation_manager(h: &Harness) -> (pancetta_qso::QsoManager, pancetta_qso::QsoId) {
+pub(super) async fn relocation_manager(
+    h: &Harness,
+) -> (pancetta_qso::QsoManager, pancetta_qso::QsoId) {
     let mut manager = pancetta_qso::QsoManager::new(pancetta_qso::QsoManagerConfig {
         our_callsign: "W5AU".into(),
         our_grid: Some("FN20".into()),
@@ -381,7 +383,7 @@ async fn request_qso(h: &Harness, id: &str, frequency_offset: f64) {
         .unwrap();
 }
 
-async fn wait_for_ptt_gate(h: &Harness) {
+pub(super) async fn wait_for_ptt_gate(h: &Harness) {
     tokio::time::timeout(
         Duration::from_secs(40),
         h.coordinator.tx_before_ptt_gate.notified(),
@@ -1265,7 +1267,10 @@ fn bundle_epoch_check_ignores_items_with_no_qso_id() {
     assert!(!super::relocation_epoch_stale(&epochs, &[]));
 }
 
-async fn second_relocation_qso(h: &Harness, manager: &pancetta_qso::QsoManager) -> String {
+pub(super) async fn second_relocation_qso(
+    h: &Harness,
+    manager: &pancetta_qso::QsoManager,
+) -> String {
     let id = manager
         .respond_to_cq_manual("K1ABC".into(), 2200.0, None)
         .await

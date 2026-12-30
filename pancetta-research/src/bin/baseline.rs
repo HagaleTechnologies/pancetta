@@ -109,44 +109,6 @@ fn sha256_file(path: &Path) -> anyhow::Result<String> {
         .collect::<String>())
 }
 
-/// Task W0.4 (2026-07-07): the submode marker column (5th field) jt9
-/// emits differs per mode — confirmed empirically against the installed
-/// WSJT-X binary: FT8 decodes are marked `~`, FT4 decodes `+` (e.g.
-/// `000000 -14 -0.1 1552 +  CQ K1AAA FN42`). Not documented in `jt9
-/// --help`; verified by running `jt9 -8`/`jt9 -5` over real generated
-/// WAVs of each mode during this task.
-fn jt9_submode_marker(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Ft8 => "~",
-        Mode::Ft4 => "+",
-    }
-}
-
-/// Parse one line of jt9 stdout. Typical format: `120000  5  0.4 1500 ~  CQ K1ABC FN42`
-/// (FT8) or `000000 -14 -0.1 1552 +  CQ K1AAA FN42` (FT4 — Task W0.4).
-/// Returns None for non-decode lines.
-fn parse_jt9_line(line: &str, mode: Mode) -> Option<BaselineDecode> {
-    // jt9's output starts with a 6-digit time (HHMMSS) followed by SNR, DT, freq, marker, then message.
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 6 {
-        return None;
-    }
-    // Expect: time, snr, dt, freq, marker, message...
-    let snr: f64 = parts[1].parse().ok()?;
-    let dt: f64 = parts[2].parse().ok()?;
-    let freq: f64 = parts[3].parse().ok()?;
-    if parts[4] != jt9_submode_marker(mode) {
-        return None;
-    }
-    let message = parts[5..].join(" ");
-    Some(BaselineDecode {
-        message,
-        freq_hz: freq,
-        dt_s: dt,
-        snr_db: snr,
-    })
-}
-
 /// Task W0.4 (2026-07-07): jt9 mode flag, confirmed against the installed
 /// WSJT-X binary's `jt9 --help` (`-8`/`--ft8` for FT8, `-5`/`--ft4` for
 /// FT4 — both accept the same `-d DEPTH` decoding-depth flag).
@@ -177,10 +139,7 @@ fn run_jt9(
         );
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let decodes = stdout
-        .lines()
-        .filter_map(|line| parse_jt9_line(line, mode))
-        .collect();
+    let decodes = pancetta_research::jt9_output::parse_jt9_stdout(&stdout, mode);
     Ok((decodes, elapsed))
 }
 
@@ -200,7 +159,7 @@ fn process_wav(
 ) -> anyhow::Result<()> {
     let wav_sha = sha256_file(wav_path)?;
     let out = cache_path(workspace, mode, &wav_sha);
-    if out.exists() && !force {
+    if !force && BaselineCache::is_current(&out) {
         println!(
             "baseline: cached  {} -> {}",
             wav_path
@@ -210,6 +169,14 @@ fn process_wav(
             out.strip_prefix(workspace).unwrap_or(&out).display(),
         );
         return Ok(());
+    }
+    if out.exists() && !force {
+        println!(
+            "baseline: stale   {} -> {} (not schema {}), rebuilding",
+            wav_path.display(),
+            out.display(),
+            BaselineCache::CURRENT_SCHEMA_VERSION
+        );
     }
     let (decodes, elapsed) = run_jt9(jt9_path, wav_path, mode)?;
     let cache = BaselineCache {
@@ -305,3 +272,7 @@ fn main() -> anyhow::Result<()> {
     println!("baseline: done.");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "baseline/tests/cache_write_tests.rs"]
+mod cache_write_tests;

@@ -609,11 +609,16 @@ pivot targets only an intent whose `TransmitRequest` the bus confirmed queued
 unqueued, sends the request checked, then marks it queued or withdraws it).
 A refused pivot (tombstone cleared) sends Autonomous nothing; the queued
 request reports its own outcome when it airs, is refused, or is discarded. A
+pivot refused after a wait already absorbed that request settles as itself,
+Autonomous told (PAN-649). A
 keyed pivot (tombstone kept) reports, and the request it absorbed is dropped
-silently by Step 0-dup, the backlog pivot-duplicate pass or a mid-TX
-duplicate drop. Backlog coalescing settles every request it drops as terminal
-or excludes for parity or frequency with both consumers: a failed completion to
-Autonomous and a `TxFrameNotSent` with the request's own attempt id, which
+silently by Step 0-dup or the backlog pivot-duplicate pass, each rolling back
+the replaced frame. A Step 6/8 wait that drops it does the same: it clears the
+tombstone and parks the replaced frame, which the worker rolls back at the
+start of its next pass (PAN-649). Backlog coalescing settles every request it
+drops as terminal or excludes for parity or frequency with both consumers: a
+failed completion to Autonomous and a `TxFrameNotSent` with the request's own
+attempt id, which
 returns a keep-call frame's call to the budget so the engine's rearm can
 re-emit it (PAN-279). Excluded requests are not requeued: a requeued
 parity-excluded entry would anchor the next bundle on the other parity. A
@@ -626,8 +631,10 @@ DX-parity hold already makes; staying silent instead would leave the self-CQ
 pending forever when no fresh request follows. A request the TX channel never
 accepted rolls back its ledger attempt through a self-addressed
 `TxFrameNotSent`. An F8 abort keeps the
-tombstone, so Step 0-dup later reports the replaced frame. Backlog coalescing
-consumes pivot duplicates before it picks the newest request per QSO, so a
+tombstone, so Step 0-dup later reports the replaced frame, unless a wait
+already absorbed the request, in which case the parked rollback reports it
+(PAN-649). Backlog coalescing consumes pivot duplicates before it picks the
+newest request per QSO, so a
 duplicate superseded in the backlog still reports its replaced frame. Since PAN-136,
 multi-TX bundle items carry their own binding: a bundle pivot compares it alongside text
 and offset, and reports the replaced frame's binding like a single-frame pivot.
@@ -1296,6 +1303,100 @@ never aired.
   `pan643_unconfirmed_pivoted_frame_settles_once_and_clears_its_tombstone` covers the pivot; and
   `coord_sim.rs` `unconfirmed_closing_73_is_not_logged_and_reopens` covers a closing 73 through
   the QSO engine.
+
+## A wait that drops a pivot's producing request settles it (PAN-649, 2026-12-29)
+
+A Step 4c pivot (Step 4b per bundle item) swaps the frame for the freshest queued intent while
+the request that produced that intent is still in the worker's inbox. The Step 6 and Step 8
+waits drain the inbox, and they dropped that request as a pivot duplicate with no report. It
+never reached Step 0-dup, the only place that cleared the tombstone and rolled back the replaced
+frame. An aired pivot therefore never rolled back the frame it replaced, a refused pivot's
+PAN-185 report assumed the producing request was still queued and would report for itself, and
+the stale tombstone later dropped a legitimate re-send. What airs does not change; only reports
+change.
+
+- **Probe evidence.** Scratch tests on the unmodified worker used QSO `q`, a 1500 Hz request
+  with attempt 11, a mirrored 1550 Hz intent with attempt 22, and the producing request sent
+  while the frame was held at the PTT gate. The aired pivot reported success and `TxFrameSent`
+  for attempt 22, but attempt 11 was never rolled back. A later re-send at 1550 Hz with attempt
+  33 never keyed: it was dropped as `already sent via pivot`, attempt 33 was never settled, and
+  attempt 11's rollback arrived only then. A remote frame refused at Step 7 (`Denied`) or by a
+  pre-slot disarm told Autonomous nothing and left attempt 22 unsettled. A frame whose audio
+  never enqueued, or that F8 aborted before its slot, settled attempt 22 but never rolled back
+  attempt 11, and kept the tombstone. A two-item bundle (`qa` 1500 to 1550 Hz, `qb` 2200 to
+  2250 Hz) aired and reported both items but rolled back neither replaced frame, whether the
+  producers came as two `TransmitRequest`s or as one `MultiTransmitRequest`.
+- **Absorb like Step 0-dup.** In the wait's `IncomingDuringTx::Drop` arm, a dropped
+  `TransmitRequest` that `is_pivot_duplicate` matches goes through `absorb_pivot_duplicate`
+  (`supersede.rs`). It removes the tombstone and moves the `pivoted_from` entry into the
+  worker-local `PivotAbsorbed` list. Autonomous stays silent, because the pivoted frame owns the
+  outcome. The wait now takes `WaitPivots` (`&mut` tombstones, replaced frames and absorbed list)
+  in place of the read-only tombstone map. Requeueing the producing request so that Step 0-dup
+  sees it later was rejected: it contradicts the ticket's premise that the wait dropped the
+  request, a refusal that clears the tombstone would then re-key the same frame a slot later,
+  and every aired pivot would gain an `already sent via pivot` Info diagnostic.
+- **Flush at the next pass.** `report_absorbed_pivot_rollbacks` (`report.rs`) drains
+  `PivotAbsorbed` through `report_pivot_duplicate_dropped`, so each rollback is durable (I30)
+  and withholds Autonomous. It runs at the top of each `'worker` iteration, after
+  `abort_current_tx` is cleared and before the non-blocking `inbox.try_recv()`, and at the top
+  of each `'key_and_send` pass, before Step 1. It does not run in or right after the wait. The
+  wait's poll stays synchronous so that no await delays a disarm's unkey through
+  `PttGuard::release` (I12); a `Completed` Step 6 is followed by the timing-critical Step 7
+  audio, and a `Completed` Step 8 by Step 9's unkey. Every exit of a frame returns to one of the
+  two loop tops, so the rollback follows the frame's own report, the order Step 0-dup produced.
+  The `'key_and_send` flush sends a supersede re-key's rollback before the re-keyed frame waits
+  for its slot, well inside the QSO engine's four-slot retention of unsent attempts.
+- **No refusal site changed.** Once the wait has moved the `pivoted_from` entry out, every
+  `pivoted_this_key.take()` and `unwind_bundle_pivots` returns `None` for that key, so
+  `report_unaired_frame(.., None)` settles the pivoted frame as itself with
+  `AutonomousOutcome::Report`, Autonomous told. That covers Step 7 `Denied`, the pre-slot
+  disarm and the post-Step-6 clock-step drop. The F8, playback-disarm and PAN-182 paths already
+  report the frame's own failure, and the flush adds the missing rollback. The PAN-643
+  unconfirmed path now finds no replaced frame and settles the frame, and the flush then rolls
+  back the replaced frame, so its message sequence is unchanged.
+- **Absorption rule.** Only a `Drop`ped `TransmitRequest` that matches the tombstone is
+  absorbed. An exact in-flight duplicate or an untracked duplicate with no tombstone match is
+  dropped as before. A tombstone match under a different authorization is not a `Drop` (it
+  falls through to `Supersede` or `Requeue`), so it keeps its tombstone.
+  `classify_incoming_during_tx` and `IncomingDuringTx` are unchanged. A remote frame whose arm
+  is already stale aborts before the wait's first poll, so the producing request stays queued,
+  the tombstone and `pivoted_from` entry stay, and PAN-185's pivot-aware report still applies,
+  as it does for any refusal before a wait polled the inbox.
+- **Bundle strip path.** `strip_already_sent_items` removes a requeued bundle's items that are
+  identical to an in-flight item. Such an item that also matches the tombstone is a producing
+  item, so it is absorbed the same way. This mirrors the bundle-arm Step 0-dup, which already
+  treats a tombstone-matching bundle item as a pivot duplicate.
+- **Ticket evidence corrected.** The ticket said the audio-not-enqueued (PAN-182) path used the
+  PAN-185 pivot-aware report, so Autonomous heard nothing. The probe showed that path reports
+  the frame's own failure; only the replaced rollback and the tombstone clear were missing. The
+  fix is the same either way.
+- **I45 checked from the base commit.** After a wait absorbed a pivot's producing request, this
+  change alters what a Step 6 or Step 8 abort settles and reports, so I45 applies. A shutdown
+  sends nothing new: it leaves the loop without the flush.
+  `PANCETTA_BLESS_TX_ABORT=1 cargo test -p pancetta --lib coordinator::tx::abort_transcripts`,
+  run in a worktree at the merge base `f83f244`, reproduced the committed
+  `tx_abort_transcripts.golden` byte for byte (`git diff` empty). The branch then passes
+  `abort_transcripts_match_golden` without the bless variable, so all 20 cells are unchanged and
+  the committed golden stands. The cells take no pivot, so they do not reach the changed path.
+  Of the abort outcomes after an absorption, `absorbed_pivot_tests.rs` pins only the pre-slot
+  disarm and the pre-slot operator abort; no test drives a playback-phase abort or a supersede
+  after one. Nothing here ran on hardware.
+- **Tests.** `tx/tests/absorbed_pivot_tests.rs` drives the worker harness:
+  `keyed_pivot_rolls_back_the_frame_it_replaced` (a later re-send at the pivoted text and
+  offset keys and completes), `pivot_denied_at_audio_delivery_settles_both_attempts`,
+  `pivot_disarmed_before_the_slot_settles_both_attempts`,
+  `pivot_whose_audio_never_enqueues_settles_both_attempts`,
+  `pivot_aborted_by_the_operator_before_the_slot_settles_both_attempts`,
+  `keyed_bundle_pivot_rolls_back_each_replaced_frame` and
+  `keyed_bundle_pivot_rolls_back_each_replaced_frame_when_one_bundle_produced_both`.
+  `interruptible_sleep_tests.rs` pins the absorption rule:
+  `wait_absorbs_a_pivot_duplicate_and_parks_its_replaced_frame`,
+  `wait_absorbs_nothing_for_an_in_flight_duplicate_without_a_tombstone`,
+  `wait_keeps_the_tombstone_for_a_differently_authorized_match`,
+  `wait_absorbs_a_stripped_bundle_item_that_matches_the_tombstone` and
+  `disarm_before_the_first_poll_leaves_the_producing_request_queued`.
+  `report_transmit_complete_tests.rs` `absorbed_pivot_rollbacks_report_each_replaced_frame_once`
+  covers the flush. The PAN-185 and PAN-643 pivot tests pass unchanged.
 
 ## A failed PTT-off keeps the PTT watchdog armed (PAN-272, 2026-11-10)
 

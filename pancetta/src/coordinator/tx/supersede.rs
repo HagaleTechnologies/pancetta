@@ -311,6 +311,30 @@ pub(super) fn unwind_bundle_pivots(
         .collect()
 }
 
+/// Replaced frames a Step 6/8 wait parked when it dropped a pivot's
+/// producing request (PAN-649), each with the QSO it belongs to. The worker
+/// rolls them back at the start of its next pass, after the in-flight frame
+/// has settled (see [`report_absorbed_pivot_rollbacks`]).
+pub(super) type PivotAbsorbed = Vec<(String, ReplacedFrame)>;
+
+/// PAN-649: Step 0-dup's work for a pivot's producing request that a Step
+/// 6/8 wait dropped, so it will never reach Step 0-dup. Clears `qso_id`'s
+/// tombstone and parks the frame the pivot replaced in `absorbed`. With the
+/// `pivoted_from` entry gone, a later refusal of the pivoted frame finds no
+/// replaced frame and settles the frame as itself, Autonomous told.
+pub(super) fn absorb_pivot_duplicate(
+    qso_id: &str,
+    pivoted_once: &mut std::collections::HashMap<String, (String, f64)>,
+    pivoted_from: &mut PivotReplaced,
+    absorbed: &mut PivotAbsorbed,
+) {
+    let key = super::super::active_tx_qso_key(qso_id);
+    pivoted_once.remove(&key);
+    if let Some(replaced) = pivoted_from.remove(&key) {
+        absorbed.push((qso_id.to_string(), replaced));
+    }
+}
+
 /// The replaced frame recorded for `qso_id`'s pivot, if any.
 pub(super) fn take_bundle_replaced(
     replaced: &mut PivotReplaced,
