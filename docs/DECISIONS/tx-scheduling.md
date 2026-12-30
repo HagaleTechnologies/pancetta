@@ -1370,9 +1370,17 @@ change.
   PAN-185 pivot-aware report, so Autonomous heard nothing. The probe showed that path reports
   the frame's own failure; only the replaced rollback and the tombstone clear were missing. The
   fix is the same either way.
-- **I45 unchanged.** `tx_abort_transcripts.golden` has no pivot cell, and what an abort reports
-  changes only when a wait absorbed a pivot's producing request, so the golden needs no
-  re-bless. Nothing here ran on hardware.
+- **I45 checked from the base commit.** After a wait absorbed a pivot's producing request, this
+  change alters what a Step 6 or Step 8 abort settles and reports, so I45 applies. A shutdown
+  sends nothing new: it leaves the loop without the flush.
+  `PANCETTA_BLESS_TX_ABORT=1 cargo test -p pancetta --lib coordinator::tx::abort_transcripts`,
+  run in a worktree at the merge base `f83f244`, reproduced the committed
+  `tx_abort_transcripts.golden` byte for byte (`git diff` empty). The branch then passes
+  `abort_transcripts_match_golden` without the bless variable, so all 20 cells are unchanged and
+  the committed golden stands. The cells take no pivot, so they do not reach the changed path.
+  Of the abort outcomes after an absorption, `absorbed_pivot_tests.rs` pins only the pre-slot
+  disarm and the pre-slot operator abort; no test drives a playback-phase abort or a supersede
+  after one. Nothing here ran on hardware.
 - **Tests.** `tx/tests/absorbed_pivot_tests.rs` drives the worker harness:
   `keyed_pivot_rolls_back_the_frame_it_replaced` (a later re-send at the pivoted text and
   offset keys and completes), `pivot_denied_at_audio_delivery_settles_both_attempts`,
