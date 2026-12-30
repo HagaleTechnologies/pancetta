@@ -21,7 +21,6 @@
 
 use super::*;
 use jiff::SignedDuration;
-use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
 impl QsoManager {

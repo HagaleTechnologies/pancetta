@@ -5,6 +5,7 @@
 
 use crate::states::*;
 use lazy_static::lazy_static;
+#[cfg(test)]
 use pancetta_core::time::UtcTimestamp;
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -557,7 +558,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::SignalReport { report: _, .. },
+                MessageType::SignalReport { .. },
             ) => Ok(Some(MessageType::ReportAck {
                 to_station: target_callsign.clone(),
                 from_station: self.our_callsign.clone(),
@@ -986,7 +987,7 @@ impl MessageExchange {
                 QsoState::RespondingToCq {
                     target_callsign, ..
                 },
-                MessageType::ContestExchange { serial: _, .. },
+                MessageType::ContestExchange { .. },
             ) => {
                 let serial = self
                     .contest_serial

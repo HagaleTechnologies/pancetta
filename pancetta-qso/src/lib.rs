@@ -110,7 +110,6 @@
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
 #![deny(unsafe_code)]
-#![allow(dead_code, unused_imports)]
 
 // Re-export all public types and functions for easy access
 pub use crate::adif::*;
@@ -528,7 +527,6 @@ pub use uuid::Uuid;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     /// PAN-330 AC3: the QSO utility band wrapper delegates to the ADIF
     /// format adapter over the one core band table (compatibility contract).

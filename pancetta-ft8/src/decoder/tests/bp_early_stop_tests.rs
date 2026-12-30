@@ -369,7 +369,6 @@ fn bp_failed_continuation_counts_only_its_own_sweeps() {
         c2v: state.c2v,
         total: state.total,
         parity_errors: 0,
-        channel_llrs: [0.0; 174],
         floor_iters_done: FLOOR,
     };
     let (_, _, (total_iters, _)) = deep.belief_propagation_continue(&mut cont, MORE);

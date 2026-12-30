@@ -1523,7 +1523,7 @@ impl Sim {
     /// `20·log10(signal_rms / noise_rms) == snr_db` over the full 12 kHz buffer.
     /// This is a *generation* convention; the decoder reports its own
     /// spectrogram SNR (WSJT-X 2500 Hz reference,
-    /// `estimate_snr_spectrogram`-style), which differs by a roughly constant
+    /// `par_estimate_snr_spectrogram`-style), which differs by a roughly constant
     /// offset (the signal occupies ~50 Hz while the noise spreads across the
     /// full Nyquist band, so the in-band SNR the decoder sees is higher). The
     /// engine is fed the decoder's measured SNR, not the requested one, so the

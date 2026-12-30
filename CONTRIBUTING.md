@@ -167,7 +167,7 @@ cargo test -p <crate> <test_name>
 # Check formatting
 cargo fmt --all -- --check
 
-# Run clippy -- the exact command CI's Clippy step runs (no -D warnings)
+# Run the same Clippy command as CI. The workspace denies dead_code and unused_imports (PAN-626).
 cargo clippy --workspace --exclude pancetta-research --features transmit
 
 # Or run the local pre-flight: a fast subset of CI plus a compile check of
@@ -297,6 +297,19 @@ document it. When you add one to an `allow` crate, you should still
 document it — the lint is silenced for the existing backlog, not new
 work. As coverage grows, please flip the crate from `allow` → `warn`
 → `deny` and remove the TODO comment.
+
+**Dead code and unused imports (PAN-626).** The `[workspace.lints.rust]`
+table denies both lints in `cargo check`, Clippy and CI. Delete unused code
+and imports. Gate test-only items and imports with `#[cfg(test)]`. For a
+field or variant only tests use, apply `#[cfg_attr(not(test), allow(dead_code))]`
+with a `// rationale:` comment. For code that must stay, use an item-level
+`#[allow(dead_code)]` with a reason. Scope platform exceptions to the
+platforms where the code has no caller. Avoid inner lint allowances,
+`#[expect(dead_code)]` and workspace-wide `cargo fix --all-targets`. Tests
+can use imports through `use super::*`. The local `pancetta-research` crate
+keeps its existing lint levels. The `pancetta-tui` library and the `pancetta`
+library and binary still allow both lints crate-wide until PAN-676. CI runs `scripts/ci/test-ci-dead-code-lints.sh`
+to check the policy.
 
 ## Pre-push verification
 
