@@ -2049,6 +2049,35 @@ async fn pan279_multi(
     key: Option<&str>,
     max_concurrent_qsos: u32,
 ) -> Pan279Reports {
+    let (cur, _) = pan279_parities();
+    let timing = super::SlotTimingContext::ft8_for_test(
+        20_000,
+        12_000,
+        pancetta_core::slot::SLOT_NS,
+        pancetta_config::station::TxSelfParity::Auto,
+        UtcTimestamp::now(),
+    );
+    pan279_multi_at(
+        new_request,
+        in_flight,
+        origin,
+        key,
+        max_concurrent_qsos,
+        &timing,
+        Some(cur),
+    )
+    .await
+}
+
+async fn pan279_multi_at(
+    new_request: MessageType,
+    in_flight: &[crate::message_bus::TransmitRequestItem],
+    origin: crate::message_bus::TxOrigin,
+    key: Option<&str>,
+    max_concurrent_qsos: u32,
+    timing: &super::SlotTimingContext,
+    in_flight_parity: Option<pancetta_core::slot::SlotParity>,
+) -> Pan279Reports {
     let bus = MessageBus::new(16).unwrap();
     let (_hamlib_tx, _hamlib_rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
     let (_tx_tx, tx_rx) = bus
@@ -2059,7 +2088,6 @@ async fn pan279_multi(
     let (_, qso_rx) = bus.create_channel(ComponentId::Qso).await.unwrap();
     let mut encoder = super::Ft8Encoder::new();
     let inbox = super::TxInbox::new(tx_rx.clone(), Default::default());
-    let (cur, _) = pan279_parities();
     let ptt_active = Arc::new(AtomicBool::new(true));
     let last_ptt_on_ms = Arc::new(AtomicU64::new(0));
     let last_ptt_off_ms = Arc::new(AtomicU64::new(0));
@@ -2070,15 +2098,9 @@ async fn pan279_multi(
             items: in_flight,
             origin,
             remote_client_key_id: key.map(str::to_string),
-            tx_parity: Some(cur),
+            tx_parity: in_flight_parity,
         },
-        &super::SlotTimingContext::ft8_for_test(
-            20_000,
-            12_000,
-            pancetta_core::slot::SLOT_NS,
-            pancetta_config::station::TxSelfParity::Auto,
-            UtcTimestamp::now(),
-        ),
+        timing,
         max_concurrent_qsos,
         super::SupersedeIo {
             message_bus: &bus,
@@ -2249,6 +2271,100 @@ async fn pan279_bundle_collision_fallback_settles_every_abandoned_item() {
     ));
     assert_eq!(qso, pan279_not_sent(&[("qso-1", 1), ("qso-2", 2)]));
     assert_eq!(autonomous, vec![pan279_failed("qso-2", 2)]);
+}
+
+fn pan645_timing_1s_into_even(
+    self_parity: pancetta_config::station::TxSelfParity,
+) -> super::SlotTimingContext {
+    use pancetta_core::slot::{next_slot_with_parity_with_period, SlotParity, SLOT_NS};
+    let even = next_slot_with_parity_with_period(UtcTimestamp::now(), SlotParity::Even, SLOT_NS);
+    let now = even + jiff::SignedDuration::from_millis(1_000);
+    let mut timing =
+        super::SlotTimingContext::ft8_for_test(3_000, 12_000, SLOT_NS, self_parity, now);
+    timing.slot_clock = pancetta_core::slot_clock::ManualClock::new(now)
+        .slot_clock(Arc::new(std::sync::atomic::AtomicI64::new(SLOT_NS)));
+    timing
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pan645_collision_fallback_requeues_the_reply_with_its_own_parity() {
+    use pancetta_core::slot::{SlotParity, SLOT_NS};
+    let local = crate::message_bus::TxOrigin::Local;
+    let in_flight = [
+        pan279_local("qso-1", "W1ABC K1AAA R-10", 1000.0, 1),
+        pan279_local("qso-2", "W1ABC K1BBB R-12", 1400.0, 2),
+    ];
+    let new = pan279_local("qso-1", "W1ABC K1AAA RR73", 1410.0, 9);
+    let timing = pan645_timing_1s_into_even(pancetta_config::station::TxSelfParity::Auto);
+    let (requeued, autonomous, qso, requeued_single) = pan279_multi_at(
+        pan279_request(&new, Some(SlotParity::Even)),
+        &in_flight,
+        local,
+        None,
+        2,
+        &timing,
+        Some(SlotParity::Even),
+    )
+    .await;
+    assert!(requeued_single);
+    assert_eq!(requeued.len(), 1);
+    let MessageType::TransmitRequest {
+        attempt_id,
+        tx_parity,
+        ..
+    } = &requeued[0]
+    else {
+        panic!("expected a single requeued reply");
+    };
+    assert_eq!(*attempt_id, Some(pancetta_qso::TxAttemptId(9)));
+    assert_eq!(*tx_parity, Some(SlotParity::Even));
+    assert_eq!(qso, pan279_not_sent(&[("qso-1", 1), ("qso-2", 2)]));
+    assert_eq!(autonomous, vec![pan279_failed("qso-2", 2)]);
+    let now = timing.slot_clock.now();
+    let parity = super::resolve_required_parity(
+        *tx_parity,
+        pancetta_config::station::TxSelfParity::Auto,
+        now,
+        SLOT_NS,
+    );
+    let schedule = super::schedule_tx(now, parity, timing.late_cap_ms(), 12_000, SLOT_NS);
+    assert_eq!(parity, SlotParity::Even);
+    assert_eq!(
+        SlotParity::of_with_period(schedule.target_slot, SLOT_NS),
+        SlotParity::Even
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pan645_collision_fallback_keeps_a_parityless_reply_parityless() {
+    use pancetta_core::slot::SlotParity;
+    let local = crate::message_bus::TxOrigin::Local;
+    let in_flight = [
+        pan279_local("qso-1", "W1ABC K1AAA R-10", 1000.0, 1),
+        pan279_local("qso-2", "W1ABC K1BBB R-12", 1400.0, 2),
+    ];
+    let new = pan279_local("qso-1", "W1ABC K1AAA RR73", 1410.0, 9);
+    let timing = pan645_timing_1s_into_even(pancetta_config::station::TxSelfParity::Even);
+    let (requeued, _, _, requeued_single) = pan279_multi_at(
+        pan279_request(&new, None),
+        &in_flight,
+        local,
+        None,
+        2,
+        &timing,
+        Some(SlotParity::Even),
+    )
+    .await;
+    assert!(requeued_single);
+    assert_eq!(requeued.len(), 1);
+    assert!(matches!(
+        &requeued[0],
+        MessageType::TransmitRequest {
+            tx_parity: None,
+            attempt_id: Some(pancetta_qso::TxAttemptId(9)),
+            ..
+        }
+    ));
 }
 
 /// PAN-279: a NotViable bundle superseder that carries a new frame for

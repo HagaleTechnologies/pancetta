@@ -181,10 +181,11 @@ The columns follow WSJT-X 2.7.0 (`MainWindow::write_all`):
 | 25-26 | `Rx` or `Tx`. |
 | 28-33 | Mode, `FT8`, `FT4` or `FT2`, padded to 6. |
 | 34-37 | SNR in dB, rounded. `0` on Tx lines. |
-| 38-42 | DT in seconds, 1 decimal. `0.0` on Tx lines. |
+| 38-42 | DT in seconds, 1 decimal, on WSJT-X's scale for FT8 (0.0 for a signal starting 0.5 s after the slot boundary). FT4 and FT2 lines are not converted yet. `0.0` on Tx lines. |
 | 43-47 | Audio offset in Hz, rounded. On Tx lines, the TX audio offset. |
 | 49- | The message. |
 
+- The WSJT-X UDP `Decode` message's `DeltaTime` uses the same scale.
 - Line endings are the platform's own, as WSJT-X writes them: CRLF on
   Windows, LF on macOS and Linux.
 - WSJT-X 2.7.0 has no FT2 mode, so a tool may not know the `FT2` label.

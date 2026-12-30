@@ -938,19 +938,111 @@ printf '%s\n' "${COMPREPLY[@]}""#;
     )
     .is_empty());
 
-    // PAN-660: readline also splits an unquoted argument at '@', '<' and '>'.
-    for value in [
-        ["a", "@", "b.com"],
-        ["a", ">", "b.toml"],
-        ["a", "<", "b.toml"],
-        ["a", "@:", "b"],
-    ] {
+    // PAN-660: readline splits argument fragments at '@', ':' and '='.
+    for value in [["a", "@", "b.com"], ["a", "@:", "b"]] {
         let line = format!("pancetta --config {} doctor --j", value.concat());
         let mut words = vec!["pancetta", "--config"];
         words.extend(value);
         words.extend(["doctor", "--j"]);
         assert_eq!(complete_line(&line, &words), ["--json"], "{line}");
     }
+    for (line, words) in [
+        (
+            "pancetta doctor>out --j",
+            vec!["pancetta", "doctor", ">", "out", "--j"],
+        ),
+        (
+            "pancetta > out.txt doctor --j",
+            vec!["pancetta", ">", "out.txt", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config a>b.toml doctor --j",
+            vec!["pancetta", "--config", "a", ">", "b.toml", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config a<b.toml doctor --j",
+            vec!["pancetta", "--config", "a", "<", "b.toml", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config >out station.toml doctor --j",
+            vec![
+                "pancetta",
+                "--config",
+                ">",
+                "out",
+                "station.toml",
+                "doctor",
+                "--j",
+            ],
+        ),
+        (
+            "pancetta doctor>out:log<in --j",
+            vec![
+                "pancetta", "doctor", ">", "out", ":", "log", "<", "in", "--j",
+            ],
+        ),
+        (
+            "pancetta doctor>2>out --j",
+            vec!["pancetta", "doctor", ">", "2", ">", "out", "--j"],
+        ),
+        (
+            "pancetta 2>>=log doctor --j",
+            vec!["pancetta", "2", ">>=", "log", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config a@>out doctor --j",
+            vec!["pancetta", "--config", "a", "@>", "out", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config '2'>out doctor --j",
+            vec!["pancetta", "--config", "'2'", ">", "out", "doctor", "--j"],
+        ),
+        // Only a whole word of digits is an fd: bash passes `x:2` and `hw:1`
+        // as arguments, even though readline's last piece is all digits.
+        (
+            "pancetta --config x:2>out doctor --j",
+            vec![
+                "pancetta", "--config", "x", ":", "2", ">", "out", "doctor", "--j",
+            ],
+        ),
+        (
+            "pancetta --config x=2>out doctor --j",
+            vec![
+                "pancetta", "--config", "x", "=", "2", ">", "out", "doctor", "--j",
+            ],
+        ),
+        (
+            "pancetta --audio-device hw:1>out.log doctor --j",
+            vec![
+                "pancetta",
+                "--audio-device",
+                "hw",
+                ":",
+                "1",
+                ">",
+                "out.log",
+                "doctor",
+                "--j",
+            ],
+        ),
+        (
+            "pancetta --config '>' doctor --j",
+            vec!["pancetta", "--config", "'>'", "doctor", "--j"],
+        ),
+        (
+            "pancetta --config a\\>b doctor --j",
+            vec!["pancetta", "--config", "a\\>b", "doctor", "--j"],
+        ),
+    ] {
+        assert_eq!(complete_line(line, &words), ["--json"], "{line}");
+    }
+    assert!(complete_text(
+        "pancetta doctor > --j",
+        "--j",
+        &["pancetta", "doctor", ">", "--j"]
+    )
+    .is_empty());
+    assert!(complete_text("pancetta doctor>", "", &["pancetta", "doctor", ">", ""]).is_empty());
     // bash keeps an '@' in the text readline replaces, so candidates keep it too.
     assert_eq!(
         complete_text(

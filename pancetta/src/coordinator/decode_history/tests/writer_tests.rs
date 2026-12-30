@@ -16,7 +16,8 @@ fn jan5(h: u32, m: u32, s: u32) -> UtcTimestamp {
 }
 
 fn rx_line(utc: UtcTimestamp, text: &str) -> HistoryLine {
-    let mut d = DecodedMessage::new(Ft8Message::from_text(text), -7.0, 1.0, 1450.0, 0.2);
+    let mut d = DecodedMessage::new(Ft8Message::from_text(text), -7.0, 1.0, 1450.0, 0.7);
+    d.stamp_decode_origin(0);
     d.text = text.to_string();
     HistoryLine::rx(utc, 14_074_000, Protocol::Ft8, &d)
 }
