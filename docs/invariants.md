@@ -142,7 +142,7 @@ Every acting consumer of `MessageType::DecodedMessage` (QSO, autonomous, WSJT-X 
 <a id="i28"></a>
 ### I28. Unaired frame settlement (PAN-279)
 
-A TX frame that will not air as itself settles through `coordinator::tx_outcome::settle_unaired_frame`: the QSO engine always gets `TxFrameNotSent` with the frame's attempt id, and Autonomous gets a failed `TransmitComplete` only when no same-QSO successor (re-key, requeue, carried bundle item, pivot) will report. A not-viable superseder is requeued, never dropped (PAN-279).
+A TX frame that will not air as itself settles through `coordinator::tx_outcome::settle_unaired_frame`: the QSO engine always gets `TxFrameNotSent` with the frame's attempt id, and Autonomous gets a failed `TransmitComplete` only when no same-QSO successor (re-key, requeue, carried bundle item, pivot) will report. A not-viable superseder is requeued, never dropped (PAN-279). A Step 6/8 wait that drops a pivot's producing request clears its tombstone; the pivoted frame then settles as itself, Autonomous told, and the worker rolls back the frame the pivot replaced at the start of its next pass (PAN-649).
 
 <a id="i29"></a>
 ### I29. Freshest MessageToSend at key-time

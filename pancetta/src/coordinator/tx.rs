@@ -263,6 +263,12 @@ mod classifier_tests;
 #[path = "tx/tests/worker_gate_tests.rs"]
 pub(super) mod worker_gate_tests;
 
+/// PAN-649: a key-time pivot whose producing request a Step 6/8 wait drops
+/// still settles both attempts, through the real TX worker.
+#[cfg(test)]
+#[path = "tx/tests/absorbed_pivot_tests.rs"]
+mod absorbed_pivot_tests;
+
 #[cfg(test)]
 #[path = "tx/tests/report_transmit_complete_tests.rs"]
 mod report_transmit_complete_tests;
