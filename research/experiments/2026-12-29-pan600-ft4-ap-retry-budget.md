@@ -131,4 +131,33 @@ Deferring AP retries trades weak AP-only decodes for timely Eco and Standard pas
 
 Pi qualification: not run (needs a Raspberry Pi 5 and /Volumes/data/pancetta-corpus/ft4/20m_20261220_15)
 
-Protocol: use a Raspberry Pi 5 on a quiet desktop, `RAYON_NUM_THREADS=4`, and release builds of parent and candidate from the same tree. Take every eighth slot (60 slots) from `/Volumes/data/pancetta-corpus/ft4/20m_20261220_15`. For each binary, run `CORPUS=<dir> EVERY_NTH=8 AP=20 MERGE_REF=1 PRINT_STAGES=1 BUDGETS=1,250,800,0 ft4_budget_probe`, then repeat without `AP`. With AP, require every native pass <=51 ms at Eco and <=300 ms at Standard. List any failure with stage rows and the corresponding no-AP slot time. Require the unlimited digest to match between binaries with and without AP. List delivered texts and `ap_decodes` at every budget for both binaries.
+On a quiet Raspberry Pi 5, build `ft4_budget_probe` at the parent revision listed above and at the candidate revision. Copy the candidate's probe source to the parent tree before building so both binaries print the same fields. Use the same Rust toolchain and `cargo build --profile release-fast -p pancetta-research --example ft4_budget_probe` for both. Save the binaries as `probe-parent` and `probe-candidate` in the same directory.
+
+From that directory, take every eighth slot from the corpus and capture both AP runs and both controls.
+
+```sh
+export CORPUS=/Volumes/data/pancetta-corpus/ft4/20m_20261220_15
+export PROTO=ft4 EVERY_NTH=8 MERGE_REF=1 PRINT_STAGES=1 BUDGETS=1,250,800,0 RAYON_NUM_THREADS=4
+for arm in parent candidate; do
+    AP=20 "./probe-$arm" > "$arm-ap.log" || exit 1
+    env -u AP "./probe-$arm" > "$arm-no-ap.log" || exit 1
+done
+```
+
+Check that each log has 60 slots at each budget. A `slot` line gives the WAV path in `name`, the exact native-pass wall time in `native_ns`, and the stage rows for that pass. In the candidate's AP run, require every `budget_ms=1` slot to be at or below 51,000,000 ns and every `budget_ms=250` slot to be at or below 300,000,000 ns. For each overrun, report the slot name, budget, elapsed time, and stage rows. Find its control time in the same binary's no-AP log by matching `name` and `budget_ms`.
+
+Compare the `budget=0` digest between parent and candidate for each AP setting. Report `delivered` and `ap_decodes` from the summary line for each budget and run.
+
+The probe output also has a synthetic regression check. From the repository root, build the example with `cargo build -p pancetta-research --example ft4_budget_probe` and check for one timed stage line per slot and budget.
+
+```sh
+env -u CORPUS PROTO=ft4 AP=20 SLOTS=2 SIGNALS=8 BUDGETS=1,250,0 \
+    RAYON_NUM_THREADS=4 PRINT_STAGES=1 target/debug/examples/ft4_budget_probe > probe-stages.log &&
+awk '/^  slot budget_ms=(0|1|250) native_ns=[1-9][0-9]* name="synth[01]" stages=\[/ {
+    seen[$2, $4]++
+}
+END {
+    for (key in seen) if (seen[key] == 1) count++
+    exit(count != 6)
+}' probe-stages.log
+```

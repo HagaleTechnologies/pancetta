@@ -27,7 +27,7 @@
 //!   MY_EVERY    every n-th synthetic message addressed to K1ABC (default 0)
 //!   MERGE_REF   1 = also run the ft8_lib reference decoder and merge
 //!   PRINT_TEXTS 1 = print every native text per slot and budget
-//!   PRINT_STAGES 1 = print every slot's stage rows
+//!   PRINT_STAGES 1 = print native elapsed nanoseconds and stage rows per slot and budget
 //!   CORPUS      directory of WAVs (walked recursively, sorted)
 //!   EVERY_NTH   keep every n-th corpus file (default 1)
 //!
@@ -305,7 +305,8 @@ fn main() {
                     budget,
                 )
                 .expect("decode");
-            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            let native_elapsed = start.elapsed();
+            times.push(native_elapsed.as_secs_f64() * 1000.0);
             decodes += msgs.len();
             ap_decodes += msgs.iter().filter(|m| m.ap_level > 0).count();
             for st in &report.stages {
@@ -315,7 +316,12 @@ fn main() {
                 }
             }
             if print_stages {
-                println!("  {} {}: {:?}", budget_ms, slot.name, report.stages);
+                println!(
+                    "  slot budget_ms={budget_ms} native_ns={} name={:?} stages={:?}",
+                    native_elapsed.as_nanos(),
+                    slot.name,
+                    report.stages
+                );
             }
             let native: BTreeSet<String> = msgs.iter().map(|m| m.text.trim().to_string()).collect();
             for m in &msgs {
