@@ -5620,6 +5620,10 @@ mod rr73_repeat_resend_tests;
 mod confirmation_wait_tests;
 
 #[cfg(test)]
+#[path = "qso_manager/tests/pan_632_rr73_timeout_log_tests.rs"]
+mod pan_632_rr73_timeout_log_tests;
+
+#[cfg(test)]
 #[path = "qso_manager/tests/cq_modifier_tests.rs"]
 mod cq_modifier_tests;
 
