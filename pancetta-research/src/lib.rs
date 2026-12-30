@@ -32,6 +32,7 @@ pub mod noise;
 pub mod gen_noise;
 
 pub mod baseline_cache;
+pub mod jt9_output;
 pub use baseline_cache::{BaselineCache, BaselineDecode};
 
 pub mod curated;

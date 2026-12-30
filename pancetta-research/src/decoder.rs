@@ -1731,7 +1731,7 @@ impl Jt9Decoder {
             let snr_db: f64 = fields[1].parse().unwrap_or(0.0);
             let dt_s: f64 = fields[2].parse().unwrap_or(0.0);
             let freq_hz: f64 = fields[3].parse().unwrap_or(0.0);
-            let message = suffix[1..].trim().to_string();
+            let message = crate::jt9_output::split_jt9_annotations(&suffix[1..]).0;
             if message.is_empty() {
                 continue;
             }
@@ -2197,3 +2197,7 @@ mod pan160_history_tests {
         assert!(b.ap_dt_history.as_ref().unwrap().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "decoder/tests/jt9_annotation_tests.rs"]
+mod jt9_annotation_tests;
