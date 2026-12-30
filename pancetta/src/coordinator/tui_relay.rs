@@ -5485,6 +5485,11 @@ fn decoded_view_for_relay(
             false,
         ),
     };
+    let delta_time = if external {
+        decoded_msg.time_offset
+    } else {
+        super::wsjtx_dt::wsjtx_scale_dt_s(decoded_msg, super::protocol_from_mode(mode))
+    } as f32;
     let grid_square = display_grid(
         ctx.last_grids,
         call_sign.as_deref(),
@@ -5550,7 +5555,7 @@ fn decoded_view_for_relay(
         frequency: dial_mhz,
         mode: super::mode_str(mode).to_string(),
         snr: decoded_msg.snr_db as i32,
-        delta_time: decoded_msg.time_offset as f32,
+        delta_time,
         delta_freq: decoded_msg.frequency_offset as f32,
         call_sign,
         grid_square,
@@ -10724,6 +10729,9 @@ mod select_rig_ptt_tests;
 #[path = "tui_relay/tests/waterfall_session_tests.rs"]
 mod waterfall_session_tests;
 
+#[cfg(test)]
+#[path = "tui_relay/tests/decode_dt_scale_tests.rs"]
+mod decode_dt_scale_tests;
 #[cfg(test)]
 #[path = "tui_relay/tests/external_decode_tests.rs"]
 mod external_decode_tests;

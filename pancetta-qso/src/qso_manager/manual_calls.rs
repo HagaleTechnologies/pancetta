@@ -838,6 +838,11 @@ impl QsoManager {
             progress.state_history = self.never_call_answered_history(&target, &superseded);
             qsos.insert(qso_id, progress);
             let attempt_id = self.next_attempt_id();
+            if let Some(QsoState::WaitingForConfirmation { started_at, .. }) =
+                qsos.get(&qso_id).map(|p| &p.state)
+            {
+                self.note_confirmation_rr73(qso_id, attempt_id, *started_at);
+            }
             // PAN-280: an open at the close holds its QsoCompleted until the
             // 73 airs. Stored under the same guard as the insert and before
             // the MessageToSend below, so its TX report always finds it.
@@ -1747,6 +1752,13 @@ impl QsoManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|id, _| qsos.get(id).is_some_and(|p| p.state.is_active()));
+        self.confirmation_rr73
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| {
+                qsos.get(id)
+                    .is_some_and(|p| matches!(p.state, QsoState::WaitingForConfirmation { .. }))
+            });
 
         for (&qso_id, progress) in qsos.iter_mut() {
             if reworking.contains(&qso_id) {
@@ -1973,8 +1985,11 @@ impl QsoManager {
                 // retire the contact just before a slightly late 73 decoded.
                 // A negative age is never greater than the wait, so the
                 // sim-harness note below holds here too.
-                if matches!(progress.state, QsoState::WaitingForConfirmation { .. }) {
-                    if duration > self.confirmation_wait() {
+                if let QsoState::WaitingForConfirmation { started_at, .. } = progress.state {
+                    // PAN-673: a deferred RR73 starts its extra wait at its scheduled slot.
+                    if duration
+                        > self.confirmation_wait() + self.confirmation_extension(qso_id, started_at)
+                    {
                         timeouts.push((qso_id, QsoFailureReason::Timeout));
                     }
                     continue;

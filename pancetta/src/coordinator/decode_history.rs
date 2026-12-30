@@ -78,7 +78,8 @@ pub(crate) struct HistoryLine {
 
 impl HistoryLine {
     /// A native decode from the window that started at `slot_start` and was
-    /// captured on `dial_hz`, read by the `protocol` decoder.
+    /// captured on `dial_hz`, read by the `protocol` decoder. FT8 DT is
+    /// formatted on WSJT-X's scale.
     pub(crate) fn rx(
         slot_start: UtcTimestamp,
         dial_hz: u64,
@@ -91,7 +92,7 @@ impl HistoryLine {
             direction: Direction::Rx,
             mode: protocol.to_string(),
             snr_db: decode.snr_db.round() as i32,
-            dt_s: decode.time_offset,
+            dt_s: super::wsjtx_dt::wsjtx_scale_dt_s(decode, protocol),
             audio_hz: decode.frequency_offset.round() as i64,
             text: decode.text.clone(),
         }

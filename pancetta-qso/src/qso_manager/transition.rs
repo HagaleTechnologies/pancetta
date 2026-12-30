@@ -569,6 +569,15 @@ impl QsoManager {
             }
         }
 
+        if matches!(reply_to_emit, Some(MessageType::FinalConfirmation { .. })) {
+            if let Some(QsoState::WaitingForConfirmation { started_at, .. }) =
+                qsos.get(&qso_id).map(|p| &p.state)
+            {
+                let attempt_id = *reply_attempt_id.get_or_insert_with(|| self.next_attempt_id());
+                self.note_confirmation_rr73(qso_id, attempt_id, *started_at);
+            }
+        }
+
         // Count a manual regression RE-SEND against the keep-calling watchdog
         // so a DX that keeps repeating an earlier message cannot drive an
         // unbounded ping-pong. Only a regression that queued a reply this
@@ -2293,6 +2302,9 @@ impl QsoManager {
             let state_history = progress.state_history.clone();
             let messages = progress.messages.clone();
             let attempt_id = self.next_attempt_id();
+            if let QsoState::WaitingForConfirmation { started_at, .. } = new_state {
+                self.note_confirmation_rr73(qso_id, attempt_id, started_at);
+            }
             // PAN-280: a completing advance holds its QsoCompleted until the
             // 73 airs, stored under this guard and before the MessageToSend.
             if let Some(metadata) = completed_metadata {
