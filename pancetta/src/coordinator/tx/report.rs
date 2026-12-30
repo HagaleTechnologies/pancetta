@@ -286,8 +286,14 @@ pub(super) fn aired_payload(
 /// decides which request reports the QSO's outcome to Autonomous, so a
 /// tracked self-CQ settles exactly once.
 /// - Tombstone kept (the pivoted frame keyed): the frame reports, and the
-///   queued request whose payload it absorbed is dropped silently (Step
-///   0-dup, the backlog pivot-duplicate pass, mid-TX `IncomingDuringTx::Drop`).
+///   queued request whose payload it absorbed is dropped silently by Step
+///   0-dup or the backlog pivot-duplicate pass, each rolling back the frame
+///   the pivot replaced. A Step 6/8 wait that drops it as a mid-TX
+///   `IncomingDuringTx::Drop` instead consumes the tombstone and parks the
+///   replaced frame, which the worker rolls back at the start of its next
+///   pass (`absorb_pivot_duplicate`, PAN-649). Once a wait absorbed the
+///   request, a refusal of the pivoted frame finds no replaced frame and
+///   settles the frame as itself, Autonomous told.
 /// - Tombstone cleared (the pivoted frame was refused before air): the frame
 ///   sends Autonomous nothing. The request that produced the pivoted payload
 ///   is still queued (its intent was only pivotable once queued) and reports
@@ -337,6 +343,9 @@ pub(super) async fn report_unaired_frame(
 /// the pivoted payload as a pivot duplicate, so nothing else would report
 /// the QSO's outcome or roll back the pivoted frame's attempt. The caller
 /// clears the pivot tombstone first, so a retry is not eaten at Step 0-dup.
+/// When the wait that dropped that request absorbed it (PAN-649), the caller
+/// finds no replaced frame here, and the worker's absorbed-pivot flush
+/// (`report_absorbed_pivot_rollbacks`) rolls the replaced frame back instead.
 pub(super) async fn report_unconfirmed_frame(
     message_bus: &MessageBus,
     message_text: String,
@@ -440,6 +449,21 @@ pub(super) async fn report_pivot_duplicate_dropped(
             AutonomousOutcome::Withheld,
         )
         .await;
+    }
+}
+
+/// PAN-649: roll back each frame a pivot replaced whose producing request a
+/// Step 6/8 wait dropped ([`absorb_pivot_duplicate`]), the report Step 0-dup
+/// would have sent for that request. Durable (I30), Autonomous withheld: the
+/// pivoted frame owns the QSO's outcome. Drains `absorbed`, so each parked
+/// frame is reported once. The worker calls this at the top of each pass,
+/// after the in-flight frame has settled, never inside a timed wait.
+pub(super) async fn report_absorbed_pivot_rollbacks(
+    message_bus: &MessageBus,
+    absorbed: &mut PivotAbsorbed,
+) {
+    for (qso_id, replaced) in absorbed.drain(..) {
+        report_pivot_duplicate_dropped(message_bus, Some(qso_id), Some(replaced)).await;
     }
 }
 
