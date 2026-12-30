@@ -767,6 +767,9 @@ Claude will:
    older scorecards in `history/` will trigger an explicit skip banner).
    Override knobs: `--no-bootstrap`, `--bootstrap-n N` (default 1000),
    `--bootstrap-seed S` (default 0xb007).
+   If `compare` prints `BASELINE CACHE SCHEMA MISMATCH`, the two scorecards
+   were scored on different jt9 baseline caches (PAN-679), and `main.json`
+   must be regenerated on current caches before the delta is judged.
 7. Decide merge/shelve/defer based on composite delta + regression flags.
 8. If WIN: PR to main, scorecard moves to `history/`, journal updated, hypothesis-bank entry marked graduated.
 9. If LOSS: journal documents learnings, follow-ups added to bank, branch deleted, artifacts marked for 14-day purge.
