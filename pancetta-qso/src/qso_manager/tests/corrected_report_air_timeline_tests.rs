@@ -9,7 +9,7 @@
 
 use super::*;
 use pancetta_core::slot::SlotParity;
-use pancetta_core::time::{slot_grid_origin, SignedDurationExt as _};
+use pancetta_core::time::slot_grid_origin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug)]

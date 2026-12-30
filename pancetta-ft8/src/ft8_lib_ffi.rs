@@ -524,7 +524,7 @@ unsafe fn wf_mag_db(mag: *const u8, idx: usize) -> f64 {
 /// waterfall magnitudes.
 ///
 /// This intentionally mirrors pancetta's native
-/// `Ft8Decoder::estimate_snr_spectrogram` so the two decode paths report
+/// `par_estimate_snr_spectrogram` so the two decode paths report
 /// comparable numbers: for each of the 58 FT8 data symbols we take the
 /// strongest tone bin (`best`) and weakest tone bin (`worst`) across the 8
 /// tones, average each across symbols, and form

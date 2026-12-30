@@ -48,7 +48,6 @@
 //! ```
 
 #![allow(missing_docs)] // TODO: documentation pass pending — see CONTRIBUTING.md
-#![allow(dead_code, unused_imports)]
 
 use pancetta_core::time::UtcTimestamp;
 use serde::{Deserialize, Serialize};
@@ -303,6 +302,8 @@ impl Default for Config {
 /// (rather than reading the process data directory internally) purely for
 /// testability; production code passes
 /// `pancetta_core::data_dir::try_current()`.
+// rationale: only the cfg(unix) directory hardening calls it; its unit test runs everywhere
+#[cfg_attr(not(unix), allow(dead_code))]
 fn is_app_data_dir(parent: &std::path::Path, app_dir: Option<&std::path::Path>) -> bool {
     app_dir == Some(parent)
 }

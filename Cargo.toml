@@ -179,3 +179,8 @@ debug = true
 
 [workspace.lints.clippy]
 too_many_arguments = "warn"
+
+# PAN-626: these lints apply to every member that inherits the workspace table.
+[workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"

@@ -17,7 +17,6 @@
 //! we're on some other (previously-switched) offset.
 use super::*;
 use jiff::SignedDuration;
-use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
 fn clocked_manager(config: QsoManagerConfig) -> QsoManager {

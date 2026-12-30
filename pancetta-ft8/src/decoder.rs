@@ -191,6 +191,7 @@ impl BpLadder {
 const COSTAS: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
 
 /// Samples per FT8 symbol at 12 kHz (used only as fallback reference)
+#[cfg(test)]
 const SAMPLES_PER_SYMBOL: usize = (SYMBOL_DURATION * SAMPLE_RATE as f64) as usize; // 1920
 
 /// Frequency oversampling rate (2 = sub-bin resolution)
@@ -525,7 +526,7 @@ pub struct Ft8Config {
 
     /// Task W3.5 [A/B] (decoder-tp-sensitivity plan): combine the two
     /// TIME_OSR sub-steps within each symbol window (`db_a`, `db_b` in
-    /// `extract_symbols_from_spectrogram` / `par_extract_symbols_from_spectrogram`)
+    /// `par_extract_symbols_from_spectrogram`)
     /// in linear power instead of dB. This is a DIFFERENT call site from
     /// `sync_time_interp_linear_power` above: that flag only affects
     /// `lookup_time_interp`'s fractional-time-shift lookup (active only
@@ -2717,6 +2718,8 @@ struct GfskReference {
     /// against an audio buffer under subtraction: the caller's refined
     /// `time_offset_samples`, rounded to the nearest whole sample
     /// (sub-sample rendering is not modeled — see the function doc).
+    // rationale: read only by unit tests
+    #[cfg_attr(not(test), allow(dead_code))]
     start_sample: isize,
 }
 
@@ -2854,6 +2857,8 @@ pub struct Ft8Decoder {
     symbol_window: Vec<f64>,
 
     /// Reusable FFT buffer for symbol extraction (avoids per-call allocation)
+    // rationale: read only by unit tests
+    #[cfg_attr(not(test), allow(dead_code))]
     symbol_fft_buffer: Vec<Complex<f64>>,
 
     /// Pre-computed real-input FFT plan for the spectrogram (nfft = 2 *
@@ -3276,7 +3281,7 @@ impl Ft8Decoder {
                 // snr_db). `snr_db` is computed in `ft8lib_decode_audio`
                 // from the ft8_lib waterfall magnitudes at the decoded
                 // candidate position, using the same definition as the
-                // native `estimate_snr_spectrogram` (WSJT-X 2500 Hz
+                // native `par_estimate_snr_spectrogram` (WSJT-X 2500 Hz
                 // reference), so both decode paths report comparable SNR.
                 // (Fixes the earlier bug where every ft8_lib-sourced
                 // snr_db was hard-coded 0.0.)
@@ -4392,7 +4397,7 @@ impl Ft8Decoder {
             // after the parallel candidate work joins below.
             let fft_fallback_stats = FftFallbackStats::default();
             // PAN-592: fresh per-pass AP-retry accumulator, drained into the
-            // `ap-retry` and `ap-retry-work` rows after the FT8 `ap-retry`
+            // `ap-retry` and `ap-retry-work` rows after the FT8/FT4 `ap-retry`
             // stage joins.
             let ap_retry_stats = ApRetryStats::default();
             let ctx = DecodeContext {
@@ -4629,7 +4634,7 @@ impl Ft8Decoder {
                     high
                 }
             }
-            // PAN-592: FT8 defers the AP retry to the `ap-retry` stage.
+            // PAN-592/PAN-600: FT8 and FT4 defer AP retries to `ap-retry`.
             let defer_ap_retry = ap_retry_deferred(&ctx);
             let decode_candidate_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
@@ -4685,10 +4690,8 @@ impl Ft8Decoder {
                         AttemptPart::CoarseOnly,
                     )
                 };
-            // ...and the rest of it for "S1-sweep": the budgeted sweep, then
-            // the AP retry, exactly as `decode_candidate_op` runs them after
-            // a failed coarse attempt (the Bessel retry is FT8-only, see
-            // `floor_follow_up_deferred`).
+            // ...and the budgeted sweep for "S1-sweep" after a failed
+            // coarse attempt. PAN-600 defers its AP retry to `ap-retry`.
             let follow_up_op =
                 |(ldpc_low, ldpc_mid, ldpc_high, deep_decoder, sweep_scratch): &mut (
                     LdpcDecoder,
@@ -4713,7 +4716,13 @@ impl Ft8Decoder {
                                 AttemptPart::FollowUpOnly,
                             )
                         },
-                        || par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass),
+                        || {
+                            if defer_ap_retry {
+                                None
+                            } else {
+                                par_try_ap_decode(&ctx, candidate, ldpc, &decoded_calls, pass)
+                            }
+                        },
                     )
                 };
 
@@ -4754,7 +4763,7 @@ impl Ft8Decoder {
             // PAN-591 (FT4 only, `floor_follow_up_deferred`): S1-floor
             // runs every floor candidate's coarse attempt alone, and a new
             // "S1-sweep" stage then runs the rest of each failed floor
-            // candidate's attempt (the budgeted sweep, then the AP retry)
+            // candidate's budgeted sweep (AP retries move to `ap-retry`)
             // best-first (`follow_up_order`, dispatched by
             // `claim_in_order`), so a finite budget is spent on every
             // coarse attempt before any sweep and on the likeliest sweeps
@@ -4784,10 +4793,9 @@ impl Ft8Decoder {
 
             // PAN-591 "S1-sweep" (FT4 only): every failed floor candidate
             // gets its follow-up, even after the budget is spent — the
-            // sweep then refuses at its entry check (one clock read) and
-            // the AP retry runs as it always has. Row: (wall ms, decodes
-            // the follow-ups recovered, sweeps refused or cut short during
-            // the stage). `drain()` only reads, so the refusal count is a
+            // sweep then refuses at its entry check (one clock read). Row:
+            // (wall ms, decodes the sweeps recovered, sweeps refused or
+            // cut short during the stage). `drain()` only reads, so the refusal count is a
             // before/after difference; each refusal already marks the pass
             // exhausted through the `fft-fallback` drain below.
             if defer_follow_up {
@@ -4815,9 +4823,9 @@ impl Ft8Decoder {
                     refused,
                 ));
                 // S1-sweep is part of FT4's unconditional floor prefix (every
-                // failed floor candidate gets its follow-up, and the AP retry
-                // is unbudgeted), so the next pass's gate and the subtraction
-                // headroom must price it in, as FT8's whole-attempt floor is.
+                // failed floor candidate gets its sweep), so the next pass's
+                // gate and subtraction headroom must price it in, as FT8's
+                // whole-attempt floor is.
                 // No-op under an unlimited budget.
                 pass_floor_cost = pass_floor_cost.max(pass_start.elapsed());
             }
@@ -4889,9 +4897,8 @@ impl Ft8Decoder {
                     (results, attempted)
                 };
 
-            // PAN-592: the FT8 `ap-retry` stage. The a-priori retries that
-            // FT4 and FT2 still run inside each candidate's attempt run here
-            // instead, after the ordinary attempts, and only while the
+            // PAN-592/PAN-600: FT8 and FT4 defer a-priori retries here,
+            // after the ordinary attempts, and only while the
             // budget lasts: checked before each candidate here, and before
             // each frequency trial and each BP run inside
             // `par_try_ap_decode`. Candidates near the QSO partner go first.
@@ -6494,6 +6501,7 @@ impl Ft8Decoder {
 
     /// Compute the correlation energy (amplitude^2) of a CPFSK signal at given
     /// frequency against the audio. Used for fine frequency search.
+    #[cfg(test)]
     fn correlation_energy(
         audio: &[f32],
         audio_start: usize,
@@ -6706,8 +6714,6 @@ impl Ft8Decoder {
     /// amplitude and phase via least-squares projection. Includes fine frequency
     /// and timing search to match the actual signal precisely.
     fn subtract_signal(&self, audio: &mut [f32], msg: &DecodedMessage) {
-        use std::f64::consts::PI;
-
         let symbols = match &msg.tone_symbols {
             Some(s) if s.len() == NUM_SYMBOLS => s,
             _ => {
@@ -6949,8 +6955,6 @@ impl Ft8Decoder {
     /// at ±6.25 Hz (one tone spacing). Hann first sidelobe is ~15% (-16 dB) of
     /// the main lobe, so we use a 0.15 scale factor for the sidelobe subtraction.
     fn subtract_with_sidelobes(&self, audio: &mut [f32], msg: &DecodedMessage) {
-        use std::f64::consts::PI;
-
         // Main signal subtraction
         self.subtract_signal(audio, msg);
 
@@ -7517,6 +7521,7 @@ impl Ft8Decoder {
     /// When `freq_bin_scope` is `Some`, the Costas sweep
     /// is clamped to the intersection of the supplied range and the natural
     /// `MIN_FREQ_BIN..max_freq_bin` envelope. `None` preserves the full sweep.
+    #[cfg(test)]
     fn costas_sync_search_with_threshold(
         &self,
         spectrogram: &Spectrogram,
@@ -8043,6 +8048,7 @@ impl Ft8Decoder {
             .compute_costas_score(spec, t0, f0, sub)
     }
 
+    #[cfg(test)]
     fn compute_costas_score_partial_bc(
         &self,
         spec: &Spectrogram,
@@ -8436,13 +8442,6 @@ impl Ft8Decoder {
             }
         }
         decoded
-    }
-
-    /// Estimate SNR (dB, WSJT-X 2500 Hz reference) from spectrogram tone
-    /// magnitudes. Delegates to [`snr_from_tone_mags_db`] so the per-slot path
-    /// and the parallel path report identical, WSJT-X-aligned numbers.
-    fn estimate_snr_spectrogram(&self, tone_magnitudes: &[[f64; NUM_TONES]]) -> f32 {
-        snr_from_tone_mags_db(&self.protocol_params, tone_magnitudes)
     }
 
     /// Non-coherent cross-cycle symbol averaging.
@@ -10103,6 +10102,7 @@ impl Ft8Decoder {
     ///
     /// Returns the hard-decision symbols AND the per-tone magnitude vectors
     /// (needed for soft LLR computation).
+    #[cfg(test)]
     fn extract_symbols_complex(
         &mut self,
         audio: &[f64],
@@ -10190,124 +10190,9 @@ impl Ft8Decoder {
     // Spectrogram-based symbol extraction
     // ========================================================================
 
-    /// Extract all 79 symbols from the pre-computed spectrogram.
-    ///
-    /// Instead of running an independent FFT per symbol, read tone magnitudes
-    /// directly from the spectrogram which was computed with freq_osr=2 (3840-pt
-    /// FFT, 3.125 Hz resolution). This eliminates ~2-4 dB of spectral leakage
-    /// for sub-bin signals.
-    ///
-    /// For each symbol, averages all TIME_OSR*2 sub-steps for improved SNR.
-    /// Returns magnitudes already in dB (matching spectrogram storage).
-    fn extract_symbols_from_spectrogram(
-        &self,
-        spectrogram: &Spectrogram,
-        candidate: &CostasCandidate,
-    ) -> Vec<[f64; NUM_TONES]> {
-        let pp = &self.protocol_params;
-        let t0 = candidate.time_step;
-        let f0 = candidate.freq_bin;
-        let fs = candidate.freq_sub;
-        // hb-044: optional fractional time-bin shift. dt=0 → identical
-        // to original integer-bin behavior.
-        let dt = candidate.time_refinement;
-        // hb-069: linear-power interpolation gate.
-        let lin = self.config.sync_time_interp_linear_power;
-        // Task W3.5 [A/B]: substep-combine linear-power averaging gate.
-        let avg_lin = self.config.linear_power_averaging;
-
-        let mut tone_magnitudes = Vec::with_capacity(pp.num_symbols);
-
-        let steps_per_symbol = TIME_OSR;
-
-        for sym_idx in 0..pp.num_symbols {
-            let mut mags = [-120.0f64; NUM_TONES];
-
-            // Each symbol spans steps_per_symbol time steps
-            let t_base = t0 + sym_idx * steps_per_symbol;
-
-            for tone in 0..pp.num_tones {
-                let freq_bin = f0 + tone;
-
-                // Guard against out-of-bounds
-                if freq_bin >= spectrogram.num_bins || fs >= spectrogram.freq_osr {
-                    continue;
-                }
-
-                // Average the first 2 sub-steps within this symbol (the
-                // center of the symbol window at the Costas-aligned offset).
-                // hb-044: dt applies a fractional time-bin shift via
-                // linear interpolation; dt=0 reproduces original behavior.
-                let db_a = lookup_time_interp(spectrogram, t_base, dt, fs, freq_bin, lin);
-                let db_b = lookup_time_interp(spectrogram, t_base + 1, dt, fs, freq_bin, lin);
-                mags[tone] = combine_substeps(db_a, db_b, avg_lin);
-            }
-
-            tone_magnitudes.push(mags);
-        }
-
-        tone_magnitudes
-    }
-
     // ========================================================================
     // Soft LLR computation (Bug 1.3 fix)
     // ========================================================================
-
-    /// Compute soft LLRs from tone magnitudes that are already in dB.
-    ///
-    /// This is the spectrogram path: values come from `extract_symbols_from_spectrogram`
-    /// and are already in dB, so we skip the `10*log10(1e-12 + mag^2)` conversion.
-    fn compute_soft_llrs_db(&self, tone_magnitudes: &[[f64; NUM_TONES]]) -> Vec<f32> {
-        let pp = &self.protocol_params;
-        let mut llrs = Vec::with_capacity(174);
-        let data_positions = pp.data_symbol_indices();
-
-        for &sym_idx in data_positions {
-            let mags = &tone_magnitudes[sym_idx];
-
-            match pp.bits_per_symbol {
-                3 => {
-                    // 8-FSK (FT8/FT2): 3 LLRs per symbol
-                    // Values are already in dB — use directly
-                    let mut s2 = [0.0f64; 8];
-                    for j in 0..8 {
-                        let tone_idx = crate::ldpc::binary_to_gray(j as u8) as usize;
-                        s2[j] = mags[tone_idx];
-                    }
-
-                    fn max4(a: f64, b: f64, c: f64, d: f64) -> f64 {
-                        a.max(b).max(c.max(d))
-                    }
-
-                    let llr0 = max4(s2[4], s2[5], s2[6], s2[7]) - max4(s2[0], s2[1], s2[2], s2[3]);
-                    let llr1 = max4(s2[2], s2[3], s2[6], s2[7]) - max4(s2[0], s2[1], s2[4], s2[5]);
-                    let llr2 = max4(s2[1], s2[3], s2[5], s2[7]) - max4(s2[0], s2[2], s2[4], s2[6]);
-
-                    llrs.push(-llr0 as f32);
-                    llrs.push(-llr1 as f32);
-                    llrs.push(-llr2 as f32);
-                }
-                2 => {
-                    // 4-FSK (FT4): 2 LLRs per symbol
-                    let mut s2 = [0.0f64; 4];
-                    for j in 0..4 {
-                        let tone_idx = crate::ldpc::binary_to_gray_4fsk(j as u8) as usize;
-                        s2[j] = mags[tone_idx];
-                    }
-
-                    let llr0 = s2[2].max(s2[3]) - s2[0].max(s2[1]);
-                    let llr1 = s2[1].max(s2[3]) - s2[0].max(s2[2]);
-
-                    llrs.push(-llr0 as f32);
-                    llrs.push(-llr1 as f32);
-                }
-                _ => unreachable!("Unsupported bits_per_symbol"),
-            }
-        }
-
-        debug_assert_eq!(llrs.len(), 174);
-        llrs
-    }
 
     /// Compute soft log-likelihood ratios from per-symbol tone magnitudes.
     ///
@@ -10319,6 +10204,7 @@ impl Ft8Decoder {
     ///
     /// Gray code mapping determines which tones correspond to bit=0 vs bit=1.
     /// The raw LLRs are later normalized by normalize_llrs() to target variance.
+    #[cfg(test)]
     fn compute_soft_llrs(&self, tone_magnitudes: &[[f64; NUM_TONES]]) -> Vec<f32> {
         let pp = &self.protocol_params;
         let mut llrs = Vec::with_capacity(174);
@@ -10376,21 +10262,6 @@ impl Ft8Decoder {
     // ========================================================================
     // CRC verification
     // ========================================================================
-
-    /// Verify CRC-14 checksum
-    fn verify_crc(&self, bits: &BitVec) -> bool {
-        if bits.len() < PAYLOAD_BITS + CRC_BITS {
-            return false;
-        }
-
-        let payload = &bits[0..PAYLOAD_BITS];
-        let received_crc_bits = &bits[PAYLOAD_BITS..PAYLOAD_BITS + CRC_BITS];
-
-        let calculated_crc = calculate_crc14(payload);
-        let received_crc = bits_to_u16(received_crc_bits);
-
-        calculated_crc == received_crc
-    }
 
     // ========================================================================
     // Waterfall display
@@ -10689,11 +10560,10 @@ impl FftFallbackStats {
 
 /// PAN-592: per-pass telemetry accumulator for the a-priori (AP) retries
 /// (`par_try_ap_decode`). Shared by every candidate context of one decode
-/// pass through [`DecodeContext::ap_retry_stats`], then drained by the FT8
-/// stage driver into the `ap-retry` and `ap-retry-work` rows after the
-/// `ap-retry` stage joins. FT4 and FT2 run their AP retries inside the
-/// candidate attempt and never drain it. Relaxed ordering throughout: these
-/// are counters, never synchronization.
+/// pass through [`DecodeContext::ap_retry_stats`], then drained by the
+/// FT8 and FT4 stage driver into the `ap-retry` and `ap-retry-work` rows
+/// after the `ap-retry` stage joins. FT2 keeps its in-attempt retry.
+/// Relaxed ordering throughout: these are counters, never synchronization.
 #[derive(Debug, Default)]
 struct ApRetryStats {
     /// Summed worker nanoseconds inside `par_try_ap_decode` (a CPU-time
@@ -10733,15 +10603,19 @@ impl ApRetryStats {
     }
 }
 
-/// PAN-592: true when this pass defers the AP retries into the budgeted
-/// `ap-retry` stage. FT8 only; FT4 and FT2 keep the AP retry inside the
-/// candidate attempt with no budget check (I22).
+/// PAN-592/PAN-600: true when this pass defers AP retries into the
+/// budgeted `ap-retry` stage: FT8 since PAN-592, FT4 since PAN-600.
+/// FT2 keeps the in-attempt retry without a budget check.
 fn ap_retry_deferred(ctx: &DecodeContext) -> bool {
-    matches!(ctx.protocol_params.protocol, crate::Protocol::Ft8)
+    match ctx.protocol_params.protocol {
+        crate::Protocol::Ft8 | crate::Protocol::Ft4 => true,
+        #[cfg(feature = "ft2")]
+        crate::Protocol::Ft2 => false,
+    }
 }
 
 /// PAN-592: the one AP-retry eligibility rule, shared by the in-attempt
-/// path (`decode_candidate_with_bessel_fallback`) and the FT8 `ap-retry`
+/// path (`decode_candidate_with_bessel_fallback`) and the FT8/FT4 `ap-retry`
 /// stage so the two cannot drift.
 fn ap_retry_eligible(ctx: &DecodeContext, candidate: &CostasCandidate) -> bool {
     ctx.ap_active && candidate.sync_score >= 3.0
@@ -10987,11 +10861,6 @@ struct DecodeContext<'a> {
     /// PAN-636: decode-confidence floor in the four `par_try_ldpc_with_*`
     /// attempt functions. See `Ft8Config::min_ap_decode_confidence`.
     min_ap_decode_confidence: f32,
-}
-
-/// Result from parallel candidate decoding (one candidate).
-struct ParDecodedCandidate {
-    msg: DecodedMessage,
 }
 
 /// One SOMAP refresh of the 174 channel LLRs with
@@ -11325,8 +11194,8 @@ fn escalation_instrument(parity_errors: usize, ok: bool) {
 
 /// Try the existing AP0 path first, then one candidate-local Bessel AP0 retry.
 /// The AP closure retains its original ordering and eligibility gates. On
-/// FT8 the production AP closure is a no-op: PAN-592 moved the AP retry
-/// into the budget-gated `ap-retry` stage after `S2-rest`.
+/// FT8 and FT4 the production AP closure is a no-op: PAN-592/PAN-600
+/// moved the AP retry into the budget-gated `ap-retry` stage after `S2-rest`.
 fn decode_candidate_with_bessel_fallback<T>(
     ctx: &DecodeContext,
     candidate: &CostasCandidate,
@@ -11354,9 +11223,9 @@ fn decode_candidate_with_bessel_fallback<T>(
         }
     }
     // The pre-existing AP path only admits candidates with sufficient sync.
-    // PAN-592: on FT8 the caller's `ap` closure returns `None`; the AP
-    // retry runs later in the budgeted `ap-retry` stage instead, so it is
-    // not part of the unconditional `S1-floor` work.
+    // PAN-592/PAN-600: on FT8 and FT4 the caller's `ap` closure
+    // returns `None`; the AP retry runs later in the budgeted
+    // `ap-retry` stage instead, so it is not part of the unconditional `S1-floor` work.
     if ap_retry_eligible(ctx, candidate) {
         ap()
     } else {
@@ -12612,11 +12481,11 @@ fn order_and_cap_content_hypotheses(
 
 /// Try AP-enhanced decoding for a single candidate (parallel-safe).
 ///
-/// PAN-592: on FT8 ([`ap_retry_deferred`]) every frequency trial and every
+/// PAN-592/PAN-600: on FT8 and FT4 ([`ap_retry_deferred`]) every trial and every
 /// hypothesis that calls an AP helper is admitted only while the budget has
 /// time (or the [`DecodeContext::ap_retry_admission`] seam says so); a
-/// refusal ends this candidate's retry and counts it once as skipped. FT4
-/// and FT2 admit everything, as before. Candidates, decodes, skips and
+/// refusal ends this candidate's retry and counts it once as skipped. FT2
+/// admits everything, as before. Candidates, decodes, skips and
 /// worker time go to [`DecodeContext::ap_retry_stats`]; BP runs are counted
 /// at the AP helpers' `decode_soft` calls.
 fn par_try_ap_decode(
@@ -14620,6 +14489,7 @@ fn par_extract_complex_symbols_from_spectrogram(
 /// better-verified of the two despite being incomplete; the residual
 /// gap needs further DSP investigation as a follow-up, not another
 /// guessed formula under continued review pressure.
+#[cfg(test)]
 fn par_extract_complex_symbols_from_spectrogram_refined(
     pp: &ProtocolParams,
     spectrogram: &Spectrogram,
@@ -16435,6 +16305,7 @@ mod combine_substeps_tests {
 }
 
 /// Estimate noise floor from power spectral density (median method)
+#[cfg(test)]
 fn estimate_noise_floor(psd: &[f64]) -> f64 {
     let mut sorted_psd = psd.to_vec();
     sorted_psd.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -16541,7 +16412,11 @@ fn fast_atanh_pade_piecewise(x: f32) -> f32 {
 
 #[derive(Debug, Clone, Copy)]
 enum LdpcAlgorithm {
-    MinSum { normalization_factor: f32 },
+    // rationale: constructed only by unit tests
+    #[cfg_attr(not(test), allow(dead_code))]
+    MinSum {
+        normalization_factor: f32,
+    },
     SumProduct,
 }
 
@@ -16677,13 +16552,9 @@ struct BpContinuation {
     total: [f32; 174],
     /// Unsatisfied parity checks (of 83) at `floor_iters_done` — the
     /// escalation-ladder sort key (Task 10 Step 3/4).
+    // rationale: read only by unit tests
+    #[cfg_attr(not(test), allow(dead_code))]
     parity_errors: usize,
-    /// Channel LLRs the BP run started from. Not read by
-    /// `belief_propagation_continue` itself (the layered recurrence
-    /// carries the channel contribution inside `total` already), but
-    /// kept for documentation / symmetry with the plan brief's contract
-    /// and for any future caller that needs to re-derive context.
-    channel_llrs: [f32; 174],
     /// Number of BP iterations already run when this state was
     /// captured (i.e. the floor decoder's `max_iterations`). Needed so
     /// `belief_propagation_continue` numbers `iters_used` and
@@ -17043,6 +16914,7 @@ impl LdpcDecoder {
     }
 
     /// Decode using belief propagation with hard-decision input
+    #[cfg(test)]
     fn decode(&self, bits: &BitVec) -> Ft8Result<BitVec> {
         let llrs = self.bits_to_llrs(bits);
         let decoded_llrs = self.belief_propagation(&llrs)?;
@@ -17411,6 +17283,7 @@ impl LdpcDecoder {
     }
 
     /// Convert hard bits to soft LLRs
+    #[cfg(test)]
     fn bits_to_llrs(&self, bits: &BitVec) -> Vec<f32> {
         let mut llrs = Vec::with_capacity(174);
         const HARD_DECISION_LLR: f32 = 4.0;
@@ -18140,14 +18013,10 @@ impl LdpcDecoder {
              (BP converged, or the flooding schedule was used — continuation \
              only supports the layered schedule)",
         );
-        let mut channel_llrs_arr = [0.0f32; 174];
-        let n = channel_llrs.len().min(174);
-        channel_llrs_arr[..n].copy_from_slice(&channel_llrs[..n]);
         BpContinuation {
             c2v: state.c2v,
             total: state.total,
             parity_errors: self.count_parity_errors(&out),
-            channel_llrs: channel_llrs_arr,
             floor_iters_done: self.max_iterations,
         }
     }
@@ -18217,13 +18086,10 @@ impl LdpcDecoder {
             return Ok(floor_bits);
         }
 
-        let mut channel_llrs = [0.0f32; 174];
-        channel_llrs.copy_from_slice(&llrs[..174]);
         let mut cont = BpContinuation {
             c2v: state.c2v,
             total: state.total,
             parity_errors,
-            channel_llrs,
             floor_iters_done: self.max_iterations,
         };
         let (deep_llrs, deep_new_traj, (deep_iters_used, deep_min_llr)) =
@@ -18246,6 +18112,7 @@ impl LdpcDecoder {
 
     /// Check if syndrome is zero (all parity checks satisfied).
     /// Accepts a slice for compatibility; requires length >= 174.
+    #[cfg(test)]
     fn check_syndrome(&self, llrs: &[f32]) -> bool {
         if llrs.len() < 174 {
             return false;
@@ -25945,7 +25812,6 @@ mod three_stage_sync_tests {
 
 #[cfg(test)]
 mod cross_sequence_a7_consumer_tests {
-    use super::*;
     use crate::{CrossSequenceSeed, Ft8Config, Ft8Decoder, WINDOW_SAMPLES};
 
     /// Default-OFF byte-identical guard: even with a non-empty seed list,

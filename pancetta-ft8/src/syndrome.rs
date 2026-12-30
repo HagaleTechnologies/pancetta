@@ -22,9 +22,9 @@
 //! than a [`crate::ldpc::ParityCheckMatrix`] so it allocates nothing and can
 //! be called from the OSD path without a heap hit.
 
-use crate::ldpc::{
-    LDPC_CODEWORD_BITS, LDPC_MN, LDPC_NM, LDPC_NUM_CHECKS, LDPC_NUM_ROWS, LDPC_PARITY_BITS,
-};
+#[cfg(test)]
+use crate::ldpc::LDPC_PARITY_BITS;
+use crate::ldpc::{LDPC_CODEWORD_BITS, LDPC_MN, LDPC_NM, LDPC_NUM_CHECKS, LDPC_NUM_ROWS};
 
 /// Number of parity checks every codeword bit participates in. Fixed by the
 /// FT8 LDPC(174,91) code — [`LDPC_MN`] is `[[u8; 3]; 174]`.

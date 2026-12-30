@@ -132,7 +132,7 @@ fn chrono_replay_tier_refuses_a_schema_1_cache() {
     assert!(e.contains("rerun baseline"));
 }
 // PAN-678: how the PAN-607 fix moves recall and the novel count, as
-// `docs/decoder-comparison.md`'s PAN-607 note states it.
+// `docs/decoder-comparison.md`'s Methodology section states it.
 const ANNOTATED: &str = "000001 -21  0.2  500 ~  CQ KB8CR EM79                       ? a1";
 const CLEAN: &str = "000001 -15  0.2 1000 ~  CQ KB8CR EM79";
 /// (recovered, novel) on a cache written before PAN-607, whose message kept

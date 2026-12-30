@@ -20,6 +20,7 @@
 //! `pancetta_qso::contest::scoring::ContestScoringContext`.
 
 use crate::{ConfigError, ConfigResult, ConfigSection};
+#[cfg(test)]
 use jiff::SignedDuration;
 use pancetta_core::time::UtcTimestamp;
 use serde::{Deserialize, Serialize};
