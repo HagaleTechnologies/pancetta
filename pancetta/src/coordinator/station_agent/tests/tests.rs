@@ -10081,6 +10081,43 @@ async fn applied_remote_setfrequency_is_audited_as_one_retuned_record() {
     );
 }
 
+/// PAN-614: the `Retuned` record must name only a retune the rig path
+/// accepted. With no Hamlib channel on the bus the checked forward drops
+/// the `SetFrequency`, so the audit log gains no record — it must never
+/// report a frequency change the rig never received.
+#[tokio::test]
+async fn setfrequency_whose_forward_is_dropped_writes_no_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(
+        events.len(),
+        before,
+        "a dropped setFrequency forward must leave no Retuned record: {events:?}"
+    );
+}
+
 #[tokio::test]
 async fn take_control_from_another_peer_is_audited_naming_previous_and_new_controller() {
     let mut ctx = controller_change_ctx();
@@ -10162,6 +10199,48 @@ async fn applied_remote_set_split_is_audited_as_one_retuned_record() {
     assert_eq!(
         events[before].detail,
         format!("setSplit enabled=true tx=7074000 Hz by {CLIENT_KEY_ID}")
+    );
+}
+
+/// PAN-614: the `Retuned` record must name only a split change the rig
+/// path accepted. With no Hamlib channel on the bus every bounded retry
+/// of the `SetSplit` forward is dropped, the shared split atomic keeps
+/// the old split (PAN-209) and the audit log gains no record.
+#[tokio::test]
+async fn set_split_whose_forward_is_dropped_writes_no_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::SetSplit {
+            enabled: true,
+            tx_frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(
+        events.len(),
+        before,
+        "a dropped setSplit forward must leave no Retuned record: {events:?}"
+    );
+    assert_eq!(
+        ctx.split_tx_frequency_hz.load(Ordering::Relaxed),
+        0,
+        "PAN-209: a dropped split change must not update the shared split dial"
     );
 }
 

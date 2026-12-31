@@ -173,8 +173,9 @@ struct ArmContext {
     arm: Arc<Mutex<ArmState>>,
     /// The coordinator's shared split-TX dial (0 = simplex) — the source the
     /// TX band-plan gate (`tx::tx_rf_for_gate`) and the QSO RF stamp read. A
-    /// remote `SetSplit` writes it via [`super::forward_split_change`] (the
-    /// same helper the local TUI path uses) once Hamlib's channel accepts the
+    /// remote `SetSplit` writes it via
+    /// [`super::forward_split_change_checked`] (the checked form of the
+    /// helper the local TUI path uses) once Hamlib's channel accepts the
     /// change, so a remote split is gated exactly like a local one (PR #446
     /// Codex review) and a dropped one never loosens the gate (PAN-209).
     split_tx_frequency_hz: Arc<std::sync::atomic::AtomicU64>,
@@ -1207,13 +1208,17 @@ async fn dispatch_action(
                 vfo: vfo.clamp(0, u8::MAX as i64) as u8,
                 frequency,
             };
-            send_rig(bus, msg).await;
-            ctx.audit.record(&AuditEvent {
-                ts_unix_ms: now.unix_ms,
-                kind: AuditKind::Retuned,
-                operator_callsign: None,
-                detail: format!("setFrequency {frequency} Hz by {peer}"),
-            });
+            // PAN-614: audit only a retune the rig path accepted — a full or
+            // missing Hamlib inbox drops the command, and the log must never
+            // report a frequency change the rig never received.
+            if send_rig(bus, msg).await {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::Retuned,
+                    operator_callsign: None,
+                    detail: format!("setFrequency {frequency} Hz by {peer}"),
+                });
+            }
             DispatchOutcome::cont_with(grab)
         }
         ControlAction::SetSplit {
@@ -1245,7 +1250,11 @@ async fn dispatch_action(
                 ControllerGate::Refused(sends) => return DispatchOutcome::cont_with(sends),
             };
             info!(target: "rig.split", peer = %peer, "remote SetSplit enabled={enabled} tx={tx_frequency} Hz");
-            let store = crate::coordinator::forward_split_change(
+            // PAN-614: audit only a split change the rig path accepted —
+            // when every retry fails the station still transmits on the
+            // kept split, and the log must never report a split the rig
+            // was never sent.
+            let (delivered, store) = crate::coordinator::forward_split_change_checked(
                 bus,
                 ComponentId::StationAgent,
                 &ctx.split_tx_frequency_hz,
@@ -1253,12 +1262,14 @@ async fn dispatch_action(
                 tx_frequency,
             )
             .await;
-            ctx.audit.record(&AuditEvent {
-                ts_unix_ms: now.unix_ms,
-                kind: AuditKind::Retuned,
-                operator_callsign: None,
-                detail: format!("setSplit enabled={enabled} tx={tx_frequency} Hz by {peer}"),
-            });
+            if delivered {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::Retuned,
+                    operator_callsign: None,
+                    detail: format!("setSplit enabled={enabled} tx={tx_frequency} Hz by {peer}"),
+                });
+            }
             // Echo the authoritative split state to the local TUI chip.
             let status = ComponentMessage::new(
                 ComponentId::StationAgent,
@@ -1813,15 +1824,22 @@ fn verify_and_arm(
 }
 
 /// Best-effort forward of a rig-control message onto the coordinator bus.
-async fn send_rig(bus: &MessageBus, msg: RigControlMessage) {
+/// Returns whether the Hamlib inbox actually accepted the message: a caller
+/// that audits the forward records only a retune that reached the rig path
+/// (PAN-614).
+async fn send_rig(bus: &MessageBus, msg: RigControlMessage) -> bool {
     let m = ComponentMessage::new(
         ComponentId::StationAgent,
         ComponentId::Hamlib,
         MessageType::RigControl(msg),
         std::time::Instant::now(),
     );
-    if let Err(e) = bus.send_message(m).await {
-        debug!(target: "agent.control", "rig-control forward failed: {e}");
+    match bus.send_message_checked(m).await {
+        Ok(enqueued) => enqueued,
+        Err(e) => {
+            debug!(target: "agent.control", "rig-control forward failed: {e}");
+            false
+        }
     }
 }
 
