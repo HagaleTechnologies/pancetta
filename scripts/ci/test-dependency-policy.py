@@ -63,7 +63,7 @@ workspace = tomllib.loads((ROOT / 'Cargo.toml').read_text())['workspace']['depen
 assert not {'native-tls', 'tower-http', 'csv', 'tokio-util'}.intersection(workspace)
 reqwest = workspace['reqwest']
 assert reqwest['default-features'] is False
-assert set(reqwest['features']) == {'rustls', 'charset', 'http2', 'system-proxy', 'json', 'stream', 'multipart', 'cookies', 'query', 'form'}
+assert set(reqwest['features']) == {'rustls', 'charset', 'http2', 'system-proxy', 'json', 'stream', 'query', 'form'}
 assert workspace['tokio-tungstenite']['version'] == '0.29'
 assert workspace['tokio-tungstenite']['features'] == ['rustls-tls-native-roots']
 removed = {

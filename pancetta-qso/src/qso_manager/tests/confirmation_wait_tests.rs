@@ -743,7 +743,7 @@ async fn only_the_newest_rr73_attempt_moves_the_wait() {
 
 /// PAN-684 ticket scenario 2. A re-send before the R-report creates no
 /// confirmation wait, and a re-send of the RR73 after the contact completed
-/// on the 73 does not move the wait it left behind.
+/// on the 73 does not restore the cleared wait.
 #[tokio::test]
 async fn a_resend_outside_the_73_wait_creates_no_confirmation_wait() {
     let tracked = |manager: &QsoManager, id: QsoId| {
@@ -793,7 +793,7 @@ async fn a_resend_outside_the_73_wait_creates_no_confirmation_wait() {
     let clock = PinnedClock::new();
     let manager = manager(&clock, FT8_SLOT_NS);
     let mut rx = manager.subscribe();
-    let (id, t0, first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
+    let (id, t0, _first) = to_waiting_for_confirmation(&manager, &clock, &mut rx).await;
     clock.set(t0 + SignedDuration::from_millis(2 * 15_000));
     decode(
         &manager,
@@ -817,13 +817,17 @@ async fn a_resend_outside_the_73_wait_creates_no_confirmation_wait() {
         ),
         "(b) setup: the RR73 is the last frame sent"
     );
-    assert_eq!(tracked(&manager, id), Some(first), "(b) setup");
+    assert_eq!(
+        tracked(&manager, id),
+        None,
+        "(b) completion clears the confirmation wait"
+    );
     drain(&mut rx);
     manager.resend_last_tx(id).await.unwrap();
     assert_eq!(sends_for(&drain(&mut rx), id), 1, "(b) the re-send airs");
     assert_eq!(
         tracked(&manager, id),
-        Some(first),
-        "(b) the finished wait does not follow the re-send"
+        None,
+        "(b) the finished wait is not restored by the re-send"
     );
 }

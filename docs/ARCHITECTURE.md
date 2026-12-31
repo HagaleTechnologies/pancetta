@@ -28,8 +28,7 @@ Layer 1 — depends on core/ft8:
   pancetta-qso     — QSO management, priority scoring, autonomous operator
   pancetta-hamlib  — Hamlib CAT/PTT via a rigctld TCP client (native FFI removed)
   pancetta-dx      — DX cluster + PSKReporter (upload and heard-by query) + per-QSO logbook upload
-                      (ClubLog/QRZ/LoTW via TQSL/eQSL/Wavelog); the LoTW web-scrape
-                      module is unused scaffolding
+                      (ClubLog/QRZ/LoTW via TQSL/eQSL/Wavelog)
   pancetta-cqdx    — cqdx.io HTTP client, cache, types
   pancetta-tui     — terminal UI (ratatui); depends on pancetta-core,
                       pancetta-config and, as of #164, pancetta-qso (read-only
