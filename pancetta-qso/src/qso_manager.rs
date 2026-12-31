@@ -1633,12 +1633,16 @@ const PENDING_COMPLETION_EXPIRY_SLOTS: i64 = 6;
 const PENDING_COMPLETION_EXPIRY_FLOOR_MS: i64 = 30_000;
 const CONFIRMATION_WAIT_MAX_EXTENSION_SLOTS: i64 = 3;
 
-/// The latest RR73 attempt whose scheduled slot can extend this wait.
-/// An operator re-send of the RR73 takes it over (PAN-684).
+/// RR73 scheduling and exact air evidence for one confirmation wait. The
+/// latest attempt owns the extension (PAN-684); earlier aired attempts remain
+/// evidence until a valid later partner R-report vetoes them (PAN-632).
 struct ConfirmationRr73 {
     attempt_id: TxAttemptId,
     started_at: UtcTimestamp,
     extension: SignedDuration,
+    unresolved: Vec<TxAttemptId>,
+    latest_aired_at: Option<UtcTimestamp>,
+    latest_repeat_at: Option<UtcTimestamp>,
 }
 
 /// PAN-280: what a pending completion puts back when its closing frame never
@@ -2696,18 +2700,59 @@ impl QsoManager {
         qso_id: QsoId,
         attempt_id: TxAttemptId,
         started_at: UtcTimestamp,
+        preserve: bool,
     ) {
+        let mut tracked = self
+            .confirmation_rr73
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let previous = preserve.then(|| tracked.remove(&qso_id)).flatten();
+        let mut entry = previous.unwrap_or(ConfirmationRr73 {
+            attempt_id,
+            started_at,
+            extension: SignedDuration::ZERO,
+            unresolved: Vec::new(),
+            latest_aired_at: None,
+            latest_repeat_at: None,
+        });
+        entry.attempt_id = attempt_id;
+        entry.started_at = started_at;
+        entry.extension = SignedDuration::ZERO;
+        entry.unresolved.push(attempt_id);
+        tracked.insert(qso_id, entry);
+    }
+
+    fn confirmation_can_complete(
+        &self,
+        qso_id: QsoId,
+        started_at: UtcTimestamp,
+        now: UtcTimestamp,
+    ) -> bool {
         self.confirmation_rr73
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                qso_id,
-                ConfirmationRr73 {
-                    attempt_id,
-                    started_at,
-                    extension: SignedDuration::ZERO,
-                },
-            );
+            .get(&qso_id)
+            .filter(|entry| entry.started_at == started_at)
+            .and_then(|entry| entry.latest_aired_at.map(|aired| (entry, aired)))
+            .is_some_and(|(entry, aired)| {
+                aired <= now && entry.latest_repeat_at.is_none_or(|repeat| repeat <= aired)
+            })
+    }
+
+    /// Keep the stored audio offset for TX while logging the split-aware RF
+    /// frequency in the completion event and recent-contact metadata.
+    fn completed_metadata(&self, progress: &mut QsoProgress) -> QsoMetadata {
+        let dial = effective_tx_dial(
+            self.dial_frequency_hz.load(Ordering::Relaxed),
+            self.split_tx_frequency_hz.load(Ordering::Relaxed),
+        );
+        let rf = (dial > 0).then_some(progress.metadata.frequency + dial as f64);
+        progress.metadata.completed_rf_frequency_hz = rf;
+        let mut metadata = progress.metadata.clone();
+        if let Some(rf) = rf {
+            metadata.frequency = rf;
+        }
+        metadata
     }
 
     fn confirmation_extension(&self, qso_id: QsoId, started_at: UtcTimestamp) -> SignedDuration {
@@ -4312,6 +4357,7 @@ impl QsoManager {
                 if entry.attempt_id == id {
                     entry.extension = SignedDuration::ZERO;
                 }
+                entry.unresolved.retain(|candidate| *candidate != id);
             }
         }
         let Some(progress) = qsos.get_mut(&qso_id).filter(|p| p.state.is_active()) else {
@@ -4780,6 +4826,7 @@ impl QsoManager {
                 .filter(|entry| entry.started_at == *started_at)
             {
                 entry.attempt_id = attempt_id;
+                entry.unresolved.push(attempt_id);
             }
         }
         // PAN-280: a FIX B re-key of a completion still waiting on its 73
@@ -4819,6 +4866,32 @@ impl QsoManager {
     ) -> CompletionAired {
         let event = {
             let qsos = self.qsos.read().await;
+            if let Some(id) = attempt_id {
+                if let Some(progress) = qsos.get(&qso_id) {
+                    if let QsoState::WaitingForConfirmation { started_at, .. } = progress.state {
+                        if let Some(entry) = self
+                            .confirmation_rr73
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get_mut(&qso_id)
+                            .filter(|entry| entry.started_at == started_at)
+                        {
+                            if let Some(index) = entry
+                                .unresolved
+                                .iter()
+                                .position(|candidate| *candidate == id)
+                            {
+                                entry.unresolved.remove(index);
+                                entry.latest_aired_at = Some(
+                                    entry
+                                        .latest_aired_at
+                                        .map_or(aired_at, |old| old.max(aired_at)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             let mut pending = self
                 .pending_completions
                 .lock()
@@ -5618,6 +5691,10 @@ mod rr73_repeat_resend_tests;
 #[cfg(test)]
 #[path = "qso_manager/tests/confirmation_wait_tests.rs"]
 mod confirmation_wait_tests;
+
+#[cfg(test)]
+#[path = "qso_manager/tests/pan_632_rr73_timeout_log_tests.rs"]
+mod pan_632_rr73_timeout_log_tests;
 
 #[cfg(test)]
 #[path = "qso_manager/tests/cq_modifier_tests.rs"]
