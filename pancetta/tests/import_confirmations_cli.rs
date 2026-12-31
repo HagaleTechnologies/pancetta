@@ -407,3 +407,34 @@ fn a_busy_logbook_times_out_without_mutation() {
     assert!(!s.data().join("qsos.adi.bak").exists());
     assert!(!QsoDatabase::rebuild_marker(&s.db()).exists());
 }
+
+#[tokio::test]
+async fn lotw_report_with_three_confirmations_marks_three_contacts() {
+    let calls = ["DL1ABC", "JA1ABC", "VK1ABC"];
+    let log: String = calls.iter().map(|c| CONTACT.replace("DL1ABC", c)).collect();
+    let input: String = calls
+        .iter()
+        .map(|c| report().replace("DL1ABC", c))
+        .collect();
+    let s = Scratch::new(&log);
+    let stdout = success(&s.import(&input));
+    assert!(
+        stdout.contains(
+            "3 records, 3 updated QSO, 0 unchanged, 0 unmatched, 0 ambiguous, 0 invalid."
+        ),
+        "{stdout}"
+    );
+    let parsed = AdifProcessor::new().parse_bytes(&std::fs::read(s.adif()).unwrap());
+    assert_eq!(parsed.records.len(), 3);
+    for record in &parsed.records {
+        let fields = &record.as_ref().unwrap().fields;
+        assert_eq!(fields["LOTW_QSL_RCVD"].value, "Y");
+        assert_eq!(fields["LOTW_QSLRDATE"].value, "20260201");
+    }
+    let db = QsoDatabase::replay_from_adif(":memory:", s.adif())
+        .await
+        .unwrap();
+    let history = db.worked_history().await.unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history.iter().all(|h| h.confirmed));
+}
