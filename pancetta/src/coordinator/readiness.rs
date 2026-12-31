@@ -440,20 +440,6 @@ mod tests {
         assert_eq!(compose_degraded(None, true), compose_degraded(None, true));
     }
 
-    /// PAN-617: a rig-off station's snapshot carries the `RigControlOff`
-    /// cause, which the strip renders as receive-only.
-    #[test]
-    fn snapshot_reports_rig_control_off() {
-        let s = sources();
-        s.rig_control_off.configure(true);
-        assert_eq!(
-            s.snapshot(false, false).tx_mute_causes,
-            vec![TuiTxMuteCause::RigControlOff]
-        );
-        s.rig_control_off.configure(false);
-        assert!(s.snapshot(false, false).tx_mute_causes.is_empty());
-    }
-
     #[test]
     fn snapshot_maps_every_source() {
         let s = sources();
@@ -819,3 +805,7 @@ mod output_reopen_limit_tests;
 #[cfg(test)]
 #[path = "readiness/tests/decode_clock_hint_tests.rs"]
 mod decode_clock_hint_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/rig_control_off_tests.rs"]
+mod rig_control_off_tests;
