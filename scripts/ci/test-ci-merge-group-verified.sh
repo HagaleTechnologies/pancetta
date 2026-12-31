@@ -8,7 +8,7 @@
 #   - exactly the three heavy lanes (workspace-check, workspace-tests and,
 #     since PAN-615, workspace-tx-integration) gain the
 #     `merge_group_verified != 'true'` term; clippy/fmt/deny/research-check
-#     keep their current literals;
+#     keep their current literals (deny's also runs every push, PAN-639);
 #   - a push is verified only when the merge group's Workspace Check, a
 #     Workspace Tests partition and Workspace TX Integration all succeeded;
 #   - the aggregator, workflow name, push trigger and main-alert.yml's
@@ -28,6 +28,8 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
 
   HEAVY_IF = "always() && ((needs.changes.outputs.code == 'true' && needs.changes.outputs.merge_group_verified != 'true') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))"
   CHEAP_IF = "always() && (needs.changes.outputs.code == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))"
+  # PAN-639: deny also runs on every push to main, whatever the change filter says.
+  DENY_IF = "always() && (needs.changes.outputs.code == 'true' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))"
   RESEARCH_IF = "always() && (needs.changes.outputs.research == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.changes.outputs.merge_group_notes_only != 'true'))"
 
   wf = YAML.load_file('.github/workflows/ci.yml')
@@ -78,10 +80,13 @@ ruby -ryaml -rjson -rtmpdir -rfileutils -ropen3 <<'RUBY'
       expect.call(jobs.fetch(lane).fetch('if') == HEAVY_IF, "#{lane} must carry exactly the D7 gate (PAN-367)")
     end
   end
-  %w[clippy fmt deny].each do |lane|
+  %w[clippy fmt].each do |lane|
     check.call("structure/#{lane} gate") do
       expect.call(jobs.fetch(lane).fetch('if') == CHEAP_IF, "#{lane} event gate changed")
     end
+  end
+  check.call('structure/deny gate') do
+    expect.call(jobs.fetch('deny').fetch('if') == DENY_IF, 'deny event gate changed (PAN-639: every push to main runs it)')
   end
   check.call('structure/research-check gate') do
     expect.call(jobs.fetch('research-check').fetch('if') == RESEARCH_IF, 'research-check event gate changed')
