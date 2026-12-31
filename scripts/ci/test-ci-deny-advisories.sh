@@ -12,7 +12,8 @@
 # Each scratch tree carries its own report in .stub/: the stub prints the
 # report of the tree it runs in, so a scan that read the wrong commit gives a
 # wrong verdict. The stub also logs each call's tree, HEAD and deny.toml blob.
-# shellcheck disable=SC2016  # literal GitHub `${{ }}` expressions, compared as text
+# Literal GitHub ${{ }} expression text is compared as data below; every
+# literal is built so no single-quoted string carries a dollar.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 REPO_ROOT=$PWD
@@ -152,7 +153,8 @@ expect_clean() {
 # offline, and the database was fetched once, from head.
 scans_read() {
   local head_dir="$1" head_sha="$2" base_sha="$3" checks
-  checks=$(grep -F '|--offline --locked --log-level warn --all-features --format json --manifest-path ./Cargo.toml check advisories' "$STUB_LOG" || true)
+  # Zero matching scans is a failure asserted below; the empty value is kept.
+  checks=$(grep -F '|--offline --locked --log-level warn --all-features --format json --manifest-path ./Cargo.toml check advisories' "$STUB_LOG" || :)
   [ "$(wc -l <<<"$checks")" -eq 2 ] || fail "expected two offline advisory scans: $(cat "$STUB_LOG")"
   grep -qF "$head_dir|$head_sha|" <<<"$checks" || fail "no scan of head $head_sha in $head_dir: $checks"
   grep -E "^$TMPDIR/deny-advisories\.[^/|]+/base\|$base_sha\|" <<<"$checks" >/dev/null ||
@@ -482,20 +484,24 @@ gh_if() {
 CURRENT="event-routing"
 step=$(deny_step advisories)
 step_run=$(jq -r .run <<<"$step")
-[ "$(jq -c .env <<<"$step")" = '{"EVENT_NAME":"${{ github.event_name }}","PR_BASE_SHA":"${{ github.event.pull_request.base.sha }}","MERGE_GROUP_BASE_SHA":"${{ github.event.merge_group.base_sha }}"}' ] ||
+expected_env=$(cat <<'EOF'
+{"EVENT_NAME":"${{ github.event_name }}","PR_BASE_SHA":"${{ github.event.pull_request.base.sha }}","MERGE_GROUP_BASE_SHA":"${{ github.event.merge_group.base_sha }}"}
+EOF
+)
+[ "$(jq -c .env <<<"$step")" = "$expected_env" ] ||
   fail "advisory step env changed: $(jq -c .env <<<"$step")"
-! grep -qF '${{' <<<"$step_run" || fail "the advisory step run must not interpolate expressions"
+! grep -qF "\${{" <<<"$step_run" || fail "the advisory step run must not interpolate expressions"
 ! grep -q 'origin/main' <<<"$step_run" || fail "CI must compare with the event base, never origin/main"
 [ "$(jq -r '."continue-on-error" // false' <<<"$step")" = false ] || fail "advisory step must not continue on error"
-[ "$(yaml "$CI_YML" "w['jobs']['deny']['outputs']")" = '{"advisory_ids":"${{ steps.advisories.outputs.ids }}"}' ] ||
+[ "$(yaml "$CI_YML" "w['jobs']['deny']['outputs']")" = "{\"advisory_ids\":\"\${{ steps.advisories.outputs.ids }}\"}" ] ||
   fail "deny must publish the advisory ids as a job output"
 checkout=$(deny_step checkout)
 [ "$(jq -r '.with."fetch-depth"' <<<"$checkout")" = "\${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}" ] ||
   fail "comparison events need a full checkout: $(jq -c .with <<<"$checkout")"
 # The deny job runs on every main push, even when the change filter is false.
 deny_if=$(yaml "$CI_YML" "w['jobs']['deny']['if']")
-for row in "push|false|true" "push|true|true" "pull_request|false|false" "pull_request|true|true" "schedule||true" "workflow_dispatch||true"; do
-  IFS='|' read -r event code want <<<"$row"
+for row in "push:false:true" "push:true:true" "pull_request:false:false" "pull_request:true:true" "schedule::true" "workflow_dispatch::true"; do
+  IFS=':' read -r event code want <<<"$row"
   got=$(gh_if "$deny_if" "{\"needs.changes.outputs.code == 'true'\" => ('$code' == 'true'),
     \"needs.changes.outputs.merge_group_notes_only != 'true'\" => true}.merge(
       %w[push pull_request schedule workflow_dispatch merge_group].to_h { |e| [\"github.event_name == '#{e}'\", e == '$event'] })")
@@ -608,9 +614,9 @@ policy_cmd=$(jq -r .with.command <<<"$policy")
 # simulate_deny <dir> <event> <pr base>: the policy step, then the advisory
 # step, as the deny job runs them; prints "<policy exit> <advisory exit>".
 simulate_deny() {
-  local dir="$1" event="$2" pr_base="$3" p=0 a=0
-  # shellcheck disable=SC2086  # the action's command string, split into arguments
-  (cd "$dir" && PATH="$STUB_PATH" cargo-deny $policy_cmd) >"$work/policy.out" 2>&1 || p=$?
+  local dir="$1" event="$2" pr_base="$3" p=0 a=0 policy_args
+  read -r -a policy_args <<<"$policy_cmd"
+  (cd "$dir" && PATH="$STUB_PATH" cargo-deny "${policy_args[@]}") >"$work/policy.out" 2>&1 || p=$?
   (cd "$dir" && PATH="$STUB_PATH" EVENT_NAME="$event" PR_BASE_SHA="$pr_base" MERGE_GROUP_BASE_SHA="" \
     GITHUB_OUTPUT="${GH_OUT:-}" bash -c "$step_run") >"$work/advisory.out" 2>&1 || a=$?
   echo "$p $a"
@@ -709,8 +715,9 @@ GH_OUT=""
 [ "$(yaml "$CI_YML" "w['jobs']['deny-advisory-report']['steps'].any? { |s| s['uses'] }")" = false ] ||
   fail "report job must not check out or call an action"
 name_tpl=$(yaml "$CI_YML" "w['jobs']['deny-advisory-report']['name']")
-[ "$name_tpl" = 'Cargo Deny advisories (${{ needs.deny.outputs.advisory_ids }})' ] || fail "report job name: $name_tpl"
-report_job="${name_tpl//'${{ needs.deny.outputs.advisory_ids }}'/$ids}"
+advisory_ids_expr="\${{ needs.deny.outputs.advisory_ids }}"
+[ "$name_tpl" = "Cargo Deny advisories ($advisory_ids_expr)" ] || fail "report job name: $name_tpl"
+report_job="${name_tpl//"$advisory_ids_expr"/$ids}"
 report_run=$(yaml "$CI_YML" "w['jobs']['deny-advisory-report']['steps'][0]['run']")
 set +e
 OUT=$(IDS="$ids" bash -c "$report_run" 2>&1)
@@ -791,7 +798,7 @@ alert() {
   set +e
   OUT=$(
     while IFS=$'\t' read -r k v; do
-      case "$v" in *'${{'*) ;; *) export "$k=$v" ;; esac
+      case "$v" in *"\${{"*) ;; *) export "$k=$v" ;; esac
     done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$env_json")
     export PATH="$STUB_PATH" GH_STATE="$st" GH_TOKEN=fixture REPO=o/r DEFAULT_BRANCH=main BRANCH=main \
       WORKFLOW_NAME=CI WORKFLOW_ID=7 RUN_ID="$1" RUN_NUMBER="$2" RUN_ATTEMPT="$3" \

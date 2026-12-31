@@ -74,8 +74,10 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/deny-advisories.XXXXXX")
 base_dir=""
 cleanup() {
   if [ -n "$base_dir" ]; then
-    git -C "$head_dir" worktree remove --force "$base_dir" >/dev/null 2>&1 || true
-    git -C "$head_dir" worktree prune >/dev/null 2>&1 || true
+    # Best-effort: an interrupted `worktree add` can leave a half-created
+    # worktree, and a failure here must not mask the script's exit status.
+    git -C "$head_dir" worktree remove --force "$base_dir" >/dev/null 2>&1 || :
+    git -C "$head_dir" worktree prune >/dev/null 2>&1 || :
   fi
   rm -rf "$tmp"
 }
@@ -84,8 +86,9 @@ trap 'exit 2' INT TERM HUP
 
 # Normalises one scan into {"problems": [...], "findings": [...]}. A finding is
 # {key, packages, message}; problems are reasons the scan cannot be trusted.
-# shellcheck disable=SC2016  # jq program, not shell expansions
-parse_jq='
+# The jq program lives in a quoted heredoc: its $variables would read as shell
+# expansions inside single quotes.
+parse_jq=$(cat <<'JQ'
 def known_codes: ["vulnerability", "unmaintained", "unsound", "notice", "yanked"];
 def crate_ok: (.Krate.name | type) == "string" and (.Krate.name | test("^[A-Za-z0-9_-]+$"))
   and (.Krate.version | type) == "string" and (.Krate.version | test("^[0-9A-Za-z.+-]+$"));
@@ -135,7 +138,8 @@ def msg: (.fields.message // "") | tostring | gsub("[\\r\\n]+"; " ") | .[0:200];
       | map({key: .[0].key, packages: ([.[].package] | unique | join(", ")), message: .[0].message})
     )
   }
-'
+JQ
+)
 
 # scan <label> <dir> <offline:true|false>: writes $tmp/<label>.tsv, sorted by
 # key: key <TAB> packages <TAB> message. Returns 2 on any untrusted report.
@@ -183,7 +187,9 @@ if [ "$mode" = absolute ]; then
     echo "Advisory finding $key ($packages): $message"
     annotate "::error title=Cargo Deny advisory $key::$key ($packages): $message"
   done <"$tmp/head.tsv"
-  ids=$(cut -f1 "$tmp/head.tsv" | grep -E '^RUSTSEC-[0-9]{4}-[0-9]+$' | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g' || true)
+  # sed, not grep: zero RustSec ids (every finding is a yank) must not fail
+  # the pipeline, and the [ -n "$ids" ] guard below carries the empty case.
+  ids=$(cut -f1 "$tmp/head.tsv" | sed -n '/^RUSTSEC-[0-9]\{4\}-[0-9]\{1,\}$/p' | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')
   if [ -n "${GITHUB_OUTPUT:-}" ] && [ -n "$ids" ]; then
     echo "ids=$ids" >>"$GITHUB_OUTPUT"
   fi

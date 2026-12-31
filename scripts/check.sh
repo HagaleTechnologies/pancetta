@@ -177,7 +177,7 @@ if command -v cargo-deny >/dev/null 2>&1; then
     run "cargo deny advisories (new relative to origin/main ${deny_base:0:12})" \
         bash scripts/ci/deny-advisories.sh --base "$deny_base"
 else
-    printf '\n\033[1;33m== cargo deny SKIPPED — install with `cargo install --locked --version 0.22.2 cargo-deny` ==\033[0m\n'
+    printf '\n\033[1;33m== cargo deny SKIPPED — install with: cargo install --locked --version 0.22.2 cargo-deny ==\033[0m\n'
 fi
 
 printf '\n\033[1;32m== all checks passed ==\033[0m\n'
