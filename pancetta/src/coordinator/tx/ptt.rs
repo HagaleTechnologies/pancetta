@@ -171,6 +171,8 @@ pub(super) enum StoppedAudio {
     TuneStop,
     /// A Step 8 multi-TX supersede that requeued a single frame.
     Supersede,
+    /// PAN-644: a host suspend stopped a keyed transmission on wake.
+    HostSuspend,
 }
 
 impl StoppedAudio {
@@ -179,6 +181,7 @@ impl StoppedAudio {
             StoppedAudio::OperatorHalt => "Operator halt",
             StoppedAudio::TuneStop => "Tune stop",
             StoppedAudio::Supersede => "Supersede",
+            StoppedAudio::HostSuspend => "Host suspend",
         }
     }
 }

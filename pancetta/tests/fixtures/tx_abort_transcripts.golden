@@ -152,6 +152,22 @@ post tui TxQueueStatus(sending=None, queued=[])
 pre audio AudioOutput(flush_first=false, nonempty=true)
 post audio AudioOutput(flush_first=true, nonempty=true)
 
+[Single/Playback/HostSuspend]
+pre hamlib SetPtt(true)
+post hamlib SetPtt(false)
+post autonomous TransmitComplete(success=false, Some("qso-a"), Some(TxAttemptId(7)), 'K1ABC W9XYZ FN20')
+pre qso TxFrameScheduled(qso-a, TxAttemptId(7))
+post qso TxFrameNotSent(qso-a, 'K1ABC W9XYZ FN20', Some(TxAttemptId(7)), replaced=false)
+pre tui TxQueueStatus(sending=None, queued=[("K1ABC W9XYZ FN20", 1500.0, false)])
+pre tui TxQueueStatus(sending=None, queued=[("K1ABC W9XYZ FN20", 1500.0, true)])
+pre tui TxStatus
+pre tui TxQueueStatus(sending=Some(("K1ABC W9XYZ FN20", 1500.0, false)), queued=[])
+pre tui TxFrameLogged
+post tui TxStatus
+post tui TxQueueStatus(sending=None, queued=[])
+pre audio AudioOutput(flush_first=false, nonempty=true)
+post audio AudioFlush
+
 [Bundle/PrePtt/Shutdown]
 pre qso TxFrameScheduled(qso-a, TxAttemptId(11))
 pre qso TxFrameScheduled(qso-b, TxAttemptId(12))
@@ -329,3 +345,23 @@ post tui TxStatus
 post tui TxQueueStatus(sending=None, queued=[])
 pre audio AudioOutput(flush_first=true, nonempty=true)
 post audio AudioOutput(flush_first=true, nonempty=true)
+
+[Bundle/Playback/HostSuspend]
+pre hamlib SetPtt(true)
+post hamlib SetPtt(false)
+post autonomous TransmitComplete(success=false, Some("qso-a"), Some(TxAttemptId(11)), 'K1ABC W9XYZ FN20')
+post autonomous TransmitComplete(success=false, Some("qso-b"), Some(TxAttemptId(12)), 'K2DEF W9XYZ FN20')
+pre qso TxFrameScheduled(qso-a, TxAttemptId(11))
+pre qso TxFrameScheduled(qso-b, TxAttemptId(12))
+post qso TxFrameNotSent(qso-a, 'K1ABC W9XYZ FN20', Some(TxAttemptId(11)), replaced=false)
+post qso TxFrameNotSent(qso-b, 'K2DEF W9XYZ FN20', Some(TxAttemptId(12)), replaced=false)
+pre tui TxQueueStatus(sending=None, queued=[("K1ABC W9XYZ FN20", 1000.0, false), ("K2DEF W9XYZ FN20", 1800.0, false)])
+pre tui TxQueueStatus(sending=None, queued=[("K1ABC W9XYZ FN20", 1000.0, true), ("K2DEF W9XYZ FN20", 1800.0, true)])
+pre tui TxStatus
+pre tui TxQueueStatus(sending=Some(("K1ABC W9XYZ FN20", 1000.0, false)), queued=[("K2DEF W9XYZ FN20", 1800.0, false)])
+pre tui TxFrameLogged
+pre tui TxFrameLogged
+post tui TxStatus
+post tui TxQueueStatus(sending=None, queued=[])
+pre audio AudioOutput(flush_first=true, nonempty=true)
+post audio AudioFlush

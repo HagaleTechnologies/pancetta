@@ -623,3 +623,198 @@ async fn calibration_does_not_save_if_audio_segment_is_dropped() {
     }
     assert!(warned);
 }
+
+/// PAN-644 (AC10): a drive calibration interrupted by a host suspend
+/// unkeys within 1 s of the wake, takes one acknowledged stop flush after
+/// the unkey (the normal empty-buffer teardown is bypassed), emits no
+/// further carrier, keeps the band's previous drive value and reports the
+/// exact suspend diagnostic. The ALC readings stay fresh throughout, so
+/// the run cannot end through the missing-meter abort: only the suspend
+/// stops it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspended_calibration_discards_tone_and_saves_nothing() {
+    assert_calibration_abandoned(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_during_calibration_teardown_discards_result() {
+    assert_calibration_abandoned(true).await;
+}
+
+async fn assert_calibration_abandoned(suspend_at_teardown: bool) {
+    let base = pancetta_agent::arm::ArmTime::now();
+    let suspend_ms = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let started = Instant::now();
+    let clock = {
+        let suspend_ms = suspend_ms.clone();
+        let started = started;
+        let base = base;
+        std::sync::Arc::new(move || {
+            let awake_ms = started.elapsed().as_millis() as i64;
+            let suspend = suspend_ms.load(Ordering::SeqCst);
+            pancetta_agent::arm::ArmTime {
+                unix_ms: base.unix_ms + awake_ms,
+                monotonic: base.monotonic + Duration::from_millis(awake_ms as u64),
+                suspend_aware_ms: base.suspend_aware_ms + awake_ms + suspend,
+            }
+        })
+    };
+    let mut config = Config::default();
+    config.audio.auto_drive.enabled = true;
+    config.audio.levels.output_gain_ceiling_db = 5.0;
+    let h = super::worker_gate_tests::worker_harness_with_clock(
+        config,
+        |coordinator| {
+            coordinator
+                .operating_frequency_hz
+                .store(14_074_000, Ordering::Release);
+        },
+        clock,
+    )
+    .await;
+    *h.coordinator
+        .message_bus
+        .tx_meter_capability
+        .lock()
+        .unwrap() = Some(TxMeterCapability {
+        alc: true,
+        forward_power: false,
+        alc_limit: None,
+    });
+    let audio = h
+        .coordinator
+        .message_bus
+        .get_or_create_channel(ComponentId::Audio)
+        .await
+        .unwrap()
+        .1;
+    request(&h).await;
+
+    let mut carriers = 0usize;
+    let mut empty_buffer_flushes = 0usize;
+    let mut ptt_off_id = None;
+    let mut flush_id = None;
+    let mut wake_at = None;
+    let mut off_at = None;
+    let mut hold = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && (ptt_off_id.is_none() || flush_id.is_none()) {
+        while let Ok(msg) = h.hamlib_rx.try_recv() {
+            if let MessageType::RigControl(RigControlMessage::SetPtt { state: false }) =
+                msg.message_type
+            {
+                assert!(ptt_off_id.replace(msg.id).is_none(), "one PTT-off");
+                off_at = Some(Instant::now());
+            }
+        }
+        while let Ok(msg) = audio.try_recv() {
+            match msg.message_type {
+                MessageType::AudioOutput {
+                    samples,
+                    sample_rate,
+                    ..
+                } => {
+                    if samples.is_empty() {
+                        empty_buffer_flushes += 1;
+                        continue;
+                    }
+                    carriers += 1;
+                    let _ = sample_rate;
+                    // For teardown, a reading at the floor above the onset
+                    // ends the first segment with a result ready to save.
+                    let alc = if suspend_at_teardown { 1.0 } else { 0.01 };
+                    let sink = h
+                        .coordinator
+                        .message_bus
+                        .active_drive_calibration
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .unwrap();
+                    sink.ticks
+                        .lock()
+                        .unwrap()
+                        .push((Instant::now() + Duration::from_millis(200), Some(alc)));
+                    if suspend_at_teardown {
+                        hold = Some(h.coordinator.message_bus.hold_channel_table().await);
+                    }
+                }
+                MessageType::AudioFlush { ack, .. } => {
+                    assert!(flush_id.replace(msg.id).is_none(), "one stop flush");
+                    ack.complete(true);
+                }
+                _ => {}
+            }
+        }
+        let finished_measuring = h
+            .coordinator
+            .message_bus
+            .active_drive_calibration
+            .lock()
+            .unwrap()
+            .is_none();
+        if wake_at.is_none() && carriers >= 1 && (!suspend_at_teardown || finished_measuring) {
+            wake_at = Some(Instant::now());
+            suspend_ms.store(60_000, Ordering::SeqCst);
+            drop(hold.take());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let wake_at = wake_at.expect("one carrier segment played before the suspend");
+    let ptt_off_id = ptt_off_id.expect("the suspended calibration unkeys");
+    assert!(
+        off_at.unwrap().duration_since(wake_at) < Duration::from_secs(1),
+        "unkeyed {:?} after the wake, not within 1 s",
+        off_at.unwrap().duration_since(wake_at)
+    );
+    let flush_id = flush_id.expect("the suspend path issues one stop flush");
+    assert!(
+        ptt_off_id < flush_id,
+        "PTT-off (id {ptt_off_id}) precedes the stop flush (id {flush_id})"
+    );
+    assert_eq!(carriers, 1, "no further carrier after the wake");
+    assert_eq!(
+        empty_buffer_flushes, 0,
+        "the normal empty-buffer teardown flush is bypassed"
+    );
+    // The band keeps its previous drive value: nothing was saved.
+    let band = pancetta_core::Band::from_frequency(14_074_000).unwrap();
+    assert_eq!(
+        h.coordinator.tx_drive.snapshot_for_band(Some(band)).db,
+        -6.0,
+        "the interrupted calibration saves nothing"
+    );
+    let mut diagnostics = Vec::new();
+    let report_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < report_deadline {
+        diagnostics.extend(h.tui_rx.try_iter());
+        if diagnostics.iter().any(|msg| {
+            matches!(&msg.message_type,
+                MessageType::DiagnosticEvent { text, .. }
+                if text == "Drive calibration stopped — host suspended; nothing saved")
+        }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        diagnostics.iter().any(|msg| matches!(&msg.message_type,
+            MessageType::DiagnosticEvent { text, .. }
+            if text == "Drive calibration stopped — host suspended; nothing saved")),
+        "the exact suspend diagnostic: {:?}",
+        diagnostics
+            .iter()
+            .filter_map(|m| match &m.message_type {
+                MessageType::DiagnosticEvent { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    );
+    assert!(h
+        .coordinator
+        .message_bus
+        .active_drive_calibration
+        .lock()
+        .unwrap()
+        .is_none());
+}

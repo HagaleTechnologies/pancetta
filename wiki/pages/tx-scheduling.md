@@ -267,3 +267,20 @@ ownership and the supersede missing-unkey mutation check.
 ## Automatic TX drive (PAN-439)
 
 The selected TX drive belongs to the effective transmit band, including split operation. Each physical FT waveform, single or bundled, captures one drive value after the modulator's final normalization. CAT ALC samples from that keyed burst can adjust only the next burst; a stale or unplayed burst cannot train the controller. A confirmed overdrive lowers drive faster than clean bursts raise it. Forward-power comparisons require matching rig connection, mode, stream count and units. The session record persists only per-band gain and Auto/Manual mode; meter samples and flat-power history remain in memory. Tune and manual PTT do not train drive; a Shift+C calibration run writes the band's seed directly. Hardware qualification is pending.
+
+## Injected-clock suspend tests (PAN-644)
+
+A host suspend is simulated with two synchronized injected clocks: a
+`ManualClock` wall source ticked at real awake speed and stepped on wake, and
+the worker's `arm_clock` closure, whose wall follows the manual clock, whose
+monotonic reading follows real awake elapsed, and whose suspend-aware reading
+adds the injected gap. `wake(ms)` steps the wall and the gap together; the
+wall-step control steps the wall alone and asserts the shared slot clock's
+resync epoch moved. `worker_harness_with_clocks`
+(`tx/tests/worker_gate_tests.rs`) injects both clocks through
+`build_worker_harness_in_home`. Pausing Tokio does not pause
+`std::time::Instant`, so wait-level threshold tests construct `ArmTime`
+samples explicitly and the final-poll test makes the gap appear only at or
+past the wait's deadline. The gap is injected on the suspend-aware reading
+only; `unix_ms` steps do not produce a gap, which is the property that keeps
+a wall step on the PAN-483 playing-frame rule.
