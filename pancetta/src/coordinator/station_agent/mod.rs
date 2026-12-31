@@ -427,6 +427,12 @@ fn expire_peer_auth(ctx: &mut ArmContext, now: ArmTime) -> Vec<PeerSend> {
             }
             apply_arm_effects(&ctx.audit, &effects);
             ctx.controller = None;
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::ControlChanged,
+                operator_callsign: None,
+                detail: format!("control released by {peer} (capability expired)"),
+            });
             sends = control_state_sends(ctx, now, None);
         }
     }
@@ -1491,6 +1497,12 @@ async fn dispatch_action(
                 };
                 apply_arm_effects(&ctx.audit, &effects);
                 ctx.controller = None;
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::ControlChanged,
+                    operator_callsign: None,
+                    detail: format!("control released by {peer}"),
+                });
                 info!(target: "agent.control", peer = %peer, "control released");
                 DispatchOutcome::cont_with(control_state_sends(ctx, now, None))
             } else {
@@ -1532,6 +1544,12 @@ fn clear_peer_auth(ctx: &mut ArmContext, peer: &str, now: i64) -> Vec<PeerSend> 
     }
     apply_arm_effects(&ctx.audit, &effects);
     ctx.controller = None;
+    ctx.audit.record(&AuditEvent {
+        ts_unix_ms: now,
+        kind: AuditKind::ControlChanged,
+        operator_callsign: None,
+        detail: format!("control released by {peer} (capability cleared)"),
+    });
     // The clear path only has wall time (`now`); sample the session clock for
     // the `transmitArmed` broadcast — `control_state_sends` re-samples under
     // the arm lock anyway, and the loop's injected test clock stays coherent.
@@ -2855,7 +2873,14 @@ fn disarm_on_loss(ctx: &mut ArmContext) {
         debug!(target: "agent.tx", "control channel lost — disarming remote TX");
     }
     apply_arm_effects(&ctx.audit, &effects);
-    ctx.controller = None;
+    if let Some(peer) = ctx.controller.take() {
+        ctx.audit.record(&AuditEvent {
+            ts_unix_ms: now_ms(),
+            kind: AuditKind::ControlChanged,
+            operator_callsign: None,
+            detail: format!("control released by {peer} (control channel lost)"),
+        });
+    }
 }
 
 /// Serialize and deliver each [`PeerSend`]. Pure-side-effect helper the session
@@ -3100,6 +3125,12 @@ async fn run_one_session<W: pancetta_agent::relay::WsConn>(
                     }
                     apply_arm_effects(&ctx.audit, &effects);
                     ctx.controller = None;
+                    ctx.audit.record(&AuditEvent {
+                        ts_unix_ms: now.unix_ms,
+                        kind: AuditKind::ControlChanged,
+                        operator_callsign: None,
+                        detail: format!("control released by {peer} (peer down)"),
+                    });
                     let sends = control_state_sends(ctx, now, None);
                     deliver_sends(&mut sess, ctx, &sends, || (ctx.clock)().unix_ms);
                 }

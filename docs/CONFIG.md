@@ -1509,8 +1509,13 @@ bytes and details at 1,024 bytes (cut text ends in `...[truncated]`).
 The log records arm, disarm, remote TX request and denial, local kill and
 consent changes. `HelloGranted` records a verified remote hello with its client
 key id, granted scopes and token `jti`; `ControlChanged` names the previous
-and new controller; `Retuned` names the client key id and frequency for an
-applied remote `setFrequency` or `setSplit`. These records contain key ids,
+and new controller when control is taken, and the releasing key id and cause
+when control ends (`releaseControl`, the controller disconnecting, its
+capability expiring or being cleared, or the control channel being lost; an
+authorization-revoked eviction stays log-only); `Retuned` names the client key
+id and frequency for a remote `setFrequency` or `setSplit` forwarded to the
+rig path — the record confirms the Hamlib inbox accepted the command, not
+that the rig applied it. These records contain key ids,
 scopes and `jti`, never token text.
 Each event kind may write a burst of 20 records, then 10 per second.
 Events over that rate are counted rather than written, and a `Summary`

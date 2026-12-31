@@ -10140,6 +10140,145 @@ async fn take_control_from_another_peer_is_audited_naming_previous_and_new_contr
     assert_eq!(audit_events(&ctx).len(), before);
 }
 
+/// PAN-614 review round: `releaseControl` from the current controller must
+/// leave one `ControlChanged` record naming it, so the audit history's
+/// control tenure ends where authority ended. A release from anyone else
+/// stays the existing no-op.
+#[tokio::test]
+async fn release_control_is_audited_as_a_control_changed_record() {
+    let mut ctx = controller_change_ctx();
+    let bus = MessageBus::new(64).unwrap();
+    grab_a(&mut ctx, &bus).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(&mut ctx, &bus, ControlAction::ReleaseControl, CLIENT_KEY_ID).await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1, "{events:?}");
+    assert_eq!(
+        changes[0].detail,
+        format!("control released by {CLIENT_KEY_ID}")
+    );
+    assert_eq!(changes[0].ts_unix_ms, NOW);
+    assert!(ctx.controller.is_none());
+    let before = events.len();
+    audit_dispatch(&mut ctx, &bus, ControlAction::ReleaseControl, PEER_B).await;
+    assert_eq!(
+        audit_events(&ctx).len(),
+        before,
+        "a non-controller releaseControl is a no-op: {events:?}"
+    );
+}
+
+/// PAN-614 review round: every non-eviction path that ends a controller's
+/// authority must leave one `ControlChanged` record naming the peer whose
+/// control ended — capability expiry, the refused-hello capability clear,
+/// and control-channel loss — so the history never shows a peer holding
+/// control after authority ended. PAN-96 evictions stay log-only (D8):
+/// the eviction path writes no `ControlChanged` record.
+#[tokio::test]
+async fn controller_authority_loss_is_audited_as_a_control_changed_record() {
+    for loss in ["expiry", "clear", "teardown", "eviction"] {
+        let mut ctx = controller_change_ctx();
+        let bus = MessageBus::new(64).unwrap();
+        grab_a(&mut ctx, &bus).await;
+        let before = audit_events(&ctx).len();
+        match loss {
+            "expiry" => {
+                ctx.peers.insert(
+                    CLIENT_KEY_ID.into(),
+                    PeerCtx::authorized_until(vec!["qsy".into()], NOW + 100),
+                );
+                expire_peer_auth(&mut ctx, at(NOW + 101));
+            }
+            "clear" => {
+                let _ = clear_peer_auth(&mut ctx, CLIENT_KEY_ID, NOW);
+            }
+            "teardown" => disarm_on_loss(&mut ctx),
+            "eviction" => {
+                let identity = AgentIdentity::generate();
+                let ws = scripted_ws_for_peer_down(&identity, CLIENT_KEY_ID);
+                let mut session =
+                    MultiPeerSession::new(ws, &identity, ctx.tx_allow_list.read().unwrap().clone());
+                ctx.tx_allow_list.write().unwrap().remove(CLIENT_KEY_ID);
+                ctx.authz_generation.fetch_add(1, Ordering::Release);
+                reconcile_authorizations(&mut ctx, &mut session, at(NOW));
+            }
+            _ => unreachable!(),
+        }
+        assert!(ctx.controller.is_none(), "{loss} must clear the controller");
+        let events = audit_events(&ctx);
+        let changes: Vec<_> = events[before..]
+            .iter()
+            .filter(|e| e.kind == AuditKind::ControlChanged)
+            .collect();
+        if loss == "eviction" {
+            assert!(
+                changes.is_empty(),
+                "D8: a PAN-96 eviction stays log-only — no ControlChanged record: {changes:?}"
+            );
+        } else {
+            assert_eq!(changes.len(), 1, "{loss}: {events:?}");
+            let expected = match loss {
+                "expiry" => format!("control released by {CLIENT_KEY_ID} (capability expired)"),
+                "clear" => format!("control released by {CLIENT_KEY_ID} (capability cleared)"),
+                "teardown" => {
+                    format!("control released by {CLIENT_KEY_ID} (control channel lost)")
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(changes[0].detail, expected);
+        }
+    }
+}
+
+/// PAN-614 review round: a controller disconnecting in `run_one_session`'s
+/// `PeerDown` arm leaves one `ControlChanged` record naming it, driven
+/// through the real `MultiPeerSession` with scripted relay frames.
+#[tokio::test]
+async fn controller_peer_down_is_audited_as_a_control_changed_record() {
+    let identity = AgentIdentity::generate();
+    let mut ctx = ctx_with(true, true);
+    with_hello(&mut ctx, CLIENT_KEY_ID, "qsy");
+    with_channel_consent(&ctx, ConsentChannel::StationAgent, true);
+    let bus = MessageBus::new(64).unwrap();
+    dispatch_action(
+        arm_action("arm-jti-1"),
+        CLIENT_KEY_ID,
+        &mut ctx,
+        &bus,
+        SESSION_ID,
+        at(NOW),
+    )
+    .await;
+    assert_eq!(ctx.controller.as_deref(), Some(CLIENT_KEY_ID));
+    let before = audit_events(&ctx).len();
+    let ws = scripted_ws_for_peer_down(&identity, CLIENT_KEY_ID);
+    run_one_session(
+        ws,
+        &identity,
+        &mut ctx,
+        &bus,
+        &mut None,
+        net::RELAY_HELLO_TIMEOUT,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1, "{events:?}");
+    assert_eq!(
+        changes[0].detail,
+        format!("control released by {CLIENT_KEY_ID} (peer down)")
+    );
+    assert_eq!(changes[0].ts_unix_ms, NOW);
+    assert!(ctx.controller.is_none());
+}
+
 #[tokio::test]
 async fn implicit_control_grab_is_audited() {
     let mut ctx = ctx_with(true, true);
