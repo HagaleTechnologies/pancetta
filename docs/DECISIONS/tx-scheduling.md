@@ -1072,14 +1072,78 @@ in the slot the step landed.
   pre-PTT wait (`ptt_wait_step`) drops such a frame even when its PTT instant is still ahead; Step
   4d drops it before PTT-on from the same read as the key-time gate; Step 6 checks before and after
   the hold and releases PTT first ("Clock-step PTT hold guard"). A step under 1 s never drops a
-  frame, and a frame whose audio is playing finishes. The two-period band, the late-forward rule,
-  `PTT_HOLD_SLACK_MS` and `ptt_hold_exceeds_bound` are gone. The cost is one retry cycle for a
+  frame, and a frame whose audio is playing finishes — a wall step alone, with no suspend gap
+  (PAN-644). The two-period band, the late-forward rule, `PTT_HOLD_SLACK_MS` and
+  `ptt_hold_exceeds_bound` are gone. The cost is one retry cycle for a
   frame whose slot was still ahead.
   PAN-484 deleted `classify_deadline_jump` (no caller left) and added the TX worker's former
   checks, its wiring and a ban on direct `SystemTime::now`/`Timestamp::now` reads in
   `tx/worker.rs`, `tx/ptt.rs` and `tx/supersede.rs` (one PTT-admission stamp exempt) to
   `pancetta/tests/slot_clock_invariant.rs`. PAN-489 added `tx/gate.rs` and `tx/bundle.rs`
   (the DX-parity gate) to that ban.
+
+## A host suspend stops a keyed transmission (PAN-644, 2026-12-31)
+
+PAN-483's "a frame whose audio is playing finishes" holds for a wall-clock step alone (an NTP
+step: the audio device never stopped, so the frame is still on the air at the right audio phase).
+It does not hold for a host suspend: on Linux and macOS the monotonic clock behind
+`tokio::time::Instant` (and `std::time::Instant`) stops counting while the host sleeps, so the
+Step 8 playback wait, the tune wait and the drive-calibration segment wait all froze with the
+process — on wake the rig stayed keyed, the remaining audio resumed at an arbitrary point in the
+slot, and the attempt reported as sent. A 4 s-into-playback frame suspended 60 s unkeyed 9.19 s
+after the injected wake (the natural end plus tail) with no flush and `success=true` (the
+baseline probe, `host_suspend_tests` module doc).
+
+- **Detector** (`suspend_gap_since`, `tx/worker.rs`): the positive excess of suspend-aware elapsed
+  over monotonic elapsed, both read through the injected `arm_clock` (`ArmTime`, the remote arm's
+  PAN-97 clock: Linux `CLOCK_BOOTTIME`, Apple `CLOCK_MONOTONIC`). A wall step moves neither
+  clock, so it produces no gap by construction. The baseline is sampled immediately before each
+  key-down's synchronous PTT-on dispatch — including a supersede re-key's — so a suspend between
+  the key-down and any later poll is measured from the key-down, not from the wait's start.
+  Negative differences (a suspend-aware read behind monotonic) saturate at zero; the threshold is
+  `SUSPEND_GAP_THRESHOLD_MS` = 250 ms, above the two-read sampling jitter and below any suspend a
+  keyed rig would care about.
+- **Where it runs**: inside the shared Step 6/8 wait
+  (`interruptible_sleep_or_supersede_with_clock`) on every 50 ms poll and on the terminal sample
+  (a gap first observed after the deadline is a suspend, not a normal completion), ordered after
+  shutdown, the operator halt and the remote arm gate — so those outcomes keep priority, a
+  suspend that also expired the arm still takes the audited disarm outcome, and a queued
+  superseder stays queued — and before any inbox work. The key-down baseline is additionally
+  re-checked at the final handoff before Step 7's audio enqueue
+  (`suspend_or_disarm_at_handoff`), so a suspend between the hold and the enqueue cannot start
+  the old frame's audio on wake. The tune and calibration carriers wait through
+  `interruptible_sleep_suspend_aware`, the same 50 ms polling plus the same gap test, including
+  its terminal sample; the calibration also re-checks the baseline before starting each segment.
+- **What happens on wake** (`SleepOutcome::HostSuspended(gap)` → `on_sleep_outcome`): PTT is
+  released FIRST through `PttGuard::release` ("Host suspend mid-TX", I12) — on wake the rig may
+  have been keyed through the whole suspend. In playback, one bounded (250 ms) stop flush of the
+  unplayed samples (PAN-642's `flush_stopped_audio_confirmed`, `StoppedAudio::HostSuspend`)
+  follows, then every attempt settles as a failed `TransmitComplete` with a `TxFrameNotSent`
+  (`report_transmit_complete`); an interrupted frame is never reported sent, and a pending or
+  failed flush acknowledgement cannot turn it into a success. Pre-slot, no waveform from this
+  key-down has queued, so there is no flush: the pivot unwind and unaired settle follow the
+  disarm pre-slot pattern (`report_unaired_frame`, I28) so a still-queued producing request stays
+  eligible and owns its Autonomous outcome; when the wait already absorbed that producer, the
+  interrupted frame settles as itself and the replaced attempt rolls back once through the
+  existing absorbed-pivot drain (PAN-649). A tune takes the existing stop sequence (release,
+  `TuneStop` flush) and emits no frame outcome. An interrupted drive calibration unkeys through
+  the existing "Drive calibration unkey" release, takes one bounded stop flush (the normal
+  empty-buffer teardown is bypassed), discards every reading, saves nothing and reports
+  "Drive calibration stopped — host suspended; nothing saved" through the `tx.drive`
+  diagnostic.
+- **Platform limit**: `ArmTime::suspend_aware_ms` falls back to a process-origin `Instant` on
+  Windows (PAN-687 tracks a Windows clock source), so the detector never fires there; this ticket
+  covers Linux and macOS. The rig keyed during the suspend itself is outside software control on
+  a suspended host, and no sleep inhibitor is taken (the owner declined one); only the post-wake
+  unkey is in scope. Manual PTT (`p`) and a suspend-aware Hamlib watchdog are PAN-686.
+- **Golden**: `SleepOutcome::HostSuspended` shares the operator-halt handler body, so the abort
+  golden's 20 base cells are byte-identical and two new playback cells
+  (`[Single/Playback/HostSuspend]`, `[Bundle/Playback/HostSuspend]`) match the corresponding
+  operator cells' bus events.
+- **Open check, per the owner**: no real host was suspended. A real Linux/macOS suspend should
+  confirm the physical PTT-off latency within 1 s of wake (measured here at the simulated rig
+  route), that the output callback applies the pending flush after wake, and whether the USB CAT
+  link or audio stream must reopen.
 
 **PAN-477: the remaining slot math.** The sites PAN-358 left on their own clock or on FT8's 15 s
 slot now read the shared grid, or say in code why they must not:

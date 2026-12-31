@@ -1,4 +1,5 @@
 use super::*;
+use pancetta_agent::arm::ArmTime;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -44,6 +45,7 @@ async fn pan105_playback_wait_reports_aborted_by_disarm_at_capability_boundary()
             unix_ms: base.unix_ms + 600_000,
             ..base
         },
+        base,
     )
     .await;
     assert!(matches!(outcome, SleepOutcome::AbortedByDisarm));
@@ -1501,6 +1503,8 @@ async fn wait_absorbs_a_pivot_duplicate_and_parks_its_replaced_frame() {
         },
         None,
         &pancetta_agent::arm::ArmTime::now,
+        // PAN-644: a real clock shows no suspend gap over one wait.
+        pancetta_agent::arm::ArmTime::now(),
     )
     .await;
 
@@ -1546,6 +1550,8 @@ async fn wait_absorbs_nothing_for_an_in_flight_duplicate_without_a_tombstone() {
         },
         None,
         &pancetta_agent::arm::ArmTime::now,
+        // PAN-644: a real clock shows no suspend gap over one wait.
+        pancetta_agent::arm::ArmTime::now(),
     )
     .await;
 
@@ -1584,6 +1590,8 @@ async fn wait_keeps_the_tombstone_for_a_differently_authorized_match() {
         },
         None,
         &pancetta_agent::arm::ArmTime::now,
+        // PAN-644: a real clock shows no suspend gap over one wait.
+        pancetta_agent::arm::ArmTime::now(),
     )
     .await;
 
@@ -1640,6 +1648,8 @@ async fn wait_absorbs_a_stripped_bundle_item_that_matches_the_tombstone() {
         },
         None,
         &pancetta_agent::arm::ArmTime::now,
+        // PAN-644: a real clock shows no suspend gap over one wait.
+        pancetta_agent::arm::ArmTime::now(),
     )
     .await;
 
@@ -1714,6 +1724,7 @@ async fn disarm_before_the_first_poll_leaves_the_producing_request_queued() {
             unix_ms: base.unix_ms + 600_000,
             ..base
         },
+        base,
     )
     .await;
 
@@ -1725,4 +1736,497 @@ async fn disarm_before_the_first_poll_leaves_the_producing_request_queued() {
     assert_eq!(once.len(), 1, "the tombstone stays");
     assert_eq!(from.len(), 1, "the replaced frame stays");
     assert!(absorbed.is_empty());
+}
+
+// ── PAN-644: the suspend gap between the suspend-aware and monotonic clocks ──
+
+/// AC7: the suspend check fires at a 250 ms lead and above, and stays idle
+/// for equal elapsed clocks, a smaller lead, backstepped wall time, or a
+/// suspend-aware delta behind monotonic.
+#[test]
+fn suspend_gap_threshold_uses_elapsed_clocks() {
+    let base = ArmTime {
+        unix_ms: 1_700_000_000_000,
+        monotonic: std::time::Instant::now(),
+        suspend_aware_ms: 50_000,
+    };
+    let sample = |suspend_aware_ms: i64, monotonic: std::time::Instant, unix_ms: i64| ArmTime {
+        unix_ms,
+        monotonic,
+        suspend_aware_ms,
+    };
+    // Equal elapsed clocks: no gap, whatever the wall clock did.
+    assert_eq!(
+        suspend_gap_since(&base, &move || sample(
+            base.suspend_aware_ms,
+            base.monotonic,
+            base.unix_ms
+        )),
+        None
+    );
+    // A backstepped wall clock is invisible to the gap.
+    assert_eq!(
+        suspend_gap_since(&base, &move || sample(
+            base.suspend_aware_ms,
+            base.monotonic,
+            base.unix_ms - 5_000
+        )),
+        None
+    );
+    // Below the threshold: jitter, not a suspend.
+    assert_eq!(
+        suspend_gap_since(&base, &move || sample(
+            base.suspend_aware_ms + 249,
+            base.monotonic,
+            base.unix_ms
+        )),
+        None
+    );
+    // At and above the threshold, with the measured size.
+    assert_eq!(
+        suspend_gap_since(&base, &move || sample(
+            base.suspend_aware_ms + 250,
+            base.monotonic,
+            base.unix_ms
+        )),
+        Some(Duration::from_millis(250))
+    );
+    assert_eq!(
+        suspend_gap_since(&base, &move || {
+            sample(base.suspend_aware_ms + 60_000, base.monotonic, base.unix_ms)
+        }),
+        Some(Duration::from_secs(60))
+    );
+    // A suspend-aware delta behind monotonic saturates at zero.
+    assert_eq!(
+        suspend_gap_since(&base, &move || {
+            sample(
+                base.suspend_aware_ms,
+                base.monotonic + Duration::from_secs(5),
+                base.unix_ms,
+            )
+        }),
+        None
+    );
+    // A wall step with the clocks in lockstep: no gap (the PAN-483 rule
+    // keeps a playing frame on its schedule).
+    assert_eq!(
+        suspend_gap_since(&base, &move || {
+            sample(
+                base.suspend_aware_ms + 2_000,
+                base.monotonic + Duration::from_secs(2),
+                base.unix_ms + 2_000,
+            )
+        }),
+        None
+    );
+}
+
+/// AC7: a gap first observed on the final playback poll — the first sample
+/// at or past the deadline — is a suspend, not a normal completion.
+#[tokio::test(flavor = "current_thread")]
+async fn final_playback_poll_checks_for_suspend() {
+    let (_tx, rx) = crossbeam_channel::unbounded();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let key_down = ArmTime::now();
+    let total = Duration::from_millis(120);
+    let deadline = tokio::time::Instant::now() + total;
+    // Clean clocks while the wait's loop polls (always strictly before the
+    // deadline), a 60 s gap at or after it: only the terminal sample sees
+    // the suspend.
+    let clock = move || {
+        let now = ArmTime::now();
+        if tokio::time::Instant::now() >= deadline {
+            ArmTime {
+                suspend_aware_ms: now.suspend_aware_ms + 60_000,
+                ..now
+            }
+        } else {
+            now
+        }
+    };
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        total,
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[],
+        WaitPivots {
+            once: &mut std::collections::HashMap::new(),
+            from: &mut PivotReplaced::new(),
+            absorbed: &mut PivotAbsorbed::new(),
+        },
+        None,
+        &clock,
+        key_down,
+    )
+    .await;
+    assert!(
+        matches!(outcome, SleepOutcome::HostSuspended(gap) if gap >= Duration::from_secs(60)),
+        "the final poll classifies the gap as a suspend, got {outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_poll_keeps_shutdown_and_operator_priority() {
+    let base = ArmTime::now();
+    let gap = AtomicBool::new(false);
+    let clock = || ArmTime {
+        suspend_aware_ms: base.suspend_aware_ms + if gap.load(Ordering::SeqCst) { 500 } else { 0 },
+        ..base
+    };
+    let delay = Duration::from_millis(25);
+    for stop_by_shutdown in [true, false] {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let abort = Arc::new(AtomicBool::new(false));
+        let stop = if stop_by_shutdown { &shutdown } else { &abort };
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        let inbox = TxInbox::new(rx, TxRequeue::default());
+        let mut once = std::collections::HashMap::new();
+        let mut from = PivotReplaced::new();
+        let mut absorbed = PivotAbsorbed::new();
+        let frame = interruptible_sleep_or_supersede_with_clock(
+            delay,
+            &shutdown,
+            &abort,
+            &inbox,
+            &[],
+            WaitPivots {
+                once: &mut once,
+                from: &mut from,
+                absorbed: &mut absorbed,
+            },
+            None,
+            &clock,
+            base,
+        );
+        let carrier = super::worker::interruptible_sleep_suspend_aware(
+            delay, &shutdown, &abort, &base, &clock,
+        );
+        tokio::pin!(frame, carrier);
+        gap.store(false, Ordering::SeqCst);
+        assert!(futures_util::poll!(&mut frame).is_pending());
+        assert!(futures_util::poll!(&mut carrier).is_pending());
+        gap.store(true, Ordering::SeqCst);
+        stop.store(true, Ordering::SeqCst);
+        tokio::time::advance(delay).await;
+        let frame = frame.await;
+        let carrier = carrier.await;
+        use super::worker::KeyedWaitOutcome;
+        if stop_by_shutdown {
+            assert!(
+                matches!(frame, SleepOutcome::AbortedByShutdown),
+                "{frame:?}"
+            );
+            assert_eq!(carrier, KeyedWaitOutcome::AbortedByShutdown);
+        } else {
+            assert!(
+                matches!(frame, SleepOutcome::AbortedByOperator),
+                "{frame:?}"
+            );
+            assert_eq!(carrier, KeyedWaitOutcome::AbortedByOperator);
+        }
+    }
+}
+
+/// AC8: shutdown, the operator abort and an expired remote arm keep their
+/// priority over the suspend outcome; an unexpired arm lets it through.
+async fn pan644_priority_wait(
+    shutdown: bool,
+    abort: bool,
+    remote: Option<(
+        &Arc<std::sync::Mutex<pancetta_agent::arm::ArmState>>,
+        Option<&'static str>,
+    )>,
+    clock: &(dyn Fn() -> ArmTime + Send + Sync),
+    key_down: ArmTime,
+) -> SleepOutcome {
+    let (_tx, rx) = crossbeam_channel::unbounded();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let in_flight = [crate::message_bus::TransmitRequestItem {
+        attempt_id: None,
+        message_text: "KA1ABC K5ARH R-15".to_string(),
+        frequency_offset: 1500.0,
+        qso_id: Some("qso-1".to_string()),
+        origin: crate::message_bus::TxOrigin::Remote,
+        remote_client_key_id: Some("client-a".to_string()),
+    }];
+    let mut once = std::collections::HashMap::new();
+    let mut from = PivotReplaced::new();
+    let mut absorbed = PivotAbsorbed::new();
+    interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(300),
+        &Arc::new(AtomicBool::new(shutdown)),
+        &Arc::new(AtomicBool::new(abort)),
+        &inbox,
+        &in_flight,
+        WaitPivots {
+            once: &mut once,
+            from: &mut from,
+            absorbed: &mut absorbed,
+        },
+        remote,
+        clock,
+        key_down,
+    )
+    .await
+}
+
+/// AC8: shutdown, the operator abort and an expired remote arm keep their
+/// priority over the suspend outcome; an unexpired arm lets it through.
+#[tokio::test(flavor = "current_thread")]
+async fn abort_and_expired_remote_arm_keep_priority_over_suspend() {
+    let base = ArmTime::now();
+    // A 5 s suspend gap: above the 250 ms detector threshold but below the
+    // arm's fixed 30 s heartbeat dead-man, so an otherwise-valid arm stays
+    // permitted and the suspend outcome is what the wait reports.
+    let gap_clock = move || ArmTime {
+        suspend_aware_ms: base.suspend_aware_ms + 5_000,
+        ..base
+    };
+    let shutdown = pan644_priority_wait(true, false, None, &gap_clock, base).await;
+    assert!(matches!(shutdown, SleepOutcome::AbortedByShutdown));
+
+    let operator = pan644_priority_wait(false, true, None, &gap_clock, base).await;
+    assert!(matches!(operator, SleepOutcome::AbortedByOperator));
+
+    // An arm that expired across the same suspend keeps the audited
+    // disarm outcome: unix time advanced past the capability expiry too.
+    let arm = pan644_arm(base);
+    let expired_clock = move || ArmTime {
+        unix_ms: base.unix_ms + 600_000,
+        suspend_aware_ms: base.suspend_aware_ms + 600_000,
+        ..base
+    };
+    let expired = pan644_priority_wait(
+        false,
+        false,
+        Some((&arm, Some("client-a"))),
+        &expired_clock,
+        base,
+    )
+    .await;
+    assert!(
+        matches!(expired, SleepOutcome::AbortedByDisarm),
+        "an expired arm outranks the suspend: {expired:?}"
+    );
+
+    // The same arm, unexpired (wall time untouched), with the 5 s gap.
+    let disarm = pan644_priority_wait(
+        false,
+        false,
+        Some((&arm, Some("client-a"))),
+        &gap_clock,
+        base,
+    )
+    .await;
+    assert!(
+        matches!(disarm, SleepOutcome::HostSuspended(_)),
+        "an unexpired arm lets the suspend outcome through: {disarm:?}"
+    );
+}
+
+fn pan644_arm(base: ArmTime) -> Arc<std::sync::Mutex<pancetta_agent::arm::ArmState>> {
+    use pancetta_agent::arm::{ArmState, ConsentChannel, VerifiedArmGrant};
+    let arm = Arc::new(std::sync::Mutex::new(ArmState::new()));
+    {
+        let mut state = arm.lock().unwrap();
+        state.set_channel_consent(ConsentChannel::StationAgent, true, base.unix_ms);
+        state.arm(
+            VerifiedArmGrant {
+                operator_callsign: "N0CALL".into(),
+                ttl_ms: 900_000,
+                armed_until_ms: base.unix_ms + 900_000,
+                capability_exp_ms: base.unix_ms + 600_000,
+                tx_enabled_until_ms: base.unix_ms + 600_000,
+                effective_ttl_ms: 600_000,
+                heartbeat_interval_sec: 10,
+                scope_tx: true,
+                jti: "pan644-priority".into(),
+                client_key_id: "client-a".into(),
+            },
+            base,
+        );
+    }
+    arm
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_disarm_requires_a_suspend_gap() {
+    let base = ArmTime::now();
+    let deadline_reached = AtomicBool::new(false);
+    let delay = Duration::from_millis(25);
+    for gap_ms in [0, 500] {
+        deadline_reached.store(false, Ordering::SeqCst);
+        let arm = pan644_arm(base);
+        let clock = || {
+            if deadline_reached.load(Ordering::SeqCst) {
+                // The arm expires after the last ordinary poll.
+                ArmTime {
+                    unix_ms: base.unix_ms + 600_000,
+                    suspend_aware_ms: base.suspend_aware_ms + gap_ms,
+                    ..base
+                }
+            } else {
+                base
+            }
+        };
+        let wait = pan644_priority_wait(false, false, Some((&arm, Some("client-a"))), &clock, base);
+        tokio::pin!(wait);
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        tokio::time::advance(Duration::from_millis(300) + delay).await;
+        deadline_reached.store(true, Ordering::SeqCst);
+        let outcome = wait.await;
+        if gap_ms == 0 {
+            assert!(matches!(outcome, SleepOutcome::Completed), "{outcome:?}");
+        } else {
+            assert!(
+                matches!(outcome, SleepOutcome::AbortedByDisarm),
+                "{outcome:?}"
+            );
+        }
+    }
+}
+
+/// AC8: a queued superseder cannot replace the suspend outcome or
+/// disappear from the inbox; a message the wait already siphoned is back
+/// on the front when the suspend outcome returns.
+#[tokio::test(flavor = "current_thread")]
+async fn suspend_preempts_supersede_without_losing_inbox_messages() {
+    // (a) Both a siphonable non-frame message and a qualifying superseder
+    // sit in the channel when the gap appears: the suspend check runs
+    // before any inbox work, so neither is consumed and the superseder
+    // never replaces the outcome.
+    let (tx, rx) = crossbeam_channel::unbounded();
+    tx.send(crate::message_bus::ComponentMessage::new(
+        crate::message_bus::ComponentId::Tui,
+        crate::message_bus::ComponentId::Ft8Transmitter,
+        MessageType::TuneRequest {
+            duration_secs: 5,
+            tone_offset_hz: 1000.0,
+        },
+        Instant::now(),
+    ))
+    .unwrap();
+    tx.send(crate::message_bus::ComponentMessage::new(
+        crate::message_bus::ComponentId::Qso,
+        crate::message_bus::ComponentId::Ft8Transmitter,
+        MessageType::TransmitRequest {
+            attempt_id: None,
+            message_text: "KA1ABC K5ARH RR73".to_string(),
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1".to_string()),
+            tx_parity: None,
+            origin: crate::message_bus::TxOrigin::Local,
+            remote_client_key_id: None,
+        },
+        Instant::now(),
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let base = ArmTime::now();
+    let gap_clock = move || ArmTime {
+        suspend_aware_ms: base.suspend_aware_ms + 60_000,
+        ..base
+    };
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(300),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[crate::message_bus::TransmitRequestItem {
+            attempt_id: None,
+            message_text: "KA1ABC K5ARH R-15".to_string(),
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1".to_string()),
+            origin: crate::message_bus::TxOrigin::Local,
+            remote_client_key_id: None,
+        }],
+        WaitPivots {
+            once: &mut std::collections::HashMap::new(),
+            from: &mut PivotReplaced::new(),
+            absorbed: &mut PivotAbsorbed::new(),
+        },
+        None,
+        &gap_clock,
+        base,
+    )
+    .await;
+    assert!(
+        matches!(outcome, SleepOutcome::HostSuspended(_)),
+        "the suspend preempts the queued superseder: {outcome:?}"
+    );
+    let first = inbox.try_recv().expect("the TuneRequest is still queued");
+    assert!(
+        matches!(first.message_type, MessageType::TuneRequest { .. }),
+        "got {:?}",
+        first.message_type
+    );
+    let second = inbox.try_recv().expect("the superseder is still queued");
+    assert!(
+        matches!(&second.message_type, MessageType::TransmitRequest { message_text, .. } if message_text == "KA1ABC K5ARH RR73"),
+        "got {:?}",
+        second.message_type
+    );
+    assert!(inbox.try_recv().is_err(), "nothing else was queued");
+
+    // (b) A non-frame message the wait siphoned on its first (clean) poll
+    // is back on the inbox front when a later poll sees the gap.
+    let (tx, rx) = crossbeam_channel::unbounded();
+    tx.send(crate::message_bus::ComponentMessage::new(
+        crate::message_bus::ComponentId::Tui,
+        crate::message_bus::ComponentId::Ft8Transmitter,
+        MessageType::TuneRequest {
+            duration_secs: 5,
+            tone_offset_hz: 2000.0,
+        },
+        Instant::now(),
+    ))
+    .unwrap();
+    let inbox = TxInbox::new(rx, TxRequeue::default());
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter_clock = {
+        let calls = calls.clone();
+        move || {
+            let now = ArmTime::now();
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                now
+            } else {
+                ArmTime {
+                    suspend_aware_ms: now.suspend_aware_ms + 60_000,
+                    ..now
+                }
+            }
+        }
+    };
+    let key_down = ArmTime::now();
+    let outcome = interruptible_sleep_or_supersede_with_clock(
+        Duration::from_millis(300),
+        &Arc::new(AtomicBool::new(false)),
+        &Arc::new(AtomicBool::new(false)),
+        &inbox,
+        &[],
+        WaitPivots {
+            once: &mut std::collections::HashMap::new(),
+            from: &mut PivotReplaced::new(),
+            absorbed: &mut PivotAbsorbed::new(),
+        },
+        None,
+        &counter_clock,
+        key_down,
+    )
+    .await;
+    assert!(
+        matches!(outcome, SleepOutcome::HostSuspended(_)),
+        "got {outcome:?}"
+    );
+    let restored = inbox
+        .try_recv()
+        .expect("the siphoned TuneRequest is back on the front");
+    assert!(
+        matches!(restored.message_type, MessageType::TuneRequest { tone_offset_hz, .. } if tone_offset_hz == 2000.0),
+        "got {:?}",
+        restored.message_type
+    );
+    assert!(inbox.try_recv().is_err(), "restored exactly once");
 }
