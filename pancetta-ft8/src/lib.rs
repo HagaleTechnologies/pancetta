@@ -416,6 +416,10 @@ impl MessageHandler for NullMessageHandler {
 }
 
 #[cfg(test)]
+#[path = "lib/tests/build_profile_checks_tests.rs"]
+mod build_profile_checks_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

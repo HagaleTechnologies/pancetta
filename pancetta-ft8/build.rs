@@ -1,6 +1,12 @@
 fn main() {
     // Declare the custom cfg key so Rust doesn't warn about it.
     println!("cargo::rustc-check-cfg=cfg(ft8lib_stub)");
+    // PAN-648: `debug` for the dev and test profiles, `release` for the
+    // release family; the build-profile check tests read it.
+    println!(
+        "cargo:rustc-env=PANCETTA_FT8_BUILD_PROFILE={}",
+        std::env::var("PROFILE").expect("cargo PROFILE")
+    );
     let ft8_dir = "vendor/ft8_lib";
     let constants_path = format!("{}/ft8/constants.c", ft8_dir);
 
