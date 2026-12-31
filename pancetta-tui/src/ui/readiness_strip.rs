@@ -56,7 +56,8 @@ fn calm_details(app: &App) -> String {
         RigConnDisplay::Connected => "rig ✓",
         RigConnDisplay::PollingFailed => "rig ✗",
         // Covers both rig control off (mock rig) and a failed connect, so
-        // don't claim either.
+        // don't claim either. PAN-617: with rig control off the verdict chip
+        // (`■ RX ONLY`) and the `◌ RIG CONTROL OFF` notice carry the reason.
         RigConnDisplay::NotConnected => "rig: no CAT",
     }];
     parts.push(match app.pipeline_health.as_ref() {

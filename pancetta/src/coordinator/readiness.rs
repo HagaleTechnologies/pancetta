@@ -43,6 +43,8 @@ pub(crate) struct ReadinessSources {
     audio_output_reopen_exhausted: Arc<AtomicBool>,
     receive_gain: Arc<super::receive_overload::GainSafety>,
     data_mode: pancetta_hamlib::DataModeReadiness,
+    /// PAN-617: the rig-control-off TX mute.
+    rig_control_off: super::rig_control_off::RigControlOffMute,
     ptt_off_unconfirmed: Arc<AtomicBool>,
     clock_skew: ClockSkewShared,
     decode_clock_hint: SharedDecodeClockHint,
@@ -74,6 +76,7 @@ impl ReadinessSources {
             audio_output_reopen_exhausted: c.audio_output_reopen_exhausted.clone(),
             receive_gain: c.message_bus.receive_gain.clone(),
             data_mode: c.message_bus.data_mode.clone(),
+            rig_control_off: c.message_bus.rig_control_off.clone(),
             ptt_off_unconfirmed: c.ptt_off_unconfirmed.clone(),
             clock_skew: c.clock_skew.clone(),
             decode_clock_hint: c.decode_clock_hint.clone(),
@@ -99,6 +102,7 @@ impl ReadinessSources {
             &self.audio_output_alive,
             &self.receive_gain,
             &self.data_mode,
+            &self.rig_control_off,
         );
         let mut last = self.last_tx_mute_causes.borrow_mut();
         if last.as_ref() != Some(&causes) {
@@ -267,6 +271,7 @@ fn tui_tx_mute_cause(cause: TxMuteCause) -> TuiTxMuteCause {
         TxMuteCause::HamlibLoopNotReady => TuiTxMuteCause::RigNotReady,
         TxMuteCause::RigDisconnected => TuiTxMuteCause::RigDisconnected,
         TxMuteCause::AudioOutputDead => TuiTxMuteCause::AudioOutputDead,
+        TxMuteCause::RigControlOff => TuiTxMuteCause::RigControlOff,
         TxMuteCause::RigStatePending => TuiTxMuteCause::RigStatePending,
         TxMuteCause::RigCommandInFlight => TuiTxMuteCause::RigCommandInFlight,
         TxMuteCause::ReceiveGainUnconfirmed => TuiTxMuteCause::ReceiveGainUnconfirmed,
@@ -335,6 +340,11 @@ mod tests {
                 Arc::new(gain)
             },
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
+            rig_control_off: {
+                let mute = super::super::rig_control_off::RigControlOffMute::new();
+                mute.configure(false);
+                mute
+            },
             ptt_off_unconfirmed: Arc::new(AtomicBool::new(false)),
             clock_skew: ClockSkewShared::new(),
             decode_clock_hint: Arc::new(Mutex::new(
@@ -688,6 +698,7 @@ mod tests {
         s.hamlib_command_in_flight.store(1, Ordering::Release);
         s.receive_gain.fail_gain();
         s.data_mode.configure(true);
+        s.rig_control_off.configure(true);
 
         assert_eq!(
             s.snapshot(false, false).tx_mute_causes,
@@ -794,3 +805,7 @@ mod output_reopen_limit_tests;
 #[cfg(test)]
 #[path = "readiness/tests/decode_clock_hint_tests.rs"]
 mod decode_clock_hint_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/rig_control_off_tests.rs"]
+mod rig_control_off_tests;

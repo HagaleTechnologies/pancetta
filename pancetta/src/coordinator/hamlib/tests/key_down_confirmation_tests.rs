@@ -98,9 +98,23 @@ impl RigControl for RejectingKeyDownRig {
     }
 }
 
-/// A coordinator whose real Hamlib command loop runs on `rig`.
+/// A coordinator whose real Hamlib command loop runs on `rig`, with the
+/// PAN-617 mock-rig TX test opt-in set (rig control is off in
+/// `Config::default()`).
 async fn start_with(
     rig: Arc<dyn RigControl + Send + Sync>,
+) -> (
+    crate::coordinator::ApplicationCoordinator,
+    tempfile::TempDir,
+) {
+    start_with_optin(rig, true).await
+}
+
+/// [`start_with`], choosing whether the PAN-617 mock-rig TX test opt-in is
+/// set. Without it the coordinator is a plain rig-off station.
+async fn start_with_optin(
+    rig: Arc<dyn RigControl + Send + Sync>,
+    mock_rig_tx_optin: bool,
 ) -> (
     crate::coordinator::ApplicationCoordinator,
     tempfile::TempDir,
@@ -128,6 +142,11 @@ async fn start_with(
     .await
     .expect("coordinator creation should succeed");
     coordinator.pancetta_home_override = Some(scratch.path().to_path_buf());
+    coordinator
+        .message_bus
+        .rig_control_off
+        .test_mock_rig_tx
+        .store(mock_rig_tx_optin, Ordering::Release);
     coordinator.test_mock_rig = Some(rig);
     coordinator
         .start_hamlib_component()
@@ -409,5 +428,40 @@ async fn confirmed_key_down_reports_the_frame_as_sent() {
     assert!(
         ptt_reads.contains(&Some(PttState::On)),
         "the mock rig keyed: {ptt_reads:?}"
+    );
+}
+
+/// PAN-617: a plain rig-off station (`Config::default()`, no
+/// `PANCETTA_MOCK_RIG`, no `--test-tx`, no test opt-in) never keys the mock
+/// rig and never enqueues the frame's audio, so an audio-keyed (VOX)
+/// interface hears nothing. The frame settles as a failed completion.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rig_off_station_never_keys_the_mock_rig() {
+    let rig = mock_rig();
+    let (mut c, _scratch) = start_with_optin(rig.clone(), false).await;
+    assert!(c.message_bus.has_rig_route());
+    assert!(
+        c.message_bus.rig_control_off.is_muted(),
+        "rig control off with no opt-in mutes TX"
+    );
+    let (seen, ptt_reads) = air_q1(&mut c, &rig).await;
+
+    assert_eq!(seen.audio_msgs, 0, "no transmit audio was enqueued");
+    assert_eq!(
+        seen.completions,
+        vec![(Q1_TEXT.to_string(), false)],
+        "the blocked frame reports one failed completion"
+    );
+    assert!(seen.sent.is_empty(), "no TxFrameSent: {:?}", seen.sent);
+    assert!(
+        ptt_reads.iter().all(|p| *p == Some(PttState::Off)),
+        "the mock rig never keyed: {ptt_reads:?}"
+    );
+    assert!(
+        seen.diagnostics
+            .iter()
+            .any(|(_, text, _)| text.contains("rig control is off")),
+        "the block names its cause: {:?}",
+        seen.diagnostics
     );
 }

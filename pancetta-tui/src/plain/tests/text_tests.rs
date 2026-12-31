@@ -24,3 +24,20 @@ fn hostile_decode_text_cannot_reach_the_terminal() {
     );
     assert_eq!(folded, "CQ [31mDL1ABC JO312J");
 }
+
+/// PAN-617: the plain readiness line says why a rig-off station is
+/// receive-only.
+#[tokio::test]
+async fn readiness_line_says_rig_control_off() {
+    let mut app = crate::app::App::new(crate::config::Config::default(), None)
+        .await
+        .unwrap();
+    app.station_readiness = Some(crate::readiness::StationReadiness {
+        tx_mute_causes: vec![crate::readiness::TxMuteCause::RigControlOff],
+        ..crate::readiness::StationReadiness::default()
+    });
+    assert_eq!(
+        super::text::readiness_line(&app),
+        "receive only: rig control off"
+    );
+}

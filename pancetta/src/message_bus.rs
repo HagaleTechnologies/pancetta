@@ -1785,6 +1785,9 @@ impl DurableInbox {
 pub struct MessageBus {
     /// PAN-276: shared atomic CAT-mode confirmation, also checked at final enqueue.
     pub(crate) data_mode: pancetta_hamlib::DataModeReadiness,
+    /// PAN-617: fail-closed "rig control is off" TX mute, configured at
+    /// coordinator construction and every Hamlib (re)start.
+    pub(crate) rig_control_off: crate::coordinator::rig_control_off::RigControlOffMute,
     pub(crate) receive_gain: Arc<crate::coordinator::receive_overload::GainSafety>,
     /// Atomic receive-gain transition and pending key-down reservation (PAN-244).
     pub(crate) gain_tx_intents: Arc<std::sync::atomic::AtomicU32>,
@@ -1847,6 +1850,7 @@ impl MessageBus {
             #[cfg(any(test, feature = "test-harness"))]
             test_confirm_key_downs: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
+            rig_control_off: crate::coordinator::rig_control_off::RigControlOffMute::new(),
             receive_gain: Arc::new(crate::coordinator::receive_overload::GainSafety::default()),
             gain_tx_gate: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             gain_tx_epoch: Arc::new(AtomicU64::new(0)),
@@ -1874,6 +1878,7 @@ impl MessageBus {
             #[cfg(any(test, feature = "test-harness"))]
             test_confirm_key_downs: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             data_mode: pancetta_hamlib::DataModeReadiness::new(false),
+            rig_control_off: crate::coordinator::rig_control_off::RigControlOffMute::new(),
             receive_gain: Arc::new(crate::coordinator::receive_overload::GainSafety::default()),
             gain_tx_gate: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             gain_tx_epoch: Arc::new(AtomicU64::new(0)),

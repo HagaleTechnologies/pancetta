@@ -2353,6 +2353,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -3008,6 +3009,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             emit_diagnostic(
                                                 &message_bus,
@@ -3570,6 +3572,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             last_ptt_off_ms.store(
                                                 super::super::now_epoch_ms(),
@@ -5028,6 +5031,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -6437,6 +6441,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         emit_diagnostic(
                                             &message_bus,
@@ -6874,6 +6879,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         last_ptt_off_ms
                                             .store(super::super::now_epoch_ms(), Ordering::Release);
@@ -7928,6 +7934,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -8252,6 +8259,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -8514,6 +8522,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             midrun_mute = Some(reason.to_string());
                                             break;

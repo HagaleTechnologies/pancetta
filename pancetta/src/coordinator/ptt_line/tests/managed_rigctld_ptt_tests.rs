@@ -418,6 +418,7 @@ async fn wait_until_tx_unmuted(c: &ApplicationCoordinator) {
             &c.audio_output_alive,
             &c.message_bus.receive_gain,
             &c.message_bus.data_mode,
+            &c.message_bus.rig_control_off,
         );
         let Some(reason) = reason else {
             return;
@@ -1187,6 +1188,7 @@ fn tx_muted(c: &ApplicationCoordinator) -> bool {
         &c.audio_output_alive,
         &c.message_bus.receive_gain,
         &c.message_bus.data_mode,
+        &c.message_bus.rig_control_off,
     )
     .is_some()
 }

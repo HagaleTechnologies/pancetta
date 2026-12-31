@@ -107,6 +107,11 @@ mod tests {
                 &audio_alive,
                 &Arc::default(),
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &{
+                    let m = crate::coordinator::rig_control_off::RigControlOffMute::new();
+                    m.configure(false);
+                    m
+                },
             )
         };
         assert_eq!(reason(), None);
