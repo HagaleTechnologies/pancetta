@@ -189,6 +189,42 @@ impl QsoManager {
             )
             .await?;
 
+        // A verified repeat is evidence even after the resend cap prevents a
+        // state transition. Copies in the first slot do not count.
+        if let (
+            QsoState::WaitingForConfirmation {
+                their_callsign,
+                started_at,
+                ..
+            },
+            MessageType::ReportAck {
+                from_station,
+                to_station,
+                ..
+            },
+        ) = (&old_state, &message.message_type)
+        {
+            if Self::is_partner(from_station, their_callsign)
+                && self.is_us(to_station)
+                && self.now_utc() - *started_at
+                    >= SignedDuration::from_millis(self.rearm_slot_millis())
+            {
+                if let Some(entry) = self
+                    .confirmation_rr73
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&qso_id)
+                    .filter(|entry| entry.started_at == *started_at)
+                {
+                    entry.latest_repeat_at = Some(
+                        entry
+                            .latest_repeat_at
+                            .map_or(message.timestamp, |old| old.max(message.timestamp)),
+                    );
+                }
+            }
+        }
+
         // Did this received frame advance the QSO? Computed here (before
         // `old_state`/`new_state` are moved into emit_state_change) for the
         // forward-advance tracking below, which resets `stall_cycles`, bumps
@@ -397,6 +433,11 @@ impl QsoManager {
             }
         }
 
+        let preserved_confirmation_wait =
+            matches!(old_state, QsoState::WaitingForConfirmation { .. });
+        let leaves_confirmation_wait = preserved_confirmation_wait
+            && !matches!(new_state, QsoState::WaitingForConfirmation { .. });
+
         // PAN-280: a completion that queues a reply (our 73 to the DX's RR73)
         // holds its QsoCompleted until that reply airs. The reply's attempt
         // id is minted here when it closes a QSO, so the held record and the
@@ -444,33 +485,8 @@ impl QsoManager {
                 }
             }
 
-            let completed_metadata = if matches!(&new_state, QsoState::Completed { .. }) {
-                // `progress.metadata.frequency` is the audio offset within the
-                // slot and MUST stay that way for the QSO's entire lifetime --
-                // see its own doc comment (PAN-25 round 2: an earlier version
-                // of this fix overwrote it in place, which broke
-                // `resend_last_tx`/the TX worker's modulation limit for a
-                // close-step retry on a completed QSO). The logged RF
-                // frequency (dial + offset; WSJT-X logs the actual on-air
-                // frequency, not the dial) is stamped separately: into
-                // `completed_rf_frequency_hz` (for the recent-completed
-                // suppression's band check) and, only in this LOCAL CLONE, into
-                // `frequency` for the emitted event (ADIF/DB logging wants the
-                // real on-air frequency) -- the stored `progress.metadata`
-                // never gets that clone's `frequency` value.
-                let rx_dial = self.dial_frequency_hz.load(Ordering::Relaxed);
-                let split = self.split_tx_frequency_hz.load(Ordering::Relaxed);
-                let dial = effective_tx_dial(rx_dial, split);
-                let rf_frequency = (dial > 0).then_some(progress.metadata.frequency + dial as f64);
-                progress.metadata.completed_rf_frequency_hz = rf_frequency;
-                let mut m = progress.metadata.clone();
-                if let Some(rf) = rf_frequency {
-                    m.frequency = rf;
-                }
-                Some(m)
-            } else {
-                None
-            };
+            let completed_metadata = matches!(&new_state, QsoState::Completed { .. })
+                .then(|| self.completed_metadata(progress));
 
             // C3 fix (watchdog-vs-just-in-time-answer race): mark that this QSO
             // made a FORWARD state advance in the current watchdog cycle. The
@@ -574,8 +590,19 @@ impl QsoManager {
                 qsos.get(&qso_id).map(|p| &p.state)
             {
                 let attempt_id = *reply_attempt_id.get_or_insert_with(|| self.next_attempt_id());
-                self.note_confirmation_rr73(qso_id, attempt_id, *started_at);
+                self.note_confirmation_rr73(
+                    qso_id,
+                    attempt_id,
+                    *started_at,
+                    preserved_confirmation_wait,
+                );
             }
+        }
+        if leaves_confirmation_wait {
+            self.confirmation_rr73
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&qso_id);
         }
 
         // Count a manual regression RE-SEND against the keep-calling watchdog
@@ -1009,7 +1036,10 @@ impl QsoManager {
     /// re-send entries (PAN-630) are passed over when finding that entry. A
     /// `WaitingForConfirmation` entered from any other rung, such as after a
     /// manual regression, keeps that rung's report rules.
-    fn closes_cq_report_exchange(old_state: &QsoState, history: &[StateTransition]) -> bool {
+    pub(super) fn closes_cq_report_exchange(
+        old_state: &QsoState,
+        history: &[StateTransition],
+    ) -> bool {
         match old_state {
             QsoState::WaitingForReport { .. } => true,
             QsoState::WaitingForConfirmation { .. } => history
@@ -1034,7 +1064,11 @@ impl QsoManager {
     /// `partner`, from its typed `Sent` messages: the opening reply to the
     /// caller, or a later keep-calling re-send of it. `None` when no such
     /// report was recorded. A zero report is a real report, not an absence.
-    fn recorded_cq_report(&self, messages: &[QsoMessage], partner: &str) -> Option<SignalReport> {
+    pub(super) fn recorded_cq_report(
+        &self,
+        messages: &[QsoMessage],
+        partner: &str,
+    ) -> Option<SignalReport> {
         messages.iter().rev().find_map(|m| match &m.message_type {
             MessageType::SignalReport {
                 to_station,
@@ -2283,16 +2317,7 @@ impl QsoManager {
                     received: Some(their_report_val),
                 };
                 progress.metadata.end_time = Some(now);
-                let rx_dial = self.dial_frequency_hz.load(Ordering::Relaxed);
-                let split = self.split_tx_frequency_hz.load(Ordering::Relaxed);
-                let dial = effective_tx_dial(rx_dial, split);
-                let rf_frequency = (dial > 0).then_some(progress.metadata.frequency + dial as f64);
-                progress.metadata.completed_rf_frequency_hz = rf_frequency;
-                let mut m = progress.metadata.clone();
-                if let Some(rf) = rf_frequency {
-                    m.frequency = rf;
-                }
-                Some(m)
+                Some(self.completed_metadata(progress))
             } else {
                 None
             };
@@ -2303,7 +2328,17 @@ impl QsoManager {
             let messages = progress.messages.clone();
             let attempt_id = self.next_attempt_id();
             if let QsoState::WaitingForConfirmation { started_at, .. } = new_state {
-                self.note_confirmation_rr73(qso_id, attempt_id, started_at);
+                self.note_confirmation_rr73(
+                    qso_id,
+                    attempt_id,
+                    started_at,
+                    matches!(old_state, QsoState::WaitingForConfirmation { .. }),
+                );
+            } else if matches!(old_state, QsoState::WaitingForConfirmation { .. }) {
+                self.confirmation_rr73
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&qso_id);
             }
             // PAN-280: a completing advance holds its QsoCompleted until the
             // 73 airs, stored under this guard and before the MessageToSend.
