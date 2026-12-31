@@ -1793,8 +1793,7 @@ fn suspend_gap_threshold_uses_elapsed_clocks() {
     );
     assert_eq!(
         suspend_gap_since(&base, &move || {
-            let now = sample(base.suspend_aware_ms + 60_000, base.monotonic, base.unix_ms);
-            now
+            sample(base.suspend_aware_ms + 60_000, base.monotonic, base.unix_ms)
         }),
         Some(Duration::from_secs(60))
     );
@@ -1868,6 +1867,68 @@ async fn final_playback_poll_checks_for_suspend() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn deadline_poll_keeps_shutdown_and_operator_priority() {
+    let base = ArmTime::now();
+    let gap = AtomicBool::new(false);
+    let clock = || ArmTime {
+        suspend_aware_ms: base.suspend_aware_ms + if gap.load(Ordering::SeqCst) { 500 } else { 0 },
+        ..base
+    };
+    let delay = Duration::from_millis(25);
+    for stop_by_shutdown in [true, false] {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let abort = Arc::new(AtomicBool::new(false));
+        let stop = if stop_by_shutdown { &shutdown } else { &abort };
+        let (_tx, rx) = crossbeam_channel::unbounded();
+        let inbox = TxInbox::new(rx, TxRequeue::default());
+        let mut once = std::collections::HashMap::new();
+        let mut from = PivotReplaced::new();
+        let mut absorbed = PivotAbsorbed::new();
+        let frame = interruptible_sleep_or_supersede_with_clock(
+            delay,
+            &shutdown,
+            &abort,
+            &inbox,
+            &[],
+            WaitPivots {
+                once: &mut once,
+                from: &mut from,
+                absorbed: &mut absorbed,
+            },
+            None,
+            &clock,
+            base,
+        );
+        let carrier = super::worker::interruptible_sleep_suspend_aware(
+            delay, &shutdown, &abort, &base, &clock,
+        );
+        tokio::pin!(frame, carrier);
+        gap.store(false, Ordering::SeqCst);
+        assert!(futures_util::poll!(&mut frame).is_pending());
+        assert!(futures_util::poll!(&mut carrier).is_pending());
+        gap.store(true, Ordering::SeqCst);
+        stop.store(true, Ordering::SeqCst);
+        tokio::time::advance(delay).await;
+        let frame = frame.await;
+        let carrier = carrier.await;
+        use super::worker::KeyedWaitOutcome;
+        if stop_by_shutdown {
+            assert!(
+                matches!(frame, SleepOutcome::AbortedByShutdown),
+                "{frame:?}"
+            );
+            assert_eq!(carrier, KeyedWaitOutcome::AbortedByShutdown);
+        } else {
+            assert!(
+                matches!(frame, SleepOutcome::AbortedByOperator),
+                "{frame:?}"
+            );
+            assert_eq!(carrier, KeyedWaitOutcome::AbortedByOperator);
+        }
+    }
+}
+
 /// AC8: shutdown, the operator abort and an expired remote arm keep their
 /// priority over the suspend outcome; an unexpired arm lets it through.
 async fn pan644_priority_wait(
@@ -1915,7 +1976,6 @@ async fn pan644_priority_wait(
 /// priority over the suspend outcome; an unexpired arm lets it through.
 #[tokio::test(flavor = "current_thread")]
 async fn abort_and_expired_remote_arm_keep_priority_over_suspend() {
-    use pancetta_agent::arm::{ArmState, ConsentChannel, VerifiedArmGrant};
     let base = ArmTime::now();
     // A 5 s suspend gap: above the 250 ms detector threshold but below the
     // arm's fixed 30 s heartbeat dead-man, so an otherwise-valid arm stays
@@ -1932,26 +1992,7 @@ async fn abort_and_expired_remote_arm_keep_priority_over_suspend() {
 
     // An arm that expired across the same suspend keeps the audited
     // disarm outcome: unix time advanced past the capability expiry too.
-    let arm = Arc::new(std::sync::Mutex::new(ArmState::new()));
-    {
-        let mut state = arm.lock().unwrap();
-        state.set_channel_consent(ConsentChannel::StationAgent, true, base.unix_ms);
-        state.arm(
-            VerifiedArmGrant {
-                operator_callsign: "N0CALL".into(),
-                ttl_ms: 900_000,
-                armed_until_ms: base.unix_ms + 900_000,
-                capability_exp_ms: base.unix_ms + 600_000,
-                tx_enabled_until_ms: base.unix_ms + 600_000,
-                effective_ttl_ms: 600_000,
-                heartbeat_interval_sec: 10,
-                scope_tx: true,
-                jti: "pan644-priority".into(),
-                client_key_id: "client-a".into(),
-            },
-            base,
-        );
-    }
+    let arm = pan644_arm(base);
     let expired_clock = move || ArmTime {
         unix_ms: base.unix_ms + 600_000,
         suspend_aware_ms: base.suspend_aware_ms + 600_000,
@@ -1983,6 +2024,68 @@ async fn abort_and_expired_remote_arm_keep_priority_over_suspend() {
         matches!(disarm, SleepOutcome::HostSuspended(_)),
         "an unexpired arm lets the suspend outcome through: {disarm:?}"
     );
+}
+
+fn pan644_arm(base: ArmTime) -> Arc<std::sync::Mutex<pancetta_agent::arm::ArmState>> {
+    use pancetta_agent::arm::{ArmState, ConsentChannel, VerifiedArmGrant};
+    let arm = Arc::new(std::sync::Mutex::new(ArmState::new()));
+    {
+        let mut state = arm.lock().unwrap();
+        state.set_channel_consent(ConsentChannel::StationAgent, true, base.unix_ms);
+        state.arm(
+            VerifiedArmGrant {
+                operator_callsign: "N0CALL".into(),
+                ttl_ms: 900_000,
+                armed_until_ms: base.unix_ms + 900_000,
+                capability_exp_ms: base.unix_ms + 600_000,
+                tx_enabled_until_ms: base.unix_ms + 600_000,
+                effective_ttl_ms: 600_000,
+                heartbeat_interval_sec: 10,
+                scope_tx: true,
+                jti: "pan644-priority".into(),
+                client_key_id: "client-a".into(),
+            },
+            base,
+        );
+    }
+    arm
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_disarm_requires_a_suspend_gap() {
+    let base = ArmTime::now();
+    let deadline_reached = AtomicBool::new(false);
+    let delay = Duration::from_millis(25);
+    for gap_ms in [0, 500] {
+        deadline_reached.store(false, Ordering::SeqCst);
+        let arm = pan644_arm(base);
+        let clock = || {
+            if deadline_reached.load(Ordering::SeqCst) {
+                // The arm expires after the last ordinary poll.
+                ArmTime {
+                    unix_ms: base.unix_ms + 600_000,
+                    suspend_aware_ms: base.suspend_aware_ms + gap_ms,
+                    ..base
+                }
+            } else {
+                base
+            }
+        };
+        let wait = pan644_priority_wait(false, false, Some((&arm, Some("client-a"))), &clock, base);
+        tokio::pin!(wait);
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        tokio::time::advance(Duration::from_millis(300) + delay).await;
+        deadline_reached.store(true, Ordering::SeqCst);
+        let outcome = wait.await;
+        if gap_ms == 0 {
+            assert!(matches!(outcome, SleepOutcome::Completed), "{outcome:?}");
+        } else {
+            assert!(
+                matches!(outcome, SleepOutcome::AbortedByDisarm),
+                "{outcome:?}"
+            );
+        }
+    }
 }
 
 /// AC8: a queued superseder cannot replace the suspend outcome or

@@ -659,12 +659,14 @@ async fn operator_preslot_abort_sends_no_flush() {
 async fn suspend_preserves_pivot_attempt_ownership_single(absorbed: bool) {
     let mut world = World::new().await;
     let key = world.pivot("qso-1");
+    let mut rollbacks = PivotAbsorbed::new();
     if absorbed {
-        // What the wait's own poll did before the suspend fired: the
-        // producing request was consumed, the tombstone cleared and the
-        // replaced frame parked for the absorbed-pivot drain.
-        world.pivoted_once.remove(&key);
-        world.pivoted_from.remove(&key);
+        absorb_pivot_duplicate(
+            "qso-1",
+            &mut world.pivoted_once,
+            &mut world.pivoted_from,
+            &mut rollbacks,
+        );
     }
     let mut pivoted_this_key = Some(key.clone());
     let flow = on_sleep_outcome(
@@ -719,6 +721,9 @@ async fn suspend_preserves_pivot_attempt_ownership_single(absorbed: bool) {
         "the QSO settle is a TxFrameNotSent: {:?}",
         got[3]
     );
+    if absorbed {
+        assert_absorbed_rollback_once(&world.station, &mut rollbacks).await;
+    }
 }
 
 #[tokio::test]
@@ -735,8 +740,26 @@ async fn suspend_preserves_pivot_attempt_ownership_single_absorbed_producer() {
 /// tombstone is unwound per item, and PTT is released first.
 #[tokio::test]
 async fn suspend_preserves_pivot_attempt_ownership_bundle() {
+    assert_suspend_bundle_pivot(false).await;
+}
+
+#[tokio::test]
+async fn suspend_preserves_bundle_absorbed_pivot_attempt_ownership() {
+    assert_suspend_bundle_pivot(true).await;
+}
+
+async fn assert_suspend_bundle_pivot(absorbed: bool) {
     let mut world = World::new().await;
     let key = world.pivot("qso-1");
+    let mut rollbacks = PivotAbsorbed::new();
+    if absorbed {
+        absorb_pivot_duplicate(
+            "qso-1",
+            &mut world.pivoted_once,
+            &mut world.pivoted_from,
+            &mut rollbacks,
+        );
+    }
     let items = vec![
         item("K1ABC W9XYZ R-05", "qso-1", 9),
         item("K2DEF W9XYZ RR73", "qso-2", 11),
@@ -764,7 +787,7 @@ async fn suspend_preserves_pivot_attempt_ownership_bundle() {
     assert!(is_ptt_off(&got[0][0]), "Hamlib got {:?}", got[0]);
 
     let want = Station::new().await;
-    for (item, pivot) in items.iter().zip([Some(replaced()), None]) {
+    for (item, pivot) in items.iter().zip([(!absorbed).then(replaced), None]) {
         report_unaired_frame(
             &want.bus,
             item.message_text.clone(),
@@ -781,6 +804,29 @@ async fn suspend_preserves_pivot_attempt_ownership_bundle() {
         want[2..],
         "only the pivoted item carries the replaced frame"
     );
+    if absorbed {
+        assert_absorbed_rollback_once(&world.station, &mut rollbacks).await;
+    }
+}
+
+async fn assert_absorbed_rollback_once(station: &Station, rollbacks: &mut PivotAbsorbed) {
+    report_absorbed_pivot_rollbacks(&station.bus, rollbacks).await;
+    report_absorbed_pivot_rollbacks(&station.bus, rollbacks).await;
+    assert!(rollbacks.is_empty());
+    assert!(
+        station.rxs[2].is_empty(),
+        "the interrupted attempt owns the Autonomous outcome"
+    );
+    let qso: Vec<_> = station.rxs[3].try_iter().collect();
+    assert_eq!(qso.len(), 1, "the replaced attempt rolls back once");
+    assert!(matches!(
+        &qso[0].message_type,
+        MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
+            qso_id,
+            attempt_id: Some(TxAttemptId(7)),
+            ..
+        }) if qso_id == "qso-1"
+    ));
 }
 
 /// AC11: a playback suspend with a pivot — the interrupted frame settles
@@ -793,8 +839,13 @@ async fn suspend_preserves_pivot_attempt_ownership_in_playback() {
     let (flush_ids, stop, consumer) = audio_consumer(&world, true).await;
     let key = world.pivot("qso-1");
     // The wait absorbed the producing request before the suspend fired.
-    world.pivoted_once.remove(&key);
-    world.pivoted_from.remove(&key);
+    let mut rollbacks = PivotAbsorbed::new();
+    absorb_pivot_duplicate(
+        "qso-1",
+        &mut world.pivoted_once,
+        &mut world.pivoted_from,
+        &mut rollbacks,
+    );
     let mut pivoted_this_key = Some(key.clone());
     let flow = on_sleep_outcome(
         SleepOutcome::HostSuspended(Duration::from_secs(60)),
@@ -863,4 +914,5 @@ async fn suspend_preserves_pivot_attempt_ownership_in_playback() {
         "the settle names the interrupted frame's attempt: {}",
         not_sent[0].1
     );
+    assert_absorbed_rollback_once(&world.station, &mut rollbacks).await;
 }

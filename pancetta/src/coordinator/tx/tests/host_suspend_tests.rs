@@ -20,6 +20,7 @@ use crate::message_bus::{TransmitRequestItem, TxOrigin};
 use pancetta_agent::arm::ArmTime;
 use pancetta_core::slot::SLOT_NS;
 use pancetta_core::slot_clock::ManualClock;
+use pancetta_qso::TxAttemptId;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -191,28 +192,37 @@ fn admit_qsos(h: &Harness, qsos: &[&str]) {
     }
 }
 
-fn completions(log: &[Ev]) -> Vec<(bool, &str)> {
+fn completions(log: &[Ev]) -> Vec<(bool, &str, Option<TxAttemptId>)> {
     log.iter()
         .filter_map(|e| match e {
-            Ev::Complete { text, success, .. } => Some((*success, text.as_str())),
+            Ev::Complete {
+                text,
+                success,
+                attempt_id,
+                ..
+            } => Some((*success, text.as_str(), *attempt_id)),
             _ => None,
         })
         .collect()
 }
 
-fn qso_not_sent(log: &[Ev]) -> Vec<&str> {
+fn qso_not_sent(log: &[Ev]) -> Vec<(&str, Option<TxAttemptId>)> {
     log.iter()
         .filter_map(|e| match e {
-            Ev::QsoNotSent { text, .. } => Some(text.as_str()),
+            Ev::QsoNotSent {
+                text, attempt_id, ..
+            } => Some((text.as_str(), *attempt_id)),
             _ => None,
         })
         .collect()
 }
 
-fn qso_sent(log: &[Ev]) -> Vec<&str> {
+fn qso_sent(log: &[Ev]) -> Vec<(&str, Option<TxAttemptId>)> {
     log.iter()
         .filter_map(|e| match e {
-            Ev::QsoSent { text, .. } => Some(text.as_str()),
+            Ev::QsoSent {
+                text, attempt_id, ..
+            } => Some((text.as_str(), *attempt_id)),
             _ => None,
         })
         .collect()
@@ -370,7 +380,9 @@ async fn local_frame_reports_unsent_after_flush_ack() {
     // While the flush ack is pending, neither outcome arrives.
     tap.pump_for(h, Duration::from_millis(120)).await;
     assert!(
-        completions(&tap.log).is_empty(),
+        completions(&tap.log).is_empty()
+            && qso_not_sent(&tap.log).is_empty()
+            && qso_sent(&tap.log).is_empty(),
         "no outcome while the flush ack is pending: {:?}",
         tap.log
     );
@@ -382,18 +394,23 @@ async fn local_frame_reports_unsent_after_flush_ack() {
         "the applied flush cleared the model ring"
     );
     assert!(
-        tap.pump_until(h, Duration::from_secs(3), |l| !completions(l).is_empty())
+        tap.pump_until(h, Duration::from_secs(3), |l| !completions(l).is_empty()
+            && !qso_not_sent(l).is_empty())
             .await,
         "the suspended frame settles after the ack: {:?}",
         tap.log
     );
     assert_eq!(
         completions(&tap.log),
-        vec![(false, FRAME)],
+        vec![(false, FRAME, Some(TxAttemptId(21)))],
         "one failed TransmitComplete: {:?}",
         tap.log
     );
-    assert_eq!(qso_not_sent(&tap.log), vec![FRAME], "one TxFrameNotSent");
+    assert_eq!(
+        qso_not_sent(&tap.log),
+        vec![(FRAME, Some(TxAttemptId(21)))],
+        "one TxFrameNotSent"
+    );
     assert!(
         qso_sent(&tap.log).is_empty(),
         "no TxFrameSent for the abandoned attempt: {:?}",
@@ -431,28 +448,30 @@ async fn suspended_bundle_flushes_once_and_reports_both_attempts_unsent() {
         tap.log
     );
     let off = tap.ptt_off_after(play);
-    let flushes = tap.flushes();
-    assert_eq!(flushes.len(), 1, "one stop flush: {:?}", tap.log);
-    assert!(off < flushes[0], "unkey before flush: {:?}", tap.log);
     assert!(
         tap.pump_until(h, Duration::from_secs(3), |l| {
-            completions(l).len() == 2 && qso_not_sent(l).len() == 2
+            l.iter().any(|e| matches!(e, Ev::Flush(_)))
+                && completions(l).len() == 2
+                && qso_not_sent(l).len() == 2
         })
         .await,
-        "both attempts settle: {:?}",
+        "the flush arrives and both attempts settle: {:?}",
         tap.log
     );
-    let mut failed = completions(&tap.log)
-        .iter()
-        .map(|(success, _)| *success)
-        .collect::<Vec<_>>();
-    failed.sort_unstable();
-    assert_eq!(failed, vec![false, false], "both completions failed");
-    let mut not_sent = qso_not_sent(&tap.log).to_vec();
-    not_sent.sort_unstable();
-    let mut want = BUNDLE_TEXTS.to_vec();
-    want.sort_unstable();
-    assert_eq!(not_sent, want, "one TxFrameNotSent per attempt");
+    let flushes = tap.flushes();
+    assert_eq!(flushes.len(), 1, "one stop flush: {:?}", tap.log);
+    assert_eq!(ptt_off_count(&tap.log), 1, "one PTT-off: {:?}", tap.log);
+    assert!(off < flushes[0], "unkey before flush: {:?}", tap.log);
+    let expected = [
+        (BUNDLE_TEXTS[0], Some(TxAttemptId(31))),
+        (BUNDLE_TEXTS[1], Some(TxAttemptId(32))),
+    ];
+    let failed = completions(&tap.log);
+    let not_sent = qso_not_sent(&tap.log);
+    for (text, attempt_id) in expected {
+        assert!(failed.contains(&(false, text, attempt_id)), "{failed:?}");
+        assert!(not_sent.contains(&(text, attempt_id)), "{not_sent:?}");
+    }
     assert!(
         qso_sent(&tap.log).is_empty(),
         "no TxFrameSent for a suspended bundle: {:?}",
@@ -473,13 +492,13 @@ async fn wall_step_mid_playback_finishes_and_reports_sent() {
     let mut tap = Tap::new(h, true).await;
     admit_qsos(h, &["qso-wake"]);
     send_frame(h, FRAME, "qso-wake", 21).await;
-    let play_seen_at = Instant::now();
     assert!(
         tap.pump_until(h, Duration::from_secs(40), |l| plays_count(l) == 1)
             .await,
         "the frame enters playback: {:?}",
         tap.log
     );
+    let play_seen_at = Instant::now();
     tap.pump_for(h, Duration::from_secs(4)).await;
     let resync_before = station.slot_probe.read().resync_epoch;
     // Wall only: no suspend gap (the wall-step control).
@@ -492,18 +511,23 @@ async fn wall_step_mid_playback_finishes_and_reports_sent() {
         resync_after
     );
     assert!(
-        tap.pump_until(h, Duration::from_secs(15), |l| !completions(l).is_empty())
+        tap.pump_until(h, Duration::from_secs(15), |l| !completions(l).is_empty()
+            && !qso_sent(l).is_empty())
             .await,
         "the frame plays to its end: {:?}",
         tap.log
     );
     assert_eq!(
         completions(&tap.log),
-        vec![(true, FRAME)],
+        vec![(true, FRAME, Some(TxAttemptId(21)))],
         "the wall-stepped frame reports sent: {:?}",
         tap.log
     );
-    assert_eq!(qso_sent(&tap.log), vec![FRAME], "one TxFrameSent");
+    assert_eq!(
+        qso_sent(&tap.log),
+        vec![(FRAME, Some(TxAttemptId(21)))],
+        "one TxFrameSent"
+    );
     assert!(
         qso_not_sent(&tap.log).is_empty(),
         "no TxFrameNotSent: {:?}",
@@ -517,14 +541,17 @@ async fn wall_step_mid_playback_finishes_and_reports_sent() {
     assert_eq!(ptt_off_count(&tap.log), 1, "one unkey at the natural end");
     // The natural end, against the actual queued sample duration.
     let duration_ms = tap.plays[0].len() as u64 * 1000 / SAMPLE_RATE;
-    let elapsed = play_seen_at.elapsed();
+    let elapsed = tap
+        .last_ptt_off_at
+        .expect("one PTT-off")
+        .duration_since(play_seen_at);
     assert!(
         elapsed + Duration::from_millis(200) >= Duration::from_millis(duration_ms),
-        "completed {elapsed:?} after the play was observed, earlier than the {duration_ms} ms of queued audio"
+        "unkeyed {elapsed:?} after playback was observed, earlier than the {duration_ms} ms of queued audio"
     );
     assert!(
         elapsed < Duration::from_millis(duration_ms) + Duration::from_secs(3),
-        "completed {elapsed:?} after the play was observed, later than the queued audio"
+        "unkeyed {elapsed:?} after playback was observed, later than the queued audio"
     );
     station.stop_ticker();
 }
@@ -535,13 +562,31 @@ async fn wall_step_mid_playback_finishes_and_reports_sent() {
 /// without starting audio, and no flush (no waveform queued).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suspend_during_ptt_lead_drops_the_frame_before_audio() {
+    assert_suspend_before_audio(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_while_audio_admission_waits_drops_single_and_bundle() {
+    tokio::join!(
+        assert_suspend_before_audio(true, false),
+        assert_suspend_before_audio(true, true),
+    );
+}
+
+async fn assert_suspend_before_audio(hold_audio_route: bool, bundle: bool) {
     let mut cfg = pancetta_config::Config::default();
     cfg.station.ptt_lead_ms = 2_000;
+    cfg.autonomous.max_concurrent_qsos = 2;
     let station = suspend_station(cfg, 3_000).await;
     let h = &station.h;
     let mut tap = Tap::new(h, true).await;
-    admit_qsos(h, &["qso-lead"]);
-    send_frame(h, FRAME, "qso-lead", 22).await;
+    if bundle {
+        admit_qsos(h, &["qso-31", "qso-32"]);
+        send_bundle(h, [31, 32]).await;
+    } else {
+        admit_qsos(h, &["qso-lead"]);
+        send_frame(h, FRAME, "qso-lead", 22).await;
+    }
     assert!(
         tap.pump_until(h, Duration::from_secs(40), |l| l
             .iter()
@@ -555,8 +600,25 @@ async fn suspend_during_ptt_lead_drops_the_frame_before_audio() {
         "no audio queued before the slot starts: {:?}",
         tap.log
     );
+    let hold = if hold_audio_route {
+        let hold = h.coordinator.message_bus.hold_channel_table().await;
+        // Let Step 6 finish with awake clocks while Step 7 is blocked
+        // acquiring the bus channel table to enqueue its audio.
+        let lead_end = station.manual.now() + SignedDuration::from_millis(2_200);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while station.manual.now() < lead_end {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the keyed lead elapsed");
+        Some(hold)
+    } else {
+        None
+    };
     let wake_at = Instant::now();
     station.inject_gap(500);
+    drop(hold);
     assert!(
         tap.pump_until(h, Duration::from_secs(5), |l| l
             .iter()
@@ -571,23 +633,28 @@ async fn suspend_during_ptt_lead_drops_the_frame_before_audio() {
         wake_at.elapsed()
     );
     assert!(
-        tap.pump_until(h, Duration::from_secs(3), |l| !completions(l).is_empty())
-            .await,
-        "the suspended lead settles the attempt: {:?}",
-        tap.log
-    );
-    assert_eq!(
-        completions(&tap.log),
-        vec![(false, FRAME)],
-        "the attempt is reported not sent: {:?}",
-        tap.log
-    );
-    assert_eq!(qso_not_sent(&tap.log), vec![FRAME]);
-    assert!(
         tap.plays().is_empty(),
         "the frame's audio never started: {:?}",
         tap.log
     );
+    let expected: &[(&str, u64)] = if bundle {
+        &[(BUNDLE_TEXTS[0], 31), (BUNDLE_TEXTS[1], 32)]
+    } else {
+        &[(FRAME, 22)]
+    };
+    assert!(
+        tap.pump_until(h, Duration::from_secs(3), |l| {
+            completions(l).len() == expected.len() && qso_not_sent(l).len() == expected.len()
+        })
+        .await,
+        "the suspended lead settles every attempt: {:?}",
+        tap.log
+    );
+    for &(text, attempt) in expected {
+        let attempt_id = Some(TxAttemptId(attempt));
+        assert!(completions(&tap.log).contains(&(false, text, attempt_id)));
+        assert!(qso_not_sent(&tap.log).contains(&(text, attempt_id)));
+    }
     assert!(
         tap.flushes().is_empty(),
         "nothing was queued, so no flush: {:?}",
@@ -595,6 +662,44 @@ async fn suspend_during_ptt_lead_drops_the_frame_before_audio() {
     );
     assert_eq!(ptt_off_count(&tap.log), 1);
     station.stop_ticker();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tune_suspended_while_audio_admission_waits_never_queues_tone() {
+    let station = suspend_station(pancetta_config::Config::default(), 1_200).await;
+    let h = &station.h;
+    let mut tap = Tap::new(h, true).await;
+    let probe = &h.coordinator.key_down_probe;
+    probe.armed.store(true, Ordering::Release);
+    request_tune(h, 12).await;
+    tokio::time::timeout(Duration::from_secs(5), probe.reached.notified())
+        .await
+        .expect("tune reached key-down");
+    let hold = h.coordinator.message_bus.hold_channel_table().await;
+    probe.release.notify_one();
+    assert!(
+        tap.pump_until(h, Duration::from_secs(1), |l| {
+            l.iter().any(|e| matches!(e, Ev::PttOn(_)))
+        })
+        .await,
+        "tune keyed: {:?}",
+        tap.log
+    );
+
+    // Let the keyed worker reach the locked audio route before wake.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    station.wake(60_000);
+    drop(hold);
+    assert!(
+        tap.pump_until(h, Duration::from_secs(1), |l| ptt_off_count(l) == 1)
+            .await
+    );
+    assert!(
+        tap.plays().is_empty(),
+        "no tone admitted after wake: {:?}",
+        tap.log
+    );
+    assert!(tap.flushes().is_empty(), "no tone to flush: {:?}", tap.log);
 }
 
 /// AC9: a 12 s tune suspended 1 s into its tone unkeys within 1 s of the
@@ -631,6 +736,14 @@ async fn suspended_tune_unkeys_and_flushes() {
         wake_at.elapsed()
     );
     let off = tap.ptt_off_after(tone);
+    assert!(
+        tap.pump_until(h, Duration::from_secs(2), |l| {
+            l.iter().any(|e| matches!(e, Ev::Flush(_)))
+        })
+        .await,
+        "the unkeyed tune is flushed: {:?}",
+        tap.log
+    );
     let flushes = tap.flushes();
     assert_eq!(flushes.len(), 1, "one stop flush: {:?}", tap.log);
     assert!(off < flushes[0], "unkey before flush: {:?}", tap.log);

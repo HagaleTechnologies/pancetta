@@ -633,6 +633,15 @@ async fn calibration_does_not_save_if_audio_segment_is_dropped() {
 /// stops it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suspended_calibration_discards_tone_and_saves_nothing() {
+    assert_calibration_abandoned(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_during_calibration_teardown_discards_result() {
+    assert_calibration_abandoned(true).await;
+}
+
+async fn assert_calibration_abandoned(suspend_at_teardown: bool) {
     let base = pancetta_agent::arm::ArmTime::now();
     let suspend_ms = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let started = Instant::now();
@@ -686,13 +695,16 @@ async fn suspended_calibration_discards_tone_and_saves_nothing() {
     let mut ptt_off_id = None;
     let mut flush_id = None;
     let mut wake_at = None;
+    let mut off_at = None;
+    let mut hold = None;
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && ptt_off_id.is_none() {
+    while Instant::now() < deadline && (ptt_off_id.is_none() || flush_id.is_none()) {
         while let Ok(msg) = h.hamlib_rx.try_recv() {
             if let MessageType::RigControl(RigControlMessage::SetPtt { state: false }) =
                 msg.message_type
             {
-                ptt_off_id = Some(msg.id);
+                assert!(ptt_off_id.replace(msg.id).is_none(), "one PTT-off");
+                off_at = Some(Instant::now());
             }
         }
         while let Ok(msg) = audio.try_recv() {
@@ -708,9 +720,9 @@ async fn suspended_calibration_discards_tone_and_saves_nothing() {
                     }
                     carriers += 1;
                     let _ = sample_rate;
-                    // A fresh low-ALC reading per segment: `StepUp`, so the
-                    // run would keep stepping toward a save without the
-                    // suspend.
+                    // For teardown, a reading at the floor above the onset
+                    // ends the first segment with a result ready to save.
+                    let alc = if suspend_at_teardown { 1.0 } else { 0.01 };
                     let sink = h
                         .coordinator
                         .message_bus
@@ -722,27 +734,38 @@ async fn suspended_calibration_discards_tone_and_saves_nothing() {
                     sink.ticks
                         .lock()
                         .unwrap()
-                        .push((Instant::now() + Duration::from_millis(200), Some(0.01)));
+                        .push((Instant::now() + Duration::from_millis(200), Some(alc)));
+                    if suspend_at_teardown {
+                        hold = Some(h.coordinator.message_bus.hold_channel_table().await);
+                    }
                 }
                 MessageType::AudioFlush { ack, .. } => {
-                    flush_id = Some(msg.id);
+                    assert!(flush_id.replace(msg.id).is_none(), "one stop flush");
                     ack.complete(true);
                 }
                 _ => {}
             }
         }
-        if wake_at.is_none() && carriers >= 1 {
+        let finished_measuring = h
+            .coordinator
+            .message_bus
+            .active_drive_calibration
+            .lock()
+            .unwrap()
+            .is_none();
+        if wake_at.is_none() && carriers >= 1 && (!suspend_at_teardown || finished_measuring) {
             wake_at = Some(Instant::now());
             suspend_ms.store(60_000, Ordering::SeqCst);
+            drop(hold.take());
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let wake_at = wake_at.expect("one carrier segment played before the suspend");
     let ptt_off_id = ptt_off_id.expect("the suspended calibration unkeys");
     assert!(
-        wake_at.elapsed() < Duration::from_secs(1),
+        off_at.unwrap().duration_since(wake_at) < Duration::from_secs(1),
         "unkeyed {:?} after the wake, not within 1 s",
-        wake_at.elapsed()
+        off_at.unwrap().duration_since(wake_at)
     );
     let flush_id = flush_id.expect("the suspend path issues one stop flush");
     assert!(

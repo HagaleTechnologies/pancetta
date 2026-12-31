@@ -617,6 +617,52 @@ fn assert_orders(recorded: &[Recorded]) {
     }
 }
 
+fn post_channel_events(recorded: &Recorded, channel: usize) -> impl Iterator<Item = &str> {
+    recorded
+        .events
+        .iter()
+        .filter(move |event| event.id > recorded.marker && event.channel == channel)
+        .map(|event| event.line.as_str())
+}
+
+#[test]
+fn post_transcripts_ignore_receiver_poll_interleaving() {
+    let cell = cells().into_iter().next().unwrap();
+    let events = vec![
+        Event {
+            id: 1,
+            channel: HAMLIB,
+            line: "SetPtt(false)".to_owned(),
+        },
+        Event {
+            id: 2,
+            channel: AUDIO,
+            line: "AudioFlush".to_owned(),
+        },
+        Event {
+            id: 3,
+            channel: AUDIO,
+            line: "AudioOutput".to_owned(),
+        },
+    ];
+    let first = Recorded {
+        cell,
+        marker: 0,
+        events: events.clone(),
+    };
+    // One pass of the recorder can see Audio before its next Hamlib drain.
+    let mut audio_first = events;
+    audio_first.rotate_left(1);
+    let second = Recorded {
+        cell,
+        marker: 0,
+        events: audio_first,
+    };
+    for channel in [HAMLIB, AUDIO] {
+        assert!(post_channel_events(&first, channel).eq(post_channel_events(&second, channel)));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn abort_transcripts_match_golden() {
     let recorded = futures_util::future::join_all(cells().into_iter().map(run_cell)).await;
@@ -625,7 +671,7 @@ async fn abort_transcripts_match_golden() {
     // corresponding operator cell's (the shared outcome handler), channel
     // by channel in arrival order.
     for shape in [Shape::Single, Shape::Bundle] {
-        let events_of = |reason: Reason| -> Option<Vec<(usize, String)>> {
+        let cell = |reason: Reason| {
             recorded
                 .iter()
                 .find(|r| {
@@ -633,26 +679,20 @@ async fn abort_transcripts_match_golden() {
                         && r.cell.phase == Phase::Playback
                         && r.cell.reason == reason
                 })
-                .map(|r| {
-                    r.events
-                        .iter()
-                        .filter(|e| e.id > r.marker)
-                        .map(|e| (e.channel, e.line.clone()))
-                        .collect()
-                })
+                .expect("each shape has operator and suspend playback cells")
         };
-        let suspend =
-            events_of(Reason::HostSuspend).expect("each shape has a HostSuspend playback cell");
-        let operator =
-            events_of(Reason::Operator).expect("each shape has an Operator playback cell");
+        let suspend = cell(Reason::HostSuspend);
+        let operator = cell(Reason::Operator);
         assert!(
-            !suspend.is_empty(),
+            suspend.events.iter().any(|e| e.id > suspend.marker),
             "{shape:?}: the suspend cell recorded post events"
         );
-        assert_eq!(
-            suspend, operator,
-            "{shape:?}: the suspend playback cell matches the operator cell's bus events"
-        );
+        for (channel, name) in CHANNELS.iter().enumerate() {
+            assert!(
+                post_channel_events(suspend, channel).eq(post_channel_events(operator, channel)),
+                "{shape:?}: the suspend playback cell matches the operator cell on {name}"
+            );
+        }
     }
     let rendered = render(&recorded);
     // Only `=1` blesses, so a `=0` or empty value cannot rewrite the golden.

@@ -12,6 +12,7 @@ use crate::coordinator::audio::TxAudioCommand;
 use crate::message_bus::{RigControlMessage, TransmitRequestItem, TxOrigin};
 use crossbeam_channel::Receiver;
 use pancetta_core::time::UtcTimestamp;
+use pancetta_qso::TxAttemptId;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -140,17 +141,20 @@ pub(super) enum Ev {
     Complete {
         id: u64,
         text: String,
+        attempt_id: Option<TxAttemptId>,
         success: bool,
     },
     /// A QSO-channel `TxFrameNotSent` for the attempt that never aired.
     QsoNotSent {
         id: u64,
         text: String,
+        attempt_id: Option<TxAttemptId>,
     },
     /// A QSO-channel `TxFrameSent` for a frame that aired.
     QsoSent {
         id: u64,
         text: String,
+        attempt_id: Option<TxAttemptId>,
     },
 }
 
@@ -160,6 +164,7 @@ pub(super) struct Tap {
     pub(super) audio_rx: Receiver<ComponentMessage>,
     pub(super) ring: VecDeque<f32>,
     pub(super) log: Vec<Ev>,
+    pub(super) last_ptt_off_at: Option<Instant>,
     /// Each non-empty `AudioOutput`'s samples, in arrival order.
     pub(super) plays: Vec<Vec<f32>>,
     /// `false`: take every `AudioFlush` without completing its ack.
@@ -182,6 +187,7 @@ impl Tap {
             audio_rx,
             ring: VecDeque::new(),
             log: Vec::new(),
+            last_ptt_off_at: None,
             plays: Vec::new(),
             ack_flushes,
             held_acks: Vec::new(),
@@ -212,6 +218,7 @@ impl Tap {
                 self.log.push(if state {
                     Ev::PttOn(m.id)
                 } else {
+                    self.last_ptt_off_at = Some(Instant::now());
                     Ev::PttOff(m.id)
                 });
             }
@@ -221,17 +228,21 @@ impl Tap {
             match m.message_type {
                 MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
                     message_text,
+                    attempt_id,
                     ..
                 }) => self.log.push(Ev::QsoNotSent {
                     id: m.id,
                     text: message_text,
+                    attempt_id,
                 }),
                 MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameSent {
                     message_text,
+                    attempt_id,
                     ..
                 }) => self.log.push(Ev::QsoSent {
                     id: m.id,
                     text: message_text,
+                    attempt_id,
                 }),
                 _ => {}
             }
@@ -240,12 +251,14 @@ impl Tap {
             if let MessageType::TransmitComplete {
                 success,
                 message_text,
+                attempt_id,
                 ..
             } = m.message_type
             {
                 self.log.push(Ev::Complete {
                     id: m.id,
                     text: message_text,
+                    attempt_id,
                     success,
                 });
             }
