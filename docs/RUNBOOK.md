@@ -40,16 +40,19 @@ autonomous operation.
 
 ## Starting a long-running station from the release build
 
-Run every station you leave on the air from the release build. A
-development build (anything Cargo builds without `--release`, such as a
-plain `cargo build`) decodes the same signals when the budget is
-unlimited. Its decoder uses about 30 % more CPU, though, so within the
-wall-clock decode budget it completes fewer decode attempts and can
-deliver fewer decodes. A
-development build says so. Its startup log has a `WARN` line that starts
+Run every station you leave on the air from the `release` profile. A plain
+`cargo build` uses the default `dev` profile, which compiles `pancetta-ft8`
+without overflow checks or debug assertions (PAN-648). On the 13 fixture
+recordings, its decoder used no more than 5 % more CPU than the release build
+and decoded the same signals. The workspace `dev` profile otherwise sets
+optimization level 1 and keeps both checks on. A development build says so.
+Its startup log has a `WARN` line that starts
 `Development build: decode yield is reduced`, the TUI readiness strip
 shows `DEV BUILD: DECODE YIELD REDUCED`, and `pancetta info` prints
 `Build profile: development`.
+
+The `test` profile keeps both decoder checks on, including with
+`cargo build --profile test`.
 
 Build and install from the repository root:
 
@@ -660,10 +663,9 @@ the launching app's approval, as before PAN-264.
 ### Pancetta is decoding fewer signals than WSJT-X on the same band
 
 First run `pancetta info` and check that it prints `Build profile: release`.
-A development build completes fewer decode attempts within the decode
-budget; reinstall as
+If it prints `Build profile: development`, reinstall as
 [Starting a long-running station from the release build](#starting-a-long-running-station-from-the-release-build)
-describes.
+describes, so you compare the build you leave on the air.
 
 Otherwise this is the open decoder-sensitivity gap. The synthetic test fixtures
 show pancetta beats `ft8_lib` (115.8% on cross-validation), but no

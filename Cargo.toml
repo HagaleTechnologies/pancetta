@@ -162,8 +162,22 @@ panic = "unwind"
 [profile.test]
 debug = "line-tables-only"
 
+# PAN-648: a development build compiles the decoder as release does, at
+# opt-level 3 without overflow checks or debug assertions, so `cargo build`
+# decodes at release speed. PAN-588 measured the two checks costing 27 %
+# more decode CPU. Every other crate keeps both checks in a development
+# build.
 [profile.dev.package.pancetta-ft8]
 opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+# PAN-648: `test` inherits `dev`, so the decoder's tests turn both checks
+# back on. `pancetta-ft8/src/lib/tests/build_profile_checks_tests.rs` fails
+# if this table goes.
+[profile.test.package.pancetta-ft8]
+debug-assertions = true
+overflow-checks = true
 
 [profile.release-fast]
 inherits = "release"
