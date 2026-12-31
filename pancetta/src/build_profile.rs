@@ -1,10 +1,11 @@
 //! PAN-588: the Cargo profile that built this binary.
 //!
 //! A development build compiles the code outside the decoder at
-//! `opt-level = 1` with debug assertions and overflow checks, and the decoder
-//! with its debug assertions and overflow checks on. It decodes about 30 %
-//! slower, so within the wall-clock decode budget it completes fewer decode
-//! trials. The station says so at startup, in the TUI and in `pancetta info`.
+//! `opt-level = 1` with debug assertions and overflow checks. Since PAN-648
+//! it compiles the decoder as release does, at `opt-level = 3` without
+//! either check, so its decoder CPU is within 5 % of release on the fixture
+//! recordings. The station still says it is a development build at startup,
+//! in the TUI and in `pancetta info`.
 
 /// Cargo's `PROFILE` for this build: `debug` for the dev and test profiles,
 /// `release` for release, release-fast and bench (emitted by `build.rs`).

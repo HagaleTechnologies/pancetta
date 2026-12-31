@@ -1649,6 +1649,14 @@ the lock and paths (CI compiles both, Linux CI runs the tests).
 - `pancetta-core::version_string()` stays unchanged because `pancetta-core` is published (I24). `--plain` gets no notice; the log file carries the line. `[profile.dev.package.pancetta-ft8]` keeps the decoder's debug assertions and overflow checks in development builds; dropping them is the trade-off filed as PAN-648.
 - The runbook installs the station with `cargo install --path pancetta --locked`, so a rebuild never replaces the binary a running station uses, and the systemd unit's `%h/.cargo/bin/pancetta` is already right. The release workflow greps `info` for `Build profile: release`.
 
+## Development decoder profile (PAN-648, 2026-12-31)
+
+- The owner approved release-speed decoding for development builds on 2026-12-30. `[profile.dev.package.pancetta-ft8]` sets `opt-level = 3`, `debug-assertions = false`, and `overflow-checks = false`. `[profile.test.package.pancetta-ft8]` restores both checks to `true`; every other crate retains them in development builds.
+- `pancetta-ft8/build.rs` emits `PROFILE` as `PANCETTA_FT8_BUILD_PROFILE`. `build_profile_checks_tests` makes a `debug_assert!` fire and a `u8` addition overflow when `PROFILE` is `debug`. Release-family tests skip the probes because `cargo test --release` is a documented workflow. A constant `assert!(cfg!(debug_assertions))` raised a clippy warning. `cargo test --profile dev` fails the guard deliberately.
+- Over seven alternating rounds on the 13 fixtures (AMD Ryzen 9 5950X, one worker, unlimited budget), development decode CPU was a median 10,383 ms against 10,282 ms for release. The paired median ratio was 0.994, versus 1.018 with both checks on. Every run delivered the same 73 decodes. PAN-588's 27 % gap had already shrunk on this commit: planning measured 1.8 % on the default corpus. With LDPC early stop disabled, planning saw about 9 % before the change and 6 % after it. The residual cost most likely comes from release code generation settings such as fat LTO and one codegen unit; the owner decision covers the checks.
+- Cargo keys artifacts by profile name. `cargo build` and `cargo test` did not share decoder artifacts, so this split adds no rebuild. A development-built `opt_profile` now reports `debug_assertions: false`. `opt_gate.py` remains unchanged because its `run` command builds release collectors.
+- The station's development-build warning wording is unchanged; PAN-688 covers it. Raspberry Pi 5 was not measured.
+
 ## Merge-group-verified pushes skip the heavy lanes (PAN-367, 2026-11-19)
 
 Every merge through the native merge queue ran CI twice on a byte-identical
