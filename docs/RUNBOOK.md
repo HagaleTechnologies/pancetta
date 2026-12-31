@@ -40,17 +40,19 @@ autonomous operation.
 
 ## Starting a long-running station from the release build
 
-Run every station you leave on the air from the release build. A
-development build (anything Cargo builds without `--release`, such as a plain
-`cargo build`) compiles the decoder the way the release build does, without
-overflow checks or debug assertions (PAN-648). On the 13 fixture recordings
-its decoder needs no more than 5 % more CPU than the release build's and
-decodes the same signals. Every other crate in a development build is compiled
-at a lower optimization level with both checks on. A development build says
-so. Its startup log has a `WARN` line that starts
+Run every station you leave on the air from the `release` profile. A plain
+`cargo build` uses the default `dev` profile, which compiles `pancetta-ft8`
+without overflow checks or debug assertions (PAN-648). On the 13 fixture
+recordings, its decoder used no more than 5 % more CPU than the release build
+and decoded the same signals. The workspace `dev` profile otherwise sets
+optimization level 1 and keeps both checks on. A development build says so.
+Its startup log has a `WARN` line that starts
 `Development build: decode yield is reduced`, the TUI readiness strip
 shows `DEV BUILD: DECODE YIELD REDUCED`, and `pancetta info` prints
 `Build profile: development`.
+
+The `test` profile keeps both decoder checks on, including with
+`cargo build --profile test`.
 
 Build and install from the repository root:
 
