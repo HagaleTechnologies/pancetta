@@ -80,6 +80,9 @@ lanes = %w[clippy fmt workspace-check workspace-tests workspace-tx-integration d
     raise "unknown term: #{expr}" unless expr.gsub(/true|false|&&|\|\||[()!\s]/, '').empty?
     want = if lane == 'cross-platform-check'
              cross
+           elsif lane == 'deny'
+             # PAN-639: Cargo Deny runs on every push to main, even with no code change.
+             cheap || event == 'push'
            elsif %w[workspace-check workspace-tests workspace-tx-integration].include?(lane)
              heavy
            else
