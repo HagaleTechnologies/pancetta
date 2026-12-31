@@ -1506,6 +1506,12 @@ fixed number of days.
 Each line is one JSON object with `ts_unix_ms`, `kind`,
 `operator_callsign` and `detail`. Operator callsigns are capped at 64
 bytes and details at 1,024 bytes (cut text ends in `...[truncated]`).
+The log records arm, disarm, remote TX request and denial, local kill and
+consent changes. `HelloGranted` records a verified remote hello with its client
+key id, granted scopes and token `jti`; `ControlChanged` names the previous
+and new controller; `Retuned` names the client key id and frequency for an
+applied remote `setFrequency` or `setSplit`. These records contain key ids,
+scopes and `jti`, never token text.
 Each event kind may write a burst of 20 records, then 10 per second.
 Events over that rate are counted rather than written, and a `Summary`
 record (operator `null`) reports them about every five seconds, for

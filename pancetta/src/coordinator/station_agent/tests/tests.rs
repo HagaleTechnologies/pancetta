@@ -9978,3 +9978,217 @@ async fn disarm_is_processed_while_relay_outbound_is_congested() {
         "uncongested, the display event reaches the peer: {names:?}"
     );
 }
+
+async fn audit_dispatch(ctx: &mut ArmContext, bus: &MessageBus, action: ControlAction, peer: &str) {
+    dispatch_action(action, peer, ctx, bus, SESSION_ID, at(NOW)).await;
+}
+
+#[tokio::test]
+async fn verified_hello_grant_is_audited_with_key_id_scopes_and_jti() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, AuditKind::HelloGranted);
+    assert_eq!(events[0].ts_unix_ms, NOW);
+    assert_eq!(events[0].operator_callsign.as_deref(), Some(OPERATOR));
+    assert_eq!(
+        events[0].detail,
+        format!("hello granted {CLIENT_KEY_ID} scopes=[status, qsy, tx] jti=cap-jti-1")
+    );
+    for (peer, token, revoked) in [
+        (CLIENT_KEY_ID, None, false),
+        (CLIENT_KEY_ID, Some("not.a.jws".to_string()), false),
+        (
+            CLIENT_KEY_ID,
+            Some(injected_clock_token(AGENT_KEY_ID, CLIENT_KEY_ID, &[])),
+            false,
+        ),
+        (PEER_B, Some(valid_token()), false),
+        (CLIENT_KEY_ID, Some(valid_token()), true),
+    ] {
+        let mut refused = ctx_with(true, true);
+        if peer == PEER_B {
+            refused
+                .peers
+                .insert(PEER_B.to_string(), PeerCtx::unauthorized());
+        }
+        if revoked {
+            refused.revoked_jtis.insert("cap-jti-1".to_string());
+        }
+        audit_dispatch(
+            &mut refused,
+            &bus,
+            ControlAction::Hello {
+                capability_token: token,
+            },
+            peer,
+        )
+        .await;
+        assert!(audit_events(&refused).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn applied_remote_setfrequency_is_audited_as_one_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    assert!(matches!(
+        rx.try_recv().unwrap().message_type,
+        MessageType::RigControl(RigControlMessage::SetFrequency {
+            frequency: 7_074_000,
+            ..
+        })
+    ));
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events[before].kind, AuditKind::Retuned);
+    assert_eq!(events[before].ts_unix_ms, NOW);
+    assert_eq!(
+        events[before].detail,
+        format!("setFrequency 7074000 Hz by {CLIENT_KEY_ID}")
+    );
+}
+
+#[tokio::test]
+async fn take_control_from_another_peer_is_audited_naming_previous_and_new_controller() {
+    let mut ctx = controller_change_ctx();
+    let bus = MessageBus::new(64).unwrap();
+    grab_a(&mut ctx, &bus).await;
+    let before = audit_events(&ctx).len();
+    take_b(&mut ctx, &bus).await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].detail,
+        format!("control taken by {PEER_B} from {CLIENT_KEY_ID}")
+    );
+    let before = events.len();
+    take_b(&mut ctx, &bus).await;
+    assert_eq!(audit_events(&ctx).len(), before);
+}
+
+#[tokio::test]
+async fn implicit_control_grab_is_audited() {
+    let mut ctx = ctx_with(true, true);
+    with_hello(&mut ctx, CLIENT_KEY_ID, "qsy");
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    assert!(rx.try_recv().is_ok());
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, AuditKind::ControlChanged);
+    assert_eq!(
+        events[0].detail,
+        format!("control taken by {CLIENT_KEY_ID} from none")
+    );
+    assert_eq!(events[1].kind, AuditKind::Retuned);
+}
+
+#[tokio::test]
+async fn applied_remote_set_split_is_audited_as_one_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, _rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::SetSplit {
+            enabled: true,
+            tx_frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events[before].kind, AuditKind::Retuned);
+    assert_eq!(
+        events[before].detail,
+        format!("setSplit enabled=true tx=7074000 Hz by {CLIENT_KEY_ID}")
+    );
+}
+
+#[tokio::test]
+async fn hello_flood_coalesces_into_a_summary_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let token = valid_token();
+    for _ in 0..1000 {
+        audit_dispatch(
+            &mut ctx,
+            &bus,
+            ControlAction::Hello {
+                capability_token: Some(token.clone()),
+            },
+            CLIENT_KEY_ID,
+        )
+        .await;
+    }
+    ctx.audit.maintain(NOW + 5_000).unwrap();
+    let events = audit_events(&ctx);
+    let recorded = events
+        .iter()
+        .filter(|e| e.kind == AuditKind::HelloGranted)
+        .count();
+    assert!((20..1000).contains(&recorded), "recorded={recorded}");
+    assert!(events
+        .iter()
+        .any(|e| e.kind == AuditKind::Summary && e.detail.contains("HelloGranted coalesced=")));
+}

@@ -859,6 +859,12 @@ fn controller_gate(ctx: &mut ArmContext, peer: &str, now: ArmTime) -> Controller
             // zero behavior change. PAN-137 also cleans up other clients' QSOs.
             // The caller has already checked the hello capability (PAN-283).
             ctx.controller = Some(peer.to_string());
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::ControlChanged,
+                operator_callsign: None,
+                detail: format!("control taken by {peer} from none"),
+            });
             owe_qso_cleanup(ctx, peer);
             debug!(target: "agent.control", peer = %peer, "implicit control grab (no controller set)");
             ControllerGate::Proceed(control_state_sends(ctx, now, None))
@@ -1202,6 +1208,12 @@ async fn dispatch_action(
                 frequency,
             };
             send_rig(bus, msg).await;
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::Retuned,
+                operator_callsign: None,
+                detail: format!("setFrequency {frequency} Hz by {peer}"),
+            });
             DispatchOutcome::cont_with(grab)
         }
         ControlAction::SetSplit {
@@ -1241,6 +1253,12 @@ async fn dispatch_action(
                 tx_frequency,
             )
             .await;
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::Retuned,
+                operator_callsign: None,
+                detail: format!("setSplit enabled={enabled} tx={tx_frequency} Hz by {peer}"),
+            });
             // Echo the authoritative split state to the local TUI chip.
             let status = ComponentMessage::new(
                 ComponentId::StationAgent,
@@ -1437,7 +1455,18 @@ async fn dispatch_action(
             if ctx.controller.as_deref() != Some(peer) {
                 owe_qso_cleanup(ctx, peer);
             }
-            ctx.controller = Some(peer.to_string());
+            let previous = ctx.controller.replace(peer.to_string());
+            if previous.as_deref() != Some(peer) {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::ControlChanged,
+                    operator_callsign: None,
+                    detail: format!(
+                        "control taken by {peer} from {}",
+                        previous.as_deref().unwrap_or("none")
+                    ),
+                });
+            }
             info!(target: "agent.control", peer = %peer, "control taken");
             DispatchOutcome::cont_with(control_state_sends(ctx, now, None))
         }
@@ -1561,9 +1590,19 @@ fn dispatch_hello(
             match ctx.peers.get_mut(peer) {
                 Some(p) => {
                     p.auth = Some(PeerAuth {
-                        scopes: cap.scopes,
+                        scopes: cap.scopes.clone(),
                         exp_ms: cap.exp_ms,
-                        jti: cap.jti,
+                        jti: cap.jti.clone(),
+                    });
+                    ctx.audit.record(&AuditEvent {
+                        ts_unix_ms: now,
+                        kind: AuditKind::HelloGranted,
+                        operator_callsign: cap.operator_callsign.clone(),
+                        detail: format!(
+                            "hello granted {peer} scopes=[{}] jti={}",
+                            cap.scopes.join(", "),
+                            cap.jti
+                        ),
                     });
                     (true, Vec::new())
                 }
