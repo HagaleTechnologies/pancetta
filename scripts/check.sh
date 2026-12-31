@@ -159,13 +159,25 @@ fi
 
 # --- Supply-chain lane (~5 min on cold cache) ------------------------------
 #
-# `cargo deny` runs the same license/advisory/source checks the CI Cargo
-# Deny job runs. Install once with: `cargo install --locked cargo-deny`.
+# Mirrors the CI Cargo Deny job (PAN-639). Bans, licenses and sources are
+# absolute. Advisories fail only on a finding (RustSec id or yanked
+# crate@version) that the locally fetched origin/main does not also have;
+# `git fetch origin main` refreshes that ref, the hook never contacts the
+# remote itself. Install the CI version once with
+# `cargo install --locked --version 0.22.2 cargo-deny`; the comparison also
+# needs `jq`. The absolute advisory scan main runs is
+# `scripts/ci/deny-advisories.sh --absolute`.
 
 if command -v cargo-deny >/dev/null 2>&1; then
-    run "cargo deny"        cargo deny check bans licenses sources advisories
+    run "cargo deny (bans, licenses, sources)" cargo deny check bans licenses sources
+    if ! deny_base=$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}'); then
+        printf '\n\033[1;31m== cargo deny advisories: refs/remotes/origin/main is not available; run: git fetch origin main ==\033[0m\n' >&2
+        exit 1
+    fi
+    run "cargo deny advisories (new relative to origin/main ${deny_base:0:12})" \
+        bash scripts/ci/deny-advisories.sh --base "$deny_base"
 else
-    printf '\n\033[1;33m== cargo deny SKIPPED — install with `cargo install --locked cargo-deny` ==\033[0m\n'
+    printf '\n\033[1;33m== cargo deny SKIPPED — install with: cargo install --locked --version 0.22.2 cargo-deny ==\033[0m\n'
 fi
 
 printf '\n\033[1;32m== all checks passed ==\033[0m\n'

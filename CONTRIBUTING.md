@@ -328,12 +328,27 @@ scripts/check.sh --fix      # auto-correct what fmt + clippy can fix
 Recommended one-time setup:
 
 ```bash
-# Get cargo-deny so the supply-chain lane runs locally:
-cargo install --locked cargo-deny
+# Get cargo-deny (the version CI pins) so the supply-chain lane runs locally.
+# The advisory comparison also needs jq.
+cargo install --locked --version 0.22.2 cargo-deny
+
+# The lane compares advisories with your local origin/main; refresh it first:
+git fetch origin main
+
+# The absolute advisory scan main's push and schedule runs make:
+scripts/ci/deny-advisories.sh --absolute
 
 # Hook the script into git so you can't push without running it:
 ln -s ../../scripts/check.sh .git/hooks/pre-push
 ```
+
+The supply-chain lane mirrors CI's Cargo Deny job (PAN-639): `cargo deny
+check bans licenses sources` is absolute, and
+`scripts/ci/deny-advisories.sh --base <origin/main>` fails only on an
+advisory id or yanked crate version that `origin/main` does not also report.
+An advisory already on main is logged as `already on main` and does not
+block the push. The hook never fetches; without a local `origin/main` it
+stops and asks you to run `git fetch origin main`.
 
 The CI workflow file (`.github/workflows/ci.yml`) is the source of truth
 for what gets gated. If you add a new check there, mirror it into

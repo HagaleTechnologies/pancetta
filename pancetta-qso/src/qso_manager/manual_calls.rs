@@ -840,7 +840,7 @@ impl QsoManager {
             if let Some(QsoState::WaitingForConfirmation { started_at, .. }) =
                 qsos.get(&qso_id).map(|p| &p.state)
             {
-                self.note_confirmation_rr73(qso_id, attempt_id, *started_at);
+                self.note_confirmation_rr73(qso_id, attempt_id, *started_at, false);
             }
             // PAN-280: an open at the close holds its QsoCompleted until the
             // 73 airs. Stored under the same guard as the insert and before
@@ -2024,7 +2024,87 @@ impl QsoManager {
         }
 
         for (qso_id, reason) in timeouts {
+            // The wait itself is the hold: only an exact, already consumed
+            // TxFrameSent can close this CQ exchange at its deadline.
+            let confirmation_start = qsos.get(&qso_id).and_then(|progress| match progress.state {
+                QsoState::WaitingForConfirmation { started_at, .. } => Some(started_at),
+                _ => None,
+            });
+            if reason == QsoFailureReason::Timeout
+                && confirmation_start.is_some_and(|started_at| {
+                    self.confirmation_can_complete(qso_id, started_at, now)
+                })
+            {
+                if let Some(progress) = qsos.get_mut(&qso_id) {
+                    if let QsoState::WaitingForConfirmation {
+                        their_callsign,
+                        their_report,
+                        our_report,
+                        frequency,
+                        grid_square,
+                        started_at,
+                    } = progress.state.clone()
+                    {
+                        let old_state = progress.state.clone();
+                        // A direct manual open at RR73 has no CQ report exchange.
+                        if Self::closes_cq_report_exchange(&old_state, &progress.state_history) {
+                            let sent_report = self
+                                .recorded_cq_report(&progress.messages, &their_callsign)
+                                .unwrap_or(our_report);
+                            let completed = QsoState::Completed {
+                                their_callsign: their_callsign.clone(),
+                                their_report,
+                                our_report: sent_report,
+                                frequency,
+                                grid_square: grid_square.clone(),
+                                completed_at: now,
+                                duration_seconds: (now
+                                    - progress.metadata.first_answer_at.unwrap_or(started_at))
+                                .as_secs()
+                                .max(0) as u32,
+                            };
+                            progress.state = completed.clone();
+                            progress.state_history.push(StateTransition {
+                                from_state: old_state.clone(),
+                                to_state: completed.clone(),
+                                timestamp: now,
+                                reason: TransitionReason::Timeout,
+                            });
+                            progress.metadata.reports = SignalReports {
+                                sent: Some(sent_report),
+                                received: Some(their_report),
+                            };
+                            progress.metadata.end_time = Some(now);
+                            if let Some(grid) = grid_square {
+                                progress.metadata.grids.theirs = Some(grid.clone());
+                            }
+                            let metadata = self.completed_metadata(progress);
+                            let history = progress.state_history.clone();
+                            let messages = progress.messages.clone();
+                            self.confirmation_rr73
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .remove(&qso_id);
+                            drop(qsos);
+                            self.emit_state_change(qso_id, old_state, completed).await;
+                            self.emit_event(QsoEvent::QsoCompleted {
+                                qso_id,
+                                metadata,
+                                state_history: history,
+                                messages,
+                            })
+                            .await;
+                            qsos = self.qsos.write().await;
+                            continue;
+                        }
+                    }
+                }
+            }
             if let Some(mut progress) = qsos.remove(&qso_id) {
+                self.confirmation_rr73
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&qso_id);
                 self.watchdog_anchors
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

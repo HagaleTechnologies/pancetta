@@ -691,7 +691,7 @@ beside each client, not config:
   status, with the outcome set by the HTTP status. The cqdx, QRZ Logbook and eQSL error bodies are
   read only up to 4 KiB, so an error message carries at most that much of the body. Budgets: cqdx
   JSON 10 MiB, cqdx `log_qso` 2xx 64 KiB, QRZ XML 64 KiB, QRZ Logbook/eQSL 64 KiB, ClubLog 4 KiB,
-  LoTW pages 1 MiB and report 64 MiB, PSKReporter heard-by 1 MiB, `pancetta pair` 64 KiB with a 30 s
+  PSKReporter heard-by 1 MiB, `pancetta pair` 64 KiB with a 30 s
   timeout. `pancetta-dx` decodes text the way `Response::text` does (Content-Type charset, BOM
   sniffing).
 - **DX cluster.** Telnet lines longer than 4096 bytes (line ending included) are discarded without
@@ -1937,6 +1937,63 @@ snow 0.10.1 (2026-11-30) and later require curve25519-dalek `^5.1`. The 4-day
 release cooldown in `.github/dependabot.yml` holds them until 2026-12-04. When
 the lockfile moves to one, delete the ignore. Cargo Deny then reports
 `advisory-not-detected` if the ignore is still present.
+
+## A new advisory blocks the pull request that brings it in, not every pull request (PAN-639, 2026-12-30)
+
+Three RustSec advisories in two months (RUSTSEC-2026-0459, PAN-390;
+RUSTSEC-2026-0543, PAN-430; RUSTSEC-2026-0620, PAN-526) each turned every open
+code pull request red until main changed, and seven of the eleven tickets they
+raised were duplicates filed by blocked work. The Cargo Deny job now splits:
+
+- **`bans licenses sources` stay absolute on every event.** The pinned
+  `EmbarkStudios/cargo-deny-action` runs `check bans licenses sources`.
+- **Pull requests and merge groups fail only on a new advisory finding.**
+  `scripts/ci/deny-advisories.sh --base <sha>` scans the checked-out event head
+  and the event's own base commit (`pull_request.base.sha` or
+  `merge_group.base_sha`, never a moving branch ref) in a temporary worktree,
+  each with its own `Cargo.toml`, `Cargo.lock` and `deny.toml`, against one
+  RustSec database fetched once. A finding is keyed by advisory id (one id
+  covering several crate versions is one finding) or by
+  `yanked:<crate>@<version>`. A key both trees report is logged
+  `<key> already on main (<packages>)` and does not block; a key only head
+  reports fails as `New advisory finding <key> (<packages>)`. Removing an
+  owner-approved ignore makes its id new, because the base scan read the base
+  `deny.toml`.
+- **Main stays absolute.** Push, schedule and manual runs call
+  `--absolute` and fail on every finding. Cargo Deny now runs on every push to
+  main even when the change filter is false, so an unrelated push cannot close
+  the main-red issue while an advisory persists. `deny.toml` and the gate
+  script joined the `code` filter so a policy-only pull request runs it.
+- **One main-red issue names the id.** A failed absolute scan on a push or
+  schedule publishes its sorted RustSec ids as the `deny` job output
+  `advisory_ids`. The `deny-advisory-report` job (no checkout, `permissions: {}`)
+  then fails under the name `Cargo Deny advisories (<ids>)`, and the existing
+  Main Alert copies failed job names into the `main is red: CI` issue: the first
+  red run opens it, later red runs comment on it, a replayed attempt adds
+  nothing, and the next green run closes it. Main Alert itself (a credenza copy)
+  is unchanged. A yank alone, a licence failure or a tool failure publishes no
+  id; `deny` still fails and the issue still opens with the `Cargo Deny` job.
+- **Fail closed.** A missing base commit, a failed database or index fetch, an
+  ERROR log line, a malformed JSON line, an unexpected error diagnostic code, a
+  missing summary, a summary count that disagrees with the diagnostics, or an
+  unexpected exit code fails the gate with a diagnostic. The advisory step runs
+  after a successful checkout even when the policy step failed, so a licence
+  failure cannot hide a main advisory; both fail the job, and `CI` reads `deny`.
+- **The parser is tied to cargo-deny 0.22.2.** CI installs that release from its
+  checksum-verified tarball for the comparison, because the Docker action cannot
+  hand its JSON stream to a later step. A version bump means re-reading the JSON
+  stream and refreshing the fixtures in `scripts/ci/test-ci-deny-advisories.sh`.
+- **Local pre-push mirrors it.** `scripts/check.sh` runs the absolute
+  `cargo deny check bans licenses sources`, then compares advisories with the
+  locally fetched `refs/remotes/origin/main`. It never contacts the remote; with
+  no local `origin/main` it stops and asks for `git fetch origin main`.
+
+This changes when an advisory blocks, not who may accept one: an advisory
+ignore in `deny.toml` still needs the owner's sign-off (PAN-390, PAN-430,
+PAN-526). Owner decision relayed 2026-12-30. The OSV scan in
+`supply-chain.yml` already blocked only on advisories new in a pull request;
+moving off chrono or snow, per-platform policy (PAN-616) and a fleet-wide
+weekly scan (HAG-151) are separate work.
 
 ## The standalone FT8 lane runs through nextest's ci profile (PAN-513, 2026-12-04)
 
