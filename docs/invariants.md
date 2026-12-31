@@ -62,7 +62,7 @@ A TX-worker frame or bundle whose audio played while Hamlib's route is registere
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)
 
-Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede) goes through `PttGuard::release` (the last two named sites since PAN-642); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
+Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede, a host-suspend abort) goes through `PttGuard::release` (the last three named sites since PAN-642/PAN-644); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
 
 <a id="i13"></a>
 ### I13. Shutdown unkey drain (PAN-277)
@@ -227,7 +227,7 @@ The startup index rebuild builds `qso.db.new`, checkpoints the old index, keeps 
 <a id="i45"></a>
 ### I45. TX-worker aborts (PAN-322)
 
-TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit.
+TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit. The matrix covers shutdown, operator, disarm and supersede for each shape and phase, plus the PAN-644 host-suspend playback cells, whose transcripts match the corresponding operator cells (the shared handler body).
 
 <a id="i46"></a>
 ### I46. Plain front end (PAN-571)

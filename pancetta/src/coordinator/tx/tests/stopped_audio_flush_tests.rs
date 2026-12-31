@@ -125,8 +125,11 @@ async fn stop_flush_into_a_full_audio_channel_returns_after_the_floor() {
 
 /// What the tap saw, with each message's bus id (one global counter at
 /// creation, so a smaller id was created first).
+///
+/// `pub(super)` items are shared with the PAN-644 sibling module
+/// `host_suspend_tests`, which reuses this tap for its worker scenarios.
 #[derive(Debug, Clone, PartialEq)]
-enum Ev {
+pub(super) enum Ev {
     PttOn(u64),
     PttOff(u64),
     Play {
@@ -139,23 +142,33 @@ enum Ev {
         text: String,
         success: bool,
     },
+    /// A QSO-channel `TxFrameNotSent` for the attempt that never aired.
+    QsoNotSent {
+        id: u64,
+        text: String,
+    },
+    /// A QSO-channel `TxFrameSent` for a frame that aired.
+    QsoSent {
+        id: u64,
+        text: String,
+    },
 }
 
 /// Drains every channel the worker sends on and applies Audio messages to a
 /// ring that appends unless told to flush.
-struct Tap {
-    audio_rx: Receiver<ComponentMessage>,
-    ring: VecDeque<f32>,
-    log: Vec<Ev>,
+pub(super) struct Tap {
+    pub(super) audio_rx: Receiver<ComponentMessage>,
+    pub(super) ring: VecDeque<f32>,
+    pub(super) log: Vec<Ev>,
     /// Each non-empty `AudioOutput`'s samples, in arrival order.
-    plays: Vec<Vec<f32>>,
+    pub(super) plays: Vec<Vec<f32>>,
     /// `false`: take every `AudioFlush` without completing its ack.
-    ack_flushes: bool,
-    held_acks: Vec<DeliveryAck>,
+    pub(super) ack_flushes: bool,
+    pub(super) held_acks: Vec<DeliveryAck>,
 }
 
 impl Tap {
-    async fn new(h: &Harness, ack_flushes: bool) -> Self {
+    pub(super) async fn new(h: &Harness, ack_flushes: bool) -> Self {
         h.coordinator
             .operating_frequency_hz
             .store(IN_BAND_DIAL_HZ, Ordering::Relaxed);
@@ -204,7 +217,25 @@ impl Tap {
             }
         }
         while h.tui_rx.try_recv().is_ok() {}
-        while h.qso_rx.try_recv().is_ok() {}
+        while let Ok(m) = h.qso_rx.try_recv() {
+            match m.message_type {
+                MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameNotSent {
+                    message_text,
+                    ..
+                }) => self.log.push(Ev::QsoNotSent {
+                    id: m.id,
+                    text: message_text,
+                }),
+                MessageType::QsoMessage(crate::message_bus::QsoMessage::TxFrameSent {
+                    message_text,
+                    ..
+                }) => self.log.push(Ev::QsoSent {
+                    id: m.id,
+                    text: message_text,
+                }),
+                _ => {}
+            }
+        }
         while let Ok(m) = h.autonomous_rx.try_recv() {
             if let MessageType::TransmitComplete {
                 success,
@@ -248,7 +279,7 @@ impl Tap {
     }
 
     /// Pump until `done` holds for the log, or `within` elapses.
-    async fn pump_until(
+    pub(super) async fn pump_until(
         &mut self,
         h: &Harness,
         within: Duration,
@@ -268,11 +299,11 @@ impl Tap {
     }
 
     /// Pump for `duration`.
-    async fn pump_for(&mut self, h: &Harness, duration: Duration) {
+    pub(super) async fn pump_for(&mut self, h: &Harness, duration: Duration) {
         self.pump_until(h, duration, |_| false).await;
     }
 
-    fn plays(&self) -> Vec<u64> {
+    pub(super) fn plays(&self) -> Vec<u64> {
         self.log
             .iter()
             .filter_map(|e| match e {
@@ -282,7 +313,7 @@ impl Tap {
             .collect()
     }
 
-    fn flushes(&self) -> Vec<u64> {
+    pub(super) fn flushes(&self) -> Vec<u64> {
         self.log
             .iter()
             .filter_map(|e| match e {
@@ -293,7 +324,7 @@ impl Tap {
     }
 
     /// The first PTT-off created after `after`.
-    fn ptt_off_after(&self, after: u64) -> u64 {
+    pub(super) fn ptt_off_after(&self, after: u64) -> u64 {
         self.log
             .iter()
             .filter_map(|e| match e {
@@ -305,7 +336,7 @@ impl Tap {
     }
 
     /// The last PTT-on created before `before`.
-    fn ptt_on_before(&self, before: u64) -> u64 {
+    pub(super) fn ptt_on_before(&self, before: u64) -> u64 {
         self.log
             .iter()
             .filter_map(|e| match e {
@@ -319,13 +350,24 @@ impl Tap {
     fn ring(&self) -> Vec<f32> {
         self.ring.iter().copied().collect()
     }
+
+    /// PAN-644: the output callback finally runs on wake. Every flush the
+    /// tap held is applied to the model ring — clearing it, exactly as the
+    /// production callback's `drain_pending_flush` does at the top of its
+    /// next invocation — and its ack settles Applied.
+    pub(super) fn settle_held_flushes(&mut self) {
+        for ack in self.held_acks.drain(..) {
+            self.ring.clear();
+            ack.complete(true);
+        }
+    }
 }
 
-fn plays_count(log: &[Ev]) -> usize {
+pub(super) fn plays_count(log: &[Ev]) -> usize {
     log.iter().filter(|e| matches!(e, Ev::Play { .. })).count()
 }
 
-fn has_ptt_off_after(log: &[Ev], after: u64) -> bool {
+pub(super) fn has_ptt_off_after(log: &[Ev], after: u64) -> bool {
     log.iter()
         .any(|e| matches!(e, Ev::PttOff(id) if *id > after))
 }

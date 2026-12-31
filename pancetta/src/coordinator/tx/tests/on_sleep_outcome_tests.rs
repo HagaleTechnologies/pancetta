@@ -213,6 +213,30 @@ fn abort_log_lines_are_byte_identical() {
             SleepAbort::Disarm,
             "Multi-TX aborted during playback: remote arm no longer permits it",
         ),
+        (
+            TxShape::Single,
+            SleepPhase::PreSlot,
+            SleepAbort::HostSuspend,
+            "TX aborted between PTT and slot: host suspended",
+        ),
+        (
+            TxShape::Single,
+            playback,
+            SleepAbort::HostSuspend,
+            "TX aborted during playback: host suspended",
+        ),
+        (
+            TxShape::Bundle,
+            SleepPhase::PreSlot,
+            SleepAbort::HostSuspend,
+            "Multi-TX aborted between PTT and slot: host suspended",
+        ),
+        (
+            TxShape::Bundle,
+            playback,
+            SleepAbort::HostSuspend,
+            "Multi-TX aborted during playback: host suspended",
+        ),
     ];
     for (shape, phase, abort, line) in cases {
         assert_eq!(
@@ -623,4 +647,220 @@ async fn operator_preslot_abort_sends_no_flush() {
         "no PTT-off before the guard drops: {hamlib:?}"
     );
     assert!(world.guard.armed, "the guard's Drop still unkeys");
+}
+
+// ── PAN-644: a suspend abort preserves pivot attempt ownership ──
+
+/// AC11: with a live tombstone, the pre-slot suspend abort unwinds it and
+/// settles through `report_unaired_frame`, so the still-queued producing
+/// request stays eligible to send and owns its Autonomous outcome; when
+/// the wait already absorbed that producer, the interrupted frame settles
+/// as itself. Both paths release PTT first, and neither queues audio.
+async fn suspend_preserves_pivot_attempt_ownership_single(absorbed: bool) {
+    let mut world = World::new().await;
+    let key = world.pivot("qso-1");
+    if absorbed {
+        // What the wait's own poll did before the suspend fired: the
+        // producing request was consumed, the tombstone cleared and the
+        // replaced frame parked for the absorbed-pivot drain.
+        world.pivoted_once.remove(&key);
+        world.pivoted_from.remove(&key);
+    }
+    let mut pivoted_this_key = Some(key.clone());
+    let flow = on_sleep_outcome(
+        SleepOutcome::HostSuspended(Duration::from_secs(60)),
+        SleepPhase::PreSlot,
+        SleepInFlight::Single {
+            message_text: "K1ABC W9XYZ R-05",
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1"),
+            attempt_id: Some(TxAttemptId(9)),
+            pivoted_this_key: &mut pivoted_this_key,
+        },
+        world.ctx(),
+    )
+    .await;
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    assert!(pivoted_this_key.is_none());
+    assert!(!world.pivoted_once.contains_key(&key));
+    assert!(!world.pivoted_from.contains_key(&key));
+    assert!(
+        !world.guard.armed,
+        "PTT-off delivered stands the guard down"
+    );
+    let got = world.station.drain();
+    assert_eq!(got[0].len(), 1);
+    assert!(is_ptt_off(&got[0][0]), "Hamlib got {:?}", got[0]);
+
+    // The settle matches `report_unaired_frame` for the same pivot state:
+    // the replaced frame rolls back once when the tombstone was live, and
+    // the interrupted frame settles as itself when it was absorbed.
+    let want = Station::new().await;
+    report_unaired_frame(
+        &want.bus,
+        "K1ABC W9XYZ R-05".to_string(),
+        Some("qso-1".to_string()),
+        Some(TxAttemptId(9)),
+        if absorbed { None } else { Some(replaced()) },
+    )
+    .await
+    .unwrap();
+    let want = want.drain();
+    assert_eq!(
+        got[2..],
+        want[2..],
+        "Autonomous and Qso settle the interrupted frame's ownership"
+    );
+    assert!(
+        got[3].iter().any(|m| m.contains("TxFrameNotSent")),
+        "the QSO settle is a TxFrameNotSent: {:?}",
+        got[3]
+    );
+}
+
+#[tokio::test]
+async fn suspend_preserves_pivot_attempt_ownership_single_live_tombstone() {
+    suspend_preserves_pivot_attempt_ownership_single(false).await;
+}
+
+#[tokio::test]
+async fn suspend_preserves_pivot_attempt_ownership_single_absorbed_producer() {
+    suspend_preserves_pivot_attempt_ownership_single(true).await;
+}
+
+/// AC11: the bundle twin — every item settles unaired, the live pivot
+/// tombstone is unwound per item, and PTT is released first.
+#[tokio::test]
+async fn suspend_preserves_pivot_attempt_ownership_bundle() {
+    let mut world = World::new().await;
+    let key = world.pivot("qso-1");
+    let items = vec![
+        item("K1ABC W9XYZ R-05", "qso-1", 9),
+        item("K2DEF W9XYZ RR73", "qso-2", 11),
+    ];
+    let keys = vec![key.clone()];
+    let flow = on_sleep_outcome(
+        SleepOutcome::HostSuspended(Duration::from_secs(60)),
+        SleepPhase::PreSlot,
+        SleepInFlight::Bundle {
+            items: &items,
+            pivoted_this_bundle_keys: &keys,
+        },
+        world.ctx(),
+    )
+    .await;
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    assert!(!world.pivoted_once.contains_key(&key));
+    assert!(!world.pivoted_from.contains_key(&key));
+    assert!(!world.guard.armed);
+    let got = world.station.drain();
+    assert_eq!(got[0].len(), 1);
+    assert!(is_ptt_off(&got[0][0]), "Hamlib got {:?}", got[0]);
+
+    let want = Station::new().await;
+    for (item, pivot) in items.iter().zip([Some(replaced()), None]) {
+        report_unaired_frame(
+            &want.bus,
+            item.message_text.clone(),
+            item.qso_id.clone(),
+            item.attempt_id,
+            pivot,
+        )
+        .await
+        .unwrap();
+    }
+    let want = want.drain();
+    assert_eq!(
+        got[2..],
+        want[2..],
+        "only the pivoted item carries the replaced frame"
+    );
+}
+
+/// AC11: a playback suspend with a pivot — the interrupted frame settles
+/// as itself through the failed completion (its replaced attempt rolls
+/// back through the absorbed-pivot drain), PTT released before the flush,
+/// the flush before the reports.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suspend_preserves_pivot_attempt_ownership_in_playback() {
+    let mut world = World::new().await;
+    let (flush_ids, stop, consumer) = audio_consumer(&world, true).await;
+    let key = world.pivot("qso-1");
+    // The wait absorbed the producing request before the suspend fired.
+    world.pivoted_once.remove(&key);
+    world.pivoted_from.remove(&key);
+    let mut pivoted_this_key = Some(key.clone());
+    let flow = on_sleep_outcome(
+        SleepOutcome::HostSuspended(Duration::from_secs(60)),
+        SleepPhase::Playback {
+            playback_end: tokio::time::Instant::now() + Duration::from_secs(10),
+        },
+        SleepInFlight::Single {
+            message_text: "K1ABC W9XYZ R-05",
+            frequency_offset: 1500.0,
+            qso_id: Some("qso-1"),
+            attempt_id: Some(TxAttemptId(9)),
+            pivoted_this_key: &mut pivoted_this_key,
+        },
+        world.ctx(),
+    )
+    .await;
+    assert!(matches!(
+        flow,
+        ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+    ));
+    // The playback arm does not unwind the pivot tombstone: in the real
+    // flow the wait already absorbed the producing request (the maps were
+    // cleared above), and the replaced attempt rolls back through the
+    // worker's absorbed-pivot drain, not here.
+    assert!(
+        !world.guard.armed,
+        "a delivered PTT-off stands the guard down"
+    );
+    stop.store(true, Ordering::Release);
+    consumer.await.unwrap();
+    let flushes = flush_ids.lock().unwrap().clone();
+    assert_eq!(flushes.len(), 1, "exactly one AudioFlush: {flushes:?}");
+    let flush = flushes[0];
+    let hamlib = drain_ids(&world.station.rxs[0]);
+    let off = hamlib
+        .iter()
+        .filter(|(_, p)| is_ptt_off(p))
+        .map(|(id, _)| *id)
+        .min()
+        .expect("one PTT-off");
+    assert!(
+        off < flush,
+        "PTT-off (id {off}) precedes AudioFlush (id {flush})"
+    );
+    let autonomous = drain_ids(&world.station.rxs[2]);
+    let qso = drain_ids(&world.station.rxs[3]);
+    let completes: Vec<&(u64, String)> = autonomous
+        .iter()
+        .filter(|(_, p)| p.starts_with("TransmitComplete"))
+        .collect();
+    let not_sent: Vec<&(u64, String)> = qso
+        .iter()
+        .filter(|(_, p)| p.starts_with("QsoMessage(TxFrameNotSent"))
+        .collect();
+    assert_eq!(completes.len(), 1, "Autonomous got {autonomous:?}");
+    assert_eq!(not_sent.len(), 1, "Qso got {qso:?}");
+    for (id, payload) in completes.iter().chain(not_sent.iter()) {
+        assert!(
+            flush < *id,
+            "AudioFlush (id {flush}) precedes {payload} (id {id})"
+        );
+    }
+    // The interrupted frame settles as itself: its own attempt id.
+    assert!(
+        not_sent[0].1.contains("TxAttemptId(9)"),
+        "the settle names the interrupted frame's attempt: {}",
+        not_sent[0].1
+    );
 }

@@ -59,6 +59,8 @@ enum Reason {
     Operator,
     Disarm,
     Supersede,
+    /// PAN-644: the host suspended while the rig was keyed.
+    HostSuspend,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,15 +83,25 @@ impl Cell {
     }
 }
 
-/// The 20 cells, in golden order. Before PTT only shutdown and operator
-/// abort apply: a disarm or supersede there is a different code path (the
-/// pre-PTT gate and the queue), not an abort of a scheduled frame.
+/// The 20 base cells, in golden order, plus the two PAN-644 suspend
+/// playback cells. Before PTT only shutdown and operator abort apply: a
+/// disarm or supersede there is a different code path (the pre-PTT gate
+/// and the queue), not an abort of a scheduled frame. The suspend cells
+/// cover playback only: the pre-slot behaviour has the dedicated PAN-644
+/// worker test (`suspend_during_ptt_lead_drops_the_frame_before_audio`).
 fn cells() -> Vec<Cell> {
     let mut out = Vec::new();
     for shape in [Shape::Single, Shape::Bundle] {
         for phase in [Phase::PrePtt, Phase::PreSlot, Phase::Playback] {
             let reasons: &[Reason] = match phase {
                 Phase::PrePtt => &[Reason::Shutdown, Reason::Operator],
+                Phase::Playback => &[
+                    Reason::Shutdown,
+                    Reason::Operator,
+                    Reason::Disarm,
+                    Reason::Supersede,
+                    Reason::HostSuspend,
+                ],
                 _ => &[
                     Reason::Shutdown,
                     Reason::Operator,
@@ -328,13 +340,20 @@ fn frame_for(cell: Cell) -> MessageType {
 async fn run_cell(cell: Cell) -> Recorded {
     let base = ArmTime::now();
     let elapsed = Arc::new(AtomicI64::new(0));
+    // PAN-644: a suspend gap injected on the suspend-aware reading only,
+    // independent of the fixture's remote-expiry `elapsed` offset (which
+    // moves unix, monotonic and suspend-aware together, so a disarm cell
+    // still shows no gap).
+    let suspend_gap = Arc::new(AtomicI64::new(0));
     let clock_elapsed = elapsed.clone();
+    let clock_gap = suspend_gap.clone();
     let clock = Arc::new(move || {
         let ms = clock_elapsed.load(Ordering::SeqCst);
+        let gap = clock_gap.load(Ordering::SeqCst);
         ArmTime {
             unix_ms: base.unix_ms + ms,
             monotonic: base.monotonic + Duration::from_millis(ms as u64),
-            suspend_aware_ms: base.suspend_aware_ms + ms,
+            suspend_aware_ms: base.suspend_aware_ms + ms + gap,
         }
     });
     let mut cfg = Config::default();
@@ -429,6 +448,10 @@ async fn run_cell(cell: Cell) -> Recorded {
             .abort_current_tx
             .store(true, Ordering::Release),
         Reason::Disarm => elapsed.store(600_000, Ordering::SeqCst),
+        // PAN-644: the host slept 60 s while the rig was keyed — the
+        // suspend-aware clock pulls 60 s ahead of the monotonic clock,
+        // with no monotonic jump of its own.
+        Reason::HostSuspend => suspend_gap.store(60_000, Ordering::SeqCst),
         Reason::Supersede => {
             let parity = SlotParity::of(UtcTimestamp::now());
             h.coordinator
@@ -545,9 +568,13 @@ fn assert_orders(recorded: &[Recorded]) {
             }
         }
         // PAN-91 order for every playback abort that flushes: the remote
-        // disarm (PAN-135) and the operator halt (PAN-642).
+        // disarm (PAN-135), the operator halt (PAN-642) and the host
+        // suspend (PAN-644).
         if r.cell.phase == Phase::Playback
-            && matches!(r.cell.reason, Reason::Disarm | Reason::Operator)
+            && matches!(
+                r.cell.reason,
+                Reason::Disarm | Reason::Operator | Reason::HostSuspend
+            )
         {
             let off = first_ptt_off.expect("keyed cell has a PTT-off");
             for e in post
@@ -563,8 +590,10 @@ fn assert_orders(recorded: &[Recorded]) {
         }
         // PAN-642: an operator halt during playback flushes before it reports
         // any frame. Vacuous when the cell has no `AudioFlush` (the base
-        // commit's behaviour).
-        if r.cell.phase == Phase::Playback && r.cell.reason == Reason::Operator {
+        // commit's behaviour). PAN-644: the suspend abort shares that body.
+        if r.cell.phase == Phase::Playback
+            && matches!(r.cell.reason, Reason::Operator | Reason::HostSuspend)
+        {
             if let Some(flush) = post
                 .iter()
                 .filter(|e| e.channel == AUDIO && e.line == "AudioFlush")
@@ -592,6 +621,39 @@ fn assert_orders(recorded: &[Recorded]) {
 async fn abort_transcripts_match_golden() {
     let recorded = futures_util::future::join_all(cells().into_iter().map(run_cell)).await;
     assert_orders(&recorded);
+    // PAN-644: each new suspend playback cell's bus events match the
+    // corresponding operator cell's (the shared outcome handler), channel
+    // by channel in arrival order.
+    for shape in [Shape::Single, Shape::Bundle] {
+        let events_of = |reason: Reason| -> Option<Vec<(usize, String)>> {
+            recorded
+                .iter()
+                .find(|r| {
+                    r.cell.shape == shape
+                        && r.cell.phase == Phase::Playback
+                        && r.cell.reason == reason
+                })
+                .map(|r| {
+                    r.events
+                        .iter()
+                        .filter(|e| e.id > r.marker)
+                        .map(|e| (e.channel, e.line.clone()))
+                        .collect()
+                })
+        };
+        let suspend =
+            events_of(Reason::HostSuspend).expect("each shape has a HostSuspend playback cell");
+        let operator =
+            events_of(Reason::Operator).expect("each shape has an Operator playback cell");
+        assert!(
+            !suspend.is_empty(),
+            "{shape:?}: the suspend cell recorded post events"
+        );
+        assert_eq!(
+            suspend, operator,
+            "{shape:?}: the suspend playback cell matches the operator cell's bus events"
+        );
+    }
     let rendered = render(&recorded);
     // Only `=1` blesses, so a `=0` or empty value cannot rewrite the golden.
     if std::env::var(BLESS_VAR).as_deref() == Ok("1") {
