@@ -268,10 +268,11 @@ is documented in [`docs/CONFIG.md`](docs/CONFIG.md).
 cargo install --path pancetta    # optional: put `pancetta` on PATH
 ```
 
-**4. Run.** With `[rig.interface]` disabled (the default) rig control is off and
-this is decode-only: transmit is muted, so there is no PTT and no transmit
-audio, and it cannot key the radio or a VOX-keyed interface. Enable the rig
-interface for TX; see
+**4. Run.** With `[rig.interface]` disabled (the default) and no developer
+TX opt-in (`PANCETTA_MOCK_RIG=1`, its case-insensitive `true` alias, or `--test-tx`),
+Pancetta runs decode-only. Because rig control is off, the TX gate blocks PTT
+and transmit audio, so Pancetta cannot key the radio or a VOX-keyed interface.
+Enable the rig interface for TX. See
 [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for the autonomous-QSO procedure.
 
 ```bash

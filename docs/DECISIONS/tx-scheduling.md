@@ -466,14 +466,15 @@ muted and is configured by `rig_control_off_mutes(interface_enabled, mock_reques
 coordinator construction and at every Hamlib (re)start. A dedicated flag is needed because the Hamlib
 start folds plain rig-off and `PANCETTA_MOCK_RIG` into one `rig_enabled = false`, and the two must
 behave differently. Owner decision (2026-12-30, "Yes, mute it."): plain rig-off mutes, while
-`PANCETTA_MOCK_RIG=1` and `--test-tx` stay TX-capable as explicit developer opt-ins. Test fixtures
-that need mock-rig TX set a test-only seam (`RigControlOffMute::test_mock_rig_tx`), never the
-production default. `NotConnected` itself still does not mute. The TUI relay also refuses `c`, Space
-and F4 with a status line ("Can't start CQ — rig control is off …") rather than queueing a frame the
-worker would block every slot, the readiness strip reads `■ RX ONLY` with a `◌ RIG CONTROL OFF` notice,
-and `pancetta doctor` says decode-only means no PTT and no transmit audio. `--no-audio`, `--wav` and
-`--replay` get no exemption: they have no real output device, and exempting them would also exempt
-every test fixture. VOX as a supported keying method is a separate ticket (PAN-618).
+`PANCETTA_MOCK_RIG=1` (also accepts `true`, case-insensitively) and `--test-tx` stay TX-capable as
+explicit developer opt-ins. Test fixtures that need mock-rig TX set the test-only seam
+`RigControlOffMute::test_mock_rig_tx`. `NotConnected` itself still does not mute. When the rig-off
+mute is active, the TUI relay shows a rig-off status message for `c`, Space when it dispatches
+`CallStation`, and F4.
+The readiness strip includes a `◌ RIG CONTROL OFF` notice and reads `■ RX ONLY` when no higher-priority
+fault applies. `pancetta doctor` explains the decode-only mute and names both developer opt-ins.
+`--no-audio`, `--wav` and `--replay` get no exemption. They have no real output device, and exempting
+them would also exempt every test fixture. VOX as a supported keying method is a separate ticket (PAN-618).
 
 The Hamlib poll loop now redials rigctld while the client reports Disconnected (2 s, doubling to a
 30 s cap). This is required, not a convenience. `RigctldClient::get_status()` only reads a cached
@@ -2049,5 +2050,5 @@ So does a single-frame Step 8 supersede that ends `NotViable`: its superseder is
 own next slot, by which time the tail has drained, but a key-down that slips in first (for
 example after that superseder is refused before PTT) could still carry it.
 A flush that times out the 20 ms `queue_output` handshake stays pending and can clear a later
-frame's audio (PAN-135's limit). Decode-only mode no longer plays TX audio: with rig control
-off, the `RigControlOff` mute (I18) refuses the frame before PTT, so no audio is queued (PAN-617).
+frame's audio (PAN-135's limit). With rig control off and no developer TX opt-in, the
+`RigControlOff` mute (I18) refuses the frame before PTT, so no audio is queued (PAN-617).
