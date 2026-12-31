@@ -3,7 +3,7 @@
 //! the QSO engine would re-key the same frame next slot, so both callers
 //! also cancel every QSO and leave the global policy Disabled.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,6 +16,10 @@ pub(crate) struct TxHaltHandles {
     pub(crate) abort_current_tx: Arc<AtomicBool>,
     pub(crate) autonomous_enabled: Arc<AtomicBool>,
     pub(crate) tx_policy: Arc<AtomicU8>,
+    /// PAN-618: station-wide halt generation. A VOX output ring compares it
+    /// with the generation its queued samples were admitted under, so the
+    /// next output callback after a halt is silent.
+    pub(crate) vox_halt_generation: Arc<AtomicU64>,
 }
 
 impl TxHaltHandles {
@@ -26,6 +30,12 @@ impl TxHaltHandles {
         self.autonomous_enabled.store(false, Ordering::Release);
         self.tx_policy
             .store(pancetta_core::TxPolicy::Disabled.as_u8(), Ordering::Release);
+        // PAN-618: last, after the policy store. A TX worker that samples
+        // the new generation then also reads `Disabled` at its final policy
+        // check; one that sampled the old generation queues a play the VOX
+        // ring refuses as stale. A VOX station's next output callback is
+        // silent even while the TX worker or the audio relay is paused.
+        self.vox_halt_generation.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -53,6 +63,7 @@ mod tests {
             abort_current_tx: Arc::new(AtomicBool::new(false)),
             autonomous_enabled: Arc::new(AtomicBool::new(true)),
             tx_policy: Arc::new(AtomicU8::new(pancetta_core::TxPolicy::Full.as_u8())),
+            vox_halt_generation: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -70,6 +81,15 @@ mod tests {
         let h = handles();
         h.halt();
         assert_halted(&h);
+    }
+
+    #[test]
+    fn halt_bumps_the_vox_generation_once_per_halt() {
+        let h = handles();
+        h.halt();
+        assert_eq!(h.vox_halt_generation.load(Ordering::Acquire), 1);
+        h.halt();
+        assert_eq!(h.vox_halt_generation.load(Ordering::Acquire), 2);
     }
 
     #[test]

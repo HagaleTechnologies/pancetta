@@ -10368,6 +10368,7 @@ mod tui_relay_tests {
             abort_current_tx: abort_current_tx.clone(),
             autonomous_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             tx_policy: tx_policy.clone(),
+            vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         };
         let ctx = TxPolicyCmdCtx {
             bus,

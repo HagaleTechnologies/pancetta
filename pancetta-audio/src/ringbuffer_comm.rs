@@ -11,6 +11,7 @@ use ringbuf::{
     traits::{Consumer, Observer, Producer, Split},
     HeapRb,
 };
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 /// Size constraints for real-time audio processing
@@ -67,11 +68,40 @@ pub struct AudioCommShared {
     play_mark_started: Arc<Atomic<u64>>,
     /// Cumulative samples popped or cleared; written only by the consumer.
     retired_samples: Arc<Atomic<u64>>,
+    /// PAN-618: the station-wide TX halt generation, shared with the
+    /// coordinator's emergency halt. `None` (the default) leaves the ring
+    /// ungated, exactly as before PAN-618.
+    halt_generation: Option<Arc<AtomicU64>>,
+    /// PAN-618: the halt generation the samples in the ring were admitted
+    /// under. Written by the producer only after the previous samples are
+    /// confirmed flushed. While it is below `halt_generation` the callback
+    /// discards the ring and outputs silence.
+    armed_generation: Arc<AtomicU64>,
+}
+
+/// PAN-618: how the producer treats one play tagged with the halt generation
+/// sampled at TX admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayAdmission {
+    /// Queue it as usual: the ring is ungated, the play is untagged, or it
+    /// belongs to the generation already armed.
+    Admitted,
+    /// A halt happened after the play was admitted: never queue it.
+    Stale,
+    /// A newer generation than the ring's: flush the ring, confirm the
+    /// flush, then arm this generation before queueing.
+    FlushThenArm(u64),
 }
 
 impl AudioCommShared {
-    fn new() -> Self {
+    fn new(halt_generation: Option<Arc<AtomicU64>>) -> Self {
+        // A fresh ring holds nothing stale: arm the current generation.
+        let armed = halt_generation
+            .as_ref()
+            .map_or(0, |h| h.load(std::sync::atomic::Ordering::Acquire));
         Self {
+            halt_generation,
+            armed_generation: Arc::new(AtomicU64::new(armed)),
             should_stop: Arc::new(Atomic::new(false)),
             stream_error: Arc::new(Atomic::new(false)),
             dropped_samples: Arc::new(Atomic::new(0)),
@@ -99,6 +129,43 @@ impl AudioCommShared {
         } else {
             OutputMarkState::Discarded
         }
+    }
+
+    /// PAN-618: whether the station halt generation moved past the samples
+    /// queued in this ring. Always `false` for an ungated ring.
+    pub fn output_halted(&self) -> bool {
+        self.halt_generation.as_ref().is_some_and(|halt| {
+            self.armed_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                < halt.load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
+    /// PAN-618: classify a play tagged with `generation`, the halt
+    /// generation the TX worker sampled at admission.
+    pub fn admit_play(&self, generation: Option<u64>) -> PlayAdmission {
+        let (Some(halt), Some(generation)) = (self.halt_generation.as_ref(), generation) else {
+            return PlayAdmission::Admitted;
+        };
+        if generation < halt.load(std::sync::atomic::Ordering::Acquire) {
+            PlayAdmission::Stale
+        } else if generation
+            > self
+                .armed_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            PlayAdmission::FlushThenArm(generation)
+        } else {
+            PlayAdmission::Admitted
+        }
+    }
+
+    /// PAN-618: arm `generation` for the samples queued next. Call only
+    /// after a flush of the previous samples was confirmed. Never moves the
+    /// armed generation backwards.
+    pub fn arm_generation(&self, generation: u64) {
+        self.armed_generation
+            .fetch_max(generation, std::sync::atomic::Ordering::AcqRel);
     }
 
     /// Signal the audio thread to stop processing
@@ -299,6 +366,25 @@ impl AudioConsumer {
         }
     }
 
+    /// PAN-618: if a station halt moved past the queued samples' generation,
+    /// discard every buffered sample without marking it played and return
+    /// `true`, so the callback outputs a silent buffer. Lock-free, no
+    /// allocation. Called once per output callback, after
+    /// [`drain_pending_flush`](Self::drain_pending_flush) and before any pop.
+    pub fn discard_if_halted(&mut self) -> bool {
+        // Count the queued samples before reading the generations. The
+        // producer arms a new generation before it pushes, so samples it
+        // pushes after this count belong to the armed generation and must
+        // survive; discard only the counted ones.
+        let queued = self.audio_consumer.occupied_len();
+        if !self.shared.output_halted() {
+            return false;
+        }
+        let cleared = self.audio_consumer.skip(queued);
+        self.retire(cleared, false);
+        true
+    }
+
     /// Get the number of available audio samples (individual f32 values) in the buffer.
     pub fn audio_samples_available(&self) -> usize {
         self.audio_consumer.occupied_len()
@@ -349,13 +435,24 @@ pub fn audio_comm_pair(
     audio_buffer_size: usize,
     latency_buffer_size: usize,
 ) -> (AudioProducer, AudioConsumer) {
+    audio_comm_pair_with_halt_gate(audio_buffer_size, latency_buffer_size, None)
+}
+
+/// [`audio_comm_pair`] whose consumer goes silent once the station halt
+/// generation moves past the queued samples (PAN-618). `None` is
+/// [`audio_comm_pair`].
+pub fn audio_comm_pair_with_halt_gate(
+    audio_buffer_size: usize,
+    latency_buffer_size: usize,
+    halt_generation: Option<Arc<AtomicU64>>,
+) -> (AudioProducer, AudioConsumer) {
     let audio_rb = HeapRb::<f32>::new(audio_buffer_size);
     let (audio_prod, audio_cons) = audio_rb.split();
 
     let latency_rb = HeapRb::<u64>::new(latency_buffer_size);
     let (latency_prod, latency_cons) = latency_rb.split();
 
-    let shared = AudioCommShared::new();
+    let shared = AudioCommShared::new(halt_generation);
 
     let producer = AudioProducer {
         pushed: 0,

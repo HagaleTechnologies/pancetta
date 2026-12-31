@@ -652,3 +652,117 @@ async fn bundle_supersede_to_a_single_frame_flushes_before_it_keys() {
         tap.ring.len()
     );
 }
+
+// ── PAN-618 (AC6, AC7): a TX halt silences a VOX output ring at once ──
+//
+// The ring is the device-free production output ring gated on the station
+// halt generation, and `pancetta_audio::fill_output_buffer` is the body of
+// the real output callback. No worker, relay or flush runs between the halt
+// and the callback, so these tests hold with both paused.
+
+fn vox_halt_handles() -> crate::coordinator::tx_halt::TxHaltHandles {
+    crate::coordinator::tx_halt::TxHaltHandles {
+        abort_current_tx: Arc::new(AtomicBool::new(false)),
+        autonomous_enabled: Arc::new(AtomicBool::new(true)),
+        tx_policy: Arc::new(std::sync::atomic::AtomicU8::new(
+            pancetta_core::TxPolicy::Full.as_u8(),
+        )),
+        vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+    }
+}
+
+fn vox_ring(
+    halt: &crate::coordinator::tx_halt::TxHaltHandles,
+) -> (pancetta_audio::AudioProducer, pancetta_audio::AudioConsumer) {
+    pancetta_audio::audio_comm_pair_with_halt_gate(4096, 8, Some(halt.vox_halt_generation.clone()))
+}
+
+fn callback(
+    producer: &pancetta_audio::AudioProducer,
+    consumer: &mut pancetta_audio::AudioConsumer,
+) -> [f32; 64] {
+    let mut out = [9.0f32; 64];
+    pancetta_audio::fill_output_buffer(consumer, &producer.shared, &mut out);
+    out
+}
+
+fn vox_play(samples: Vec<f32>, tag: u64) -> TxAudioCommand {
+    TxAudioCommand::from_bus(MessageType::AudioOutput {
+        samples,
+        sample_rate: 48_000,
+        flush_first: false,
+        playback_started: None,
+        vox_generation: Some(tag),
+    })
+    .expect("a play")
+}
+
+#[test]
+fn vox_halt_silences_the_next_audio_buffer() {
+    let halt = vox_halt_handles();
+    let (mut producer, mut consumer) = vox_ring(&halt);
+    let tag = halt.vox_halt_generation.load(Ordering::Acquire);
+    let play = vox_play(vec![0.5; 256], tag);
+    assert_eq!(
+        producer.shared.admit_play(play.vox_generation()),
+        pancetta_audio::PlayAdmission::Admitted
+    );
+    producer.shared.arm_play_mark(1);
+    producer.push_audio_slice(&[0.5; 256]);
+    assert_eq!(callback(&producer, &mut consumer), [0.5; 64], "playing");
+
+    // The rest of the frame, with a mark not yet reached.
+    producer.shared.arm_play_mark(257);
+    producer.push_audio_slice(&[0.5; 64]);
+    halt.halt();
+    assert_eq!(
+        callback(&producer, &mut consumer),
+        [0.0; 64],
+        "the first callback after the halt is silent"
+    );
+    assert_eq!(consumer.audio_samples_available(), 0);
+    assert_eq!(
+        producer.shared.play_mark_state(257),
+        pancetta_audio::OutputMarkState::Discarded,
+        "the unplayed remainder settles as discarded"
+    );
+    // Nothing further plays while TX stays disabled, even if samples land.
+    producer.push_audio_slice(&[0.5; 64]);
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+}
+
+#[test]
+fn vox_halt_rejects_stale_audio_after_reenable() {
+    let halt = vox_halt_handles();
+    let (mut producer, mut consumer) = vox_ring(&halt);
+    let old_tag = halt.vox_halt_generation.load(Ordering::Acquire);
+    producer.push_audio_slice(&[0.5; 128]);
+    // An old play still queued in the relay when the operator halts.
+    let queued_old = vox_play(vec![0.5; 128], old_tag);
+    halt.halt();
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+
+    // Quick re-enable before the worker's flush is serviced.
+    halt.tx_policy
+        .store(pancetta_core::TxPolicy::Full.as_u8(), Ordering::Release);
+    assert_eq!(
+        producer.shared.admit_play(queued_old.vox_generation()),
+        pancetta_audio::PlayAdmission::Stale,
+        "re-enabling TX does not revive the aborted waveform"
+    );
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+
+    // A frame admitted after the re-enable flushes, arms and plays.
+    let fresh_tag = halt.vox_halt_generation.load(Ordering::Acquire);
+    let fresh = vox_play(vec![0.25; 64], fresh_tag);
+    assert_eq!(
+        producer.shared.admit_play(fresh.vox_generation()),
+        pancetta_audio::PlayAdmission::FlushThenArm(fresh_tag)
+    );
+    let token = producer.shared.request_flush();
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+    assert!(producer.shared.is_flush_completed(token));
+    producer.shared.arm_generation(fresh_tag);
+    producer.push_audio_slice(&[0.25; 64]);
+    assert_eq!(callback(&producer, &mut consumer), [0.25; 64]);
+}
