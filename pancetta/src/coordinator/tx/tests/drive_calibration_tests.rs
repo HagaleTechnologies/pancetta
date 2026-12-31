@@ -579,6 +579,7 @@ async fn calibration_does_not_save_if_audio_segment_is_dropped() {
                     sample_rate: 48_000,
                     flush_first: false,
                     playback_started: None,
+                    vox_generation: None,
                 },
                 Instant::now(),
             ))

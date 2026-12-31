@@ -66,7 +66,7 @@ Under the audio route (`PttRoute::AudioOnly`, `rig.ptt.method = "vox"`, PAN-618)
 
 Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede, a host-suspend abort) goes through `PttGuard::release` (the last three named sites since PAN-642/PAN-644); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
 
-Under the audio route (PAN-618) the guard still releases the internal reservation through `PttGuard::release`; there is no rig unkey to confirm. The stand-down is the audio itself: the worker aborts the play and flushes the output ring, and the callback services that flush before it reads another sample.
+Under the audio route (PAN-618) the guard still releases the internal reservation through `PttGuard::release`; there is no rig unkey to confirm. The stand-down is the audio itself: a halt bumps the station halt generation and the VOX output ring discards its samples at the next callback; the worker also aborts the play and flushes the output ring, and the callback services that flush before it reads another sample.
 
 <a id="i13"></a>
 ### I13. Shutdown unkey drain (PAN-277)

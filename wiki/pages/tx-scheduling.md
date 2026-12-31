@@ -277,9 +277,10 @@ loop can write `T 0`, the direct shutdown unkey and the rigctld connect-time
 unkey before data-mode setup; both skip it for VOX (shutdown only once a VOX
 Hamlib generation is installed). With CAT off the band-plan
 gate reads the dial the operator entered with Shift+F, so an out-of-band test
-must set that dial, not the config's default. Shift+Q silence still waits on
-the worker's abort poll and the PAN-642 flush; a halt generation checked in the
-callback was planned and not built.
+must set that dial, not the config's default. Shift+Q silences a VOX station
+at the next output callback: the halt bumps a station-wide generation the VOX
+output ring checks before every pop, and a play tagged before the latest halt
+is never queued, so a quick re-enable cannot revive it.
 
 ## Automatic TX drive (PAN-439)
 

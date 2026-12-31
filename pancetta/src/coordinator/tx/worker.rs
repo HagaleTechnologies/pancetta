@@ -1758,6 +1758,8 @@ impl super::super::ApplicationCoordinator {
             // block to the TUI. RespondOnly is gated upstream (at the
             // initiation sources) so in-progress QSOs keep flowing here.
             let tx_policy = self.tx_policy.clone();
+            // PAN-618: station halt generation, sampled once per request.
+            let vox_halt_generation = self.vox_halt_generation.clone();
             let tx_restart_inhibit = self.tx_restart_inhibit.clone();
             // PAN-19 round-7 (Codex P1): orthogonal to `tx_restart_inhibit`
             // above -- see `tx_hard_mute_reason`'s doc comment.
@@ -2253,6 +2255,11 @@ impl super::super::ApplicationCoordinator {
                                 );
                             }
 
+                            // PAN-618: sampled before every arm's final policy
+                            // check, so a play this request queues after a halt
+                            // carries a pre-halt tag and a VOX ring never plays it.
+                            let vox_admitted_generation =
+                                vox_halt_generation.load(Ordering::Acquire);
                             match message.message_type {
                                 MessageType::TransmitRequest {
                                     // `mut`: re-pointed with the payload by a key-time pivot and by a
@@ -4338,6 +4345,7 @@ impl super::super::ApplicationCoordinator {
                                                 // pass keeps that path byte-identical.
                                                 flush_first: is_rekey,
                                                 playback_started: Some(playback_ack),
+                                                vox_generation: Some(vox_admitted_generation),
                                             },
                                             Instant::now(),
                                         );
@@ -7457,6 +7465,7 @@ impl super::super::ApplicationCoordinator {
                                             // Each complete bundle replaces any queued predecessor.
                                             flush_first: true,
                                             playback_started: Some(playback_ack),
+                                            vox_generation: Some(vox_admitted_generation),
                                         },
                                         Instant::now(),
                                     );
@@ -8142,6 +8151,7 @@ impl super::super::ApplicationCoordinator {
                                             flush_first: false,
                                             // Tune logs no frame.
                                             playback_started: None,
+                                            vox_generation: Some(vox_admitted_generation),
                                         },
                                         Instant::now(),
                                     );
@@ -8570,6 +8580,7 @@ impl super::super::ApplicationCoordinator {
                                                 sample_rate,
                                                 flush_first: false,
                                                 playback_started: None,
+                                                vox_generation: Some(vox_admitted_generation),
                                             },
                                             Instant::now(),
                                         );
@@ -8664,6 +8675,7 @@ impl super::super::ApplicationCoordinator {
                                                 sample_rate,
                                                 flush_first: true,
                                                 playback_started: None,
+                                                vox_generation: None,
                                             },
                                             Instant::now(),
                                         );
