@@ -21,6 +21,11 @@ use crate::app::{App, RigConnDisplay};
 /// Most sticky error alerts kept at once; the oldest is evicted past this.
 pub const ALERT_CAP: usize = 8;
 
+/// PAN-617: the readiness notice shown while rig control is off.
+const RIG_CONTROL_OFF_LABEL: &str = "◌ RIG CONTROL OFF";
+/// PAN-617: that notice's detail line.
+const RIG_CONTROL_OFF_DETAIL: &str = "Rig control is off — TX muted, no PTT and no transmit audio. Enable [rig.interface] to transmit. (Dev opt-ins: PANCETTA_MOCK_RIG=1, --test-tx.)";
+
 /// One TX hard-mute cause, mirroring the coordinator's `tx_mute_causes`
 /// (itself parity-tested against `tx_hard_mute_reason`). Declared in the
 /// gate's priority order.
@@ -30,6 +35,8 @@ pub enum TxMuteCause {
     RigNotReady,
     RigDisconnected,
     AudioOutputDead,
+    /// PAN-617: `[rig.interface] enabled = false` with no developer opt-in.
+    RigControlOff,
     RigStatePending,
     RigCommandInFlight,
     ReceiveGainUnconfirmed,
@@ -39,11 +46,12 @@ pub enum TxMuteCause {
 
 impl TxMuteCause {
     /// Every cause, in the gate's priority order.
-    pub const ALL: [TxMuteCause; 9] = [
+    pub const ALL: [TxMuteCause; 10] = [
         TxMuteCause::RigRestarting,
         TxMuteCause::RigNotReady,
         TxMuteCause::RigDisconnected,
         TxMuteCause::AudioOutputDead,
+        TxMuteCause::RigControlOff,
         TxMuteCause::RigStatePending,
         TxMuteCause::RigCommandInFlight,
         TxMuteCause::ReceiveGainUnconfirmed,
@@ -52,6 +60,7 @@ impl TxMuteCause {
     ];
 
     /// A fault that holds TX until something is fixed (not just "waiting").
+    /// `RigControlOff` and `PolicyDisabled` are chosen modes, not faults.
     fn is_blocking(self) -> bool {
         matches!(
             self,
@@ -214,6 +223,8 @@ pub enum ReadinessKey {
     RigCmdApplying,
     ReceiveGainUnconfirmed,
     RigDataModeNotReady,
+    /// PAN-617: rig control is off, so TX is muted (receive-only).
+    RigControlOff,
     /// A logbook-upload warning, keyed by service and kind (not count), so
     /// an ack survives a count change (PAN-57).
     Upload(String, UploadIssueKind),
@@ -548,6 +559,14 @@ fn cause_items(
                 "rig data mode is not ready",
                 "rig data mode is not ready",
             )),
+            // PAN-617: the verdict chip reads `■ RX ONLY`; this notice
+            // carries the reason.
+            TxMuteCause::RigControlOff => notices.push(item(
+                ReadinessKey::RigControlOff,
+                Severity::Notice,
+                RIG_CONTROL_OFF_LABEL,
+                RIG_CONTROL_OFF_DETAIL,
+            )),
             // The verdict chip (`■ RX ONLY`) already says it; no item.
             TxMuteCause::PolicyDisabled => {}
         }
@@ -756,7 +775,9 @@ pub fn verdict(app: &App) -> Verdict {
     };
     if r.tx_mute_causes.iter().any(|c| c.is_blocking()) {
         Verdict::Held
-    } else if r.tx_mute_causes.contains(&TxMuteCause::PolicyDisabled) {
+    } else if r.tx_mute_causes.contains(&TxMuteCause::PolicyDisabled)
+        || r.tx_mute_causes.contains(&TxMuteCause::RigControlOff)
+    {
         Verdict::RxOnly
     } else if !r.tx_mute_causes.is_empty() {
         Verdict::Wait
@@ -1496,3 +1517,7 @@ mod development_build_tests;
 #[cfg(test)]
 #[path = "readiness/tests/decode_clock_hint_tests.rs"]
 mod decode_clock_hint_tests;
+
+#[cfg(test)]
+#[path = "readiness/tests/rig_control_off_tests.rs"]
+mod rig_control_off_tests;

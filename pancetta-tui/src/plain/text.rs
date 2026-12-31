@@ -154,6 +154,7 @@ pub fn mute_cause_words(cause: TxMuteCause) -> &'static str {
         TxMuteCause::RigNotReady => "rig not ready",
         TxMuteCause::RigDisconnected => "rig disconnected",
         TxMuteCause::AudioOutputDead => "audio output stopped",
+        TxMuteCause::RigControlOff => "rig control off",
         TxMuteCause::RigStatePending => "rig state pending",
         TxMuteCause::RigCommandInFlight => "rig command in progress",
         TxMuteCause::ReceiveGainUnconfirmed => "receive gain unconfirmed",

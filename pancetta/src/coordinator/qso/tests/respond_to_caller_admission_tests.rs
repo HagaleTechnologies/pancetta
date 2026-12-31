@@ -1654,6 +1654,14 @@ async fn tx_offset_action_needed_event_is_forwarded_to_pending_qso_offset_reques
 #[tokio::test]
 async fn a_hamlib_restart_window_accumulates_no_stall_cycles_or_offset_actions() {
     let mut coordinator = test_coordinator().await;
+    // PAN-617: rig control is off in this config, which alone would keep the
+    // hard mute up after the restart window clears; the explicit test
+    // opt-in leaves the restart inhibit as the only mute this test drives.
+    coordinator
+        .message_bus
+        .rig_control_off
+        .test_mock_rig_tx
+        .store(true, std::sync::atomic::Ordering::Release);
     coordinator.config.write().await.station.callsign = "K1TEST".to_string();
     coordinator
         .config

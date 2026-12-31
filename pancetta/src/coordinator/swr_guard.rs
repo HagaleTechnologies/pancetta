@@ -875,6 +875,11 @@ mod tests {
             &Arc::new(AtomicBool::new(true)),
             &Arc::default(),
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &{
+                let m = crate::coordinator::rig_control_off::RigControlOffMute::new();
+                m.configure(false);
+                m
+            },
         )
     }
 

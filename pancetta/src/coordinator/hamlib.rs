@@ -2085,6 +2085,15 @@ impl super::ApplicationCoordinator {
         self.message_bus
             .data_mode
             .configure(rig_enabled && rig_config.data_mode.is_some());
+        // PAN-617: re-derive the rig-control-off TX mute on every (re)start,
+        // from the same `use_mock` read and the coordinator's `--test-tx`.
+        self.message_bus
+            .rig_control_off
+            .configure(super::rig_control_off::rig_control_off_mutes(
+                rig_config.interface.enabled,
+                use_mock,
+                self.test_tx.as_deref(),
+            ));
         let data_mode_policy = rig_config
             .normalized_data_mode()?
             .map(|mode| pancetta_hamlib::DataModePolicy::new(mode, rig_config.data_passband_hz))
@@ -8678,6 +8687,11 @@ mod teardown_replay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &{
+                    let m = crate::coordinator::rig_control_off::RigControlOffMute::new();
+                    m.configure(false);
+                    m
+                },
             )
             .is_some(),
             "PTT must stay refused while the pending slot a failed CAT command repopulated is \
@@ -11305,6 +11319,13 @@ mod pan251_swr_protection_tests {
         let mut coordinator = test_coordinator(config).await;
         let rig = high_swr_rig();
         coordinator.test_mock_rig = Some(rig.clone());
+        // PAN-617: rig control is off in this config; transmit on the mock
+        // rig through the explicit test opt-in.
+        coordinator
+            .message_bus
+            .rig_control_off
+            .test_mock_rig_tx
+            .store(true, Ordering::Release);
         let (_, qso) = coordinator
             .message_bus
             .get_or_create_channel(ComponentId::Qso)
@@ -11365,6 +11386,7 @@ mod pan251_swr_protection_tests {
             &c.audio_output_alive,
             &c.message_bus.receive_gain,
             &c.message_bus.data_mode,
+            &c.message_bus.rig_control_off,
         )
     }
 
@@ -11941,6 +11963,12 @@ mod pan277_shutdown_drain_tests {
     #[tokio::test]
     async fn pan277_sigterm_while_the_tx_worker_airs_a_frame_unkeys_before_shutdown_runs() {
         let (mut c, rig, _scratch) = coordinator().await;
+        // PAN-617: rig control is off in this config; the worker airs the
+        // frame on the mock rig through the explicit test opt-in.
+        c.message_bus
+            .rig_control_off
+            .test_mock_rig_tx
+            .store(true, Ordering::Release);
         for component in [
             ComponentId::Autonomous,
             ComponentId::Qso,

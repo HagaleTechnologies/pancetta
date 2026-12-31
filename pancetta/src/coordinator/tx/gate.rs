@@ -92,6 +92,17 @@ pub(super) fn current_tx_policy(
 ///   an output callback, until a (re)opened stream calls back again. It stays
 ///   `true` in no-device modes (`--no-audio`, stub, replay), which have no
 ///   output device to judge.
+///
+/// PAN-617: `rig_control_off` mutes whenever `[rig.interface] enabled =
+/// false` with no developer opt-in (`PANCETTA_MOCK_RIG=1`, `--test-tx`).
+/// Rig-off runs a mock rig that accepts every key-down, so without this the
+/// frame would still be written to the output device, and an interface that
+/// keys the radio on audio (VOX, SignaLink-class) would transmit. It is
+/// checked after the hardware faults (a dead output device explains more)
+/// and before the CAT bookkeeping. The flag starts muted (fail closed) and
+/// is configured from the config at construction and every Hamlib start
+/// ([`super::super::rig_control_off`]). `NotConnected` itself still does not
+/// mute.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tx_hard_mute_reason(
     tx_policy: &std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -107,6 +118,7 @@ pub(crate) fn tx_hard_mute_reason(
     receive_gain: &std::sync::Arc<super::super::receive_overload::GainSafety>,
 
     data_mode: &pancetta_hamlib::DataModeReadiness,
+    rig_control_off: &super::super::rig_control_off::RigControlOffMute,
 ) -> Option<&'static str> {
     if restart_inhibit.load(Ordering::Acquire) != 0 {
         Some("rig control is restarting")
@@ -118,6 +130,8 @@ pub(crate) fn tx_hard_mute_reason(
         Some("rig is disconnected")
     } else if !audio_output_alive.load(Ordering::Acquire) {
         Some("audio output device is dead")
+    } else if rig_control_off.is_muted() {
+        Some("rig control is off")
     } else if has_undelivered_pending_hamlib_state(hamlib_pending_frequency, hamlib_pending_split) {
         Some("pending rig frequency/split state has not been delivered yet")
     } else if hamlib_command_in_flight.load(Ordering::Acquire) > 0 {
@@ -281,6 +295,7 @@ pub(crate) enum TxMuteCause {
     HamlibLoopNotReady,
     RigDisconnected,
     AudioOutputDead,
+    RigControlOff,
     RigStatePending,
     RigCommandInFlight,
     ReceiveGainUnconfirmed,
@@ -296,6 +311,7 @@ impl TxMuteCause {
             TxMuteCause::HamlibLoopNotReady => "Hamlib command loop is not yet ready",
             TxMuteCause::RigDisconnected => "rig is disconnected",
             TxMuteCause::AudioOutputDead => "audio output device is dead",
+            TxMuteCause::RigControlOff => "rig control is off",
             TxMuteCause::RigStatePending => {
                 "pending rig frequency/split state has not been delivered yet"
             }
@@ -332,6 +348,7 @@ pub(crate) fn tx_mute_causes(
     receive_gain: &std::sync::Arc<super::super::receive_overload::GainSafety>,
 
     data_mode: &pancetta_hamlib::DataModeReadiness,
+    rig_control_off: &super::super::rig_control_off::RigControlOffMute,
 ) -> Vec<TxMuteCause> {
     let mut causes = Vec::new();
     if restart_inhibit.load(Ordering::Acquire) != 0 {
@@ -347,6 +364,9 @@ pub(crate) fn tx_mute_causes(
     }
     if !audio_output_alive.load(Ordering::Acquire) {
         causes.push(TxMuteCause::AudioOutputDead);
+    }
+    if rig_control_off.is_muted() {
+        causes.push(TxMuteCause::RigControlOff);
     }
     if has_undelivered_pending_hamlib_state(hamlib_pending_frequency, hamlib_pending_split) {
         causes.push(TxMuteCause::RigStatePending);

@@ -49,6 +49,12 @@ async fn started_on(fake: &FakeLines) -> (ApplicationCoordinator, Arc<MockRig>, 
     let (mut c, scratch) = new_coordinator().await;
     let rig = mock_rig();
     c.test_mock_rig = Some(rig.clone());
+    // PAN-617: rig control is off in this config; transmit on the mock rig
+    // through the explicit test opt-in.
+    c.message_bus
+        .rig_control_off
+        .test_mock_rig_tx
+        .store(true, Ordering::Release);
     c.ptt_line = fake.line();
     c.test_ptt_line_device = Some(DEV.into());
     c.start_hamlib_component().await.unwrap();
