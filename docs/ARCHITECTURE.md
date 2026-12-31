@@ -176,6 +176,7 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `replay.rs` | Replay mode: listing recorded WAVs and feeding decode windows. |
 | `replay/` | Replay mode: listing recorded WAVs and feeding decode windows. |
 | `restart_budget.rs` | Reconnect/restart backoff and restart budgets. |
+| `rig_control_off.rs` | Fail-closed TX mute while rig control is off without a dev opt-in (PAN-617). |
 | `service_notify.rs` | systemd READY/WATCHDOG/STOPPING notifications driven by completed health passes (PAN-335). |
 | `session_state.rs` | Session choices (TX-frequency mode, effort preset) restored at startup (PAN-270). |
 | `session_state/` | Session choices (TX-frequency mode, effort preset) restored at startup (PAN-270). |

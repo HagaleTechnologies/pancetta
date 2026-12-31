@@ -1985,4 +1985,5 @@ So does a single-frame Step 8 supersede that ends `NotViable`: its superseder is
 own next slot, by which time the tail has drained, but a key-down that slips in first (for
 example after that superseder is refused before PTT) could still carry it.
 A flush that times out the 20 ms `queue_output` handshake stays pending and can clear a later
-frame's audio (PAN-135's limit). Decode-only mode playing TX audio is PAN-617.
+frame's audio (PAN-135's limit). Decode-only mode no longer plays TX audio: with rig control
+off, the `RigControlOff` mute (I18) refuses the frame before PTT, so no audio is queued (PAN-617).
