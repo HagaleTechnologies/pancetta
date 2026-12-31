@@ -2,7 +2,7 @@
 //!
 //! `reqwest::Error` prints its request URL in both `Display` and `Debug`.
 //! Some pancetta-dx requests carry an account credential or session key in
-//! the query string (QRZ XML, LoTW report download), so network errors are
+//! the query string (QRZ XML), so network errors are
 //! stored without their URL. The field is private to this module, so the
 //! only way to build a [`NetworkError`] is `From<reqwest::Error>`, which
 //! drops the URL first.

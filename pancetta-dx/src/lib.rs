@@ -27,14 +27,6 @@
 //!   requires a TQSL digital signature). Credentials stay local and are never
 //!   logged.
 //!
-//! ## Scaffolding
-//!
-//! - [`lotw`] — ARRL LoTW *web-scrape* client (login + bulk ADIF upload + QSL
-//!   download) wired but with no coordinator caller. The per-QSO signed-upload
-//!   path lives in [`qso_upload`] instead (it shells out to `tqsl`). This
-//!   module remains for future bulk-confirmation download and is covered by the
-//!   HTTPS scheme guard tests.
-//!
 //! ## What used to live here
 //!
 //! Several modules were deleted in 2026-04 because cqdx.io now serves
@@ -54,7 +46,6 @@
 
 mod body;
 pub mod cluster;
-pub mod lotw;
 pub mod lotw_activity;
 mod network_error;
 pub mod pskreporter;
