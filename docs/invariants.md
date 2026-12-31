@@ -59,25 +59,35 @@ A TX-worker frame, bundle or tune whose PTT-on `send_ptt_command` returns `Dropp
 
 A TX-worker frame or bundle whose audio played while Hamlib's route is registered, but whose `TxDriveAttempt` the Hamlib command loop never confirmed (its `set_ptt(On)` did not return `Ok`), settles every frame as not sent through `report_unconfirmed_frame` or `report_unconfirmed_bundle` and raises one `tx.ptt` warning. Its PTT-off still goes through Step 9's `PttGuard::release` (PAN-643).
 
+Under the audio route (`PttRoute::AudioOnly`, `rig.ptt.method = "vox"`, PAN-618) there is no hardware key-down to drop: the Hamlib rig is an audio-keyed adapter whose `set_ptt(On)` is a logical TX reservation acknowledged locally, never sent to rigctld or the mock rig. A reservation can still fail (the bus channel, a data mode that is not ready, a retained serial line not yet confirmed low), and a `Dropped` reservation or a waveform that never played still never settles as sent.
+
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)
 
 Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede, a host-suspend abort) goes through `PttGuard::release` (the last three named sites since PAN-642/PAN-644); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
+
+Under the audio route (PAN-618) the guard still releases the internal reservation through `PttGuard::release`; there is no rig unkey to confirm. The stand-down is the audio itself: the worker aborts the play and flushes the output ring, and the callback services that flush before it reads another sample.
 
 <a id="i13"></a>
 ### I13. Shutdown unkey drain (PAN-277)
 
 Shutdown unkeys through the Hamlib loop (PAN-277): the shutdown flag starts an unkey-only drain. It discards key-downs and other commands without CAT I/O, and exits when empty after `hamlib_drain_stop`, with a 30 s ceiling otherwise. Shutdown queues PTT-off, stops the TX worker and settles its fallback before setting the drain stop. Hamlib gets a 10 s join budget; the independent direct rigctld unkey runs concurrently with a 6 s budget and 3000 ms command timeout.
 
+The direct rigctld unkey is for hardware routes only: under the audio route (PAN-618), once the installed Hamlib generation keys on audio, shutdown sends no `T 0` and relies on the drain and the audio flush. Before any generation is installed, or while a previous hardware generation (or its retained serial line) is still in place, the direct unkey and that cleanup stay.
+
 <a id="i14"></a>
 ### I14. PTT watchdog clears on acknowledged unkey (PAN-272)
 
 The Hamlib command loop clears the PTT watchdog tracker only after the rig acknowledges a PTT-off. A failed unkey keeps the original key-down time, latches `ptt_off_unconfirmed`, and makes the watchdog retry every tick; a later key-down starts a fresh timer (PAN-272). The command loop's acknowledged PTT-off and the watchdog's acknowledged forced-off clear bit 1 of `gain_tx_gate`, and only that bit, unless an admitted key-down has not yet been taken by the command loop (`GainSafety::key_down_pending`) or one is still mid-enqueue (PAN-651). The watchdog also skips the clear when a key-down was enqueued while its PTT-off was in flight, or when it belongs to an older Hamlib generation (PAN-634, PAN-635). The checks run inside the clear's compare-and-swap; the bit is re-set at once only for an enqueue that runs start to finish inside the swap.
 
+The watchdog and the `ptt_off_unconfirmed` latch guard hardware keying, including an old serial line retained across a switch to VOX. Under the audio route (PAN-618) the adapter acknowledges the reservation release locally, so no rig unkey acknowledgement is needed, and `get_ptt` reports the reservation, not RF.
+
 <a id="i15"></a>
 ### I15. PTT method (PAN-357, PAN-476, PAN-540, PAN-542)
 
 PTT method (PAN-357, PAN-476): `ptt_line::ptt_route` is the only mapping from `rig.ptt` to a keying path. While `rig.interface.enabled` is true, validation refuses every `rig.ptt.method` with no keying path, and `ptt_route` returns `Refused` for any setting that check rejects, even when validation was skipped. Under `serial_rts` on a separate port, the Hamlib component's rig is `ptt_line::LineKeyedRig`, which keys only the RTS line of `rig.ptt.device` (never CAT `T 1`), reports On from `get_ptt` while the line may be asserted, and forwards every other `RigControl` method. Under `cm108`, `serial_dtr`, and `serial_rts` whose device is or resolves to the CAT port, the rig is a plain `RigctldClient` and the managed rigctld is spawned with `-P CM108|DTR|RTS -p <device>` (the CAT port string when shared); the client allows a key-down only on a connection for which the coordinator's authority answered, after that socket opened, that the managed child checked at start for endpoint and PTT arguments is still running; every redial asks again (PAN-540), and every connection can send `T 0`. The coordinator's single `PttLine` is opened once, and shutdown lowers and latches it alongside the drain. A Hamlib start validates the CAT path before reconciling `PttLine`. While release of an old line is unconfirmed, it skips the managed spawn only when `ptt_line::rigctld_opens_device` matches that line's device to rigctld's `-r` or `-p` (same string or same canonical path), and the first health tick after that line is confirmed low, with PTT off, retries the start once through the reconnect path (PAN-542). Otherwise the spawn goes ahead, and `LineKeyedRig` refuses key-downs until the old line is confirmed low.
+
+`rig.ptt.method = "vox"` resolves to `PttRoute::AudioOnly` whether or not rig control is enabled (PAN-618). The Hamlib component wraps its rig (rigctld or the mock rig) in an audio-keyed adapter that answers `set_ptt` locally and forwards every other `RigControl` method, and a VOX `RigctldClient` verifies PTT is off on connect instead of sending `T 0`. A retained old RTS line still refuses key-downs until it is confirmed low, then hands over to the adapter. `with_ptt_refusal` is never used for VOX, since it would mark aired frames unconfirmed under I11.
 
 <a id="i16"></a>
 ### I16. Relocation epoch recheck (PAN-145)
@@ -94,10 +104,14 @@ The TX worker never sends into its own `Ft8Transmitter` bus channel: messages it
 
 The TX hard mute (`tx_hard_mute_reason`) also refuses while the rig CAT link is `PollingFailed` or the audio output has stopped calling back (PAN-115). Both clear on their own when the link/device recovers, and the Hamlib poll loop must keep redialling rigctld while disconnected. It also refuses whenever rig control is off with no developer opt-in (`PANCETTA_MOCK_RIG=1`, `--test-tx`): the `RigControlOff` cause ("rig control is off"), read from a `RigControlOffMute` flag that is fail-closed from construction and re-derived at every Hamlib start, so a decode-only station never plays transmit audio into a VOX-keyed interface (PAN-617). Test fixtures that need mock-rig TX set the test-only `test_mock_rig_tx` seam, never the production default.
 
+An explicit `rig.ptt.method = "vox"` is the operator's opt-in to transmit with rig control off and is exempt from the `RigControlOff` cause (PAN-618), except under `--replay`. A CAT-off station with any other method still mutes. Every other cause, including CAT health while CAT is enabled, audio health, TX policy, the band plan and remote authority, still applies.
+
 <a id="i19"></a>
 ### I19. Band-plan gate (PAN-118, PAN-206)
 
 Band-plan gate (PAN-118): every PTT-on path — single TX, bundle item, tune, manual PTT, any origin — also refuses, before PTT, when the absolute TX RF (effective split-aware dial + audio offset) falls outside the configured band plan (`edge_warnings` is the master switch; skipped while the dial is the unknown-0 sentinel); bundles drop only the offending items wherever items are still separable, and hold the whole bundle once the waveform is summed. The split input is reconciled from rigs that support readback every poll interval (PAN-206), so front-panel or third-party-CAT split cannot bypass the gate after reconciliation.
+
+The audio route keeps this gate (PAN-618): with CAT off the effective dial is the one the operator entered with Shift+F, published by the mock rig, and a VOX frame whose dial plus audio offset is out of band is refused before playback.
 
 <a id="i20"></a>
 ### I20. SWR protection (PAN-251)

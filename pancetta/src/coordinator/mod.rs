@@ -1028,6 +1028,12 @@ pub struct ApplicationCoordinator {
     /// about the radio, so teardown only clears `ptt_off_unconfirmed` when
     /// this is set.
     pub(crate) rig_handle_is_real: bool,
+    /// PAN-618: whether the installed Hamlib generation keys on audio only
+    /// (I15 route `AudioOnly`, with no retained RTS line): `None` before any
+    /// generation installed a rig. Shutdown's direct rigctld `T 0` is skipped
+    /// only while this is `Some(true)`, so a previous hardware route (or no
+    /// route yet) keeps its independent unkey.
+    pub(crate) installed_audio_keyed: Option<bool>,
     pub(crate) hamlib_children: Option<hamlib::HamlibChildren>,
     pub(crate) hamlib_orphans: Vec<tokio::task::AbortHandle>,
     /// PAN-19 round-5 (Codex P1): the LATEST `SetFrequency`/`SetSplit`
@@ -2386,6 +2392,8 @@ impl ApplicationCoordinator {
                 config.rig.interface.enabled,
                 mock_requested,
                 test_tx.as_deref(),
+                // PAN-618: explicit VOX keys on audio with a hand-set dial.
+                rig_control_off::vox_opt_in(&config.rig, replay_path.is_some()),
             ));
 
         // Cache the display-feed-wanted flag before `config` is moved into the
@@ -2790,6 +2798,7 @@ impl ApplicationCoordinator {
             #[cfg(test)]
             test_managed_rigctld_after_failed_probe: None,
             rig_handle_is_real: false,
+            installed_audio_keyed: None,
             hamlib_children: None,
             hamlib_orphans: Vec::new(),
             hamlib_pending_frequency: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -4812,6 +4821,31 @@ mod tests {
     /// The LIVE half is what makes this non-vacuous: with the same
     /// `[rig.interface].enabled = true` config and no `--replay`, the gate
     /// still opens, so the safety net for normal operation is unchanged.
+    /// PAN-618 (AC13): an installed audio-keyed (VOX) generation never keys
+    /// the rig, so shutdown's direct rigctld `T 0` is skipped; with no
+    /// generation installed, or a previous hardware one, it stays.
+    #[tokio::test]
+    async fn vox_station_skips_shutdown_direct_rigctld_ptt_off() {
+        let mut config = Config::default();
+        config.rig.interface.enabled = true;
+        config.rig.ptt.method = pancetta_config::rig::PttMethod::Vox;
+        let mut vox = build_coordinator_with_config_and_replay(config, None).await;
+        assert!(
+            vox.wants_direct_rigctld_ptt_off().await,
+            "no Hamlib generation installed yet: the direct T 0 safety net stays"
+        );
+        vox.installed_audio_keyed = Some(true);
+        assert!(
+            !vox.wants_direct_rigctld_ptt_off().await,
+            "an installed VOX generation never keyed the rig: no direct T 0"
+        );
+        vox.installed_audio_keyed = Some(false);
+        assert!(
+            vox.wants_direct_rigctld_ptt_off().await,
+            "a hardware generation still installed keeps its direct unkey"
+        );
+    }
+
     #[tokio::test]
     async fn replay_mode_suppresses_shutdown_direct_rigctld_ptt_off() {
         let mut config = Config::default();

@@ -476,6 +476,16 @@ fault applies. `pancetta doctor` explains the decode-only mute and names both de
 `--no-audio`, `--wav` and `--replay` get no exemption. They have no real output device, and exempting
 them would also exempt every test fixture. VOX as a supported keying method is a separate ticket (PAN-618).
 
+**Amended by PAN-618 (2026-12-31): an explicit `rig.ptt.method = "vox"` is the third opt-in.** The
+rig-off mute is now derived from the resolved PTT route as well: when `ptt_line::ptt_route` returns
+`PttRoute::AudioOnly`, construction and every Hamlib start configure the mute open, so an operator who
+chose VOX transmits with CAT off. `--replay` stays muted even with the method set. A CAT-off station
+with any other method, including the default `none`, still mutes. The other gates (CAT health while CAT
+is enabled, audio health, TX policy, the band plan and remote authority) are unchanged. With CAT off
+the operator enters the dial with Shift+F; the mock rig publishes it, so the band-plan gate (I19) checks
+the hand-entered dial plus the audio offset. `pancetta doctor` passes the rig row for a CAT-off VOX
+profile with `keys on audio (VOX); dial set by hand` and no rigctld probe.
+
 The Hamlib poll loop now redials rigctld while the client reports Disconnected (2 s, doubling to a
 30 s cap). This is required, not a convenience. `RigctldClient::get_status()` only reads a cached
 flag, and before PAN-115 the only thing that redialled a dropped socket was the TX worker's own
@@ -1735,6 +1745,7 @@ support. The separate `pancetta_ft8::transmit::PttMethod` enum is not fed by thi
 Removing the unused variants, or wiring Serial/Vox/hardware PTT into the runtime path, is separate
 work that needs hardware validation. Existing config values, picker choices and runtime behavior
 stay as they are. Nothing here was checked against a physical rig or on the air.
+(Serial and CM108 landed in PAN-357 and PAN-476; VOX landed in PAN-618, below.)
 
 Superseded for runtime keying by PAN-357 below.
 
@@ -1918,6 +1929,41 @@ argv and the refusal decision, and `managed_rigctld_ptt_tests.rs` runs the real 
 against a stand-in `rigctld` script on `PATH` and a fake daemon.
 `pancetta-hamlib/src/rigctld/tests/ptt_refusal_tests.rs` covers the client refusal. The DTR open pulse is hardware-only, and no automated test covers it.
 Hardware qualification is pending.
+
+## VOX keys on the TX audio (PAN-618, 2026-12-31)
+
+`rig.ptt.method = "vox"` was a parsed value that validation refused while rig control was on, and that
+the PAN-617 mute silenced while it was off, so an audio-keyed interface could not transmit on purpose.
+Now `ptt_line::ptt_route` returns `PttRoute::AudioOnly` for VOX in both CAT states, before the rig-off
+fallback, and validation accepts it with no `rig.ptt.device`.
+
+The Hamlib start wraps its rig (the `RigctldClient`, or the mock rig with CAT off) in an audio-keyed
+adapter that follows `LineKeyedRig`'s delegation. `set_ptt` On and Off are a logical TX reservation and
+its release, acknowledged locally and never sent to the wrapped rig, so no `T 1` or `T 0` reaches
+rigctld. Frequency, split, mode, meters and the connection generation forward unchanged. The bus
+request and `PttGuard` still serialize admission, keep gain changes and retunes out of TX, and settle
+releases, so I11, I12 and I14 keep their machinery; the audio flush is the stand-down. The adapter is
+not built from `with_ptt_refusal`, which would mark every aired frame unconfirmed under I11 (PAN-643).
+
+Two other paths could write `T 0`. A VOX `RigctldClient` replaces its forced connect-time unkey with a
+read-only check that PTT is off, and fails closed if the rig reports On. Shutdown skips its direct
+rigctld unkey once a VOX Hamlib generation is installed; with none installed, or a previous
+hardware generation still in place, the direct unkey stays as the safety net. With CAT off the
+adapter also reports no SWR metering, so I20 warns instead of trusting the mock's simulated SWR. A serial RTS line retained from the previous settings keeps its wrapper and its
+cleanup: it refuses new TX until the line is confirmed low, then hands over to the adapter.
+
+Halt. Shift+Q disables TX, the worker aborts the play and queues an audio flush, and the output
+callback services a pending flush before it reads samples. So playback stops on the next callback
+after the flush reaches the ring (PAN-642), bounded by the worker's 50 ms abort poll. The plan's
+station-wide halt generation, checked in the callback itself so silence does not wait on the worker,
+was not built in this change and remains follow-up work. The radio's VOX hang time is outside any bound
+Pancetta can give.
+
+Operator surfaces: the setup wizard offers `VOX (the interface keys on audio)` as choice 6 with no
+device prompt, the TUI Rig Config picker gains `VOX` after CM108, the idle `p` key refuses with
+`Can't key PTT — this interface keys on audio (VOX)`, and `test-rig --ptt` reports
+`PTT test: skipped (the interface keys on audio)` after the link and frequency steps. Experimental: no
+VOX interface has been tested. VOX hang time, gain and threshold, and audio level are out of scope.
 
 ## Shutdown unkeys through the Hamlib loop (PAN-277, 2026-11-10)
 

@@ -161,13 +161,19 @@ pub enum PttRoute {
     Line(String),
     /// Managed rigctld keys the line; spawn it with these arguments.
     Rigctld(RigctldPtt),
+    /// PAN-618: the interface keys on the transmit audio itself (VOX).
+    /// Nothing is keyed: a key-down is a logical TX reservation acknowledged
+    /// by [`AudioKeyedRig`], never a `T 1` to rigctld or a line write, and the
+    /// audio flush is the stand-down. CAT, when enabled, still sets the dial.
+    AudioOnly,
     /// These settings cannot key the rig; the sentence says why.
     Refused(String),
 }
 
-/// PAN-476: the one mapping from `rig.ptt` to a keying path. While
-/// `rig_enabled` is false every method routes to [`PttRoute::Cat`] (the mock
-/// rig keys nothing). Otherwise a setting [`PttConfig::refusal`] rejects is
+/// PAN-476: the one mapping from `rig.ptt` to a keying path. PAN-618:
+/// `vox` is [`PttRoute::AudioOnly`] whether or not CAT is enabled, checked
+/// before anything else. While `rig_enabled` is false every other method
+/// routes to [`PttRoute::Cat`] (the mock rig keys nothing). Otherwise a setting [`PttConfig::refusal`] rejects is
 /// [`PttRoute::Refused`] even when the caller skipped validation; `none` and
 /// `cat` are `Cat`; `serial_rts` on a separate port is `Line`; and
 /// `serial_rts` on (or linked to) the CAT port, `serial_dtr` and `cm108` are
@@ -176,6 +182,9 @@ pub enum PttRoute {
 ///
 /// [`PttConfig::refusal`]: pancetta_config::rig::PttConfig::refusal
 pub fn ptt_route(rig: &RigConfig, rig_enabled: bool) -> PttRoute {
+    if rig.ptt.method == PttMethod::Vox {
+        return PttRoute::AudioOnly;
+    }
     if !rig_enabled {
         return PttRoute::Cat;
     }
@@ -842,6 +851,286 @@ impl RigControl for LineKeyedRig {
     }
 
     async fn tx_meter_levels(&self) -> Result<TxMeterLevels> {
+        self.inner.tx_meter_levels().await
+    }
+
+    async fn set_memory_channel(&self, vfo: Vfo, channel: i32) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_memory_channel(vfo, channel).await
+    }
+
+    async fn get_memory_channel(&self, vfo: Vfo) -> Result<i32> {
+        self.inner.get_memory_channel(vfo).await
+    }
+
+    async fn set_scan(&self, vfo: Vfo, enable: bool) -> Result<()> {
+        self.inner.set_scan(vfo, enable).await
+    }
+
+    async fn get_info(&self) -> Result<String> {
+        self.inner.get_info().await
+    }
+
+    async fn set_split(&self, enabled: bool, tx_vfo: Vfo) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_split(enabled, tx_vfo).await
+    }
+
+    async fn get_split(&self) -> Result<(bool, Vfo)> {
+        self.inner.get_split().await
+    }
+
+    async fn get_split_freq(&self) -> Result<u64> {
+        self.inner.get_split_freq().await
+    }
+
+    async fn set_split_freq(&self, tx_freq: u64) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_split_freq(tx_freq).await
+    }
+}
+
+/// PAN-618: a rig whose interface keys on the transmit audio itself (VOX,
+/// [`PttRoute::AudioOnly`]). `set_ptt` never reaches the inner rig: a
+/// key-down is a logical TX reservation and an unkey its release, both
+/// acknowledged here, so the TX worker's `PttGuard`, the Hamlib command loop
+/// and the watchdog keep serializing admission and settling releases without
+/// a `T 1`/`T 0` to rigctld or a call into the mock rig. `get_ptt` reports
+/// the reservation. Every other method forwards to the inner rig unchanged,
+/// so CAT (when enabled) still sets and reads the dial, split and mode.
+///
+/// This is not `RigctldClient::with_ptt_refusal`: a refusal would mark every
+/// frame unconfirmed under I11, while here the reservation is the whole
+/// key-down and the audio flush is the stand-down.
+pub(crate) struct AudioKeyedRig {
+    inner: Arc<dyn RigControl + Send + Sync>,
+    reserved: AtomicBool,
+    /// Bumped by every release, so a reservation still waiting on
+    /// `key_gate` when a release lands never stores `reserved` after it.
+    release_epoch: std::sync::atomic::AtomicU64,
+    /// The inner rig is the rig-off mock, whose meters are simulated: report
+    /// no SWR metering (I20 warns, never blocks) instead of its fake reading.
+    no_rig_meters: bool,
+    data_mode: Option<DataModeReadiness>,
+    /// Serializes a reservation with the data-mode CAT mutations below, as
+    /// [`LineKeyedRig`] does for its line.
+    key_gate: tokio::sync::Mutex<()>,
+}
+
+impl AudioKeyedRig {
+    pub(crate) fn new(inner: Arc<dyn RigControl + Send + Sync>) -> Self {
+        Self {
+            inner,
+            reserved: AtomicBool::new(false),
+            release_epoch: std::sync::atomic::AtomicU64::new(0),
+            no_rig_meters: false,
+            data_mode: None,
+            key_gate: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Rig control is off: the inner rig is the mock, so SWR protection
+    /// must not trust its simulated SWR.
+    pub(crate) fn without_rig_meters(mut self) -> Self {
+        self.no_rig_meters = true;
+        self
+    }
+
+    /// The rig's data mode is managed (`rig.data_mode` is set): refuse a
+    /// reservation while the data mode is not ready, and refuse data-mode CAT
+    /// mutations while TX is reserved, as the inner `RigctldClient` would if
+    /// it saw the key-down.
+    pub(crate) fn with_data_mode(mut self, readiness: DataModeReadiness) -> Self {
+        self.data_mode = Some(readiness);
+        self
+    }
+
+    fn is_reserved(&self) -> bool {
+        self.reserved.load(Ordering::Acquire)
+    }
+
+    async fn unkeyed_mutation(&self) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>> {
+        if self.data_mode.is_none() {
+            return Ok(None);
+        }
+        let gate = self.key_gate.lock().await;
+        if self.is_reserved() {
+            return Err(anyhow!("Cannot change rig data mode while keyed"));
+        }
+        Ok(Some(gate))
+    }
+}
+
+// Keep in step with `pancetta-hamlib/src/rig.rs` (`trait RigControl`), as
+// `LineKeyedRig` does: every method forwards explicitly except `set_ptt` and
+// `get_ptt`.
+#[async_trait]
+impl RigControl for AudioKeyedRig {
+    async fn receive_gain_capabilities(&self) -> Result<ReceiveGainCapabilities> {
+        self.inner.receive_gain_capabilities().await
+    }
+
+    async fn get_receive_gain(&self) -> Result<ReceiveGain> {
+        self.inner.get_receive_gain().await
+    }
+
+    async fn set_receive_gain(
+        &self,
+        gain: ReceiveGain,
+        deadline: tokio::time::Instant,
+    ) -> Result<()> {
+        self.inner.set_receive_gain(gain, deadline).await
+    }
+
+    async fn connect(&self) -> Result<()> {
+        if self.data_mode.is_none() {
+            return self.inner.connect().await;
+        }
+        // A (re)connect prepares the data mode (mode and VFO writes): never
+        // while the interface may be keyed by transmit audio.
+        let _gate = self.key_gate.lock().await;
+        if self.is_reserved() {
+            return Err(anyhow!(
+                "Cannot prepare rig data mode while keyed; reconnecting after the transmission"
+            ));
+        }
+        self.inner.connect().await
+    }
+
+    async fn disconnect(&self) -> Result<()> {
+        self.inner.disconnect().await
+    }
+
+    async fn get_status(&self) -> Result<RigStatus> {
+        let mut status = self.inner.get_status().await?;
+        status.ptt = Some(if self.is_reserved() {
+            PttState::On
+        } else {
+            PttState::Off
+        });
+        Ok(status)
+    }
+
+    async fn set_frequency(&self, vfo: Vfo, freq: u64) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_frequency(vfo, freq).await
+    }
+
+    async fn set_frequency_once(&self, vfo: Vfo, freq: u64) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_frequency_once(vfo, freq).await
+    }
+
+    async fn get_frequency(&self, vfo: Vfo) -> Result<u64> {
+        self.inner.get_frequency(vfo).await
+    }
+
+    async fn set_mode(&self, vfo: Vfo, mode: Mode, width: Option<i32>) -> Result<()> {
+        self.inner.set_mode(vfo, mode, width).await
+    }
+
+    async fn get_mode(&self, vfo: Vfo) -> Result<(Mode, i32)> {
+        self.inner.get_mode(vfo).await
+    }
+
+    async fn set_vfo(&self, vfo: Vfo) -> Result<()> {
+        let _gate = self.unkeyed_mutation().await?;
+        self.inner.set_vfo(vfo).await
+    }
+
+    async fn get_vfo(&self) -> Result<Vfo> {
+        self.inner.get_vfo().await
+    }
+
+    async fn set_ptt(&self, _vfo: Vfo, ptt: PttState) -> Result<()> {
+        if ptt == PttState::Off {
+            // A release never waits for the gate and never reaches the rig.
+            self.release_epoch.fetch_add(1, Ordering::AcqRel);
+            self.reserved.store(false, Ordering::Release);
+            return Ok(());
+        }
+        let epoch = self.release_epoch.load(Ordering::Acquire);
+        let _gate = self.key_gate.lock().await;
+        if self.data_mode.as_ref().is_some_and(|mode| !mode.is_ready()) {
+            return Err(anyhow!("rig data mode is not ready"));
+        }
+        if self.release_epoch.load(Ordering::Acquire) != epoch {
+            // A release landed while this reservation waited for the gate.
+            return Err(anyhow!("TX was released before the key-down was reserved"));
+        }
+        self.reserved.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn get_ptt(&self, _vfo: Vfo) -> Result<PttState> {
+        Ok(if self.is_reserved() {
+            PttState::On
+        } else {
+            PttState::Off
+        })
+    }
+
+    fn connection_generation(&self) -> u64 {
+        self.inner.connection_generation()
+    }
+
+    async fn get_attenuator(&self) -> Result<i32> {
+        self.inner.get_attenuator().await
+    }
+
+    async fn set_attenuator(&self, db: i32) -> Result<()> {
+        self.inner.set_attenuator(db).await
+    }
+
+    async fn supported_attenuator_steps(&self) -> Result<Vec<i32>> {
+        self.inner.supported_attenuator_steps().await
+    }
+
+    async fn set_power_level(&self, level: f32) -> Result<()> {
+        self.inner.set_power_level(level).await
+    }
+
+    async fn get_power_level(&self) -> Result<f32> {
+        self.inner.get_power_level().await
+    }
+
+    async fn set_preamp(&self, preamp_db: i32) -> Result<()> {
+        self.inner.set_preamp(preamp_db).await
+    }
+
+    async fn get_preamp(&self) -> Result<i32> {
+        self.inner.get_preamp().await
+    }
+
+    async fn get_s_meter(&self) -> Result<i32> {
+        self.inner.get_s_meter().await
+    }
+
+    async fn get_swr(&self) -> Result<f32> {
+        if self.no_rig_meters {
+            return Err(anyhow!("no SWR reading: rig control is off"));
+        }
+        self.inner.get_swr().await
+    }
+
+    async fn reports_swr(&self) -> Result<bool> {
+        if self.no_rig_meters {
+            return Ok(false);
+        }
+        self.inner.reports_swr().await
+    }
+
+    async fn get_tx_meter(&self, meter: TxMeter) -> Result<f32> {
+        if self.no_rig_meters {
+            return Err(anyhow!("no TX meter reading: rig control is off"));
+        }
+        self.inner.get_tx_meter(meter).await
+    }
+
+    async fn tx_meter_levels(&self) -> Result<TxMeterLevels> {
+        if self.no_rig_meters {
+            return Err(anyhow!("no TX meter reading: rig control is off"));
+        }
         self.inner.tx_meter_levels().await
     }
 

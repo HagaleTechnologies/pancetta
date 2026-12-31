@@ -1485,3 +1485,113 @@ async fn rigctld_death_recovery_stops_after_the_restart_budget_is_exhausted() {
     assert!(error_diagnostics(&tui).is_empty(), "failure reported once");
     c.shutdown().await.unwrap();
 }
+
+/// PAN-618 (AC4, AC13): a VOX station with CAT on uses rigctld for the dial
+/// only. Startup, a due frame, manual PTT, a Hamlib restart (reconnect) and
+/// shutdown (including its direct rigctld unkey path) send neither `T 1` nor
+/// `T 0`, while frequency reads still reach the daemon and the frame's audio
+/// is enqueued and settles as sent.
+#[tokio::test]
+async fn vox_cat_tunes_and_plays_without_ptt_writes() {
+    if ran_in_child("vox_cat_tunes_and_plays_without_ptt_writes") {
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let stand_in = StandIn::install();
+    let fake = FakeRigctld::listening_now(stand_in.port);
+    let mut c = new_coordinator(config_with(PttMethod::Vox, None), scratch.path()).await;
+    let (_tui_tx, tui) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Tui)
+        .await
+        .unwrap();
+    let (_autonomous_tx, autonomous) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Autonomous)
+        .await
+        .unwrap();
+    let (_audio_tx, audio) = c
+        .message_bus
+        .get_or_create_channel(ComponentId::Audio)
+        .await
+        .unwrap();
+    c.message_bus
+        .get_or_create_channel(ComponentId::Qso)
+        .await
+        .unwrap();
+    start_hamlib(&mut c).await;
+    assert!(
+        stand_in.spawns().is_empty(),
+        "an existing rigctld is reused"
+    );
+    assert!(
+        fake.commands.lock().unwrap().iter().any(|c| c == "f"),
+        "CAT still reads the dial: {:?}",
+        fake.commands.lock().unwrap()
+    );
+    assert_eq!(c.installed_audio_keyed, Some(true));
+
+    c.start_transmitter_component().await.unwrap();
+    wait_until_tx_unmuted(&c).await;
+    c.message_bus
+        .send_message(ComponentMessage::new(
+            ComponentId::Autonomous,
+            ComponentId::Ft8Transmitter,
+            MessageType::TransmitRequest {
+                attempt_id: None,
+                message_text: "CQ N0CALL FN20".into(),
+                frequency_offset: 1500.0,
+                qso_id: None,
+                tx_parity: None,
+                origin: TxOrigin::Local,
+                remote_client_key_id: None,
+            },
+            Instant::now(),
+        ))
+        .await
+        .unwrap();
+    let mut audio_msgs = 0;
+    let mut completion = None;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while completion.is_none() && Instant::now() < deadline {
+        while let Ok(msg) = audio.try_recv() {
+            if matches!(msg.message_type, MessageType::AudioOutput { .. }) {
+                audio_msgs += 1;
+            }
+        }
+        while let Ok(msg) = autonomous.try_recv() {
+            if let MessageType::TransmitComplete { success, .. } = msg.message_type {
+                completion = Some(success);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(completion, Some(true), "the frame settles as sent");
+    assert!(audio_msgs >= 1, "the frame's audio was enqueued");
+    assert!(
+        fake.ptt_commands().is_empty(),
+        "no PTT write for the frame: {:?}",
+        fake.ptt_commands()
+    );
+
+    // Manual PTT and a Hamlib restart (a fresh rigctld connection).
+    manual_ptt(&c, true);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    manual_ptt(&c, false);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.teardown_hamlib().await;
+    start_hamlib(&mut c).await;
+    assert_no_ptt_error(&rig_errors(&tui));
+    assert!(
+        fake.ptt_commands().is_empty(),
+        "no PTT write across manual PTT and reconnect: {:?}",
+        fake.ptt_commands()
+    );
+
+    c.shutdown().await.unwrap();
+    assert!(
+        fake.ptt_commands().is_empty(),
+        "shutdown sends no T 0 to a VOX rig: {:?}",
+        fake.ptt_commands()
+    );
+}

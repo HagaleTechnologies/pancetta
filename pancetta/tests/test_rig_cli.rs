@@ -249,7 +249,7 @@ fn bad_frequency_fails() {
 }
 #[test]
 fn unsupported_ptt_fails() {
-    for method in ["none", "vox", "serial"] {
+    for method in ["none", "serial"] {
         let log = run(
             Daemon::start("14074000", "0\nVFOA", "", "", ""),
             method,
@@ -260,6 +260,29 @@ fn unsupported_ptt_fails() {
         );
         assert!(!log.iter().any(|(c, _)| c.starts_with("T ")));
     }
+}
+/// PAN-618 AC12: on a CAT VOX profile `--ptt` checks the link and the
+/// frequency, then reports the audio-keying skip and exits 0 without any
+/// PTT write (and without the pulse's band-plan reads).
+#[test]
+fn vox_ptt_test_reports_audio_keying_without_pulsing() {
+    let d = Daemon::start("14074000", "0\nVFOA", "", "", "");
+    let (_dir, mut cmd) = command(d.port, true, "vox", "", true);
+    let out = cmd.output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let all = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    let freq = stdout
+        .find("[2/3] Reading frequency... OK (14074000 Hz)")
+        .unwrap_or_else(|| panic!("{all}"));
+    let skip = stdout
+        .find("[3/3] PTT test: skipped (the interface keys on audio)\n")
+        .unwrap_or_else(|| panic!("{all}"));
+    assert!(freq < skip, "{all}");
+    assert!(stdout.ends_with("Rig test complete.\n"), "{all}");
+    let log = d.finish();
+    assert!(!log.iter().any(|(c, _)| c.starts_with("T ")), "{log:?}");
+    assert!(log.iter().all(|(c, _)| c == "f"), "{log:?}");
 }
 #[test]
 fn link_only_uses_rigctld_without_serial_or_ptt() {

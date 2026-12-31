@@ -323,14 +323,13 @@ impl DoctorReport {
             })
         {
             Verdict::NotReady
-        } else if ctx
-            .config
-            .as_ref()
-            .is_some_and(|cfg| cfg.station.callsign == "N0CALL" || !cfg.rig.interface.enabled)
-            || results.iter().any(|(check, outcome)| {
-                check.role == CheckRole::Transmit && outcome.status != CheckStatus::Pass
-            })
-        {
+        } else if ctx.config.as_ref().is_some_and(|cfg| {
+            // PAN-618: an explicit VOX profile keys on audio, so rig
+            // control off is not decode-only for it.
+            cfg.station.callsign == "N0CALL" || (!cfg.rig.interface.enabled && !keys_on_audio(cfg))
+        }) || results.iter().any(|(check, outcome)| {
+            check.role == CheckRole::Transmit && outcome.status != CheckStatus::Pass
+        }) {
             Verdict::DecodeOnly
         } else {
             Verdict::OnAirReady
@@ -822,6 +821,17 @@ fn rigctld_listening(host: &str, port: u16) -> Option<bool> {
 const RIG_OFF_DETAIL: &str = "rig control off — decode-only: no PTT and no transmit audio \
      (dev opt-ins PANCETTA_MOCK_RIG=1 and --test-tx still transmit)";
 
+/// PAN-618: the rig check's detail for a rig-off VOX config. The interface
+/// keys on audio and the operator sets the dial by hand.
+pub(crate) const RIG_OFF_VOX_DETAIL: &str = "keys on audio (VOX); dial set by hand";
+
+/// PAN-618: the station keys its interface on transmit audio
+/// (`rig.ptt.method = "vox"`), the explicit opt-in that lets a rig-off
+/// station transmit.
+fn keys_on_audio(cfg: &Config) -> bool {
+    matches!(cfg.rig.ptt.method, pancetta_config::rig::PttMethod::Vox)
+}
+
 fn rigctld_outcome(
     ctx: &DoctorCtx,
     on_path: impl FnOnce() -> bool,
@@ -830,6 +840,15 @@ fn rigctld_outcome(
     let Some(cfg) = &ctx.config else {
         return not_configured();
     };
+    if !cfg.rig.interface.enabled && keys_on_audio(cfg) {
+        // PAN-618: no CAT to probe; the interface keys on audio and the
+        // operator enters the dial. Neither probe runs.
+        return CheckOutcome {
+            status: CheckStatus::Pass,
+            detail: RIG_OFF_VOX_DETAIL.to_string(),
+            fix: None,
+        };
+    }
     if !cfg.rig.interface.enabled {
         return CheckOutcome {
             status: CheckStatus::Warn,
@@ -1568,6 +1587,10 @@ mod sample_rate_check_tests;
 #[cfg(test)]
 #[path = "doctor/tests/rig_off_detail_tests.rs"]
 mod rig_off_detail_tests;
+
+#[cfg(test)]
+#[path = "doctor/tests/vox_readiness_tests.rs"]
+mod vox_readiness_tests;
 
 #[cfg(test)]
 mod tests {

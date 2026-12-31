@@ -2093,6 +2093,8 @@ impl super::ApplicationCoordinator {
                 rig_config.interface.enabled,
                 use_mock,
                 self.test_tx.as_deref(),
+                // PAN-618: the same I15 route decides the VOX opt-in.
+                super::rig_control_off::vox_opt_in(&rig_config, self.replay_mode()),
             ));
         let data_mode_policy = rig_config
             .normalized_data_mode()?
@@ -2363,7 +2365,9 @@ impl super::ApplicationCoordinator {
                 }
                 refusal
             }
-            super::ptt_line::PttRoute::Cat | super::ptt_line::PttRoute::Line(_) => None,
+            super::ptt_line::PttRoute::Cat
+            | super::ptt_line::PttRoute::Line(_)
+            | super::ptt_line::PttRoute::AudioOnly => None,
         };
         if let Some(reason) = &ptt_refusal {
             warn!("{reason}");
@@ -2376,6 +2380,9 @@ impl super::ApplicationCoordinator {
             .clone()
             .filter(|_| wanted_rigctld_ptt.is_some() && ptt_refusal.is_none())
             .map(super::ptt_line::managed_ptt_authority);
+        // PAN-618: `rig.ptt.method = "vox"` keys on audio (I15 route
+        // `AudioOnly`), with or without CAT.
+        let audio_keyed = ptt_route == super::ptt_line::PttRoute::AudioOnly;
         let rig: Arc<dyn pancetta_hamlib::RigControl + Send + Sync> = if !rig_enabled {
             info!("Rig control disabled, using mock rig");
             self.rig_control_disabled_rig()
@@ -2386,7 +2393,10 @@ impl super::ApplicationCoordinator {
                 port: rigctld_port,
                 ..Default::default()
             })
-            .with_ptt_refusal(ptt_refusal);
+            .with_ptt_refusal(ptt_refusal)
+            // PAN-618: a VOX rig is never keyed over CAT, not even the
+            // data-mode connect's `T 0`.
+            .with_audio_keyed(audio_keyed);
             let client = match managed_ptt_authority {
                 Some(authority) => client.with_managed_ptt_authority(authority),
                 None => client,
@@ -2396,6 +2406,34 @@ impl super::ApplicationCoordinator {
                 None => client,
             };
             Arc::new(client)
+        };
+        // PAN-618: the audio-keyed adapter acknowledges every key-down and
+        // unkey itself, so neither rigctld nor the mock rig ever sees a PTT
+        // command; CAT (when enabled) still sets the dial, split and mode. A
+        // retained RTS line below still wraps it, so that line is unkeyed
+        // before VOX takes over.
+        let rig: Arc<dyn pancetta_hamlib::RigControl + Send + Sync> = if audio_keyed {
+            info!(
+                "PTT keys on audio (rig.ptt.method = vox): no PTT command is sent{}",
+                if rig_enabled {
+                    "; CAT sets the dial"
+                } else {
+                    "; the dial is set by hand"
+                }
+            );
+            let keyed = super::ptt_line::AudioKeyedRig::new(rig);
+            let keyed = if rig_enabled {
+                keyed
+            } else {
+                keyed.without_rig_meters()
+            };
+            Arc::new(if rig_enabled && rig_config.data_mode.is_some() {
+                keyed.with_data_mode(self.message_bus.data_mode.clone())
+            } else {
+                keyed
+            })
+        } else {
+            rig
         };
 
         // A line the reconcile could not switch away from (it may still be
@@ -2434,6 +2472,7 @@ impl super::ApplicationCoordinator {
             };
         self.rig_handle = Some(rig.clone());
         self.rig_handle_is_real = rig_enabled;
+        self.installed_audio_keyed = Some(audio_keyed && !line_retained);
 
         let operating_frequency_hz = self.operating_frequency_hz.clone();
         let ptt_active = self.ptt_active.clone();

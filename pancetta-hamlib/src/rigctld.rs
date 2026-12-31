@@ -94,6 +94,11 @@ pub struct RigctldClient {
     /// and only a connection it approved may send a key-down. Every
     /// connection can still unkey.
     managed_ptt_authority: Option<ManagedPttAuthority>,
+    /// PAN-618: the interface keys on audio (VOX); this client never keys the
+    /// rig. A data-mode (re)connect then checks PTT is off with a read-only
+    /// `t` instead of forcing `T 0`, and fails closed if the rig reports
+    /// anything else.
+    audio_keyed: bool,
     /// Persistent connection (reader + writer)
     conn: Arc<Mutex<Option<RigctldConnection>>>,
     /// Internal state
@@ -125,6 +130,7 @@ impl RigctldClient {
             data_mode: None,
             ptt_refusal: None,
             managed_ptt_authority: None,
+            audio_keyed: false,
             conn: Arc::new(Mutex::new(None)),
             state: Arc::new(RwLock::new(RigctldState {
                 connected: false,
@@ -141,6 +147,28 @@ impl RigctldClient {
         readiness.configure(true);
         self.mode_epoch = readiness.epoch();
         self.data_mode = Some((policy, readiness));
+        self
+    }
+
+    /// A `get_ptt` (`t`) reply as a [`PttState`]. PAN-618: shared by
+    /// `get_ptt` and the audio-keyed data-mode check.
+    fn parse_ptt_response(response: &str) -> Result<PttState> {
+        match response.trim() {
+            "0" => Ok(PttState::Off),
+            "1" => Ok(PttState::On),
+            "2" => Ok(PttState::OnMic),
+            "3" => Ok(PttState::OnData),
+            _ => Err(anyhow!("Invalid PTT response: {response}")),
+        }
+    }
+
+    /// PAN-618: the rig keys on audio (VOX, the I15 route `AudioOnly`), so
+    /// this client never writes PTT on its own. Its data-mode (re)connect
+    /// verifies PTT is off with a read-only `t` instead of sending `T 0`.
+    /// Key-downs never reach it: the coordinator wraps it in an audio-keyed
+    /// adapter that acknowledges them locally.
+    pub fn with_audio_keyed(mut self, audio_keyed: bool) -> Self {
+        self.audio_keyed = audio_keyed;
         self
     }
 
@@ -265,7 +293,20 @@ impl RigctldClient {
             return Ok(());
         };
         let generation = self.generation.load(Ordering::Acquire);
-        if unkey {
+        if unkey && self.audio_keyed {
+            // PAN-618: never write PTT for an audio-keyed rig; read it under
+            // the transaction already held and refuse unless it is off.
+            let response = self.send_command_inner("t", false).await?;
+            match Self::parse_ptt_response(&response)? {
+                PttState::Off => self.state.write().await.last_ptt = PttState::Off,
+                other => {
+                    return Err(anyhow!(
+                        "Cannot prepare rig data mode: the rig reports PTT {other:?} and \
+                         pancetta does not key an audio-keyed (VOX) rig"
+                    ))
+                }
+            }
+        } else if unkey {
             self.send_command_inner("T 0", true).await?;
             self.state.write().await.last_ptt = PttState::Off;
         } else if self.state.read().await.last_ptt != PttState::Off {
@@ -1349,13 +1390,7 @@ impl RigControl for RigctldClient {
         let cmd = format!("\\get_ptt {}", Self::vfo_to_string(vfo));
         let response = self.send_command_with_retry(&cmd).await?;
 
-        let ptt = match response.trim() {
-            "0" => PttState::Off,
-            "1" => PttState::On,
-            "2" => PttState::OnMic,
-            "3" => PttState::OnData,
-            _ => return Err(anyhow!("Invalid PTT response: {response}")),
-        };
+        let ptt = Self::parse_ptt_response(&response)?;
 
         // Update cached value
         let mut state = self.state.write().await;
@@ -3321,3 +3356,7 @@ mod managed_ptt_authority_tests;
 #[cfg(test)]
 #[path = "rigctld/tests/set_frequency_once_tests.rs"]
 mod set_frequency_once_tests;
+
+#[cfg(test)]
+#[path = "rigctld/tests/vox_data_mode_tests.rs"]
+mod vox_data_mode_tests;
