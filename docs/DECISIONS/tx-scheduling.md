@@ -449,10 +449,31 @@ Priority: restart inhibit, then loop-not-ready, then rig disconnected, then audi
 CAT state, in-flight CAT command, and `Disabled`. A supervised Hamlib restart therefore still reads
 `rig control is restarting`. Hardware faults outrank CAT bookkeeping because they explain more.
 
-Only `PollingFailed` mutes. `NotConnected` also means mock rig, rig control disabled, and not tried yet,
-so muting on it would break mock-rig and `--no-audio --test-tx` sessions. A real rig whose first
-connect fails still reaches `PollingFailed` after 5 s, because the poll task runs regardless.
-Rejected: a new `rig_enabled` atomic, since `PollingFailed` is only ever stored under `rig_enabled`.
+Only `PollingFailed` mutes on the rig link. `NotConnected` also means mock rig, rig control disabled,
+and not tried yet, so muting on it would break mock-rig and `--no-audio --test-tx` sessions. A real rig
+whose first connect fails still reaches `PollingFailed` after 5 s, because the poll task runs
+regardless.
+
+**Amended by PAN-617 (2026-12-31): rig control off mutes TX with the `RigControlOff` cause.** The
+original record here also said "Rejected: a new `rig_enabled` atomic", on the reasoning that rig-off
+keys nothing. That reasoning missed audio-keyed interfaces: with `[rig.interface] enabled = false` the
+Hamlib component runs a `MockRig` that accepts every key-down, so the TX worker still modulated the
+frame and wrote it to the output device, and a VOX or SignaLink-class interface (or a rig with DATA
+VOX) transmitted from the documented "safe to run anywhere" mode. That rejection is superseded. The gate
+now takes a fail-closed flag, `rig_control_off::RigControlOffMute`, carried on the `MessageBus` and
+checked right after audio-dead and before the CAT bookkeeping, reading `rig control is off`. It starts
+muted and is configured by `rig_control_off_mutes(interface_enabled, mock_requested, test_tx)` at
+coordinator construction and at every Hamlib (re)start. A dedicated flag is needed because the Hamlib
+start folds plain rig-off and `PANCETTA_MOCK_RIG` into one `rig_enabled = false`, and the two must
+behave differently. Owner decision (2026-12-30, "Yes, mute it."): plain rig-off mutes, while
+`PANCETTA_MOCK_RIG=1` and `--test-tx` stay TX-capable as explicit developer opt-ins. Test fixtures
+that need mock-rig TX set a test-only seam (`RigControlOffMute::test_mock_rig_tx`), never the
+production default. `NotConnected` itself still does not mute. The TUI relay also refuses `c`, Space
+and F4 with a status line ("Can't start CQ — rig control is off …") rather than queueing a frame the
+worker would block every slot, the readiness strip reads `■ RX ONLY` with a `◌ RIG CONTROL OFF` notice,
+and `pancetta doctor` says decode-only means no PTT and no transmit audio. `--no-audio`, `--wav` and
+`--replay` get no exemption: they have no real output device, and exempting them would also exempt
+every test fixture. VOX as a supported keying method is a separate ticket (PAN-618).
 
 The Hamlib poll loop now redials rigctld while the client reports Disconnected (2 s, doubling to a
 30 s cap). This is required, not a convenience. `RigctldClient::get_status()` only reads a cached
@@ -501,7 +522,9 @@ override) shared with the TUI modal; the dial-vs-split resolution stays the sing
 
 **Dial-0 sentinel skips the check.** An effective TX dial of 0 (`effective_tx_dial` resolved first, so a known split dial with the RX dial still 0 IS gated — PR #446 Codex review) — i.e. `operating_frequency_hz == 0` with no split — is the codebase's "frequency not
 yet known" state (mock rig, rig-disabled dev modes, `--replay` seed); refusing there would
-permanently block TX in exactly the modes where PTT reaches no radio, and churn every worker-gate
+permanently block TX in exactly the modes where PTT reaches no radio (PAN-617: that premise did not
+consider audio-keyed interfaces, which is why plain rig-off now mutes TX entirely through the
+`RigControlOff` cause; the dial-0 skip itself is unchanged), and churn every worker-gate
 test that legitimately never sets a dial. Production rig paths seed a real dial at startup (the
 Hamlib poll loop's initial `get_frequency`, which startup blocks on), and PAN-115 already refuses
 while the CAT link is `PollingFailed`, so the skip's fail-open window has no RF behind it. Rejected:

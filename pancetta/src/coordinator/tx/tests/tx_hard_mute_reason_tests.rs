@@ -47,6 +47,97 @@ fn audio_alive(alive: bool) -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(alive))
 }
 
+/// PAN-617: a rig-control-off mute configured as `off`.
+fn rig_control(off: bool) -> crate::coordinator::rig_control_off::RigControlOffMute {
+    let mute = crate::coordinator::rig_control_off::RigControlOffMute::new();
+    mute.configure(off);
+    mute
+}
+
+/// PAN-617: rig control on (or a developer opt-in): the mute is clear.
+fn rig_on() -> crate::coordinator::rig_control_off::RigControlOffMute {
+    rig_control(false)
+}
+
+fn healthy_gain() -> Arc<super::super::receive_overload::GainSafety> {
+    let gain = super::super::receive_overload::GainSafety::default();
+    gain.confirmed_off(0);
+    Arc::new(gain)
+}
+
+/// PAN-617: the gate's verdict with every other input healthy.
+fn healthy_gate_with(
+    output_alive: bool,
+    rig_control_off: &crate::coordinator::rig_control_off::RigControlOffMute,
+) -> Option<&'static str> {
+    tx_hard_mute_reason(
+        &policy(pancetta_core::TxPolicy::Full),
+        &Arc::new(AtomicU32::new(0)),
+        &Arc::new(AtomicBool::new(true)),
+        &no_pending_frequency(),
+        &no_pending(),
+        &not_in_flight(),
+        &rig(RigConnState::NotConnected),
+        &audio_alive(output_alive),
+        &healthy_gain(),
+        &pancetta_hamlib::DataModeReadiness::new(false),
+        rig_control_off,
+    )
+}
+
+/// PAN-617: rig control off with no developer opt-in mutes TX even when
+/// everything else is healthy (`NotConnected` alone still does not).
+#[test]
+fn rig_control_off_mutes_with_everything_else_healthy() {
+    assert_eq!(
+        healthy_gate_with(true, &rig_control(true)),
+        Some("rig control is off")
+    );
+    assert_eq!(healthy_gate_with(true, &rig_control(false)), None);
+}
+
+/// PAN-617: a dead output device explains more than rig-off, so it wins.
+#[test]
+fn dead_audio_output_outranks_rig_control_off() {
+    assert_eq!(
+        healthy_gate_with(false, &rig_control(true)),
+        Some("audio output device is dead")
+    );
+}
+
+/// PAN-617: rig-off outranks the CAT bookkeeping causes.
+#[test]
+fn rig_control_off_outranks_pending_cat_state() {
+    assert_eq!(
+        tx_hard_mute_reason(
+            &policy(pancetta_core::TxPolicy::Disabled),
+            &Arc::new(AtomicU32::new(0)),
+            &Arc::new(AtomicBool::new(true)),
+            &one_pending_frequency(),
+            &no_pending(),
+            &Arc::new(AtomicU32::new(1)),
+            &rig(RigConnState::NotConnected),
+            &audio_alive(true),
+            &healthy_gain(),
+            &pancetta_hamlib::DataModeReadiness::new(true),
+            &rig_control(true),
+        ),
+        Some("rig control is off")
+    );
+}
+
+/// PAN-617: a never-configured mute refuses (fail closed).
+#[test]
+fn an_unconfigured_rig_control_off_mute_refuses() {
+    assert_eq!(
+        healthy_gate_with(
+            true,
+            &crate::coordinator::rig_control_off::RigControlOffMute::new()
+        ),
+        Some("rig control is off")
+    );
+}
+
 #[test]
 fn permits_tx_when_everything_is_ready() {
     let policy = policy(pancetta_core::TxPolicy::Full);
@@ -68,6 +159,7 @@ fn permits_tx_when_everything_is_ready() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         ),
         None
     );
@@ -93,6 +185,7 @@ fn restart_inhibit_still_mutes_independent_of_loop_readiness() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     )
     .is_some());
 }
@@ -132,6 +225,7 @@ fn hamlib_loop_not_ready_mutes_tx_even_after_restart_inhibit_has_released() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     );
     assert!(
         reason.is_some(),
@@ -172,6 +266,7 @@ fn undelivered_pending_split_mutes_tx_even_when_the_loop_is_ready() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     );
     assert!(
         reason.is_some(),
@@ -199,6 +294,7 @@ fn undelivered_pending_split_mutes_tx_even_when_the_loop_is_ready() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         ),
         None,
         "PTT-on must be permitted again once the pending SetSplit has been delivered"
@@ -242,6 +338,7 @@ fn undelivered_pending_frequency_also_mutes_tx() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     )
     .is_some());
 }
@@ -290,6 +387,7 @@ fn undelivered_pending_frequency_on_either_vfo_alone_still_mutes_tx() {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_on(),
             )
             .is_some(),
             "a pending command for {vfo:?} alone must still mute TX"
@@ -318,6 +416,7 @@ fn tx_policy_disabled_still_mutes_when_everything_else_is_ready() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         ),
         Some("TX policy is Disabled")
     );
@@ -355,6 +454,7 @@ fn poisoned_pending_lock_fails_closed() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         )
         .is_some(),
         "a poisoned pending-slot lock must fail closed (still muted), not be treated as \
@@ -393,6 +493,7 @@ fn in_flight_command_mutes_tx_even_when_the_pending_slot_is_already_empty() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     );
     assert!(
         reason.is_some(),
@@ -420,6 +521,7 @@ fn in_flight_command_mutes_tx_even_when_the_pending_slot_is_already_empty() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         ),
         None,
         "PTT-on must be permitted again once the in-flight CAT call has resolved"
@@ -449,6 +551,7 @@ fn reason_with(
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     )
 }
 
@@ -574,7 +677,8 @@ fn one_pending_frequency() -> Arc<Mutex<HashMap<pancetta_hamlib::Vfo, ComponentM
 }
 
 /// PAN-89: the display-only cause list agrees with the gate for every
-/// combination of its inputs (2 × 2 × 3 × 2 × 2 × 2 × 3 = 288 cases).
+/// combination of its inputs (2 × 2 × 3 × 2 × 2 × 2 × 3 × 2 × 2 = 1152
+/// cases; PAN-617 added the rig-control-off dimension).
 #[test]
 fn tx_mute_causes_first_matches_tx_hard_mute_reason_for_every_input_combination() {
     let mut cases = 0;
@@ -593,7 +697,10 @@ fn tx_mute_causes_first_matches_tx_hard_mute_reason_for_every_input_combination(
                                 pancetta_core::TxPolicy::RespondOnly,
                                 pancetta_core::TxPolicy::Disabled,
                             ] {
-                                for data_mode_ready in [true, false] {
+                                for (data_mode_ready, rig_off) in
+                                    [(true, false), (false, false), (true, true), (false, true)]
+                                {
+                                    let rig_control_off = rig_control(rig_off);
                                     let data_mode =
                                         pancetta_hamlib::DataModeReadiness::new(!data_mode_ready);
                                     let tx_policy = policy(p);
@@ -626,6 +733,7 @@ fn tx_mute_causes_first_matches_tx_hard_mute_reason_for_every_input_combination(
                                             std::sync::Arc::new(gain)
                                         },
                                         &data_mode,
+                                        &rig_control_off,
                                     );
                                     let causes = tx_mute_causes(
                                         &tx_policy,
@@ -644,11 +752,13 @@ fn tx_mute_causes_first_matches_tx_hard_mute_reason_for_every_input_combination(
                                             std::sync::Arc::new(gain)
                                         },
                                         &data_mode,
+                                        &rig_control_off,
                                     );
                                     let case = format!(
                                         "inhibit={inhibit} loop_ready={loop_ready} conn={conn:?} \
                                          alive={alive} pending={pending} in_flight={in_flight} \
-                                         policy={p:?}"
+                                         policy={p:?} data_mode_ready={data_mode_ready} \
+                                         rig_off={rig_off}"
                                     );
                                     assert_eq!(
                                         causes.first().map(|c| c.as_reason()),
@@ -665,7 +775,7 @@ fn tx_mute_causes_first_matches_tx_hard_mute_reason_for_every_input_combination(
             }
         }
     }
-    assert_eq!(cases, 576);
+    assert_eq!(cases, 1152);
 }
 
 #[test]
@@ -687,6 +797,7 @@ fn receive_gain_mute_matches_readiness_for_stable_and_unconfirmed_gain() {
             &audio_alive(true),
             &gain,
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         );
         let causes = tx_mute_causes(
             &policy(pancetta_core::TxPolicy::Full),
@@ -699,6 +810,7 @@ fn receive_gain_mute_matches_readiness_for_stable_and_unconfirmed_gain() {
             &audio_alive(true),
             &gain,
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         );
         assert_eq!(verdict, causes.first().map(|cause| cause.as_reason()));
         assert_eq!(
@@ -731,6 +843,7 @@ fn tx_mute_causes_lists_every_active_cause_in_gate_priority_order() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     );
     assert_eq!(
         causes,
@@ -759,6 +872,7 @@ fn tx_mute_causes_lists_every_active_cause_in_gate_priority_order() {
             std::sync::Arc::new(gain)
         },
         &pancetta_hamlib::DataModeReadiness::new(false),
+        &rig_on(),
     );
     assert_eq!(
         causes,
@@ -824,6 +938,7 @@ fn tx_mute_cause_reasons_are_byte_identical_to_the_gate_strings() {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_on(),
         )
     };
     let full = pancetta_core::TxPolicy::Full;

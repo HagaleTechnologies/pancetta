@@ -90,9 +90,9 @@ The TX worker revalidates its snapshotted relocation epoch after acquiring `ptt_
 The TX worker never sends into its own `Ft8Transmitter` bus channel: messages it took off the channel and has not handled go back on the front of its coordinator-owned `TxRequeue`, which it reads before the channel, so no concurrent producer can overtake them and a full channel cannot drop them (PAN-73).
 
 <a id="i18"></a>
-### I18. TX hard mute on lost CAT or audio (PAN-115)
+### I18. TX hard mute on lost CAT or audio, or rig control off (PAN-115, PAN-617)
 
-The TX hard mute (`tx_hard_mute_reason`) also refuses while the rig CAT link is `PollingFailed` or the audio output has stopped calling back (PAN-115). Both clear on their own when the link/device recovers, and the Hamlib poll loop must keep redialling rigctld while disconnected.
+The TX hard mute (`tx_hard_mute_reason`) also refuses while the rig CAT link is `PollingFailed` or the audio output has stopped calling back (PAN-115). Both clear on their own when the link/device recovers, and the Hamlib poll loop must keep redialling rigctld while disconnected. It also refuses whenever rig control is off with no developer opt-in (`PANCETTA_MOCK_RIG=1`, `--test-tx`): the `RigControlOff` cause ("rig control is off"), read from a `RigControlOffMute` flag that is fail-closed from construction and re-derived at every Hamlib start, so a decode-only station never plays transmit audio into a VOX-keyed interface (PAN-617). Test fixtures that need mock-rig TX set the test-only `test_mock_rig_tx` seam, never the production default.
 
 <a id="i19"></a>
 ### I19. Band-plan gate (PAN-118, PAN-206)

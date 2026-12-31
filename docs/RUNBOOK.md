@@ -18,7 +18,7 @@ Pancetta has four operating modes, distinguished by config:
 
 | Mode | `[rig.interface].enabled` | `[autonomous].enabled` | Behavior |
 |---|---|---|---|
-| **Decode-only** *(safe)* | `false` | (irrelevant) | RX + TUI; no PTT, no audio output. Safe to run anywhere. |
+| **Decode-only** *(safe)* | `false` | (irrelevant) | RX + TUI; no PTT, no transmit audio: TX is muted while rig control is off (`RigControlOff`, PAN-617), so even a VOX-keyed interface stays silent. Dev opt-ins `PANCETTA_MOCK_RIG=1` / `--test-tx` still transmit on the mock rig. Safe to run anywhere. |
 | **Manual TX** | `true` | `false` | Decode + Space-bar to call selected stations. Operator drives every TX. |
 | **Auto-CQ** | `true` | `false` | Manual + `c` starts a repeating CQ. Still operator-initiated. |
 | **Autonomous** *(Phase 5)* | `true` | `true` | Decode + autonomous decision engine drives CQ, response, full QSO progression. |

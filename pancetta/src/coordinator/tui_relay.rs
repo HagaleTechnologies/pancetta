@@ -2926,6 +2926,23 @@ impl super::ApplicationCoordinator {
                                 );
                                 continue;
                             }
+                            // PAN-617: rig control off (no dev opt-in) never transmits;
+                            // refuse the initiation with a status line instead of
+                            // queueing a frame the worker would block every slot.
+                            if let Some(refusal) = rig_control_off_refusal(
+                                &cmd_message_bus.rig_control_off,
+                                &format!("call {callsign}"),
+                            ) {
+                                warn!(target: "tx.policy", "Refusing CallStation {callsign}: rig control is off");
+                                let _ = cmd_tui_msg_tx.send(
+                                    pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                        component: "TX".to_string(),
+                                        status: refusal,
+                                        level: pancetta_core::DiagnosticLevel::Warn,
+                                    },
+                                );
+                                continue;
+                            }
                             if !policy.allows_initiation() {
                                 warn!(
                                     target: "tx.policy",
@@ -3231,6 +3248,23 @@ impl super::ApplicationCoordinator {
                             let policy = pancetta_core::TxPolicy::from_u8(
                                 cmd_tx_policy.load(Ordering::Acquire),
                             );
+                            // PAN-617: rig control off (no dev opt-in) never transmits;
+                            // refuse the initiation with a status line instead of
+                            // queueing a frame the worker would block every slot.
+                            if let Some(refusal) = rig_control_off_refusal(
+                                &cmd_message_bus.rig_control_off,
+                                "start CQ",
+                            ) {
+                                warn!(target: "tx.policy", "Refusing StartCq: rig control is off");
+                                let _ = cmd_tui_msg_tx.send(
+                                    pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                        component: "TX".to_string(),
+                                        status: refusal,
+                                        level: pancetta_core::DiagnosticLevel::Warn,
+                                    },
+                                );
+                                continue;
+                            }
                             if !policy.allows_initiation() {
                                 warn!(
                                     target: "tx.policy",
@@ -3875,6 +3909,23 @@ impl super::ApplicationCoordinator {
                                 cmd_abort_current_tx.store(true, Ordering::Release);
                                 *cmd_tune_until.write().await = None;
                             } else {
+                                // PAN-617: rig control off (no dev opt-in) never transmits;
+                                // refuse the initiation with a status line instead of
+                                // queueing a frame the worker would block every slot.
+                                if let Some(refusal) = rig_control_off_refusal(
+                                    &cmd_message_bus.rig_control_off,
+                                    "tune",
+                                ) {
+                                    warn!(target: "tx.policy", "Refusing tune start: rig control is off");
+                                    let _ = cmd_tui_msg_tx.send(
+                                        pancetta_tui::tui_runner::TuiMessage::StatusUpdate {
+                                            component: "TX".to_string(),
+                                            status: refusal,
+                                            level: pancetta_core::DiagnosticLevel::Warn,
+                                        },
+                                    );
+                                    continue;
+                                }
                                 // TX-policy safety gate: starting a tune puts a
                                 // carrier on the air. Refuse it when the global
                                 // policy is Disabled (RX-only). (Aborting an
@@ -4033,6 +4084,7 @@ impl super::ApplicationCoordinator {
                                         &cmd_audio_output_alive,
                                         &cmd_message_bus.receive_gain,
                                         &cmd_message_bus.data_mode,
+                                        &cmd_message_bus.rig_control_off,
                                     )
                                     .or_else(|| {
                                         ptt_band_plan_refusal(
@@ -5707,6 +5759,7 @@ fn ptt_on_refusal(
     receive_gain: &Arc<super::receive_overload::GainSafety>,
 
     data_mode: &pancetta_hamlib::DataModeReadiness,
+    rig_control_off: &super::rig_control_off::RigControlOffMute,
 ) -> Option<String> {
     super::tx::tx_hard_mute_reason(
         tx_policy,
@@ -5719,8 +5772,22 @@ fn ptt_on_refusal(
         audio_output_alive,
         receive_gain,
         data_mode,
+        rig_control_off,
     )
     .map(|reason| format!("Can't key PTT — {reason}"))
+}
+
+/// PAN-617: the operator-visible refusal for a manual initiation (`c`
+/// start CQ, Space call a station, F4 tune) while rig control is off with
+/// no developer opt-in. `None` while the mute is clear. Stopping or
+/// aborting is never refused.
+fn rig_control_off_refusal(
+    rig_control_off: &super::rig_control_off::RigControlOffMute,
+    action: &str,
+) -> Option<String> {
+    rig_control_off.is_muted().then(|| {
+        format!("Can't {action} — rig control is off (enable [rig.interface] to transmit)")
+    })
 }
 
 /// PAN-118: the frequency-aware sibling of `ptt_on_refusal` — a manual PTT
@@ -8536,6 +8603,89 @@ mod tui_relay_tests {
         Arc::new(std::sync::atomic::AtomicBool::new(true))
     }
 
+    /// PAN-617: rig control on (or a developer opt-in), so the rig-off mute
+    /// is clear.
+    fn rig_control_on() -> crate::coordinator::rig_control_off::RigControlOffMute {
+        let mute = crate::coordinator::rig_control_off::RigControlOffMute::new();
+        mute.configure(false);
+        mute
+    }
+
+    /// PAN-617: rig control off with no developer opt-in.
+    fn rig_control_off_muted() -> crate::coordinator::rig_control_off::RigControlOffMute {
+        let mute = crate::coordinator::rig_control_off::RigControlOffMute::new();
+        mute.configure(true);
+        mute
+    }
+
+    /// PAN-617: `c` on a rig-off station is refused with the reason.
+    #[test]
+    fn rig_control_off_refusal_text_startcq() {
+        assert_eq!(
+            rig_control_off_refusal(&rig_control_off_muted(), "start CQ").as_deref(),
+            Some("Can't start CQ — rig control is off (enable [rig.interface] to transmit)"),
+        );
+        assert_eq!(rig_control_off_refusal(&rig_control_on(), "start CQ"), None);
+    }
+
+    /// PAN-617: Space on a station, rig off, is refused with the reason.
+    #[test]
+    fn rig_control_off_refusal_text_callstation() {
+        assert_eq!(
+            rig_control_off_refusal(&rig_control_off_muted(), &format!("call {}", "K1ABC"))
+                .as_deref(),
+            Some("Can't call K1ABC — rig control is off (enable [rig.interface] to transmit)"),
+        );
+        assert_eq!(
+            rig_control_off_refusal(&rig_control_on(), "call K1ABC"),
+            None
+        );
+    }
+
+    /// PAN-617: F4 on a rig-off station is refused with the reason.
+    #[test]
+    fn rig_control_off_refusal_text_tune() {
+        assert_eq!(
+            rig_control_off_refusal(&rig_control_off_muted(), "tune").as_deref(),
+            Some("Can't tune — rig control is off (enable [rig.interface] to transmit)"),
+        );
+        assert_eq!(rig_control_off_refusal(&rig_control_on(), "tune"), None);
+    }
+
+    /// PAN-617: a fresh, never-configured mute refuses (fail closed).
+    #[test]
+    fn rig_control_off_refusal_fails_closed_before_configuration() {
+        let fresh = crate::coordinator::rig_control_off::RigControlOffMute::new();
+        assert!(rig_control_off_refusal(&fresh, "start CQ").is_some());
+    }
+
+    /// PAN-617, manual-PTT path: a key-up on a rig-off station is refused
+    /// with the gate's reason, everything else healthy.
+    #[test]
+    fn ptt_on_refusal_refuses_when_rig_control_is_off() {
+        let tx_policy = Arc::new(AtomicU8::new(pancetta_core::TxPolicy::Full.as_u8()));
+        assert_eq!(
+            ptt_on_refusal(
+                &tx_policy,
+                &Arc::new(AtomicU32::new(0)),
+                &Arc::new(AtomicBool::new(true)),
+                &no_pending_frequency(),
+                &no_pending(),
+                &not_in_flight(),
+                &healthy_rig(),
+                &audio_alive(),
+                &{
+                    let gain = super::super::receive_overload::GainSafety::default();
+                    gain.confirmed_off(0);
+                    std::sync::Arc::new(gain)
+                },
+                &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_off_muted(),
+            ),
+            Some("Can't key PTT — rig control is off".to_string())
+        );
+    }
+
     /// PAN-67: `decode_view_dial_mhz` takes no live-state argument at all —
     /// it can only report the frequency captured with the decode's own
     /// audio window, so a live band switch happening after that window
@@ -9303,6 +9453,7 @@ mod tui_relay_tests {
                 std::sync::Arc::new(gain)
             },
             &pancetta_hamlib::DataModeReadiness::new(false),
+            &rig_control_on(),
         );
         assert!(
             refusal.is_some(),
@@ -9351,6 +9502,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             )
             .is_some(),
             "a direct PTT-on toggle must be refused while a pending SetSplit is still \
@@ -9377,6 +9529,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             ),
             None,
             "PTT-on must be permitted again once the pending SetSplit has been delivered"
@@ -9414,6 +9567,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             )
             .is_some(),
             "a direct PTT-on toggle must be refused while a rig frequency/split command is in \
@@ -9437,6 +9591,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             ),
             None,
             "PTT-on must be permitted again once the in-flight CAT call has resolved"
@@ -9467,6 +9622,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             ),
             None,
             "PTT-on must be permitted once TX policy allows it, restart isn't inhibiting, and \
@@ -9516,6 +9672,7 @@ mod tui_relay_tests {
                         std::sync::Arc::new(gain)
                     },
                     &pancetta_hamlib::DataModeReadiness::new(false),
+                    &rig_control_on(),
                 )
                 .is_some(),
                 "a pending command for {vfo:?} alone must still refuse a manual PTT key-up"
@@ -9547,6 +9704,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             ),
             Some("Can't key PTT — rig is disconnected".to_string())
         );
@@ -9573,6 +9731,7 @@ mod tui_relay_tests {
                     std::sync::Arc::new(gain)
                 },
                 &pancetta_hamlib::DataModeReadiness::new(false),
+                &rig_control_on(),
             ),
             Some("Can't key PTT — audio output device is dead".to_string())
         );

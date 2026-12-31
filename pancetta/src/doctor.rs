@@ -818,6 +818,10 @@ fn rigctld_listening(host: &str, port: u16) -> Option<bool> {
         .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
 }
 
+/// PAN-617: the rig check's detail for a rig-off config.
+const RIG_OFF_DETAIL: &str = "rig control off — decode-only: no PTT and no transmit audio \
+     (dev opt-ins PANCETTA_MOCK_RIG=1 and --test-tx still transmit)";
+
 fn rigctld_outcome(
     ctx: &DoctorCtx,
     on_path: impl FnOnce() -> bool,
@@ -829,7 +833,10 @@ fn rigctld_outcome(
     if !cfg.rig.interface.enabled {
         return CheckOutcome {
             status: CheckStatus::Warn,
-            detail: "rig disabled — decode-only (mock rig, no PTT)".to_string(),
+            // PAN-617: rig control off mutes TX entirely (no PTT and no
+            // transmit audio). Doctor reads only the config, so it names
+            // the developer opt-ins without claiming to detect them.
+            detail: RIG_OFF_DETAIL.to_string(),
             fix: Some("to go on-air: `pancetta setup` and enable rig control".to_string()),
         };
     }
@@ -1989,6 +1996,13 @@ mod tests {
             cfg.rig.interface.enabled = enabled;
             let rig = rigctld_outcome(&ctx, || false, |_host, _port| Some(false));
             assert!(rig.fix.as_ref().unwrap().contains(expected_fix));
+            if !enabled {
+                // PAN-617: the rig-off fix line is byte-unchanged.
+                assert_eq!(
+                    rig.fix.as_deref(),
+                    Some("to go on-air: `pancetta setup` and enable rig control")
+                );
+            }
             assert_eq!(
                 rig.status,
                 if enabled {
@@ -2020,6 +2034,39 @@ mod tests {
                 .contains(expected_fix));
             assert!(report.text().contains(expected_fix));
         }
+    }
+
+    /// PAN-617: the rig-off detail says TX is muted (no PTT, no transmit
+    /// audio) and names the developer opt-ins; the verdict stays
+    /// DECODE-ONLY.
+    #[test]
+    fn rig_off_detail_names_the_tx_mute_and_optins() {
+        let mut ctx = fixture_ctx();
+        ctx.config.as_mut().unwrap().rig.interface.enabled = false;
+        let rig = rigctld_outcome(&ctx, || false, |_host, _port| Some(false));
+        assert_eq!(rig.status, CheckStatus::Warn);
+        assert!(rig.detail.contains("no PTT"), "{}", rig.detail);
+        assert!(rig.detail.contains("no transmit audio"), "{}", rig.detail);
+        assert!(rig.detail.contains("PANCETTA_MOCK_RIG"), "{}", rig.detail);
+        assert!(rig.detail.contains("--test-tx"), "{}", rig.detail);
+        assert!(!rig.detail.contains("mock rig, no PTT"), "{}", rig.detail);
+        let mut results: Vec<_> = build_checks()
+            .into_iter()
+            .map(|check| {
+                (
+                    check,
+                    CheckOutcome {
+                        status: CheckStatus::Pass,
+                        detail: "ok".into(),
+                        fix: None,
+                    },
+                )
+            })
+            .collect();
+        results[5].1 = rig;
+        let report = DoctorReport::from_results(&ctx, results);
+        assert_eq!(report.verdict, Verdict::DecodeOnly);
+        assert!(report.text().contains("no transmit audio"));
     }
 
     #[test]
