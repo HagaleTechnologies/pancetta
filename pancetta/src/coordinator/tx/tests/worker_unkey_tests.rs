@@ -177,6 +177,8 @@ fn pan273_no_best_effort_ptt_off_remains_in_tx_rs() {
         "Clock-step PTT hold guard",
         "Operator halt mid-TX",
         "Tune stop",
+        // PAN-644: the suspend abort's release context (I12).
+        "Host suspend mid-TX",
     ] {
         let call = [".release(\"", context, "\")"].concat();
         assert!(source.contains(&call), "missing {call}");

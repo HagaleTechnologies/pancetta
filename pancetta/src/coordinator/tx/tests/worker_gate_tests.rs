@@ -110,6 +110,32 @@ pub(super) async fn worker_harness_with_slot_clock(
     .await
 }
 
+/// PAN-644: [`worker_harness`] injecting BOTH the slot clock and the
+/// worker's `ArmTime` clock, through the existing
+/// [`build_worker_harness_in_home`], so one scenario can step the wall
+/// source (a wake's wall jump, a resync) and inject a suspend gap between
+/// the suspend-aware and monotonic readings independently.
+pub(super) async fn worker_harness_with_clocks(
+    cfg: Config,
+    arm_clock: Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync>,
+    slot_clock: pancetta_core::SlotClock,
+) -> Harness {
+    let utc_clock: pancetta_core::time::UtcClock = {
+        let clock = slot_clock.clone();
+        Arc::new(move || clock.now())
+    };
+    build_worker_harness_in_home(
+        cfg,
+        |_| {},
+        arm_clock,
+        utc_clock,
+        true,
+        None,
+        Some(slot_clock),
+    )
+    .await
+}
+
 /// PAN-439: [`worker_harness_with`] whose coordinator starts from the
 /// session home `home`, so a restart reads that home's saved session.
 pub(crate) async fn worker_harness_in_home(
