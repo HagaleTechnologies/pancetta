@@ -98,21 +98,31 @@ pub enum AuditKind {
     LocalKill,
     /// The station-local consent gate (`remote_tx_enabled`) changed.
     LocalConsentChanged,
+    /// A remote client's verified hello granted scopes for its key id.
+    HelloGranted,
+    /// The controller slot changed identity, explicitly or implicitly.
+    ControlChanged,
+    /// A remote setFrequency or setSplit was applied.
+    Retuned,
     /// Written by the audit log itself: events coalesced by the rate limit or
     /// not confirmed written, and retention resets. Never accepted from
     /// [`AuditLog::append`]; its operator is always `None`.
     Summary,
 }
 
-/// The six caller-supplied kinds, in enum order (bucket and counter index).
-const EVENT_KINDS: [AuditKind; 6] = [
+/// The caller-supplied kinds, in enum order (bucket and counter index).
+const EVENT_KINDS: [AuditKind; 9] = [
     AuditKind::Armed,
     AuditKind::Disarmed,
     AuditKind::TxRequested,
     AuditKind::TxDenied,
     AuditKind::LocalKill,
     AuditKind::LocalConsentChanged,
+    AuditKind::HelloGranted,
+    AuditKind::ControlChanged,
+    AuditKind::Retuned,
 ];
+const EVENT_KIND_COUNT: usize = EVENT_KINDS.len();
 
 fn kind_index(kind: &AuditKind) -> Option<usize> {
     match kind {
@@ -122,6 +132,9 @@ fn kind_index(kind: &AuditKind) -> Option<usize> {
         AuditKind::TxDenied => Some(3),
         AuditKind::LocalKill => Some(4),
         AuditKind::LocalConsentChanged => Some(5),
+        AuditKind::HelloGranted => Some(6),
+        AuditKind::ControlChanged => Some(7),
+        AuditKind::Retuned => Some(8),
         AuditKind::Summary => None,
     }
 }
@@ -307,8 +320,8 @@ struct RetentionNotice {
 struct WriterState {
     normalized: bool,
     tail_invalid: bool,
-    buckets: [Bucket; 6],
-    pending: [KindCounts; 6],
+    buckets: [Bucket; EVENT_KIND_COUNT],
+    pending: [KindCounts; EVENT_KIND_COUNT],
     /// Slot 0 is the active file; slots 1..=archives are the archives.
     retention: Vec<RetentionNotice>,
     last_maintenance: Option<Duration>,
@@ -409,8 +422,8 @@ impl AuditLog {
                 writer: Mutex::new(WriterState {
                     normalized: false,
                     tail_invalid: false,
-                    buckets: [bucket; 6],
-                    pending: [KindCounts::default(); 6],
+                    buckets: [bucket; EVENT_KIND_COUNT],
+                    pending: [KindCounts::default(); EVENT_KIND_COUNT],
                     retention: vec![RetentionNotice::default(); limits.archives + 1],
                     last_maintenance: None,
                 }),
@@ -602,7 +615,7 @@ impl AuditLog {
             let ev = summary_event(now_unix_ms, counts_detail(&st.pending));
             let line = encode_record(&ev, &self.shared.limits)?;
             self.write_line(st, line.as_bytes())?;
-            st.pending = [KindCounts::default(); 6];
+            st.pending = [KindCounts::default(); EVENT_KIND_COUNT];
             wrote = true;
         }
         if !wrote {
@@ -936,7 +949,7 @@ fn summary_event(ts_unix_ms: i64, detail: String) -> AuditEvent {
 
 /// `audit summary: <Kind> coalesced=N failed=N first_ts=T last_ts=T` for each
 /// nonzero kind in enum order, joined with `; `.
-fn counts_detail(pending: &[KindCounts; 6]) -> String {
+fn counts_detail(pending: &[KindCounts; EVENT_KIND_COUNT]) -> String {
     let parts: Vec<String> = EVENT_KINDS
         .iter()
         .zip(pending.iter())
@@ -1472,7 +1485,7 @@ mod tests {
                 let log = log.clone();
                 std::thread::spawn(move || {
                     for i in 0..200 {
-                        let kind = EVENT_KINDS[(t + i) % 6].clone();
+                        let kind = EVENT_KINDS[(t + i) % EVENT_KINDS.len()].clone();
                         log.append(&ev(i as i64, kind, Some("N0CALL"), "concurrent"))
                             .unwrap();
                     }
@@ -1732,6 +1745,47 @@ mod tests {
     }
 
     #[test]
+    fn remote_kinds_have_their_own_rate_buckets_and_coalesce() {
+        let kinds = [
+            AuditKind::HelloGranted,
+            AuditKind::ControlChanged,
+            AuditKind::Retuned,
+        ];
+        for (index, kind) in kinds.iter().enumerate() {
+            let tp = TempPath::new("remote-coalesce");
+            let clock = FakeClock::default();
+            let log = log_with(&tp, Limits::default(), &clock);
+            let mut counts = (0, 0);
+            for _ in 0..100 {
+                match log.append(&ev(1000, kind.clone(), None, "remote")).unwrap() {
+                    AuditAppendOutcome::Recorded => counts.0 += 1,
+                    AuditAppendOutcome::Coalesced => counts.1 += 1,
+                }
+            }
+            assert_eq!(counts, (20, 80));
+            let other = kinds[(index + 1) % kinds.len()].clone();
+            assert_eq!(
+                log.append(&ev(1001, other, None, "other")).unwrap(),
+                AuditAppendOutcome::Recorded
+            );
+            clock.advance(Duration::from_secs(5));
+            log.maintain(6000).unwrap();
+            let last = read_events(tp.path()).pop().unwrap();
+            assert_eq!(last.kind, AuditKind::Summary);
+            assert_eq!(
+                last.detail,
+                format!("audit summary: {kind:?} coalesced=80 failed=0 first_ts=1000 last_ts=1000")
+            );
+            if index == 0 {
+                assert_eq!(
+                    serde_json::to_string(&last).unwrap(),
+                    r#"{"ts_unix_ms":6000,"kind":"Summary","operator_callsign":null,"detail":"audit summary: HelloGranted coalesced=80 failed=0 first_ts=1000 last_ts=1000"}"#
+                );
+            }
+        }
+    }
+
+    #[test]
     fn attempt_bound_holds_across_all_kinds_and_event_timestamps_never_refill() {
         let tp = TempPath::new("bound");
         let clock = FakeClock::default();
@@ -1753,11 +1807,14 @@ mod tests {
             }
             clock.advance(Duration::from_millis(100));
         }
-        assert!(attempts <= 120 + 60 * t_secs, "attempts={attempts}");
-        // Fixed state: six buckets and six counters, whatever the strings.
+        assert!(
+            attempts <= (EVENT_KIND_COUNT as u64) * (20 + 10 * t_secs),
+            "attempts={attempts}"
+        );
+        // Fixed state: one bucket and counter per caller-supplied kind.
         let st = log.shared.writer.lock().unwrap();
-        assert_eq!(st.buckets.len(), 6);
-        assert_eq!(st.pending.len(), 6);
+        assert_eq!(st.buckets.len(), EVENT_KIND_COUNT);
+        assert_eq!(st.pending.len(), EVENT_KIND_COUNT);
         assert!(st.pending.iter().all(|c| c.coalesced > 0));
     }
 
@@ -1904,7 +1961,7 @@ mod tests {
 
     #[test]
     fn counters_saturate_with_an_explicit_marker() {
-        let mut pending = [KindCounts::default(); 6];
+        let mut pending = [KindCounts::default(); EVENT_KIND_COUNT];
         pending[2].coalesced = u64::MAX - 1;
         pending[2].add_coalesced(7);
         pending[2].add_coalesced(9);
