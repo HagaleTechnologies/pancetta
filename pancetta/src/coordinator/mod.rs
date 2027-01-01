@@ -624,6 +624,27 @@ fn record_split_state(
 
 /// PAN-209: forward a split change to Hamlib with checked, bounded-retry
 /// delivery and record it in the shared split atomic only once enqueued.
+/// Returns the value the atomic now holds, for the caller's split-chip echo
+/// (the kept split when the change never reached the rig).
+pub(crate) async fn forward_split_change(
+    bus: &MessageBus,
+    source: ComponentId,
+    split_tx_frequency_hz: &std::sync::atomic::AtomicU64,
+    enabled: bool,
+    tx_frequency: u64,
+) -> u64 {
+    forward_split_change_checked(bus, source, split_tx_frequency_hz, enabled, tx_frequency)
+        .await
+        .1
+}
+
+/// [`forward_split_change`] with the delivery verdict exposed for callers
+/// that act on whether the rig path accepted the change (the station
+/// agent's PAN-614 audit record names only a delivered split change).
+/// Returns `(delivered, stored)`: whether Hamlib's channel accepted the
+/// `SetSplit` — which is exactly when the shared atomic was updated — and
+/// the value the atomic now holds.
+///
 /// Hamlib applies its channel in order, so a PTT-on that passes the band
 /// gate after the record lands behind this SetSplit. No await separates
 /// the enqueue from the record, but they are not atomic to the gate: a
@@ -633,15 +654,14 @@ fn record_split_state(
 /// applied the change and released its in-flight mute, the PTT-on keys
 /// right after the switch. Both are accepted (PAN-216). A change dropped on
 /// every attempt never reached the rig: the atomic keeps the split the rig
-/// still transmits on. Returns the value the atomic now holds, for the
-/// caller's split-chip echo.
-pub(crate) async fn forward_split_change(
+/// still transmits on.
+pub(crate) async fn forward_split_change_checked(
     bus: &MessageBus,
     source: ComponentId,
     split_tx_frequency_hz: &std::sync::atomic::AtomicU64,
     enabled: bool,
     tx_frequency: u64,
-) -> u64 {
+) -> (bool, u64) {
     // PAN-206: retain this owner through enqueue + record, and a second
     // owner on the message through CAT application / pending retries. Polling
     // must not replace a requested split with the rig's not-yet-applied state.
@@ -663,7 +683,10 @@ pub(crate) async fn forward_split_change(
         .send_message_retrying(make, &tx::SAFETY_SEND_RETRY_DELAYS)
         .await
     {
-        Ok(true) => record_split_state(split_tx_frequency_hz, enabled, tx_frequency),
+        Ok(true) => (
+            true,
+            record_split_state(split_tx_frequency_hz, enabled, tx_frequency),
+        ),
         Ok(false) | Err(_) => {
             let kept = split_tx_frequency_hz.load(std::sync::atomic::Ordering::Relaxed);
             error!(
@@ -690,7 +713,7 @@ pub(crate) async fn forward_split_change(
                 None,
             )
             .await;
-            kept
+            (false, kept)
         }
     }
 }

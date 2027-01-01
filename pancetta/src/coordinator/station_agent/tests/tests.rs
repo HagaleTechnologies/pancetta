@@ -9981,3 +9981,435 @@ async fn disarm_is_processed_while_relay_outbound_is_congested() {
         "uncongested, the display event reaches the peer: {names:?}"
     );
 }
+
+async fn audit_dispatch(ctx: &mut ArmContext, bus: &MessageBus, action: ControlAction, peer: &str) {
+    dispatch_action(action, peer, ctx, bus, SESSION_ID, at(NOW)).await;
+}
+
+#[tokio::test]
+async fn verified_hello_grant_is_audited_with_key_id_scopes_and_jti() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, AuditKind::HelloGranted);
+    assert_eq!(events[0].ts_unix_ms, NOW);
+    assert_eq!(events[0].operator_callsign.as_deref(), Some(OPERATOR));
+    assert_eq!(
+        events[0].detail,
+        format!("hello granted {CLIENT_KEY_ID} scopes=[status, qsy, tx] jti=cap-jti-1")
+    );
+    for (peer, token, revoked) in [
+        (CLIENT_KEY_ID, None, false),
+        (CLIENT_KEY_ID, Some("not.a.jws".to_string()), false),
+        (
+            CLIENT_KEY_ID,
+            Some(injected_clock_token(AGENT_KEY_ID, CLIENT_KEY_ID, &[])),
+            false,
+        ),
+        (PEER_B, Some(valid_token()), false),
+        (CLIENT_KEY_ID, Some(valid_token()), true),
+    ] {
+        let mut refused = ctx_with(true, true);
+        if peer == PEER_B {
+            refused
+                .peers
+                .insert(PEER_B.to_string(), PeerCtx::unauthorized());
+        }
+        if revoked {
+            refused.revoked_jtis.insert("cap-jti-1".to_string());
+        }
+        audit_dispatch(
+            &mut refused,
+            &bus,
+            ControlAction::Hello {
+                capability_token: token,
+            },
+            peer,
+        )
+        .await;
+        assert!(audit_events(&refused).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn applied_remote_setfrequency_is_audited_as_one_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    assert!(matches!(
+        rx.try_recv().unwrap().message_type,
+        MessageType::RigControl(RigControlMessage::SetFrequency {
+            frequency: 7_074_000,
+            ..
+        })
+    ));
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events[before].kind, AuditKind::Retuned);
+    assert_eq!(events[before].ts_unix_ms, NOW);
+    assert_eq!(
+        events[before].detail,
+        format!("setFrequency 7074000 Hz by {CLIENT_KEY_ID}")
+    );
+}
+
+/// PAN-614: the `Retuned` record must name only a retune the rig path
+/// accepted. With no Hamlib channel on the bus the checked forward drops
+/// the `SetFrequency`, so the audit log gains no record — it must never
+/// report a frequency change the rig never received.
+#[tokio::test]
+async fn setfrequency_whose_forward_is_dropped_writes_no_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(
+        events.len(),
+        before,
+        "a dropped setFrequency forward must leave no Retuned record: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn take_control_from_another_peer_is_audited_naming_previous_and_new_controller() {
+    let mut ctx = controller_change_ctx();
+    let bus = MessageBus::new(64).unwrap();
+    grab_a(&mut ctx, &bus).await;
+    let before = audit_events(&ctx).len();
+    take_b(&mut ctx, &bus).await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].detail,
+        format!("control taken by {PEER_B} from {CLIENT_KEY_ID}")
+    );
+    let before = events.len();
+    take_b(&mut ctx, &bus).await;
+    assert_eq!(audit_events(&ctx).len(), before);
+}
+
+/// PAN-614 review round: `releaseControl` from the current controller must
+/// leave one `ControlChanged` record naming it, so the audit history's
+/// control tenure ends where authority ended. A release from anyone else
+/// stays the existing no-op.
+#[tokio::test]
+async fn release_control_is_audited_as_a_control_changed_record() {
+    let mut ctx = controller_change_ctx();
+    let bus = MessageBus::new(64).unwrap();
+    grab_a(&mut ctx, &bus).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(&mut ctx, &bus, ControlAction::ReleaseControl, CLIENT_KEY_ID).await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1, "{events:?}");
+    assert_eq!(
+        changes[0].detail,
+        format!("control released by {CLIENT_KEY_ID}")
+    );
+    assert_eq!(changes[0].ts_unix_ms, NOW);
+    assert!(ctx.controller.is_none());
+    let before = events.len();
+    audit_dispatch(&mut ctx, &bus, ControlAction::ReleaseControl, PEER_B).await;
+    assert_eq!(
+        audit_events(&ctx).len(),
+        before,
+        "a non-controller releaseControl is a no-op: {events:?}"
+    );
+}
+
+/// PAN-614 review round: every non-eviction path that ends a controller's
+/// authority must leave one `ControlChanged` record naming the peer whose
+/// control ended — capability expiry, the refused-hello capability clear,
+/// and control-channel loss — so the history never shows a peer holding
+/// control after authority ended. PAN-96 evictions stay log-only (D8):
+/// the eviction path writes no `ControlChanged` record.
+#[tokio::test]
+async fn controller_authority_loss_is_audited_as_a_control_changed_record() {
+    for loss in ["expiry", "clear", "teardown", "eviction"] {
+        let mut ctx = controller_change_ctx();
+        let bus = MessageBus::new(64).unwrap();
+        grab_a(&mut ctx, &bus).await;
+        let before = audit_events(&ctx).len();
+        match loss {
+            "expiry" => {
+                ctx.peers.insert(
+                    CLIENT_KEY_ID.into(),
+                    PeerCtx::authorized_until(vec!["qsy".into()], NOW + 100),
+                );
+                expire_peer_auth(&mut ctx, at(NOW + 101));
+            }
+            "clear" => {
+                let _ = clear_peer_auth(&mut ctx, CLIENT_KEY_ID, NOW);
+            }
+            "teardown" => disarm_on_loss(&mut ctx),
+            "eviction" => {
+                let identity = AgentIdentity::generate();
+                let ws = scripted_ws_for_peer_down(&identity, CLIENT_KEY_ID);
+                let mut session =
+                    MultiPeerSession::new(ws, &identity, ctx.tx_allow_list.read().unwrap().clone());
+                ctx.tx_allow_list.write().unwrap().remove(CLIENT_KEY_ID);
+                ctx.authz_generation.fetch_add(1, Ordering::Release);
+                reconcile_authorizations(&mut ctx, &mut session, at(NOW));
+            }
+            _ => unreachable!(),
+        }
+        assert!(ctx.controller.is_none(), "{loss} must clear the controller");
+        let events = audit_events(&ctx);
+        let changes: Vec<_> = events[before..]
+            .iter()
+            .filter(|e| e.kind == AuditKind::ControlChanged)
+            .collect();
+        if loss == "eviction" {
+            assert!(
+                changes.is_empty(),
+                "D8: a PAN-96 eviction stays log-only — no ControlChanged record: {changes:?}"
+            );
+        } else {
+            assert_eq!(changes.len(), 1, "{loss}: {events:?}");
+            let expected = match loss {
+                "expiry" => format!("control released by {CLIENT_KEY_ID} (capability expired)"),
+                "clear" => format!("control released by {CLIENT_KEY_ID} (capability cleared)"),
+                "teardown" => {
+                    format!("control released by {CLIENT_KEY_ID} (control channel lost)")
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(changes[0].detail, expected);
+        }
+    }
+}
+
+/// PAN-614 review round: a controller disconnecting in `run_one_session`'s
+/// `PeerDown` arm leaves one `ControlChanged` record naming it, driven
+/// through the real `MultiPeerSession` with scripted relay frames.
+#[tokio::test]
+async fn controller_peer_down_is_audited_as_a_control_changed_record() {
+    let identity = AgentIdentity::generate();
+    let mut ctx = ctx_with(true, true);
+    with_hello(&mut ctx, CLIENT_KEY_ID, "qsy");
+    with_channel_consent(&ctx, ConsentChannel::StationAgent, true);
+    let bus = MessageBus::new(64).unwrap();
+    dispatch_action(
+        arm_action("arm-jti-1"),
+        CLIENT_KEY_ID,
+        &mut ctx,
+        &bus,
+        SESSION_ID,
+        at(NOW),
+    )
+    .await;
+    assert_eq!(ctx.controller.as_deref(), Some(CLIENT_KEY_ID));
+    let before = audit_events(&ctx).len();
+    let ws = scripted_ws_for_peer_down(&identity, CLIENT_KEY_ID);
+    run_one_session(
+        ws,
+        &identity,
+        &mut ctx,
+        &bus,
+        &mut None,
+        net::RELAY_HELLO_TIMEOUT,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    let changes: Vec<_> = events[before..]
+        .iter()
+        .filter(|e| e.kind == AuditKind::ControlChanged)
+        .collect();
+    assert_eq!(changes.len(), 1, "{events:?}");
+    assert_eq!(
+        changes[0].detail,
+        format!("control released by {CLIENT_KEY_ID} (peer down)")
+    );
+    assert_eq!(changes[0].ts_unix_ms, NOW);
+    assert!(ctx.controller.is_none());
+}
+
+#[tokio::test]
+async fn implicit_control_grab_is_audited() {
+    let mut ctx = ctx_with(true, true);
+    with_hello(&mut ctx, CLIENT_KEY_ID, "qsy");
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Qsy {
+            vfo: 0,
+            frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    assert!(rx.try_recv().is_ok());
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, AuditKind::ControlChanged);
+    assert_eq!(
+        events[0].detail,
+        format!("control taken by {CLIENT_KEY_ID} from none")
+    );
+    assert_eq!(events[1].kind, AuditKind::Retuned);
+}
+
+#[tokio::test]
+async fn applied_remote_set_split_is_audited_as_one_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let (_tx, _rx) = bus.create_channel(ComponentId::Hamlib).await.unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::SetSplit {
+            enabled: true,
+            tx_frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events[before].kind, AuditKind::Retuned);
+    assert_eq!(
+        events[before].detail,
+        format!("setSplit enabled=true tx=7074000 Hz by {CLIENT_KEY_ID}")
+    );
+}
+
+/// PAN-614: the `Retuned` record must name only a split change the rig
+/// path accepted. With no Hamlib channel on the bus every bounded retry
+/// of the `SetSplit` forward is dropped, the shared split atomic keeps
+/// the old split (PAN-209) and the audit log gains no record.
+#[tokio::test]
+async fn set_split_whose_forward_is_dropped_writes_no_retuned_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::Hello {
+            capability_token: Some(valid_token()),
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    audit_dispatch(&mut ctx, &bus, ControlAction::TakeControl, CLIENT_KEY_ID).await;
+    let before = audit_events(&ctx).len();
+    audit_dispatch(
+        &mut ctx,
+        &bus,
+        ControlAction::SetSplit {
+            enabled: true,
+            tx_frequency_hz: 7_074_000.0,
+        },
+        CLIENT_KEY_ID,
+    )
+    .await;
+    let events = audit_events(&ctx);
+    assert_eq!(
+        events.len(),
+        before,
+        "a dropped setSplit forward must leave no Retuned record: {events:?}"
+    );
+    assert_eq!(
+        ctx.split_tx_frequency_hz.load(Ordering::Relaxed),
+        0,
+        "PAN-209: a dropped split change must not update the shared split dial"
+    );
+}
+
+#[tokio::test]
+async fn hello_flood_coalesces_into_a_summary_record() {
+    let mut ctx = ctx_with(true, true);
+    let bus = MessageBus::new(64).unwrap();
+    let token = valid_token();
+    for _ in 0..1000 {
+        audit_dispatch(
+            &mut ctx,
+            &bus,
+            ControlAction::Hello {
+                capability_token: Some(token.clone()),
+            },
+            CLIENT_KEY_ID,
+        )
+        .await;
+    }
+    ctx.audit.maintain(NOW + 5_000).unwrap();
+    let events = audit_events(&ctx);
+    let recorded = events
+        .iter()
+        .filter(|e| e.kind == AuditKind::HelloGranted)
+        .count();
+    assert!((20..1000).contains(&recorded), "recorded={recorded}");
+    assert!(events
+        .iter()
+        .any(|e| e.kind == AuditKind::Summary && e.detail.contains("HelloGranted coalesced=")));
+}
