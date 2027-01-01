@@ -3128,6 +3128,7 @@ impl super::ApplicationCoordinator {
                 // `HamlibLoopReadyGuard`'s doc comment.
                 let hamlib_generation_for_watchdog = hamlib_generation.clone();
                 let vox_halt_generation_for_watchdog = vox_halt_generation.clone();
+                let vox_halt_generation_for_forced_off = vox_halt_generation.clone();
                 spawned_handles.push(tokio::spawn(async move {
                     let _watchdog_ready_guard = HamlibLoopReadyGuard::new(
                         hamlib_command_loop_ready_for_watchdog,
@@ -3176,6 +3177,19 @@ impl super::ApplicationCoordinator {
                                             attempt.invalidate();
                                         }
                                     }
+                                }
+                                // PAN-618: under VOX the waveform itself keys the
+                                // radio, and the audio-keyed adapter's release stops
+                                // no audio. Cut playback first, without the TX worker.
+                                // A watchdog orphaned from an older generation has no
+                                // authority over the current generation's audio.
+                                if overdue
+                                    && hamlib_generation_for_gate_clear.load(Ordering::Acquire)
+                                        == this_generation
+                                {
+                                    super::tx_halt::invalidate_vox_audio(
+                                        &vox_halt_generation_for_forced_off,
+                                    );
                                 }
                                 if overdue {
                                     error!(
@@ -12125,7 +12139,14 @@ mod pan272_ptt_off_watchdog_tests {
     pub(super) async fn start_with(
         rig: Arc<dyn RigControl + Send + Sync>,
     ) -> super::super::ApplicationCoordinator {
-        let mut coordinator = test_coordinator(Config::default()).await;
+        start_with_config(rig, Config::default()).await
+    }
+
+    pub(super) async fn start_with_config(
+        rig: Arc<dyn RigControl + Send + Sync>,
+        config: Config,
+    ) -> super::super::ApplicationCoordinator {
+        let mut coordinator = test_coordinator(config).await;
         coordinator.test_mock_rig = Some(rig);
         coordinator
             .start_hamlib_component()

@@ -5,7 +5,7 @@
 //! mock-rig fixture.
 
 use super::pan272_ptt_off_watchdog_tests::{
-    mock_rig, ptt, rig_reports, start, start_with, GatedOffRig,
+    mock_rig, ptt, rig_reports, start, start_with, start_with_config, GatedOffRig,
 };
 use super::*;
 use crate::coordinator::band_hop::{execute_band_hop, BandHopCtx, BandHopOutcome};
@@ -289,6 +289,36 @@ async fn pan634_key_down_racing_watchdog_retry_keeps_its_reservation() {
         keyed_clears_within(c, Duration::from_secs(1)).await,
         "an acknowledged bus PTT-off releases the reservation (gate={})",
         gate(c)
+    );
+    c.shutdown_signal.store(true, Ordering::Release);
+}
+
+/// PAN-618: under VOX the waveform keys the radio, so the watchdog's forced
+/// unkey must also cut playback. It advances the output generation (the
+/// output callback then discards the queued samples) and keeps the
+/// audio-keyed bit, with no TX worker running.
+#[tokio::test]
+async fn pan618_watchdog_forced_off_cuts_vox_audio() {
+    let mut config = pancetta_config::Config::default();
+    config.rig.ptt.method = pancetta_config::rig::PttMethod::Vox;
+    let c = start_with_config(mock_rig(), config).await;
+    assert_eq!(ptt(&c, true), SendIfOutcome::Enqueued);
+    let keyed_by = Instant::now() + Duration::from_secs(3);
+    while !keyed(&c) && Instant::now() < keyed_by {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(keyed(&c), "the reservation must be held");
+    let before = c.vox_halt_generation.load(Ordering::Acquire);
+    assert_eq!(before & 1, 1, "VOX playback must be audio-keyed");
+
+    assert!(
+        keyed_clears_within(&c, Duration::from_secs(25)).await,
+        "the 14 s watchdog must force the reservation off"
+    );
+    assert_eq!(
+        c.vox_halt_generation.load(Ordering::Acquire),
+        before + 2,
+        "the forced unkey must cut VOX playback"
     );
     c.shutdown_signal.store(true, Ordering::Release);
 }

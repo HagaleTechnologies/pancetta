@@ -59,7 +59,7 @@ A TX-worker frame, bundle or tune whose PTT-on `send_ptt_command` returns `Dropp
 
 A TX-worker frame or bundle whose audio played while Hamlib's route is registered, but whose `TxDriveAttempt` the Hamlib command loop never confirmed (its `set_ptt(On)` did not return `Ok`), settles every frame as not sent through `report_unconfirmed_frame` or `report_unconfirmed_bundle` and raises one `tx.ptt` warning. Its PTT-off still goes through Step 9's `PttGuard::release` (PAN-643).
 
-Under the audio route (`PttRoute::AudioOnly`, `rig.ptt.method = "vox"`, PAN-618), the Hamlib adapter handles `set_ptt(On)` as a logical TX reservation. The worker requires a live, confirmed reservation before it queues a frame, bundle, tune or calibration waveform. Hamlib teardown or the exit of a ready Hamlib loop or its children invalidates that playback generation. The output callback discards samples from the invalidated generation before reading the next buffer.
+Under the audio route (`PttRoute::AudioOnly`, `rig.ptt.method = "vox"`, PAN-618), the Hamlib adapter handles `set_ptt(On)` as a logical TX reservation. The worker requires a live, confirmed reservation before it queues a frame, bundle, tune or calibration waveform. Hamlib teardown, the exit of a ready Hamlib loop or its children, or the PTT watchdog's forced unkey invalidates that playback generation. The output callback discards samples from the invalidated generation before reading the next buffer.
 
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)
