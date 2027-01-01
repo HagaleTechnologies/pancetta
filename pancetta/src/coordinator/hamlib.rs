@@ -564,6 +564,7 @@ struct HamlibLoopReadyGuard {
     flag: Arc<std::sync::atomic::AtomicBool>,
     generation: u64,
     current_generation: Arc<std::sync::atomic::AtomicU64>,
+    vox_halt_generation: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl HamlibLoopReadyGuard {
@@ -576,7 +577,13 @@ impl HamlibLoopReadyGuard {
             flag,
             generation,
             current_generation,
+            vox_halt_generation: None,
         }
+    }
+
+    fn with_vox_halt_generation(mut self, generation: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.vox_halt_generation = Some(generation);
+        self
     }
 }
 
@@ -584,6 +591,9 @@ impl Drop for HamlibLoopReadyGuard {
     fn drop(&mut self) {
         if self.current_generation.load(Ordering::Acquire) == self.generation {
             self.flag.store(false, Ordering::Release);
+            if let Some(generation) = &self.vox_halt_generation {
+                super::tx_halt::invalidate_vox_audio(generation);
+            }
         }
         // else: a newer generation has since taken over -- this guard
         // belongs to a superseded generation, so its clear is stale and
@@ -1435,6 +1445,7 @@ mod rig_poll_health_tests {
 
 impl super::ApplicationCoordinator {
     pub(crate) async fn teardown_hamlib(&mut self) {
+        super::tx_halt::invalidate_vox_audio(&self.vox_halt_generation);
         self.message_bus.data_mode.invalidate();
         for orphan in self.hamlib_orphans.drain(..) {
             orphan.abort();
@@ -2637,6 +2648,7 @@ impl super::ApplicationCoordinator {
             // scoped to its Hamlib generation" -- see `hamlib_generation`'s
             // doc comment in `coordinator/mod.rs`.
             let hamlib_generation = self.hamlib_generation.clone();
+            let vox_halt_generation = self.vox_halt_generation.clone();
             // PAN-19 round-16 review (Codex P1): "keep restored rig state
             // pending through CAT application" -- see this field's doc
             // comment in `coordinator/mod.rs`.
@@ -2723,6 +2735,7 @@ impl super::ApplicationCoordinator {
                 // cleanup scoped to its Hamlib generation" -- see
                 // `HamlibLoopReadyGuard`'s doc comment.
                 let hamlib_generation_for_polling = hamlib_generation.clone();
+                let vox_halt_generation_for_polling = vox_halt_generation.clone();
                 let mut spawned_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
                 spawned_handles.push(tokio::spawn(async move {
@@ -2751,7 +2764,8 @@ impl super::ApplicationCoordinator {
                         hamlib_command_loop_ready_for_polling,
                         this_generation,
                         hamlib_generation_for_polling,
-                    );
+                    )
+                    .with_vox_halt_generation(vox_halt_generation_for_polling);
                     let mut poll_interval = interval(HAMLIB_POLL_INTERVAL);
                     // PAN-115: failure counting + redial schedule (5 s to
                     // PollingFailed; redial 2 s backing off to 30 s).
@@ -3113,12 +3127,14 @@ impl super::ApplicationCoordinator {
                 // current AT THAT FUTURE POINT -- see
                 // `HamlibLoopReadyGuard`'s doc comment.
                 let hamlib_generation_for_watchdog = hamlib_generation.clone();
+                let vox_halt_generation_for_watchdog = vox_halt_generation.clone();
                 spawned_handles.push(tokio::spawn(async move {
                     let _watchdog_ready_guard = HamlibLoopReadyGuard::new(
                         hamlib_command_loop_ready_for_watchdog,
                         this_generation,
                         hamlib_generation_for_watchdog,
-                    );
+                    )
+                    .with_vox_halt_generation(vox_halt_generation_for_watchdog);
                     let mut watchdog_interval = interval(Duration::from_secs(1));
                     loop {
                         watchdog_interval.tick().await;
@@ -3462,11 +3478,14 @@ impl super::ApplicationCoordinator {
                         )
                     }) {
                         let _ = loop_ready_tx.send(());
-                        Some(HamlibLoopReadyGuard::new(
-                            hamlib_command_loop_ready.clone(),
-                            this_generation,
-                            hamlib_generation.clone(),
-                        ))
+                        Some(
+                            HamlibLoopReadyGuard::new(
+                                hamlib_command_loop_ready.clone(),
+                                this_generation,
+                                hamlib_generation.clone(),
+                            )
+                            .with_vox_halt_generation(vox_halt_generation),
+                        )
                     } else {
                         // Either already dead before the check, or died in
                         // the check-to-store gap -- report nothing.
