@@ -407,6 +407,32 @@ fn halt(h: &Harness) {
         .store(true, Ordering::Release);
 }
 
+#[tokio::test]
+async fn vox_does_not_queue_audio_when_hamlib_loses_the_reservation() {
+    let mut cfg = pancetta_config::Config::default();
+    cfg.rig.ptt.method = pancetta_config::rig::PttMethod::Vox;
+    let h = worker_harness_with_config(cfg).await;
+    let mut tap = Tap::new(&h, true).await;
+    h.coordinator
+        .message_bus
+        .test_confirm_key_downs
+        .store(false, Ordering::Release);
+
+    request(&h, FRAME).await;
+    let (success, _, key_down_queued) =
+        super::worker_gate_tests::await_completion(&h, FRAME, Duration::from_secs(45)).await;
+    tap.pump_for(&h, Duration::from_millis(20)).await;
+    assert!(
+        key_down_queued,
+        "the worker reached the reservation request"
+    );
+    assert_eq!(success, Some(false));
+    assert!(
+        tap.plays.is_empty(),
+        "no waveform may key an unreserved VOX route"
+    );
+}
+
 /// Ticket scenario 1 (AC1): a 12 s tune stopped early with a frame queued
 /// behind it. The tune's unkey precedes one flush, which precedes the
 /// frame's key-down, and the ring then holds exactly the frame, from its

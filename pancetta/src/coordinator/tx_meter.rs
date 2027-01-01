@@ -29,6 +29,7 @@ pub(crate) struct TxDriveAttempt {
     auto: bool,
     band: Option<pancetta_core::Band>,
     confirmed: std::sync::atomic::AtomicBool,
+    key_down_ready: tokio::sync::Notify,
     started: std::sync::atomic::AtomicBool,
     active: std::sync::atomic::AtomicBool,
     closed: std::sync::atomic::AtomicBool,
@@ -49,6 +50,7 @@ impl TxDriveAttempt {
             .store(true, std::sync::atomic::Ordering::Release);
         self.active
             .store(true, std::sync::atomic::Ordering::Release);
+        self.key_down_ready.notify_one();
     }
     /// Whether the Hamlib command loop confirmed this attempt's key-down:
     /// true only after its `set_ptt(On)` returned `Ok` and it called
@@ -56,6 +58,16 @@ impl TxDriveAttempt {
     /// `close_sampling` and `stop` never clear it (PAN-643).
     pub(crate) fn key_down_confirmed(&self) -> bool {
         self.confirmed.load(std::sync::atomic::Ordering::Acquire)
+    }
+    /// Confirmation remains historical after unkey. VOX needs a reservation
+    /// that is still active when samples are handed to the output.
+    pub(crate) fn reservation_active(&self) -> bool {
+        self.active.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(crate) async fn wait_for_key_down(&self, max_wait: Duration) {
+        if !self.reservation_active() {
+            let _ = tokio::time::timeout(max_wait, self.key_down_ready.notified()).await;
+        }
     }
     pub(crate) fn started(&self) {
         self.started
