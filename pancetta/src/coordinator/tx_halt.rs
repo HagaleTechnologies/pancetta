@@ -3,7 +3,7 @@
 //! the QSO engine would re-key the same frame next slot, so both callers
 //! also cancel every QSO and leave the global policy Disabled.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,14 +11,36 @@ use crate::message_bus::{
     ComponentId, ComponentMessage, DurableDelivery, MessageBus, MessageType, QsoMessage,
 };
 
+/// Invalidate queued VOX playback while preserving the installed route bit.
+pub(super) fn invalidate_vox_audio(generation: &AtomicU64) {
+    let _ = generation.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        (value & 1 == 1).then_some(value + 2)
+    });
+}
+
 #[derive(Clone)]
 pub(crate) struct TxHaltHandles {
     pub(crate) abort_current_tx: Arc<AtomicBool>,
     pub(crate) autonomous_enabled: Arc<AtomicBool>,
     pub(crate) tx_policy: Arc<AtomicU8>,
+    /// PAN-618: output generation. The low bit is set for audio keying.
+    /// A switch between hardware and audio advances the generation and flips
+    /// that bit. A VOX halt or Hamlib readiness loss advances it by two.
+    pub(crate) vox_halt_generation: Arc<AtomicU64>,
 }
 
 impl TxHaltHandles {
+    /// Invalidate audio from the previous route when Hamlib switches
+    /// between hardware and audio keying.
+    pub(crate) fn set_audio_keyed(&self, audio_keyed: bool) {
+        let route_bit = u64::from(audio_keyed);
+        let _ = self.vox_halt_generation.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |generation| (generation & 1 != route_bit).then_some(generation + 1),
+        );
+    }
+
     /// The gate-closing part. No await, so nothing suspends between the
     /// decision to halt and the policy store every PTT-on gate reads.
     pub(crate) fn halt(&self) {
@@ -26,6 +48,12 @@ impl TxHaltHandles {
         self.autonomous_enabled.store(false, Ordering::Release);
         self.tx_policy
             .store(pancetta_core::TxPolicy::Disabled.as_u8(), Ordering::Release);
+        // PAN-618: last, after the policy store. A TX worker that samples
+        // the new generation then also reads `Disabled` at its final policy
+        // check; one that sampled the old generation queues a play the
+        // output ring refuses as stale. Hardware routes keep their existing
+        // abort and ordered flush.
+        invalidate_vox_audio(&self.vox_halt_generation);
     }
 }
 
@@ -43,6 +71,10 @@ pub(crate) async fn cancel_all_qsos(bus: &MessageBus, source: ComponentId) -> Du
 }
 
 #[cfg(test)]
+#[path = "tx_halt/tests/vox_halt_tests.rs"]
+mod vox_halt_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
@@ -53,6 +85,7 @@ mod tests {
             abort_current_tx: Arc::new(AtomicBool::new(false)),
             autonomous_enabled: Arc::new(AtomicBool::new(true)),
             tx_policy: Arc::new(AtomicU8::new(pancetta_core::TxPolicy::Full.as_u8())),
+            vox_halt_generation: Arc::new(AtomicU64::new(0)),
         }
     }
 

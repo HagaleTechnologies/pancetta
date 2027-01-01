@@ -513,6 +513,11 @@ pub enum MessageType {
         /// Settled by the audio thread when the callback takes the first sample,
         /// or when the buffer cannot play. Tune uses `None` because it logs no frame.
         playback_started: Option<PlaybackStartAck>,
+        /// PAN-618: the station TX halt generation the TX worker sampled when
+        /// it took the request, before its final policy check. A VOX output
+        /// ring never plays a tag older than the latest halt. `None` for audio
+        /// that is not a TX play (the empty disarm flush).
+        vox_generation: Option<u64>,
     },
 
     /// PAN-135: discard every TX sample still buffered for output, then
@@ -2518,6 +2523,7 @@ mod tests {
             sample_rate: 12_000,
             flush_first: false,
             playback_started: Some(ack),
+            vox_generation: None,
         };
         drop(message);
         let before = Instant::now();

@@ -6,7 +6,8 @@
 
 use crate::{
     AudioCommShared, AudioConsumer, AudioDeviceInfo, AudioDeviceManager, AudioError, AudioProducer,
-    AudioStreamManager, LatencyMeasurer, LinearResampler, OutputMarkState, StreamConfig,
+    AudioStreamManager, LatencyMeasurer, LinearResampler, OutputMarkState, PlayAdmission,
+    StreamConfig,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -92,6 +93,11 @@ pub struct AudioManagerConfig {
 
     /// Gain in dB (-60 to +20)
     pub input_gain_db: f32,
+
+    /// PAN-618: the station-wide TX halt generation. `Some` gates every
+    /// output ring on it, so a halt silences the next output callback; `None`
+    /// (the default) leaves output playback unchanged.
+    pub halt_generation: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Default for AudioManagerConfig {
@@ -105,6 +111,7 @@ impl Default for AudioManagerConfig {
             enable_monitoring: false,
             target_latency_ms: 1.0,
             input_gain_db: 0.0,
+            halt_generation: None,
         }
     }
 }
@@ -163,6 +170,7 @@ impl AudioManager {
 
         // Create audio stream manager
         let mut stream = AudioStreamManager::new(stream_config)?;
+        stream.set_output_halt_generation(config.halt_generation.clone());
 
         // Take the consumer half from the stream manager
         let consumer = stream.take_consumer();
@@ -416,6 +424,70 @@ impl AudioManager {
             .map(|queued| queued.flush_completed)
     }
 
+    /// PAN-618: [`Self::queue_output_marked`] for a play tagged with the
+    /// station halt generation the TX worker sampled at admission. On a gated
+    /// ring a play admitted before the latest halt is never queued (no mark,
+    /// so it settles as not started). A play of a newer generation first
+    /// flushes the ring and arms its generation only once that flush is
+    /// confirmed; an unconfirmed flush leaves the ring silent and queues
+    /// nothing. Untagged plays and ungated rings take the unchanged path.
+    pub fn queue_output_admitted(
+        &mut self,
+        samples: &[f32],
+        input_rate: u32,
+        flush_first: bool,
+        generation: Option<u64>,
+    ) -> Result<QueuedOutput, AudioError> {
+        let producer = self
+            .output_producer
+            .as_mut()
+            .ok_or_else(|| AudioError::Stream {
+                message: "Output stream not initialized".to_string(),
+            })?;
+        match producer.shared.admit_play(generation) {
+            PlayAdmission::Admitted => {}
+            PlayAdmission::Stale => {
+                warn!("queue_output: TX audio admitted before a TX halt is discarded unplayed");
+                return Ok(QueuedOutput {
+                    flush_completed: !flush_first,
+                    mark: None,
+                });
+            }
+            PlayAdmission::FlushThenArm(generation) => {
+                if !Self::flush_output(producer) {
+                    warn!(
+                        "queue_output: flush after a TX halt did not complete within 20ms — \
+                         new audio not queued"
+                    );
+                    return Ok(QueuedOutput {
+                        flush_completed: false,
+                        mark: None,
+                    });
+                }
+                producer.shared.arm_generation(generation);
+                // A halt racing the flush or the push below still moves the
+                // halt generation past this one, and the callback discards.
+                let queued = self.queue_output_marked(samples, input_rate, false)?;
+                return Ok(QueuedOutput {
+                    flush_completed: true,
+                    mark: queued.mark,
+                });
+            }
+        }
+        self.queue_output_marked(samples, input_rate, flush_first)
+    }
+
+    /// Request a flush and wait (bounded, 20 ms) for the output callback to
+    /// carry it out. Returns whether it did.
+    fn flush_output(producer: &AudioProducer) -> bool {
+        let token = producer.shared.request_flush();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        while !producer.shared.is_flush_completed(token) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+        producer.shared.is_flush_completed(token)
+    }
+
     /// Queue audio and track its first sample, without reading a clock in the callback.
     /// Only one mark is tracked per ring; inspect the previous mark before queueing again.
     pub fn queue_output_marked(
@@ -434,13 +506,7 @@ impl AudioManager {
 
         let mut flush_completed = true;
         if flush_first {
-            let token = producer.shared.request_flush();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
-            while !producer.shared.is_flush_completed(token) && std::time::Instant::now() < deadline
-            {
-                std::thread::sleep(std::time::Duration::from_micros(500));
-            }
-            flush_completed = producer.shared.is_flush_completed(token);
+            flush_completed = Self::flush_output(producer);
             if !flush_completed {
                 warn!("queue_output: flush did not complete within 20ms — proceeding anyway");
             }
@@ -664,6 +730,7 @@ impl AudioManager {
         };
 
         let mut stream = AudioStreamManager::new(stream_config)?;
+        stream.set_output_halt_generation(self.config.halt_generation.clone());
         stream.start()?;
 
         // Re-take the consumer / shared / output producer from the new stream
@@ -808,6 +875,10 @@ pub enum AudioCommand {
     /// Request statistics
     GetStats,
 }
+
+#[cfg(test)]
+#[path = "manager/tests/vox_halt_tests.rs"]
+mod vox_halt_tests;
 
 #[cfg(test)]
 mod tests {

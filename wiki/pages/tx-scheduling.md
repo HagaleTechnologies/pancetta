@@ -196,7 +196,7 @@ confirmed low, with PTT off, retries startup through reconnect. Other routes
 start at once, while `LineKeyedRig` refuses key-downs until release and keeps
 the unkey path.
 While `rig.interface.enabled` is true, validation
-refuses `serial`, `vox`, `parallel`, `usb`, `sound_card` and `network`, a
+refuses `serial`, `parallel`, `usb`, `sound_card` and `network`, a
 `serial_rts`, `serial_dtr` or `cm108` with no device or with
 `polarity = "negative"`, and a `cm108` with the CAT port as its device, so the
 station does not start. With rig control off nothing is checked.
@@ -263,6 +263,27 @@ the default workspace test command skips these targets. These tests use real
 UTC slot scheduling and FT8 playback durations. The injected arm clock controls
 authorization time only. See `pancetta/tests/common/README.md` for shutdown
 ownership and the supersede missing-unkey mutation check.
+
+## Audio keying (VOX, PAN-618)
+
+`rig.ptt.method = "vox"` routes to `PttRoute::AudioOnly` in both CAT states,
+and `ptt_route` checks it before the rig-off fallback, so a test that expects
+`Cat` for every rig-off method no longer holds for VOX. The Hamlib rig is an
+audio-keyed adapter: `set_ptt` is a local reservation, so a transcript or mock
+PTT spy must count every call, including startup and teardown, and still see no
+key-down reach the wrapped rig. Never build it from `with_ptt_refusal`: that
+marks aired frames unconfirmed (I11, PAN-643). Two paths besides the command
+loop can write `T 0`, the direct shutdown unkey and the rigctld connect-time
+unkey before data-mode setup; both skip it for VOX (shutdown only once a VOX
+Hamlib generation is installed). With CAT off the band-plan
+gate reads the dial the operator entered with Shift+F, so an out-of-band test
+must set that dial, not the config's default. Shift+Q silences a VOX station
+at the next output callback: the halt bumps a station-wide generation the VOX
+output ring checks before every pop, and a play tagged before the latest halt
+is never queued, so a quick re-enable cannot revive it. Hamlib advances the
+same generation when it switches between audio and hardware keying. The
+existing output ring discards samples from the previous route without a
+device reopen.
 
 ## Automatic TX drive (PAN-439)
 

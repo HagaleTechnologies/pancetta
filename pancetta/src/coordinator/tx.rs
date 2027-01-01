@@ -378,6 +378,9 @@ mod dropped_ptt_on_tests;
 #[cfg(test)]
 #[path = "tx/tests/unconfirmed_key_down_tests.rs"]
 mod unconfirmed_key_down_tests;
+#[cfg(test)]
+#[path = "tx/tests/vox_reservation_wait_tests.rs"]
+mod vox_reservation_wait_tests;
 
 /// PAN-223: `report_frame_scheduled` carries the worker's own
 /// `TxSchedule::target_slot` to the QSO engine, durably, and only for frames

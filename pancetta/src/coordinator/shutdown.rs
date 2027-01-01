@@ -145,11 +145,25 @@ impl super::ApplicationCoordinator {
     /// component never came up, so narrowing it by liveness would weaken the
     /// live-run safety net. `replay_mode()` is the one case where the
     /// capability provably never existed.
+    ///
+    /// PAN-618: 3. NOT an audio-keyed (VOX) station. When the configured
+    /// I15 route is `AudioOnly` and the installed Hamlib generation keyed on
+    /// audio too (`installed_audio_keyed == Some(true)`), this generation
+    /// never wrote `T 1`, so the direct `T 0` would only reach a rig pancetta
+    /// never keys. With no generation installed, or a previous hardware one
+    /// (a pending config edit not yet applied), the direct unkey stays.
     pub(crate) async fn wants_direct_rigctld_ptt_off(&self) -> bool {
         if self.replay_mode() {
             return false;
         }
-        self.config.read().await.rig.interface.enabled
+        let rig = self.config.read().await.rig.clone();
+        if !rig.interface.enabled {
+            return false;
+        }
+        let audio_keyed = super::ptt_line::ptt_route(&rig, true)
+            == super::ptt_line::PttRoute::AudioOnly
+            && self.installed_audio_keyed == Some(true);
+        !audio_keyed
     }
 
     /// Graceful shutdown of all components
@@ -199,6 +213,10 @@ impl super::ApplicationCoordinator {
         } else {
             if self.replay_mode() {
                 info!("Replay mode: skipping direct rigctld PTT-off — this run never started rig control");
+            } else if self.installed_audio_keyed == Some(true)
+                && self.config.read().await.rig.ptt.method == pancetta_config::rig::PttMethod::Vox
+            {
+                info!("Audio-keyed (VOX) station: skipping direct rigctld PTT-off — pancetta never keys this rig");
             }
             None
         };

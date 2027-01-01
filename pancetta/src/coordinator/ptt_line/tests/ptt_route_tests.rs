@@ -73,6 +73,10 @@ const ALL_METHODS: [PttMethod; 11] = [
 #[test]
 fn route_is_cat_while_rig_control_is_off() {
     for method in ALL_METHODS {
+        if method == PttMethod::Vox {
+            // PAN-618: VOX keeps its audio-only route with CAT off.
+            continue;
+        }
         for device in [None, Some(CAT), Some("/dev/hidraw0")] {
             let rig = rig_with(method.clone(), device);
             assert_eq!(
@@ -93,9 +97,38 @@ fn none_and_cat_route_to_cat() {
 }
 
 #[test]
+fn vox_routes_to_audio_only_with_and_without_cat() {
+    // PAN-618: the interface keys on audio. Neither CAT state, nor a stray
+    // device or CAT port, gives VOX a hardware keying path.
+    for device in [None, Some(CAT), Some("/dev/ttyUSB1"), Some("/dev/hidraw0")] {
+        for interface_enabled in [true, false] {
+            let mut rig = rig_with(PttMethod::Vox, device);
+            rig.interface.enabled = interface_enabled;
+            for rig_enabled in [true, false] {
+                assert_eq!(
+                    ptt_route(&rig, rig_enabled),
+                    PttRoute::AudioOnly,
+                    "{device:?} interface {interface_enabled} rig_enabled {rig_enabled}"
+                );
+            }
+            assert_eq!(line_target(&rig, true), None);
+            assert_eq!(line_target(&rig, false), None);
+        }
+    }
+    // Only VOX takes the audio route.
+    for method in ALL_METHODS {
+        if method == PttMethod::Vox {
+            continue;
+        }
+        let rig = rig_with(method.clone(), Some("/dev/ttyUSB1"));
+        assert_ne!(ptt_route(&rig, true), PttRoute::AudioOnly, "{method:?}");
+        assert_ne!(ptt_route(&rig, false), PttRoute::AudioOnly, "{method:?}");
+    }
+}
+
+#[test]
 fn refused_settings_route_to_refused() {
     let mut cases = vec![
-        rig_with(PttMethod::Vox, None),
         rig_with(PttMethod::Serial, Some("/dev/ttyUSB1")),
         rig_with(PttMethod::Parallel, None),
         rig_with(PttMethod::SerialRts, None),
@@ -313,4 +346,24 @@ fn rigctld_ptt_refusal_needs_the_matching_managed_child() {
              will not key. Check the rigctld log, then restart pancetta or reselect the rig."
         )
     );
+}
+
+/// PAN-618: the audio-keyed adapter acknowledges key-down and release
+/// itself (the mock rig never sees `set_ptt`), reports the reservation, and
+/// with rig control off hides the mock's simulated SWR from I20.
+#[tokio::test]
+async fn audio_keyed_rig_reserves_without_reaching_the_rig() {
+    use pancetta_hamlib::{MockRig, PttState, RigControl, Vfo};
+    let mock = Arc::new(MockRig::default());
+    let rig = AudioKeyedRig::new(mock.clone()).without_rig_meters();
+    rig.connect().await.unwrap();
+    rig.set_ptt(Vfo::Current, PttState::On).await.unwrap();
+    assert_eq!(rig.get_ptt(Vfo::Current).await.unwrap(), PttState::On);
+    assert_eq!(mock.get_ptt(Vfo::Current).await.unwrap(), PttState::Off);
+    rig.set_ptt(Vfo::Current, PttState::Off).await.unwrap();
+    assert_eq!(rig.get_ptt(Vfo::Current).await.unwrap(), PttState::Off);
+    assert!(!rig.reports_swr().await.unwrap());
+    assert!(rig.get_swr().await.is_err());
+    rig.set_frequency(Vfo::Current, 14_074_000).await.unwrap();
+    assert_eq!(mock.get_frequency(Vfo::Current).await.unwrap(), 14_074_000);
 }

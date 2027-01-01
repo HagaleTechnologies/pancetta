@@ -1113,17 +1113,18 @@ pub const RIG_BAUD_RATES: [u32; 6] = [4800, 9600, 19200, 38400, 57600, 115200];
 const NOT_ENUMERATED: usize = usize::MAX;
 
 /// The PTT methods the picker offers: the ones that have a keying path
-/// (PAN-357, PAN-476), the same five the setup wizard offers (`setup_ptt`
-/// in `pancetta/src/main.rs`). `None` and `Cat` key through rigctld,
-/// `SerialRts` keys the RTS line of a separate serial port (or, on the CAT
-/// port, through managed rigctld), and `SerialDtr` and `Cm108` key through
-/// managed rigctld's `-P`; every other method is refused by validation while
-/// rig control is on. New entries are appended so existing indexes keep
+/// (PAN-357, PAN-476, PAN-618), the same six the setup wizard offers
+/// (`setup_ptt` in `pancetta/src/main.rs`). `None` and `Cat` key through
+/// rigctld, `SerialRts` keys the RTS line of a separate serial port (or, on
+/// the CAT port, through managed rigctld), `SerialDtr` and `Cm108` key
+/// through managed rigctld's `-P`, and `Vox` sends no PTT at all (the
+/// interface keys on transmit audio); every other method is refused by
+/// validation while rig control is on. New entries are appended so existing indexes keep
 /// their meaning. A live method outside this list still shows and is kept on
 /// apply ([`NOT_ENUMERATED`]); a bookmark that stores one is refused on load.
 /// Deliberately a function, not a `const` array: `PttMethod` doesn't derive
 /// `Copy`.
-pub fn rig_ptt_methods() -> [pancetta_config::rig::PttMethod; 5] {
+pub fn rig_ptt_methods() -> [pancetta_config::rig::PttMethod; 6] {
     use pancetta_config::rig::PttMethod;
     [
         PttMethod::None,
@@ -1131,6 +1132,7 @@ pub fn rig_ptt_methods() -> [pancetta_config::rig::PttMethod; 5] {
         PttMethod::SerialRts,
         PttMethod::SerialDtr,
         PttMethod::Cm108,
+        PttMethod::Vox,
     ]
 }
 
@@ -10938,39 +10940,42 @@ mod tests {
                 PttMethod::SerialRts,
                 PttMethod::SerialDtr,
                 PttMethod::Cm108,
+                PttMethod::Vox,
             ]
         );
         let labels: Vec<&str> = methods.iter().map(crate::presentation::ptt_label).collect();
-        assert_eq!(labels, ["none", "CAT", "serial RTS", "serial DTR", "CM108"]);
+        assert_eq!(
+            labels,
+            ["none", "CAT", "serial RTS", "serial DTR", "CM108", "VOX"]
+        );
     }
 
-    /// PAN-357: `serial` and `vox` left the picker's choices, so a
-    /// bookmark that stores either is refused whole, like any other
-    /// unsupported PTT method; one that stores `serial_rts` loads.
+    /// PAN-357: `serial` left the picker's choices, so a bookmark that
+    /// stores it is refused whole, like any other unsupported PTT method;
+    /// one that stores `serial_rts` loads. PAN-618 brought `vox` back as a
+    /// choice (`vox_rig_picker_tests`).
     #[test]
-    fn rig_selection_state_load_bookmark_with_serial_or_vox_is_rejected() {
+    fn rig_selection_state_load_bookmark_with_serial_is_rejected() {
         use pancetta_config::rig::PttMethod;
-        for method in [PttMethod::Serial, PttMethod::Vox] {
-            let mut state = RigSelectionState {
-                model: "Unchanged".to_string(),
-                selected_ptt_idx: 1, // Cat
-                bookmarks: vec![pancetta_config::rig::RigBookmark {
-                    name: "OldPtt".to_string(),
-                    model: "FTdx10".to_string(),
-                    port: "/dev/ttyUSB0".to_string(),
-                    baud_rate: 9600,
-                    ptt_method: method.clone(),
-                }],
-                ..Default::default()
-            };
-            let err = state.load_bookmark(0).unwrap_err();
-            assert!(
-                err.contains("PTT method the picker doesn't support"),
-                "{method:?}: {err}"
-            );
-            assert_eq!(state.model, "Unchanged");
-            assert_eq!(state.selected_ptt(), PttMethod::Cat);
-        }
+        let mut state = RigSelectionState {
+            model: "Unchanged".to_string(),
+            selected_ptt_idx: 1, // Cat
+            bookmarks: vec![pancetta_config::rig::RigBookmark {
+                name: "OldPtt".to_string(),
+                model: "FTdx10".to_string(),
+                port: "/dev/ttyUSB0".to_string(),
+                baud_rate: 9600,
+                ptt_method: PttMethod::Serial,
+            }],
+            ..Default::default()
+        };
+        let err = state.load_bookmark(0).unwrap_err();
+        assert!(
+            err.contains("PTT method the picker doesn't support"),
+            "{err}"
+        );
+        assert_eq!(state.model, "Unchanged");
+        assert_eq!(state.selected_ptt(), PttMethod::Cat);
 
         let mut state = RigSelectionState {
             bookmarks: vec![pancetta_config::rig::RigBookmark {
@@ -13010,6 +13015,10 @@ mod tests {
 #[cfg(test)]
 #[path = "app/tests/waterfall_panel_focus_tests.rs"]
 mod waterfall_panel_focus_tests;
+
+#[cfg(test)]
+#[path = "app/tests/vox_rig_picker_tests.rs"]
+mod vox_rig_picker_tests;
 
 #[cfg(test)]
 #[path = "app/tests/external_decode_tests.rs"]

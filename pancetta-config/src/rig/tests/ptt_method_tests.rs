@@ -22,8 +22,8 @@ fn validation_message(rig: &RigConfig) -> String {
 fn unimplemented_sentence(name: &str) -> String {
     format!(
         "rig.ptt.method = \"{name}\" is not implemented. Use \"cat\" or \"none\" to key through \
-         rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a serial line, or \
-         \"cm108\" with rig.ptt.device to key a CM108 GPIO."
+         rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a serial line, \
+         \"cm108\" with rig.ptt.device to key a CM108 GPIO, or \"vox\" to key on audio."
     )
 }
 
@@ -44,7 +44,6 @@ const ALL_METHODS: [PttMethod; 11] = [
 #[test]
 fn unimplemented_methods_are_refused_while_rig_control_is_on() {
     for (method, name) in [
-        (PttMethod::Vox, "vox"),
         (PttMethod::Parallel, "parallel"),
         (PttMethod::Usb, "usb"),
         (PttMethod::SoundCard, "sound_card"),
@@ -83,6 +82,22 @@ fn none_and_cat_still_validate() {
             "{method:?} must validate with rig control on: {:?}",
             rig.validate_section()
         );
+    }
+}
+
+#[test]
+fn vox_validates_with_cat_on_or_off_and_needs_no_device() {
+    // PAN-618: the interface keys on audio, so there is no PTT device to name.
+    for enabled in [true, false] {
+        let rig = rig_with(PttMethod::Vox, enabled);
+        assert_eq!(rig.ptt.device, None);
+        assert!(
+            rig.validate_section().is_ok(),
+            "vox must validate with rig control {}: {:?}",
+            if enabled { "on" } else { "off" },
+            rig.validate_section()
+        );
+        assert_eq!(rig.ptt.refusal(&rig.interface), None);
     }
 }
 

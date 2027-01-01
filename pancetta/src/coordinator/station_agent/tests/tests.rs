@@ -4676,6 +4676,7 @@ async fn tx_policy_changes_reach_status_peer_within_one_second() {
             abort_current_tx,
             autonomous_enabled: Arc::new(AtomicBool::new(true)),
             tx_policy: tx_policy.clone(),
+            vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         },
         ptt_active: Arc::new(AtomicBool::new(false)),
         cq_active: Arc::new(AtomicBool::new(false)),
@@ -4687,6 +4688,7 @@ async fn tx_policy_changes_reach_status_peer_within_one_second() {
         abort_current_tx: Arc::new(AtomicBool::new(false)),
         autonomous_enabled: Arc::new(AtomicBool::new(true)),
         tx_policy: tx_policy.clone(),
+        vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
 
     // Three `g` presses from Full: respondOnly, disabled, full. Each
@@ -4848,6 +4850,7 @@ async fn tx_policy_respects_peer_authority() {
                 abort_current_tx: Arc::new(AtomicBool::new(false)),
                 autonomous_enabled: Arc::new(AtomicBool::new(true)),
                 tx_policy: Arc::new(AtomicU8::new(pancetta_core::TxPolicy::Full.as_u8())),
+                vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             },
             ptt_active: Arc::new(AtomicBool::new(false)),
             cq_active: Arc::new(AtomicBool::new(false)),

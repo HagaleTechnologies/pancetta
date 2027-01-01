@@ -842,6 +842,7 @@ mod tests {
             abort_current_tx: Arc::new(AtomicBool::new(false)),
             autonomous_enabled: Arc::new(AtomicBool::new(true)),
             tx_policy: Arc::new(AtomicU8::new(pancetta_core::TxPolicy::Full.as_u8())),
+            vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 

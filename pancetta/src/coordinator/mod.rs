@@ -1051,6 +1051,16 @@ pub struct ApplicationCoordinator {
     /// about the radio, so teardown only clears `ptt_off_unconfirmed` when
     /// this is set.
     pub(crate) rig_handle_is_real: bool,
+    /// PAN-618: whether the installed Hamlib generation keys on audio only
+    /// (I15 route `AudioOnly`, with no retained RTS line): `None` before any
+    /// generation installed a rig. Shutdown's direct rigctld `T 0` is skipped
+    /// only while this is `Some(true)`, so a previous hardware route (or no
+    /// route yet) keeps its independent unkey.
+    pub(crate) installed_audio_keyed: Option<bool>,
+    /// PAN-618: output generation, advanced by VOX halts and switches
+    /// between hardware and audio keying. The worker tags each play with
+    /// the value it sampled when it took the request.
+    pub(crate) vox_halt_generation: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) hamlib_children: Option<hamlib::HamlibChildren>,
     pub(crate) hamlib_orphans: Vec<tokio::task::AbortHandle>,
     /// PAN-19 round-5 (Codex P1): the LATEST `SetFrequency`/`SetSplit`
@@ -2401,6 +2411,7 @@ impl ApplicationCoordinator {
         message_bus.data_mode.configure(
             config.rig.interface.enabled && !mock_requested && config.rig.data_mode.is_some(),
         );
+        let vox_audio_keyed = rig_control_off::vox_opt_in(&config.rig, replay_path.is_some());
         // PAN-617: plain rig-off (no `PANCETTA_MOCK_RIG`, no `--test-tx`)
         // mutes TX so a VOX-keyed interface never hears transmit audio.
         message_bus
@@ -2409,6 +2420,8 @@ impl ApplicationCoordinator {
                 config.rig.interface.enabled,
                 mock_requested,
                 test_tx.as_deref(),
+                // PAN-618: explicit VOX keys on audio with a hand-set dial.
+                vox_audio_keyed,
             ));
 
         // Cache the display-feed-wanted flag before `config` is moved into the
@@ -2813,6 +2826,12 @@ impl ApplicationCoordinator {
             #[cfg(test)]
             test_managed_rigctld_after_failed_probe: None,
             rig_handle_is_real: false,
+            installed_audio_keyed: None,
+            // Audio opens before Hamlib starts. Its empty ring can start in
+            // the configured mode, and Hamlib updates the route on install.
+            vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(u64::from(
+                vox_audio_keyed,
+            ))),
             hamlib_children: None,
             hamlib_orphans: Vec::new(),
             hamlib_pending_frequency: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -3312,6 +3331,7 @@ impl ApplicationCoordinator {
             abort_current_tx: self.abort_current_tx.clone(),
             autonomous_enabled: self.autonomous_enabled_runtime.clone(),
             tx_policy: self.tx_policy.clone(),
+            vox_halt_generation: self.vox_halt_generation.clone(),
         }
     }
 
@@ -4496,7 +4516,7 @@ mod tests {
     /// Same as [`build_coordinator_with_replay`] but with a caller-supplied
     /// config, for the gates that only differ once a component is configured
     /// ON (remote gateway / station agent).
-    async fn build_coordinator_with_config_and_replay(
+    pub(super) async fn build_coordinator_with_config_and_replay(
         config: Config,
         replay: Option<PathBuf>,
     ) -> ApplicationCoordinator {
@@ -6019,6 +6039,10 @@ mod tui_slot_timing_tests;
 #[cfg(test)]
 #[path = "tests/rig_control_off_mute_tests.rs"]
 mod rig_control_off_mute_tests;
+
+#[cfg(test)]
+#[path = "tests/vox_shutdown_ptt_off_tests.rs"]
+mod vox_shutdown_ptt_off_tests;
 
 #[cfg(test)]
 #[path = "tests/data_dir_tests.rs"]

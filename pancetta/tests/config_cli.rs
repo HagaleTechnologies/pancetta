@@ -1096,12 +1096,44 @@ fn terminal_validate_syntax_error_never_offers_repair() {
 }
 
 /// PAN-357: a rig-control config whose PTT method has no keying path.
-const VOX_PTT_CONFIG: &str = "[rig]\nmodel = \"Generic\"\n\n[rig.interface]\nenabled = true\n\
-port = \"/dev/ttyUSB0\"\nbaud_rate = 38400\n\n[rig.ptt]\nmethod = \"vox\"\n";
+/// PAN-618: `vox` now keys on audio, so the refusal fixture uses `parallel`.
+const UNIMPLEMENTED_PTT_CONFIG: &str = "[rig]\nmodel = \"Generic\"\n\n[rig.interface]\n\
+enabled = true\nport = \"/dev/ttyUSB0\"\nbaud_rate = 38400\n\n[rig.ptt]\nmethod = \"parallel\"\n";
 
-const VOX_REFUSAL: &str = "rig.ptt.method = \"vox\" is not implemented. Use \"cat\" or \"none\" \
-to key through rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a serial \
-line, or \"cm108\" with rig.ptt.device to key a CM108 GPIO.";
+const UNIMPLEMENTED_REFUSAL: &str =
+    "rig.ptt.method = \"parallel\" is not implemented. Use \"cat\" \
+or \"none\" to key through rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key \
+a serial line, \"cm108\" with rig.ptt.device to key a CM108 GPIO, or \"vox\" to key on audio.";
+
+/// PAN-618 (AC1): `method = "vox"` validates with CAT on and with CAT off,
+/// without a `rig.ptt.device`.
+#[test]
+fn validate_accepts_vox_with_and_without_cat() {
+    let s = Scratch::new();
+    for (name, config) in [
+        (
+            "vox-cat.toml",
+            "[rig]\nmodel = \"Generic\"\n\n[rig.interface]\nenabled = true\n\
+             port = \"/dev/ttyUSB0\"\nbaud_rate = 38400\n\n[rig.ptt]\nmethod = \"vox\"\n",
+        ),
+        (
+            "vox-manual.toml",
+            "[station]\ncallsign = \"K1ABC\"\ngrid_square = \"FN20\"\n\n\
+             [rig.interface]\nenabled = false\n\n[rig.ptt]\nmethod = \"vox\"\n",
+        ),
+    ] {
+        let path = s.write_file(name, config);
+        let out = s.validate(Some(&path));
+        let so = stdout(&out);
+        let all = format!("{so}{}", stderr(&out));
+        assert_eq!(out.status.code(), Some(0), "{name}: {all}");
+        assert!(
+            so.contains("Configuration validation: PASS"),
+            "{name}: {all}"
+        );
+        assert!(!all.contains("is not implemented"), "{name}: {all}");
+    }
+}
 
 /// PAN-476: the three ticket configs (`cm108`, `serial_dtr`, and
 /// `serial_rts` on the CAT port) validate, so managed rigctld can key them.
@@ -1143,7 +1175,7 @@ fn validate_accepts_the_rigctld_keyed_ptt_methods() {
 #[test]
 fn validate_refuses_an_unimplemented_ptt_method() {
     let s = Scratch::new();
-    let path = s.write_file("vox.toml", VOX_PTT_CONFIG);
+    let path = s.write_file("parallel.toml", UNIMPLEMENTED_PTT_CONFIG);
     let out = s.validate(Some(&path));
     let so = stdout(&out);
     let all = format!("{so}{}", stderr(&out));
@@ -1151,7 +1183,7 @@ fn validate_refuses_an_unimplemented_ptt_method() {
     assert!(so.contains("Configuration validation: FAIL"), "{all}");
     assert!(!so.contains("PASS"), "{all}");
     assert!(
-        all.contains(&format!("Validation error: {VOX_REFUSAL}")),
+        all.contains(&format!("Validation error: {UNIMPLEMENTED_REFUSAL}")),
         "{all}"
     );
 }
@@ -1161,12 +1193,12 @@ fn validate_refuses_an_unimplemented_ptt_method() {
 #[test]
 fn headless_startup_refuses_an_unimplemented_ptt_method() {
     let s = Scratch::new();
-    let path = s.write_file("vox.toml", VOX_PTT_CONFIG);
+    let path = s.write_file("parallel.toml", UNIMPLEMENTED_PTT_CONFIG);
     let out = s.command().arg("--config").arg(&path).output().unwrap();
     let all = format!("{}{}", stdout(&out), stderr(&out));
     assert_eq!(out.status.code(), Some(1), "{all}");
     assert!(all.contains("Configuration validation failed"), "{all}");
-    assert!(all.contains(VOX_REFUSAL), "{all}");
+    assert!(all.contains(UNIMPLEMENTED_REFUSAL), "{all}");
     assert!(!all.contains("Connecting to rigctld"), "{all}");
     assert!(!all.contains("Starting Hamlib component"), "{all}");
 }

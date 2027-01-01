@@ -289,8 +289,9 @@ pub enum PttMethod {
     /// (PAN-357).
     SoundCard,
 
-    /// Not implemented; refused by validation while rig control is enabled
-    /// (PAN-357).
+    /// The interface keys the rig on the transmit audio itself (PAN-618).
+    /// Accepted with CAT on or off and needs no `device`; pancetta sends no
+    /// PTT command and CAT, when enabled, only sets the dial.
     Vox,
 
     /// Not implemented; refused by validation while rig control is enabled
@@ -336,6 +337,7 @@ impl PttConfig {
     /// PAN-357, PAN-476: why these PTT settings cannot key the rig, or
     /// `None` when they can. Only checked while rig control is enabled: with
     /// `interface.enabled = false` PTT goes to the mock rig and keys nothing.
+    /// PAN-618: `vox` needs no device and is always accepted.
     /// Returns the first failing rule, in order: unimplemented method, plain
     /// `serial`, missing or blank device, (for `cm108` only) a device equal to
     /// the CAT port, and negative polarity. `serial_rts` and `serial_dtr` may
@@ -345,22 +347,21 @@ impl PttConfig {
             return None;
         }
         match self.method {
-            PttMethod::None | PttMethod::Cat => None,
+            PttMethod::None | PttMethod::Cat | PttMethod::Vox => None,
             PttMethod::Serial => Some(
                 "rig.ptt.method = \"serial\" is not implemented: it does not say which line \
                  keys the rig. Use \"serial_rts\" or \"serial_dtr\" with rig.ptt.device."
                     .to_string(),
             ),
-            PttMethod::Parallel
-            | PttMethod::Usb
-            | PttMethod::SoundCard
-            | PttMethod::Vox
-            | PttMethod::Network => Some(format!(
-                "rig.ptt.method = \"{}\" is not implemented. Use \"cat\" or \"none\" to key \
+            PttMethod::Parallel | PttMethod::Usb | PttMethod::SoundCard | PttMethod::Network => {
+                Some(format!(
+                    "rig.ptt.method = \"{}\" is not implemented. Use \"cat\" or \"none\" to key \
                  through rigctld, \"serial_rts\" or \"serial_dtr\" with rig.ptt.device to key a \
-                 serial line, or \"cm108\" with rig.ptt.device to key a CM108 GPIO.",
-                self.method.config_name()
-            )),
+                 serial line, \"cm108\" with rig.ptt.device to key a CM108 GPIO, or \"vox\" to \
+                 key on audio.",
+                    self.method.config_name()
+                ))
+            }
             PttMethod::SerialRts => {
                 let device = self.device.as_deref().map(str::trim).unwrap_or("");
                 if device.is_empty() {

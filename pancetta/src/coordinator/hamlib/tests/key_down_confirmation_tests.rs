@@ -465,3 +465,256 @@ async fn rig_off_station_never_keys_the_mock_rig() {
         seen.diagnostics
     );
 }
+
+/// PAN-618: delegates to `MockRig` and counts every `set_ptt` call (on and
+/// off, from startup to teardown). Polling `get_ptt` can miss a brief
+/// key-down; this cannot.
+struct PttSpyRig {
+    inner: Arc<MockRig>,
+    set_ptt_calls: Arc<std::sync::atomic::AtomicUsize>,
+    key_downs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl RigControl for PttSpyRig {
+    async fn connect(&self) -> anyhow::Result<()> {
+        self.inner.connect().await
+    }
+    async fn disconnect(&self) -> anyhow::Result<()> {
+        self.inner.disconnect().await
+    }
+    async fn get_status(&self) -> anyhow::Result<pancetta_hamlib::RigStatus> {
+        self.inner.get_status().await
+    }
+    async fn set_frequency(&self, vfo: Vfo, freq: u64) -> anyhow::Result<()> {
+        self.inner.set_frequency(vfo, freq).await
+    }
+    async fn get_frequency(&self, vfo: Vfo) -> anyhow::Result<u64> {
+        self.inner.get_frequency(vfo).await
+    }
+    async fn set_mode(
+        &self,
+        vfo: Vfo,
+        mode: pancetta_hamlib::Mode,
+        width: Option<i32>,
+    ) -> anyhow::Result<()> {
+        self.inner.set_mode(vfo, mode, width).await
+    }
+    async fn get_mode(&self, vfo: Vfo) -> anyhow::Result<(pancetta_hamlib::Mode, i32)> {
+        self.inner.get_mode(vfo).await
+    }
+    async fn set_vfo(&self, vfo: Vfo) -> anyhow::Result<()> {
+        self.inner.set_vfo(vfo).await
+    }
+    async fn get_vfo(&self) -> anyhow::Result<Vfo> {
+        self.inner.get_vfo().await
+    }
+    async fn set_ptt(&self, vfo: Vfo, ptt: PttState) -> anyhow::Result<()> {
+        self.set_ptt_calls.fetch_add(1, Ordering::SeqCst);
+        if ptt != PttState::Off {
+            self.key_downs.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.set_ptt(vfo, ptt).await
+    }
+    async fn get_ptt(&self, vfo: Vfo) -> anyhow::Result<PttState> {
+        self.inner.get_ptt(vfo).await
+    }
+    async fn set_power_level(&self, level: f32) -> anyhow::Result<()> {
+        self.inner.set_power_level(level).await
+    }
+    async fn get_power_level(&self) -> anyhow::Result<f32> {
+        self.inner.get_power_level().await
+    }
+    async fn get_s_meter(&self) -> anyhow::Result<i32> {
+        self.inner.get_s_meter().await
+    }
+    async fn get_swr(&self) -> anyhow::Result<f32> {
+        self.inner.get_swr().await
+    }
+    async fn set_memory_channel(&self, vfo: Vfo, channel: i32) -> anyhow::Result<()> {
+        self.inner.set_memory_channel(vfo, channel).await
+    }
+    async fn get_memory_channel(&self, vfo: Vfo) -> anyhow::Result<i32> {
+        self.inner.get_memory_channel(vfo).await
+    }
+    async fn set_scan(&self, vfo: Vfo, enable: bool) -> anyhow::Result<()> {
+        self.inner.set_scan(vfo, enable).await
+    }
+    async fn get_info(&self) -> anyhow::Result<String> {
+        self.inner.get_info().await
+    }
+}
+
+/// PAN-618: a rig-off station with `rig.ptt.method` set, real coordinator
+/// construction (which derives the PAN-617 mute from the I15 route), the
+/// real Hamlib command loop on a PTT spy around the manual-dial mock rig,
+/// and no developer opt-in.
+async fn start_rig_off_with_method(
+    method: pancetta_config::rig::PttMethod,
+) -> (
+    crate::coordinator::ApplicationCoordinator,
+    tempfile::TempDir,
+    Arc<MockRig>,
+    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.autonomous.enabled = true;
+    cfg.rig.interface.enabled = false;
+    cfg.rig.ptt.method = method;
+    let mut coordinator = crate::coordinator::ApplicationCoordinator::new(
+        cfg,
+        None,
+        true, // no_audio
+        true, // headless
+        None, // no WAV
+        None, // no replay
+        None, // no test-tx
+        1500.0,
+        Arc::new(AtomicBool::new(false)),
+        Vec::new(),
+        scratch.path().join("config.toml"),
+        true,
+        Some(scratch.path().to_path_buf()),
+    )
+    .await
+    .expect("coordinator creation should succeed");
+    coordinator.pancetta_home_override = Some(scratch.path().to_path_buf());
+    let inner = mock_rig();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let key_downs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    coordinator.test_mock_rig = Some(Arc::new(PttSpyRig {
+        inner: inner.clone(),
+        set_ptt_calls: calls.clone(),
+        key_downs: key_downs.clone(),
+    }));
+    coordinator
+        .start_hamlib_component()
+        .await
+        .expect("mock-rig hamlib start should succeed");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !coordinator
+        .hamlib_command_loop_ready
+        .load(Ordering::Acquire)
+    {
+        assert!(Instant::now() < deadline, "Hamlib loop must become ready");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    (coordinator, scratch, inner, calls, key_downs)
+}
+
+/// Enter the RX dial by hand, through the same `qsy_send` Shift+F uses, and
+/// wait for the mock rig to hold it and the command to settle.
+async fn qsy_by_hand(c: &crate::coordinator::ApplicationCoordinator, rig: &MockRig, hz: u64) {
+    let (tui_msg_tx, _tui_rx) = crossbeam_channel::unbounded();
+    let (_operator_tx, operator_watch) = tokio::sync::watch::channel(None);
+    let ctx = crate::coordinator::spot_call::QsyCtx {
+        bus: c.message_bus.clone(),
+        operating_freq_hz: c.operating_frequency_hz.clone(),
+        last_freq_command: c.last_freq_command.clone(),
+        split_tx_hz: c.split_tx_frequency_hz(),
+        tui_msg_tx,
+        operator_watch,
+    };
+    crate::coordinator::spot_call::qsy_send(&ctx, ComponentId::Tui, 0, hz).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.get_frequency(Vfo::Current).await.ok() != Some(hz) {
+        assert!(Instant::now() < deadline, "the mock rig must take the dial");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(c.operating_frequency_hz.load(Ordering::Acquire), hz);
+}
+
+/// PAN-618 (AC3): with CAT off and 14.074 MHz entered by hand, a due VOX
+/// frame enqueues its audio and settles as sent, and no PTT call ever
+/// reaches the (mock) rig: the audio-keyed adapter acknowledges it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vox_rig_off_plays_the_frame_without_hardware_ptt() {
+    let (mut c, _scratch, rig, calls, _) =
+        start_rig_off_with_method(pancetta_config::rig::PttMethod::Vox).await;
+    assert!(
+        !c.message_bus.rig_control_off.is_muted(),
+        "explicit VOX opts the rig-off station into TX"
+    );
+    qsy_by_hand(&c, &rig, 14_074_000).await;
+    let (seen, ptt_reads) = air_q1(&mut c, &rig).await;
+
+    assert!(seen.audio_msgs >= 1, "the frame's audio was enqueued");
+    assert_eq!(seen.completions, vec![(Q1_TEXT.to_string(), true)]);
+    assert_eq!(seen.sent, vec!["q1".to_string()]);
+    assert!(seen.not_sent.is_empty(), "{:?}", seen.not_sent);
+    assert!(
+        seen.unconfirmed_diagnostics().is_empty(),
+        "{:?}",
+        seen.diagnostics
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "no set_ptt reached the rig, from startup through the frame"
+    );
+    assert!(
+        ptt_reads.iter().all(|p| *p == Some(PttState::Off)),
+        "the mock rig never keyed: {ptt_reads:?}"
+    );
+}
+
+/// PAN-618 (AC5): the split-aware band-plan gate (I19) uses the dial the
+/// operator entered by hand. 14.349 MHz plus the 1500 Hz offset is above the
+/// 20 m edge, so the frame is refused before PTT and plays nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vox_rig_off_band_gate_uses_manual_dial() {
+    let (mut c, _scratch, rig, calls, _) =
+        start_rig_off_with_method(pancetta_config::rig::PttMethod::Vox).await;
+    qsy_by_hand(&c, &rig, 14_349_000).await;
+    let (seen, _ptt_reads) = air_q1(&mut c, &rig).await;
+
+    assert_eq!(seen.audio_msgs, 0, "no transmit audio was enqueued");
+    assert_eq!(seen.completions, vec![(Q1_TEXT.to_string(), false)]);
+    assert!(seen.sent.is_empty(), "no TxFrameSent: {:?}", seen.sent);
+    assert!(
+        seen.diagnostics
+            .iter()
+            .any(|(_, text, _)| text.contains("outside the configured amateur band plan")),
+        "the band-plan gate names its cause: {:?}",
+        seen.diagnostics
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+/// PAN-618 (AC14): a rig-off station whose method is not VOX (here `cat`
+/// and the refused `parallel`) still mutes: no audio and no PTT call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rig_off_non_vox_methods_still_mute_without_ptt() {
+    for method in [
+        pancetta_config::rig::PttMethod::Cat,
+        pancetta_config::rig::PttMethod::Parallel,
+    ] {
+        let (mut c, _scratch, rig, _calls, key_downs) =
+            start_rig_off_with_method(method.clone()).await;
+        assert!(c.message_bus.rig_control_off.is_muted(), "{method:?}");
+        let (seen, ptt_reads) = air_q1(&mut c, &rig).await;
+        assert_eq!(seen.audio_msgs, 0, "{method:?}: no transmit audio");
+        assert_eq!(seen.completions, vec![(Q1_TEXT.to_string(), false)]);
+        assert!(
+            ptt_reads.iter().all(|p| *p == Some(PttState::Off)),
+            "{method:?}: the mock rig never keyed: {ptt_reads:?}"
+        );
+        assert!(
+            seen.diagnostics
+                .iter()
+                .any(|(_, text, _)| text.contains("rig control is off")),
+            "{method:?}: {:?}",
+            seen.diagnostics
+        );
+        // The startup and teardown unkeys may reach the mock; a key-down
+        // never does.
+        assert_eq!(
+            key_downs.load(Ordering::SeqCst),
+            0,
+            "{method:?}: no key-down"
+        );
+    }
+}

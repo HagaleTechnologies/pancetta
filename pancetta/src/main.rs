@@ -2926,6 +2926,14 @@ fn run_first_time_setup(
             wizard_ptt_summary(&new_config.rig.ptt)
         );
         println!("         Verify the link any time with: pancetta test-rig");
+    } else if matches!(
+        new_config.rig.ptt.method,
+        pancetta_config::rig::PttMethod::Vox
+    ) {
+        // PAN-618: a rig-off VOX profile keys on audio; the dial is set by
+        // hand (Shift+F).
+        println!("Rig:     disabled");
+        println!("PTT:     {}", wizard_ptt_summary(&new_config.rig.ptt));
     } else {
         println!("Rig:     not configured — decode-only (no PTT).");
         println!("         To set up CAT later: pancetta setup");
@@ -3239,9 +3247,12 @@ fn setup_rig(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
-/// PAN-357, PAN-476: the PTT methods the wizard offers, each one with a
-/// keying path.
-fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 5] {
+/// PAN-618: the wizard's label for VOX, also its summary row.
+const WIZARD_VOX_LABEL: &str = "VOX (the interface keys on audio)";
+
+/// PAN-357, PAN-476, PAN-618: the PTT methods the wizard offers, each one
+/// with a keying path. New methods go at the end, so existing ordinals stay.
+fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 6] {
     use pancetta_config::rig::PttMethod;
     [
         (
@@ -3261,6 +3272,7 @@ fn wizard_ptt_methods() -> [(pancetta_config::rig::PttMethod, &'static str); 5] 
             PttMethod::Cm108,
             "CM108 (a CM108 sound card's GPIO keys the rig)",
         ),
+        (PttMethod::Vox, WIZARD_VOX_LABEL),
     ]
 }
 
@@ -3307,7 +3319,9 @@ fn apply_wizard_ptt_choice(
 /// The PTT method as the wizard summaries show it; a method with a PTT
 /// device (serial RTS, serial DTR, CM108) names it.
 fn wizard_ptt_summary(ptt: &pancetta_config::rig::PttConfig) -> String {
-    if wizard_ptt_device_prompt(&ptt.method).is_some() {
+    if matches!(ptt.method, pancetta_config::rig::PttMethod::Vox) {
+        WIZARD_VOX_LABEL.to_string()
+    } else if wizard_ptt_device_prompt(&ptt.method).is_some() {
         let device = ptt.device.as_deref().map(str::trim).unwrap_or("");
         let device = if device.is_empty() { "not set" } else { device };
         format!("{:?} ({device})", ptt.method)
@@ -3555,6 +3569,10 @@ async fn setup_command() -> Result<()> {
         );
     } else {
         println!("  Rig:       disabled");
+        // PAN-618: a rig-off VOX profile still transmits, keyed by audio.
+        if matches!(config.rig.ptt.method, pancetta_config::rig::PttMethod::Vox) {
+            println!("  PTT:       {}", wizard_ptt_summary(&config.rig.ptt));
+        }
     }
     println!();
 
@@ -3687,7 +3705,15 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
         }
     };
     println!("OK ({frequency} Hz)");
-    if args.ptt {
+    // PAN-618: the same route the station uses; a VOX interface keys on
+    // transmit audio, so there is no PTT line or CAT keying to pulse.
+    let audio_keyed = matches!(
+        pancetta_lib::coordinator::ptt_route(&config.rig, true),
+        pancetta_lib::coordinator::PttRoute::AudioOnly
+    );
+    if args.ptt && audio_keyed {
+        println!("[3/3] PTT test: skipped (the interface keys on audio)");
+    } else if args.ptt {
         anyhow::ensure!(
             matches!(
                 config.rig.ptt.method,
@@ -3757,6 +3783,10 @@ async fn test_rig_inner(args: TestRigArgs, cli: &Cli) -> Result<()> {
                 test_rig_cat_pulse(&rig, &mut interrupted).await?;
             }
             PttRoute::Refused(reason) => anyhow::bail!("{reason}"),
+            // Handled above, before any pulse admission.
+            PttRoute::AudioOnly => {
+                anyhow::bail!("the interface keys on audio (VOX); there is no PTT to pulse")
+            }
         }
     } else {
         println!("[3/3] PTT test: skipped (use --ptt to test)");
@@ -5062,6 +5092,10 @@ mod instance_lock_command_tests;
 mod data_dir_hint_tests;
 
 #[cfg(test)]
+#[path = "main/tests/vox_setup_tests.rs"]
+mod vox_setup_tests;
+
+#[cfg(test)]
 mod wizard_validation_tests {
     use super::*;
     use pancetta_config::Config;
@@ -5142,6 +5176,7 @@ mod wizard_validation_tests {
                     PttMethod::Cm108,
                     "CM108 (a CM108 sound card's GPIO keys the rig)"
                 ),
+                (PttMethod::Vox, "VOX (the interface keys on audio)"),
             ]
         );
     }

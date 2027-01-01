@@ -3,8 +3,43 @@ use jiff::SignedDuration;
 use pancetta_core::time::SignedDurationExt as _;
 use pancetta_core::time::UtcTimestamp;
 
+use super::super::tx_meter::TxDriveAttempt;
+
 /// FT8 nominal pre-roll: audio starts 500ms past the slot boundary.
 pub(super) const DELAY_MS: u64 = 500;
+
+/// Bound on waiting for Hamlib to acknowledge the logical reservation before
+/// VOX audio can play. Tune and calibration have no pre-slot wait, and a
+/// current-slot frame or a mid-TX re-key has none left.
+pub(super) const VOX_RESERVATION_WAIT: Duration = Duration::from_millis(250);
+
+/// How long a frame or bundle may wait for its VOX reservation: at most
+/// [`VOX_RESERVATION_WAIT`], and never past the late cap the key-time gate
+/// enforces (PAN-117), so the wait cannot turn a viable frame into a late one.
+pub(super) fn vox_reservation_wait(
+    now: UtcTimestamp,
+    target_slot: UtcTimestamp,
+    late_cap_ms: u64,
+) -> Duration {
+    let elapsed_ms = (now - target_slot).as_millis_i64();
+    let headroom_ms = i64::try_from(late_cap_ms)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(elapsed_ms)
+        .max(0) as u64;
+    VOX_RESERVATION_WAIT.min(Duration::from_millis(headroom_ms))
+}
+
+async fn release_unreserved_vox(message_bus: &MessageBus, ptt_guard: &mut PttGuard) {
+    ptt_guard.release("VOX reservation unavailable").await;
+    emit_diagnostic(
+        message_bus,
+        "tx.ptt",
+        pancetta_core::DiagnosticLevel::Warn,
+        "VOX audio blocked because the Hamlib transmit reservation is unavailable".to_string(),
+        None,
+    )
+    .await;
+}
 
 /// Total `TransmitRequest`/`MultiTransmitRequest`/`TuneRequest` messages this
 /// worker has received this session, incremented before any policy gating
@@ -1758,6 +1793,8 @@ impl super::super::ApplicationCoordinator {
             // block to the TUI. RespondOnly is gated upstream (at the
             // initiation sources) so in-progress QSOs keep flowing here.
             let tx_policy = self.tx_policy.clone();
+            // PAN-618: station halt generation, sampled once per request.
+            let vox_halt_generation = self.vox_halt_generation.clone();
             let tx_restart_inhibit = self.tx_restart_inhibit.clone();
             // PAN-19 round-7 (Codex P1): orthogonal to `tx_restart_inhibit`
             // above -- see `tx_hard_mute_reason`'s doc comment.
@@ -2253,6 +2290,24 @@ impl super::super::ApplicationCoordinator {
                                 );
                             }
 
+                            // PAN-618: sampled before every arm's final policy
+                            // check, so a play this request queues after a halt
+                            // carries a pre-halt tag and a VOX ring never plays it.
+                            let vox_admitted_generation =
+                                vox_halt_generation.load(Ordering::Acquire);
+                            let audio_keyed = vox_admitted_generation & 1 == 1;
+                            // VOX keys on the waveform itself. The bus enqueue
+                            // only requests a reservation from Hamlib.
+                            let vox_reservation_missing = |attempt: &TxDriveAttempt| {
+                                audio_keyed
+                                    && (!attempt.reservation_active()
+                                        || !hamlib_command_loop_ready.load(Ordering::Acquire)
+                                        || tx_restart_inhibit.load(Ordering::Acquire) != 0
+                                        || shutdown.load(Ordering::Acquire)
+                                        || abort_current_tx.load(Ordering::Acquire)
+                                        || vox_halt_generation.load(Ordering::Acquire)
+                                            != vox_admitted_generation)
+                            };
                             match message.message_type {
                                 MessageType::TransmitRequest {
                                     // `mut`: re-pointed with the payload by a key-time pivot and by a
@@ -3918,6 +3973,21 @@ impl super::super::ApplicationCoordinator {
                                             }
                                         }
 
+                                        // PAN-618: give Hamlib a chance to confirm the VOX
+                                        // reservation. Step 6 does not yield once the slot has
+                                        // started, so without this a healthy frame could reach
+                                        // Step 7 unconfirmed. Every Step 6 and Step 7 check
+                                        // (abort, disarm, suspend, clock step) still follows.
+                                        if audio_keyed {
+                                            drive_attempt
+                                                .wait_for_key_down(vox_reservation_wait(
+                                                    timing.slot_clock.read().now,
+                                                    schedule.target_slot,
+                                                    timing.late_cap_ms(),
+                                                ))
+                                                .await;
+                                        }
+
                                         // --- Step 6: Sleep precisely until target slot start ---
                                         // (audio_out itself includes any silent_pad needed past
                                         // the slot boundary; we send it at the boundary.)
@@ -4338,10 +4408,12 @@ impl super::super::ApplicationCoordinator {
                                                 // pass keeps that path byte-identical.
                                                 flush_first: is_rekey,
                                                 playback_started: Some(playback_ack),
+                                                vox_generation: Some(vox_admitted_generation),
                                             },
                                             Instant::now(),
                                         );
                                         let mut handoff_abort = None;
+                                        let mut vox_denied = false;
                                         let outcome = message_bus
                                             .send_message_if(audio_msg, || {
                                                 let authorized = tx_send_authorized(
@@ -4356,7 +4428,10 @@ impl super::super::ApplicationCoordinator {
                                                     &key_down_clock,
                                                     arm_clock.as_ref(),
                                                 );
-                                                authorized && handoff_abort.is_none()
+                                                vox_denied = authorized
+                                                    && handoff_abort.is_none()
+                                                    && vox_reservation_missing(&drive_attempt);
+                                                authorized && handoff_abort.is_none() && !vox_denied
                                             })
                                             .await;
                                         if let Some(outcome) = handoff_abort {
@@ -4458,35 +4533,42 @@ impl super::super::ApplicationCoordinator {
                                                 .await;
                                             }
                                             Ok(SendIfOutcome::Denied) => {
-                                                // PAN-135: stand the guard down only after
-                                                // Hamlib accepts PTT-off (checked, bounded
-                                                // retry — see `PttGuard::release`).
-                                                ptt_guard
-                                                    .release("Remote disarm before audio delivery")
-                                                    .await;
                                                 let pivot_replaced =
                                                     pivoted_this_key.take().and_then(|key| {
                                                         pivoted_once.remove(&key);
                                                         pivoted_from.remove(&key)
                                                     });
-                                                let denial_reason = format!(
-                                                    "arm went stale before audio delivery: '{message_text}' at {frequency_offset:.0} Hz"
-                                                );
-                                                let operator_callsign =
-                                                    tx_denied_operator_attribution(
-                                                        &remote_tx_arm,
-                                                        remote_client_key_id.as_deref(),
+                                                if vox_denied {
+                                                    release_unreserved_vox(
+                                                        &message_bus,
+                                                        &mut ptt_guard,
+                                                    )
+                                                    .await;
+                                                } else {
+                                                    ptt_guard
+                                                        .release(
+                                                            "Remote disarm before audio delivery",
+                                                        )
+                                                        .await;
+                                                    let denial_reason = format!(
+                                                        "arm went stale before audio delivery: '{message_text}' at {frequency_offset:.0} Hz"
                                                     );
-                                                emit_disarm_interrupt_signals(
-                                                    &message_bus,
-                                                    &audit_log,
-                                                    &display_feed_enabled,
-                                                    operator_callsign,
-                                                    "denied",
-                                                    denial_reason,
-                                                    qso_id.as_deref(),
-                                                )
-                                                .await;
+                                                    let operator_callsign =
+                                                        tx_denied_operator_attribution(
+                                                            &remote_tx_arm,
+                                                            remote_client_key_id.as_deref(),
+                                                        );
+                                                    emit_disarm_interrupt_signals(
+                                                        &message_bus,
+                                                        &audit_log,
+                                                        &display_feed_enabled,
+                                                        operator_callsign,
+                                                        "denied",
+                                                        denial_reason,
+                                                        qso_id.as_deref(),
+                                                    )
+                                                    .await;
+                                                }
                                                 send_tx_queue_status(
                                                     &message_bus,
                                                     None,
@@ -4795,7 +4877,9 @@ impl super::super::ApplicationCoordinator {
                                         let key_down_unconfirmed = audio_enqueued
                                             && message_bus.has_rig_route()
                                             && !drive_attempt.key_down_confirmed();
-                                        let success = audio_enqueued && !key_down_unconfirmed;
+                                        let success = audio_enqueued
+                                            && !key_down_unconfirmed
+                                            && !vox_reservation_missing(&drive_attempt);
                                         let duration_ms = audio_duration_ms;
 
                                         // PAN-439: playback has ended, so close burst sampling now; a meter
@@ -7275,6 +7359,21 @@ impl super::super::ApplicationCoordinator {
                                         }
                                     }
 
+                                    // PAN-618: give Hamlib a chance to confirm the VOX
+                                    // reservation. Step 6 does not yield once the slot has
+                                    // started, so without this a healthy frame could reach
+                                    // Step 7 unconfirmed. Every Step 6 and Step 7 check
+                                    // (abort, disarm, suspend, clock step) still follows.
+                                    if audio_keyed {
+                                        drive_attempt
+                                            .wait_for_key_down(vox_reservation_wait(
+                                                timing.slot_clock.read().now,
+                                                schedule.target_slot,
+                                                timing.late_cap_ms(),
+                                            ))
+                                            .await;
+                                    }
+
                                     // --- Step 6: Sleep precisely until target slot ---
                                     // ptt_guard in scope — drop on any loop exit fires PTT-off.
                                     // A qualifying request arriving here supersedes the in-flight
@@ -7457,10 +7556,12 @@ impl super::super::ApplicationCoordinator {
                                             // Each complete bundle replaces any queued predecessor.
                                             flush_first: true,
                                             playback_started: Some(playback_ack),
+                                            vox_generation: Some(vox_admitted_generation),
                                         },
                                         Instant::now(),
                                     );
                                     let mut handoff_abort = None;
+                                    let mut vox_denied = false;
                                     let outcome = message_bus
                                         .send_message_if(audio_msg, || {
                                             let authorized = tx_send_authorized(
@@ -7475,7 +7576,10 @@ impl super::super::ApplicationCoordinator {
                                                 &key_down_clock,
                                                 arm_clock.as_ref(),
                                             );
-                                            authorized && handoff_abort.is_none()
+                                            vox_denied = authorized
+                                                && handoff_abort.is_none()
+                                                && vox_reservation_missing(&drive_attempt);
+                                            authorized && handoff_abort.is_none() && !vox_denied
                                         })
                                         .await;
                                     if let Some(outcome) = handoff_abort {
@@ -7595,36 +7699,42 @@ impl super::super::ApplicationCoordinator {
                                             }
                                         }
                                         Ok(SendIfOutcome::Denied) => {
-                                            // PAN-135: stand the guard down only after
-                                            // Hamlib accepts PTT-off (checked, bounded
-                                            // retry — see `PttGuard::release`).
-                                            ptt_guard
-                                                .release("Remote disarm before audio delivery")
-                                                .await;
                                             let mut bundle_replaced = unwind_bundle_pivots(
                                                 &pivoted_this_bundle_keys,
                                                 &mut pivoted_once,
                                                 &mut pivoted_from,
                                             );
-                                            let operator_callsign = tx_denied_operator_attribution(
-                                                &remote_tx_arm,
-                                                remote_client_key_id.as_deref(),
-                                            );
-                                            for item in &items {
-                                                let denial_reason = format!(
-                                                    "arm went stale before audio delivery: '{}' at {:.0} Hz",
-                                                    item.message_text, item.frequency_offset
-                                                );
-                                                emit_disarm_interrupt_signals(
+                                            if vox_denied {
+                                                release_unreserved_vox(
                                                     &message_bus,
-                                                    &audit_log,
-                                                    &display_feed_enabled,
-                                                    operator_callsign.clone(),
-                                                    "denied",
-                                                    denial_reason,
-                                                    item.qso_id.as_deref(),
+                                                    &mut ptt_guard,
                                                 )
                                                 .await;
+                                            } else {
+                                                ptt_guard
+                                                    .release("Remote disarm before audio delivery")
+                                                    .await;
+                                                let operator_callsign =
+                                                    tx_denied_operator_attribution(
+                                                        &remote_tx_arm,
+                                                        remote_client_key_id.as_deref(),
+                                                    );
+                                                for item in &items {
+                                                    let denial_reason = format!(
+                                                        "arm went stale before audio delivery: '{}' at {:.0} Hz",
+                                                        item.message_text, item.frequency_offset
+                                                    );
+                                                    emit_disarm_interrupt_signals(
+                                                        &message_bus,
+                                                        &audit_log,
+                                                        &display_feed_enabled,
+                                                        operator_callsign.clone(),
+                                                        "denied",
+                                                        denial_reason,
+                                                        item.qso_id.as_deref(),
+                                                    )
+                                                    .await;
+                                                }
                                             }
                                             send_tx_queue_status(&message_bus, None, Vec::new())
                                                 .await;
@@ -7761,7 +7871,9 @@ impl super::super::ApplicationCoordinator {
                                     let key_down_unconfirmed = audio_enqueued
                                         && message_bus.has_rig_route()
                                         && !drive_attempt.key_down_confirmed();
-                                    let success = audio_enqueued && !key_down_unconfirmed;
+                                    let success = audio_enqueued
+                                        && !key_down_unconfirmed
+                                        && !vox_reservation_missing(&drive_attempt);
                                     let duration_ms = audio_duration_ms;
 
                                     // PAN-439: playback has ended, so close burst sampling now; a meter
@@ -8064,10 +8176,13 @@ impl super::super::ApplicationCoordinator {
                                     // key-down, sampled immediately before the
                                     // synchronous PTT-on dispatch.
                                     let key_down_clock = (arm_clock.as_ref())();
-                                    let ptt_on = send_ptt_command(
+                                    let vox_attempt =
+                                        audio_keyed.then(|| TxDriveAttempt::new(false, None));
+                                    let ptt_on = send_ptt_command_with_attempt(
                                         &message_bus,
                                         ComponentId::Ft8Transmitter,
                                         true,
+                                        vox_attempt.clone(),
                                         || true,
                                     );
                                     let drive_at_key = tx_drive
@@ -8126,6 +8241,9 @@ impl super::super::ApplicationCoordinator {
                                     }
 
                                     // Emit the audio buffer.
+                                    if let Some(attempt) = &vox_attempt {
+                                        attempt.wait_for_key_down(VOX_RESERVATION_WAIT).await;
+                                    }
                                     let mut tone_samples = tone_samples;
                                     super::super::tx_drive::apply(
                                         &mut tone_samples,
@@ -8142,17 +8260,23 @@ impl super::super::ApplicationCoordinator {
                                             flush_first: false,
                                             // Tune logs no frame.
                                             playback_started: None,
+                                            vox_generation: Some(vox_admitted_generation),
                                         },
                                         Instant::now(),
                                     );
                                     let mut host_suspend = None;
+                                    let mut vox_denied = false;
                                     let sent = message_bus
                                         .send_message_if(audio_msg, || {
                                             host_suspend = suspend_gap_since(
                                                 &key_down_clock,
                                                 arm_clock.as_ref(),
                                             );
-                                            host_suspend.is_none()
+                                            vox_denied = host_suspend.is_none()
+                                                && vox_attempt
+                                                    .as_deref()
+                                                    .is_some_and(vox_reservation_missing);
+                                            host_suspend.is_none() && !vox_denied
                                         })
                                         .await;
                                     if let Some(gap) = host_suspend {
@@ -8160,6 +8284,10 @@ impl super::super::ApplicationCoordinator {
                                             "Tune aborted by host suspend ({gap:?}): tone never queued"
                                         );
                                         ptt_guard.release("Tune stop").await;
+                                        continue;
+                                    }
+                                    if vox_denied {
+                                        release_unreserved_vox(&message_bus, &mut ptt_guard).await;
                                         continue;
                                     }
                                     if let Err(e) = sent {
@@ -8417,10 +8545,13 @@ impl super::super::ApplicationCoordinator {
                                     // key-down, sampled immediately before the
                                     // synchronous PTT-on dispatch.
                                     let key_down_clock = (arm_clock.as_ref())();
-                                    let ptt_on = send_ptt_command(
+                                    let vox_attempt =
+                                        audio_keyed.then(|| TxDriveAttempt::new(false, None));
+                                    let ptt_on = send_ptt_command_with_attempt(
                                         &message_bus,
                                         ComponentId::Ft8Transmitter,
                                         true,
+                                        vox_attempt.clone(),
                                         || true,
                                     );
                                     if ptt_on != SendIfOutcome::Enqueued {
@@ -8469,6 +8600,15 @@ impl super::super::ApplicationCoordinator {
                                             warn!(
                                                 "Drive calibration: PTT ON refused (rig not keyed)"
                                             );
+                                        }
+                                    }
+
+                                    if let Some(attempt) = &vox_attempt {
+                                        attempt.wait_for_key_down(VOX_RESERVATION_WAIT).await;
+                                        if vox_reservation_missing(attempt) {
+                                            release_unreserved_vox(&message_bus, &mut ptt_guard)
+                                                .await;
+                                            continue;
                                         }
                                     }
 
@@ -8570,6 +8710,7 @@ impl super::super::ApplicationCoordinator {
                                                 sample_rate,
                                                 flush_first: false,
                                                 playback_started: None,
+                                                vox_generation: Some(vox_admitted_generation),
                                             },
                                             Instant::now(),
                                         );
@@ -8580,6 +8721,9 @@ impl super::super::ApplicationCoordinator {
                                                     arm_clock.as_ref(),
                                                 );
                                                 host_suspend.is_none()
+                                                    && !vox_attempt
+                                                        .as_deref()
+                                                        .is_some_and(vox_reservation_missing)
                                             })
                                             .await;
                                         if host_suspend.is_some() {
@@ -8664,6 +8808,7 @@ impl super::super::ApplicationCoordinator {
                                                 sample_rate,
                                                 flush_first: true,
                                                 playback_started: None,
+                                                vox_generation: None,
                                             },
                                             Instant::now(),
                                         );

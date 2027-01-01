@@ -15,7 +15,7 @@ fn rig_control_off_mutes_only_plain_rig_off() {
             for test_tx in [None, Some("CQ K1ABC FN20")] {
                 let expected = !interface_enabled && !mock_requested && test_tx.is_none();
                 assert_eq!(
-                    rig_control_off_mutes(interface_enabled, mock_requested, test_tx),
+                    rig_control_off_mutes(interface_enabled, mock_requested, test_tx, false),
                     expected,
                     "interface_enabled={interface_enabled} mock_requested={mock_requested} \
                      test_tx={test_tx:?}"
@@ -23,7 +23,53 @@ fn rig_control_off_mutes_only_plain_rig_off() {
             }
         }
     }
-    assert!(rig_control_off_mutes(false, false, None));
+    assert!(rig_control_off_mutes(false, false, None, false));
+}
+
+#[test]
+fn explicit_vox_opts_a_rig_off_station_into_tx_but_never_under_replay() {
+    use super::rig_control_off::vox_opt_in;
+    use pancetta_config::rig::{PttMethod, RigConfig};
+    // PAN-618: the audio route opens the mute; nothing else changes.
+    assert!(!rig_control_off_mutes(false, false, None, true));
+    for method in [
+        PttMethod::None,
+        PttMethod::Cat,
+        PttMethod::SerialRts,
+        PttMethod::Cm108,
+        PttMethod::Parallel,
+    ] {
+        let mut rig = RigConfig::default();
+        rig.interface.enabled = false;
+        rig.ptt.method = method.clone();
+        assert!(!vox_opt_in(&rig, false), "{method:?} is not an opt-in");
+        assert!(rig_control_off_mutes(
+            false,
+            false,
+            None,
+            vox_opt_in(&rig, false)
+        ));
+    }
+    let mut vox = RigConfig::default();
+    vox.ptt.method = PttMethod::Vox;
+    for enabled in [false, true] {
+        vox.interface.enabled = enabled;
+        assert!(vox_opt_in(&vox, false), "vox, interface {enabled}");
+        assert!(!vox_opt_in(&vox, true), "replay never opts in");
+    }
+    vox.interface.enabled = false;
+    assert!(rig_control_off_mutes(
+        false,
+        false,
+        None,
+        vox_opt_in(&vox, true)
+    ));
+    assert!(!rig_control_off_mutes(
+        false,
+        false,
+        None,
+        vox_opt_in(&vox, false)
+    ));
 }
 
 #[test]

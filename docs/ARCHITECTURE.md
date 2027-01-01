@@ -196,6 +196,7 @@ The coordinator lives in `pancetta/src/coordinator/` and is decomposed into subm
 | `tx_drive.rs` | Live TX audio drive in dB, bounded by floor and ceiling, applied to FT and Tune audio (PAN-438). |
 | `tx_drive/` | Live TX audio drive in dB, bounded by floor and ceiling, applied to FT and Tune audio (PAN-438). |
 | `tx_halt.rs` | Station-wide TX halt shared by emergency stop and SWR trip. |
+| `tx_halt/` | Station-wide TX halt shared by emergency stop and SWR trip. |
 | `tx_indicator.rs` | Title-bar TX badge: forwards TX edges and reconciles them against the keyed level each relay health tick (PAN-635). |
 | `tx_indicator/` | Title-bar TX badge: forwards TX edges and reconciles them against the keyed level each relay health tick (PAN-635). |
 | `tx_log.rs` | Durable TX log, one JSON line per keyed frame (PAN-122). |

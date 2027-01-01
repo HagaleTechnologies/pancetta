@@ -284,7 +284,7 @@ baud_rate = 38400
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `model` | string | `"Generic"` | A model name from the bundled Hamlib 4.5.5 catalog (`"IC-7300"`, `"KX3"`, ...) or a numeric Hamlib model ID (`"1045"`). Case, hyphens and spaces are ignored; ambiguous names require the numeric ID; for an all-digit model name include the manufacturer (`"Barrett 950"`). Unknown, malformed or ambiguous values fail validation with the closest matches and numeric-ID hint. Empty and `"Generic"` stay placeholders (no model check). See [SUPPORTED_RIGS.md](SUPPORTED_RIGS.md). |
-| `interface.enabled` | bool | `false` | Master switch. When false, all CAT calls go to a mock rig and TX is muted: rig control is off, so there is no PTT and no transmit audio (the `RigControlOff` mute, PAN-617), and the readiness strip reads `RX ONLY`. Only `PANCETTA_MOCK_RIG=1` or `--test-tx` still transmit on the mock rig. `rig.ptt.method` is checked only while it is true. Restart-required. |
+| `interface.enabled` | bool | `false` | Master switch. When false, all CAT calls go to a mock rig and TX is muted: rig control is off, so there is no PTT and no transmit audio (the `RigControlOff` mute, PAN-617), and the readiness strip reads `RX ONLY`. Only `PANCETTA_MOCK_RIG=1` or `--test-tx` still transmit on the mock rig, and `rig.ptt.method = "vox"` transmits through an audio-keyed interface with the dial set by hand (PAN-618, below). `rig.ptt.method` is checked only while it is true. Restart-required. |
 | `interface.port` | string | `"/dev/ttyUSB0"` | Serial device path. `/dev/tty.*` (macOS), `/dev/ttyUSB*` (Linux), `COM<N>` (Windows). `host:port` is also accepted (rigctld network rig syntax). |
 | `interface.baud_rate` | integer | `9600` | Must match the rig's CAT port setting. |
 
@@ -342,7 +342,7 @@ to disable automatic mode control.
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `method` | string | `"none"` | `"none"` and `"cat"` key through rigctld (`T 1`/`T 0`). `"serial_rts"` (or `"serial-rts"`) on a port other than `[rig.interface].port` asserts RTS on `device` itself. `"serial_rts"` on the CAT port, `"serial_dtr"` (or `"serial-dtr"`) and `"cm108"` are keyed by the rigctld pancetta starts, with `-P RTS`, `-P DTR` or `-P CM108` and `-p` naming `device`; when a rigctld pancetta did not start is already listening, TX refuses to key and the start says why. With `[rig.interface].enabled = true`, `"serial"`, `"vox"`, `"parallel"`, `"usb"`, `"sound_card"` and `"network"` fail validation as not implemented. Restart to apply. |
+| `method` | string | `"none"` | `"none"` and `"cat"` key through rigctld (`T 1`/`T 0`). `"serial_rts"` (or `"serial-rts"`) on a port other than `[rig.interface].port` asserts RTS on `device` itself. `"serial_rts"` on the CAT port, `"serial_dtr"` (or `"serial-dtr"`) and `"cm108"` are keyed by the rigctld pancetta starts, with `-P RTS`, `-P DTR` or `-P CM108` and `-p` naming `device`; when a rigctld pancetta did not start is already listening, TX refuses to key and the start says why. `"vox"` sends no PTT command anywhere: the interface keys on the TX audio itself (PAN-618, Experimental; see below). With `[rig.interface].enabled = true`, `"serial"`, `"parallel"`, `"usb"`, `"sound_card"` and `"network"` fail validation as not implemented. Restart to apply. |
 | `device` | string | absent | The PTT line's device, required by `"serial_rts"`, `"serial_dtr"` and `"cm108"`. A serial port for the first two (it may be `[rig.interface].port`); the CM108 HID device for `"cm108"`, for example `/dev/hidraw0`, which must not be the CAT port. |
 | `polarity` | string | `"positive"` | The line is raised to transmit; `"negative"` is refused for `"serial_rts"`, `"serial_dtr"` and `"cm108"`. |
 
@@ -356,6 +356,42 @@ pancetta to key again.
 
 Linux can raise DTR and RTS briefly when rigctld opens a serial PTT port.
 The effect on a transmitter still needs a hardware check.
+
+#### Audio keying (VOX), PAN-618
+
+`method = "vox"` is for an interface that keys the radio when it hears audio
+(VOX, SignaLink-class interfaces, DATA VOX). The TX audio is the only keying
+mechanism: Pancetta sends no `T 1` or `T 0` to rigctld, drives no serial or
+CM108 line, and needs no `device`. It is Experimental: no VOX interface has
+been tested.
+
+```toml
+[rig.interface]
+enabled = false   # or true: CAT then sets frequency and split only
+
+[rig.ptt]
+method = "vox"
+```
+
+- **CAT off** (`[rig.interface] enabled = false`): explicit `"vox"` is the
+  opt-in that lifts the rig-control-off mute (I18), except under `--replay`.
+  Pancetta cannot read the dial, so set it by hand: tune the radio, then
+  press Shift+F and enter the same dial in MHz (for example `14.074`). The
+  band-plan gate checks that dial plus the audio offset before each
+  transmission. `pancetta doctor` reports
+  `[PASS] rig / rigctld  keys on audio (VOX); dial set by hand`.
+- **CAT on**: rigctld still reads and sets frequency, split and the optional
+  data mode, and reads the meters. It is never asked to key or unkey.
+
+Shift+Q disables TX and the next output callback is silent: the halt bumps a
+station-wide generation that the VOX output ring checks before it plays a
+sample, so silence does not wait on the TX worker. Audio queued before the
+halt never plays, even after TX is re-enabled. The gate follows the PTT method
+Hamlib installs, including changes made in the Rig Config picker. The radio's
+own VOX hang time is outside that bound. The manual
+`p` key refuses while idle. `pancetta test-rig --ptt` checks the CAT link and
+frequency, then reports `PTT test: skipped (the interface keys on audio)`.
+VOX hang time, VOX gain and threshold, and audio level are not managed.
 
 ### `[rig.receive_overload_guard]` receive overload protection
 

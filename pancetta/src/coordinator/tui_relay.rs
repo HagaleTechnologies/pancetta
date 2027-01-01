@@ -4067,31 +4067,40 @@ impl super::ApplicationCoordinator {
                             // run under `ptt_sync_gate`, so a parked spot-call QSY
                             // cannot retune between its keyed recheck and its
                             // `SetFrequency`.
+                            // PAN-618: a VOX interface keys on transmit
+                            // audio, so an idle `p` has nothing to key. Read
+                            // before the gate: the refusal runs under it.
+                            let keys_on_audio = matches!(
+                                cmd_config.read().await.rig.ptt.method,
+                                pancetta_config::rig::PttMethod::Vox
+                            );
                             let press = manual_ptt_toggle(
                                 &cmd_message_bus,
                                 &cmd_ptt_sync_gate,
                                 &cmd_ptt_active,
                                 &cmd_abort_current_tx,
                                 || {
-                                    ptt_on_refusal(
-                                        &cmd_tx_policy,
-                                        &cmd_tx_restart_inhibit,
-                                        &cmd_hamlib_command_loop_ready,
-                                        &cmd_hamlib_pending_frequency,
-                                        &cmd_hamlib_pending_split,
-                                        &cmd_hamlib_command_in_flight,
-                                        &cmd_rig_conn_state,
-                                        &cmd_audio_output_alive,
-                                        &cmd_message_bus.receive_gain,
-                                        &cmd_message_bus.data_mode,
-                                        &cmd_message_bus.rig_control_off,
-                                    )
-                                    .or_else(|| {
-                                        ptt_band_plan_refusal(
-                                            &cmd_operating_freq_hz,
-                                            &cmd_split_tx_hz,
-                                            &cmd_band_plan,
+                                    manual_ptt_vox_refusal(keys_on_audio).or_else(|| {
+                                        ptt_on_refusal(
+                                            &cmd_tx_policy,
+                                            &cmd_tx_restart_inhibit,
+                                            &cmd_hamlib_command_loop_ready,
+                                            &cmd_hamlib_pending_frequency,
+                                            &cmd_hamlib_pending_split,
+                                            &cmd_hamlib_command_in_flight,
+                                            &cmd_rig_conn_state,
+                                            &cmd_audio_output_alive,
+                                            &cmd_message_bus.receive_gain,
+                                            &cmd_message_bus.data_mode,
+                                            &cmd_message_bus.rig_control_off,
                                         )
+                                        .or_else(|| {
+                                            ptt_band_plan_refusal(
+                                                &cmd_operating_freq_hz,
+                                                &cmd_split_tx_hz,
+                                                &cmd_band_plan,
+                                            )
+                                        })
                                     })
                                 },
                             )
@@ -5775,6 +5784,19 @@ fn ptt_on_refusal(
         rig_control_off,
     )
     .map(|reason| format!("Can't key PTT — {reason}"))
+}
+
+/// PAN-618: the status line for an idle manual PTT press (`p`) on a VOX
+/// station.
+pub(super) const MANUAL_PTT_VOX_REFUSED: &str =
+    "Can't key PTT — this interface keys on audio (VOX)";
+
+/// PAN-618: the manual key-down refusal for a station whose interface keys
+/// on transmit audio (`rig.ptt.method = "vox"`): there is no PTT line or CAT
+/// keying to drive, and a bare carrier has no audio. `None` otherwise. Only
+/// the idle key-down runs it; a keyed press still unkeys and aborts.
+fn manual_ptt_vox_refusal(keys_on_audio: bool) -> Option<String> {
+    keys_on_audio.then(|| MANUAL_PTT_VOX_REFUSED.to_string())
 }
 
 /// PAN-617: the operator-visible refusal for a manual initiation (`c`
@@ -10346,6 +10368,7 @@ mod tui_relay_tests {
             abort_current_tx: abort_current_tx.clone(),
             autonomous_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             tx_policy: tx_policy.clone(),
+            vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         };
         let ctx = TxPolicyCmdCtx {
             bus,
