@@ -14,7 +14,7 @@ struct Station {
     gate: tokio::sync::Mutex<()>,
     mode: std::sync::atomic::AtomicU8,
     ptt_active: std::sync::atomic::AtomicBool,
-    ptt_on_since: tokio::sync::RwLock<Option<Instant>>,
+    ptt_on_since: tokio::sync::RwLock<Option<KeyedSince>>,
     shutdown: std::sync::atomic::AtomicBool,
     qsos: std::sync::RwLock<std::collections::HashSet<String>>,
     in_flight: Arc<std::sync::atomic::AtomicU32>,
@@ -903,7 +903,7 @@ async fn keyed_stale_or_busy_retunes_leave_the_cat_dial_alone() {
     )));
 
     // Keyed by manual PTT the Hamlib tracker holds.
-    *station.ptt_on_since.write().await = Some(Instant::now());
+    *station.ptt_on_since.write().await = Some(KeyedSince::at(pancetta_agent::arm::ArmTime::now()));
     assert_eq!(
         station.retune(&rig, request).await,
         super::super::mode_dial::RetuneOutcome::Keyed
@@ -1272,7 +1272,7 @@ struct World {
     gate: Arc<tokio::sync::Mutex<()>>,
     mode: std::sync::atomic::AtomicU8,
     ptt_active: Arc<std::sync::atomic::AtomicBool>,
-    ptt_on_since: tokio::sync::RwLock<Option<Instant>>,
+    ptt_on_since: tokio::sync::RwLock<Option<KeyedSince>>,
     shutdown: std::sync::atomic::AtomicBool,
     qsos: std::sync::RwLock<std::collections::HashSet<String>>,
     in_flight: Arc<std::sync::atomic::AtomicU32>,

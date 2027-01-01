@@ -1034,6 +1034,11 @@ pub struct ApplicationCoordinator {
     /// instead of `MockRig::default()` on the rig-control-disabled path.
     #[cfg(test)]
     pub(crate) test_mock_rig: Option<Arc<dyn pancetta_hamlib::RigControl + Send + Sync>>,
+    /// PAN-686 test seam: when set, `start_hamlib_component` reads the PTT
+    /// watchdog's clocks (key-down stamp, restart seed and tick) through this
+    /// instead of `ArmTime::now`. A field, so a supervisor restart keeps it.
+    #[cfg(test)]
+    pub(crate) test_arm_clock: Option<Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync>>,
     /// PAN-357 test seam: when set, `start_hamlib_component` keys this serial
     /// PTT device on either rig path, whatever `rig.ptt` says.
     #[cfg(test)]
@@ -2819,6 +2824,8 @@ impl ApplicationCoordinator {
             ptt_line: Arc::new(ptt_line::PttLine::serial()),
             #[cfg(test)]
             test_mock_rig: None,
+            #[cfg(test)]
+            test_arm_clock: None,
             #[cfg(test)]
             test_ptt_line_device: None,
             #[cfg(test)]

@@ -281,7 +281,7 @@ pub(crate) fn unavailable_detail(kind: SwrUnavailable) -> String {
 /// the Hamlib loop accepted (manual PTT included).
 pub(crate) async fn poll_sees_keyed(
     ptt_active: &AtomicBool,
-    ptt_on_since: &RwLock<Option<Instant>>,
+    ptt_on_since: &RwLock<Option<super::hamlib::KeyedSince>>,
 ) -> bool {
     ptt_active.load(Ordering::Acquire) || ptt_on_since.read().await.is_some()
 }
@@ -1230,7 +1230,8 @@ mod tests {
 
     #[tokio::test]
     async fn keyed_includes_manual_ptt() {
-        assert!(poll_sees_keyed(&AtomicBool::new(false), &RwLock::new(Some(Instant::now()))).await);
+        let keyed = super::super::hamlib::KeyedSince::at(pancetta_agent::arm::ArmTime::now());
+        assert!(poll_sees_keyed(&AtomicBool::new(false), &RwLock::new(Some(keyed))).await);
         assert!(poll_sees_keyed(&AtomicBool::new(true), &RwLock::new(None)).await);
         assert!(!poll_sees_keyed(&AtomicBool::new(false), &RwLock::new(None)).await);
     }
