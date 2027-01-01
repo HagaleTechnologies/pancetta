@@ -47,7 +47,7 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - A frame, bundle or tune whose PTT-on returns `Dropped` while Hamlib's route is registered is never played or reported as aired (PAN-278); a played frame whose key-down Hamlib never confirmed reports as not sent (PAN-643). [I11](docs/invariants.md#i11)
 - Every TX-worker unkey after a key-down goes through `PttGuard::release`, which stands down only on `PttRelease::Delivered` (or `NoRig`) (PAN-273). [I12](docs/invariants.md#i12)
 - Shutdown unkeys through the Hamlib loop (PAN-277): an unkey-only drain discards key-downs, alongside a concurrent direct rigctld unkey on hardware routes. [I13](docs/invariants.md#i13)
-- The Hamlib loop clears the PTT watchdog only after the rig acknowledges PTT-off; a failed unkey latches `ptt_off_unconfirmed` and retries every tick (PAN-272). [I14](docs/invariants.md#i14)
+- The Hamlib loop clears the PTT watchdog only after the rig acknowledges PTT-off; a failed unkey latches `ptt_off_unconfirmed` and retries every tick (PAN-272); keyed time counts on the monotonic and suspend-aware clocks (PAN-686). [I14](docs/invariants.md#i14)
 - PTT method (PAN-357, PAN-476, PAN-540, PAN-542): `ptt_line::ptt_route` is the only mapping from `rig.ptt` to a keying path; a method with none is refused, and line or managed-rigctld key-downs need a confirmed line or child. [I15](docs/invariants.md#i15)
 - The TX worker refuses, never keys, a frame whose QSO's relocation epoch moved before it acquired `ptt_sync_gate` (PAN-145). [I16](docs/invariants.md#i16)
 - The TX worker never sends into its own `Ft8Transmitter` channel; messages it took and has not handled go back on the front of `TxRequeue` (PAN-73). [I17](docs/invariants.md#i17)

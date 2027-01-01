@@ -56,7 +56,10 @@ it lives: `TxIndicator` with injected `Instant`s and plain atomics, and
 `manual_ptt_toggle` with a bare `MessageBus` and a registered Hamlib channel.
 The end-to-end watchdog cases run on the real Hamlib loop with a `MockRig` in
 `hamlib/tests/manual_ptt_level_tests.rs`; each sleeps about 15 s in real
-time.
+time. The PAN-686 cases in `hamlib/tests/suspend_watchdog_tests.rs` inject a
+manual clock through the coordinator's `test_arm_clock` seam instead, so the
+watchdog's keyed time moves only when the test moves it, and each finishes in
+a few seconds.
 
 ## Any `TxStatus` on the bus reaches the badge
 

@@ -1146,7 +1146,10 @@ baseline probe, `host_suspend_tests` module doc).
   Windows (PAN-687 tracks a Windows clock source), so the detector never fires there; this ticket
   covers Linux and macOS. The rig keyed during the suspend itself is outside software control on
   a suspended host, and no sleep inhibitor is taken (the owner declined one); only the post-wake
-  unkey is in scope. Manual PTT (`p`) and a suspend-aware Hamlib watchdog are PAN-686.
+  unkey is in scope. PAN-686 makes the Hamlib PTT watchdog count keyed time on both the
+  monotonic and the suspend-aware clock, so a manual key-down (`p`) held across a suspend is
+  unkeyed within about one 1 s watchdog tick of the wake, and a frame the worker already
+  released may see a second, harmless PTT-off from the watchdog.
 - **Golden**: `SleepOutcome::HostSuspended` shares the operator-halt handler body, so the abort
   golden's 20 base cells are byte-identical and two new playback cells
   (`[Single/Playback/HostSuspend]`, `[Bundle/Playback/HostSuspend]`) match the corresponding

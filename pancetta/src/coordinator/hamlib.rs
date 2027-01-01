@@ -2003,6 +2003,17 @@ impl super::ApplicationCoordinator {
         Arc::new(pancetta_hamlib::MockRig::default())
     }
 
+    /// PAN-686: the clock the PTT safety watchdog reads, `ArmTime::now`, or
+    /// the test seam's injected clock. One closure per Hamlib generation stamps
+    /// each key-down, seeds a restart and ticks the watchdog.
+    fn hamlib_arm_clock(&self) -> Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync> {
+        #[cfg(test)]
+        if let Some(clock) = self.test_arm_clock.clone() {
+            return clock;
+        }
+        Arc::new(pancetta_agent::arm::ArmTime::now)
+    }
+
     pub(crate) async fn start_hamlib_component(&mut self) -> Result<()> {
         self.rigctld_start_deferred = false;
         let span = span!(Level::INFO, "start_hamlib");
@@ -2492,6 +2503,8 @@ impl super::ApplicationCoordinator {
         let operating_frequency_hz = self.operating_frequency_hz.clone();
         let ptt_active = self.ptt_active.clone();
         let last_ptt_on_ms = self.last_ptt_on_ms.clone();
+        // PAN-686: the watchdog's one clock, captured once for this generation.
+        let arm_clock = self.hamlib_arm_clock();
         // PAN-251: SWR protection. The trip runs the same station-wide halt
         // as Shift+Q. Rig settings apply on restart, so snapshot them here.
         let swr_halt = self.tx_halt_handles();
@@ -2694,18 +2707,19 @@ impl super::ApplicationCoordinator {
                 // `SetPtt(true)` from any source (manual PTT included) and read
                 // by the PTT watchdog below. Created before the poll task is
                 // spawned so SWR protection (PAN-251) can see it too.
+                // PAN-686: the seed's age is wall-derived (the TX worker's
+                // `last_ptt_on_ms`) and applies to both of its clocks.
                 let initial_ptt_on = if ptt_active.load(Ordering::Acquire) {
                     let last_ms = super::now_epoch_ms()
                         .saturating_sub(last_ptt_on_ms.load(Ordering::Acquire));
-                    let now = Instant::now();
-                    Some(
-                        now.checked_sub(Duration::from_millis(last_ms))
-                            .unwrap_or(now),
-                    )
+                    Some(KeyedSince::aged(
+                        arm_clock(),
+                        Duration::from_millis(last_ms),
+                    ))
                 } else {
                     None
                 };
-                let ptt_on_since: Arc<RwLock<Option<Instant>>> =
+                let ptt_on_since: Arc<RwLock<Option<KeyedSince>>> =
                     Arc::new(RwLock::new(initial_ptt_on));
                 let ptt_on_since_poll = ptt_on_since.clone();
                 // PAN-272: the command loop's last PTT-off failed while
@@ -3098,6 +3112,7 @@ impl super::ApplicationCoordinator {
                 // Spawn the PTT watchdog as a background task
                 let rig_for_watchdog = Arc::clone(&rig_poll);
                 let ptt_watchdog_tracker = ptt_on_since.clone();
+                let arm_clock_watchdog = arm_clock.clone();
                 let ptt_unkey_failed_watchdog = ptt_unkey_failed.clone();
                 let overload_watchdog_safety = message_bus_for_connect.receive_gain.clone();
                 // PAN-634, PAN-635: the watchdog's acknowledged forced-off clears
@@ -3161,11 +3176,16 @@ impl super::ApplicationCoordinator {
                         let gain_tx_epoch_at_lock = gain_tx_epoch_watchdog.load(Ordering::Acquire);
 
                         if let Some(on_since) = *guard {
+                            // PAN-686: sampled under the lock, so a key-down
+                            // stamp can never be newer than this reading.
+                            let now = arm_clock_watchdog();
                             // PAN-272: a PTT-off the rig rejected is overdue at
                             // once, so the watchdog retries it every tick
-                            // instead of waiting for the 14 s ceiling.
-                            let overdue = on_since.elapsed()
-                                > Duration::from_secs(PTT_SAFETY_TIMEOUT_SECS);
+                            // instead of waiting for the 14 s ceiling. PAN-686:
+                            // keyed time counts on either clock, so a host
+                            // suspend the rig was keyed through counts too.
+                            let overdue = on_since
+                                .overdue(&now, Duration::from_secs(PTT_SAFETY_TIMEOUT_SECS));
                             if overdue || unkey_failed {
                                 // PAN-439: a burst the watchdog cuts short never
                                 // trains drive. (A rejected unkey is reported after
@@ -3192,9 +3212,10 @@ impl super::ApplicationCoordinator {
                                     );
                                 }
                                 if overdue {
+                                    let (awake_ms, with_suspend_ms) = on_since.elapsed_ms(&now);
                                     error!(
-                                        "PTT SAFETY WATCHDOG: PTT has been on for >{} seconds -- forcing OFF",
-                                        PTT_SAFETY_TIMEOUT_SECS
+                                        "PTT SAFETY WATCHDOG: PTT has been on for >{} seconds -- forcing OFF (keyed {} ms awake, {} ms including suspend)",
+                                        PTT_SAFETY_TIMEOUT_SECS, awake_ms, with_suspend_ms
                                     );
                                 } else {
                                     error!(
@@ -3841,7 +3862,7 @@ impl super::ApplicationCoordinator {
                                             let stale =
                                                 ptt_unkey_failed.swap(false, Ordering::AcqRel);
                                             if guard.is_none() || stale {
-                                                *guard = Some(Instant::now());
+                                                *guard = Some(KeyedSince::at(arm_clock()));
                                                 debug!("PTT watchdog: PTT ON, timer started");
                                             }
                                         }
@@ -5225,6 +5246,69 @@ pub(crate) fn confirm_ptt_off(
     flag.swap(false, Ordering::SeqCst)
 }
 
+/// PAN-686: when the PTT safety watchdog's tracker was armed, on the
+/// monotonic clock and on the suspend-aware clock, taken from one
+/// [`pancetta_agent::arm::ArmTime`] sample. The monotonic clock stops while
+/// Linux or macOS is suspended; the suspend-aware one keeps counting. It holds
+/// no wall time, so a wall-clock step cannot age it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyedSince {
+    monotonic: Instant,
+    suspend_aware_ms: i64,
+}
+
+impl KeyedSince {
+    /// A key-down at `now`.
+    pub(crate) fn at(now: pancetta_agent::arm::ArmTime) -> Self {
+        Self {
+            monotonic: now.monotonic,
+            suspend_aware_ms: now.suspend_aware_ms,
+        }
+    }
+
+    /// A key-down `age` before `now` on both clocks (the Hamlib restart seed).
+    /// An age the monotonic clock cannot represent falls back to `now` on
+    /// both clocks, as the seed did before PAN-686, so the suspend-aware side
+    /// cannot make a fresh generation's seed overdue on its own.
+    pub(crate) fn aged(now: pancetta_agent::arm::ArmTime, age: Duration) -> Self {
+        let Some(monotonic) = now.monotonic.checked_sub(age) else {
+            return Self::at(now);
+        };
+        let age_ms = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+        Self {
+            monotonic,
+            suspend_aware_ms: now.suspend_aware_ms.saturating_sub(age_ms),
+        }
+    }
+
+    /// Keyed milliseconds at `now` on the monotonic clock and on the
+    /// suspend-aware clock. A suspend-aware reading behind the stamp counts
+    /// as zero, so the monotonic clock still bounds it.
+    pub(crate) fn elapsed_ms(&self, now: &pancetta_agent::arm::ArmTime) -> (i64, i64) {
+        let monotonic_ms = i64::try_from(
+            now.monotonic
+                .saturating_duration_since(self.monotonic)
+                .as_millis(),
+        )
+        .unwrap_or(i64::MAX);
+        let suspend_aware_ms = now
+            .suspend_aware_ms
+            .saturating_sub(self.suspend_aware_ms)
+            .max(0);
+        (monotonic_ms, suspend_aware_ms)
+    }
+
+    /// Overdue when either clock has counted strictly more than `limit`
+    /// since the key-down.
+    pub(crate) fn overdue(&self, now: &pancetta_agent::arm::ArmTime, limit: Duration) -> bool {
+        if now.monotonic.saturating_duration_since(self.monotonic) > limit {
+            return true;
+        }
+        let (_, suspend_aware_ms) = self.elapsed_ms(now);
+        suspend_aware_ms > i64::try_from(limit.as_millis()).unwrap_or(i64::MAX)
+    }
+}
+
 /// PAN-635: after the PTT safety watchdog's forced unkey (or its retry of a
 /// rejected unkey) is acknowledged, clear the keyed level, bit 1 of
 /// `gain_tx_gate`, unless a key-down may still be pending. `epoch_before` is
@@ -5833,7 +5917,7 @@ async fn retune_for_mode(
     ptt_sync_gate: &tokio::sync::Mutex<()>,
     active_mode: &std::sync::atomic::AtomicU8,
     ptt_active: &std::sync::atomic::AtomicBool,
-    ptt_on_since: &tokio::sync::RwLock<Option<Instant>>,
+    ptt_on_since: &tokio::sync::RwLock<Option<KeyedSince>>,
     shutdown: &std::sync::atomic::AtomicBool,
     active_tx_qsos: &std::sync::RwLock<std::collections::HashSet<String>>,
     command_in_flight: &Arc<std::sync::atomic::AtomicU32>,
@@ -12146,8 +12230,26 @@ mod pan272_ptt_off_watchdog_tests {
         rig: Arc<dyn RigControl + Send + Sync>,
         config: Config,
     ) -> super::super::ApplicationCoordinator {
+        start_with_config_and_clock(rig, config, None).await
+    }
+
+    /// PAN-686: `start_with`, with the watchdog reading `arm_clock` (the
+    /// `test_arm_clock` seam) instead of `ArmTime::now`.
+    pub(super) async fn start_with_clock(
+        rig: Arc<dyn RigControl + Send + Sync>,
+        arm_clock: Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync>,
+    ) -> super::super::ApplicationCoordinator {
+        start_with_config_and_clock(rig, Config::default(), Some(arm_clock)).await
+    }
+
+    async fn start_with_config_and_clock(
+        rig: Arc<dyn RigControl + Send + Sync>,
+        config: Config,
+        arm_clock: Option<Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync>>,
+    ) -> super::super::ApplicationCoordinator {
         let mut coordinator = test_coordinator(config).await;
         coordinator.test_mock_rig = Some(rig);
+        coordinator.test_arm_clock = arm_clock;
         coordinator
             .start_hamlib_component()
             .await
@@ -12591,6 +12693,10 @@ mod manual_ptt_level_tests;
 #[cfg(test)]
 #[path = "hamlib/tests/watchdog_unkey_gate_tests.rs"]
 mod watchdog_unkey_gate_tests;
+
+#[cfg(test)]
+#[path = "hamlib/tests/suspend_watchdog_tests.rs"]
+mod suspend_watchdog_tests;
 
 #[cfg(test)]
 #[path = "hamlib/tests/queued_key_down_clear_tests.rs"]
