@@ -8,8 +8,9 @@ use crate::{
     error::{AudioError, AudioResult},
     latency::CallbackTimer,
     ringbuffer_comm::{
-        audio_comm_pair, AudioCommShared, AudioConsumer, AudioProducer, DEFAULT_AUDIO_BUFFER_SIZE,
-        DEFAULT_LATENCY_BUFFER_SIZE, OUTPUT_AUDIO_BUFFER_SIZE,
+        audio_comm_pair, audio_comm_pair_with_halt_gate, AudioCommShared, AudioConsumer,
+        AudioProducer, DEFAULT_AUDIO_BUFFER_SIZE, DEFAULT_LATENCY_BUFFER_SIZE,
+        OUTPUT_AUDIO_BUFFER_SIZE,
     },
 };
 use cpal::{
@@ -109,6 +110,9 @@ pub struct AudioStreamManager {
     /// (`(requested, resolved)` names). Mirror of `output_is_system_default`
     /// for the RX side; recomputed each time the input stream is (re)created.
     input_fallback: Option<(String, String)>,
+    /// PAN-618: the station halt generation every output ring is built
+    /// with, across open and reopen. `None` leaves the rings ungated.
+    output_halt_generation: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl AudioStreamManager {
@@ -137,7 +141,27 @@ impl AudioStreamManager {
             is_running: false,
             output_is_system_default: false,
             input_fallback: None,
+            output_halt_generation: None,
         })
+    }
+
+    /// PAN-618: gate every output ring on the station halt generation. A
+    /// stopped manager rebuilds its idle output pair at once; a running one
+    /// uses the gate from its next start.
+    pub fn set_output_halt_generation(
+        &mut self,
+        halt_generation: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) {
+        self.output_halt_generation = halt_generation;
+        if !self.is_running {
+            let (output_producer, output_consumer) = audio_comm_pair_with_halt_gate(
+                OUTPUT_AUDIO_BUFFER_SIZE,
+                DEFAULT_LATENCY_BUFFER_SIZE,
+                self.output_halt_generation.clone(),
+            );
+            self.output_producer = Some(output_producer);
+            self.output_consumer = Some(output_consumer);
+        }
     }
 
     /// Whether the resolved TX OUTPUT device is the system default rather than
@@ -216,8 +240,11 @@ impl AudioStreamManager {
         self.create_input_stream()?;
 
         // Recreate output ring buffer pair for this session (TX-sized).
-        let (output_producer, output_consumer) =
-            audio_comm_pair(OUTPUT_AUDIO_BUFFER_SIZE, DEFAULT_LATENCY_BUFFER_SIZE);
+        let (output_producer, output_consumer) = audio_comm_pair_with_halt_gate(
+            OUTPUT_AUDIO_BUFFER_SIZE,
+            DEFAULT_LATENCY_BUFFER_SIZE,
+            self.output_halt_generation.clone(),
+        );
         self.output_producer = Some(output_producer);
         self.output_consumer = Some(output_consumer);
 
@@ -626,13 +653,19 @@ impl AudioStreamManager {
 /// output watchdog (PAN-115), then drain queued TX samples into `data` and
 /// zero-fill whatever the ring buffer could not supply.
 /// Drain and pop also publish ring positions and play marks using only atomics.
-pub(crate) fn fill_output_buffer(
+/// PAN-618: on a ring gated on the station halt generation, a halt that moved
+/// past the queued samples discards them and this whole buffer is silent.
+pub fn fill_output_buffer(
     consumer: &mut AudioConsumer,
     shared: &AudioCommShared,
     data: &mut [f32],
 ) {
     shared.record_output_callback();
     consumer.drain_pending_flush();
+    if consumer.discard_if_halted() {
+        data.fill(0.0);
+        return;
+    }
     let read = consumer.pop_audio_slice(data);
     // Fill any remaining samples with silence (underrun is normal when not transmitting)
     for sample in data[read..].iter_mut() {
@@ -692,6 +725,10 @@ impl StreamStatistics {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stream/tests/vox_halt_tests.rs"]
+mod vox_halt_tests;
 
 #[cfg(test)]
 mod tests {

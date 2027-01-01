@@ -383,9 +383,12 @@ method = "vox"
 - **CAT on**: rigctld still reads and sets frequency, split and the optional
   data mode, and reads the meters. It is never asked to key or unkey.
 
-Shift+Q disables TX and flushes the audio ring; playback stops on the next
-output callback after the flush reaches it, and nothing plays until TX is
-re-enabled. The radio's own VOX hang time is outside that bound. The manual
+Shift+Q disables TX and the next output callback is silent: the halt bumps a
+station-wide generation that the VOX output ring checks before it plays a
+sample, so silence does not wait on the TX worker. Audio queued before the
+halt never plays, even after TX is re-enabled. The gate follows the method set
+when Pancetta starts; a switch to VOX in the Rig Config picker gets it after a
+restart. The radio's own VOX hang time is outside that bound. The manual
 `p` key refuses while idle. `pancetta test-rig --ptt` checks the CAT link and
 frequency, then reports `PTT test: skipped (the interface keys on audio)`.
 VOX hang time, VOX gain and threshold, and audio level are not managed.

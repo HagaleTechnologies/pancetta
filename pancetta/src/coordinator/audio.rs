@@ -262,6 +262,8 @@ pub(crate) enum TxAudioCommand {
         sample_rate: u32,
         flush_first: bool,
         playback_started: Option<crate::message_bus::PlaybackStartAck>,
+        /// PAN-618: see `MessageType::AudioOutput::vox_generation`.
+        vox_generation: Option<u64>,
     },
     Flush {
         sample_rate: u32,
@@ -270,6 +272,14 @@ pub(crate) enum TxAudioCommand {
 }
 
 impl TxAudioCommand {
+    /// PAN-618: a play's admission tag (`None` for a flush).
+    pub(crate) fn vox_generation(&self) -> Option<u64> {
+        match self {
+            Self::Play { vox_generation, .. } => *vox_generation,
+            Self::Flush { .. } => None,
+        }
+    }
+
     /// The relay's mapping from a bus message (`None`: not TX audio).
     pub(crate) fn from_bus(message_type: MessageType) -> Option<Self> {
         match message_type {
@@ -278,11 +288,13 @@ impl TxAudioCommand {
                 sample_rate,
                 flush_first,
                 playback_started,
+                vox_generation,
             } => Some(Self::Play {
                 samples,
                 sample_rate,
                 flush_first,
                 playback_started,
+                vox_generation,
             }),
             MessageType::AudioFlush { sample_rate, ack } => Some(Self::Flush { sample_rate, ack }),
             _ => None,
@@ -307,6 +319,7 @@ impl TxAudioCommand {
                 sample_rate,
                 flush_first,
                 playback_started,
+                ..
             } => match queue_output(&samples, sample_rate, flush_first) {
                 Ok((_, Some(mark))) => Ok(playback_started.map(|ack| (mark, ack))),
                 Ok((_, None)) => {
@@ -524,6 +537,10 @@ impl super::ApplicationCoordinator {
                 enable_monitoring: false,
                 target_latency_ms: 1.0,
                 input_gain_db: config.audio.levels.input_gain_db,
+                // PAN-618: a VOX station's output goes silent at the first
+                // callback after a TX halt. Other stations stay ungated.
+                halt_generation: (config.rig.ptt.method == pancetta_config::rig::PttMethod::Vox)
+                    .then(|| self.vox_halt_generation.clone()),
             };
             // PAN-125: the raw 48 kHz diagnostic capture obeys the same
             // recording decision as the DSP decode-window recorder. No log
@@ -812,6 +829,8 @@ impl super::ApplicationCoordinator {
                     // Check for TX audio to play out
                     match tx_audio_rx.try_recv() {
                         Ok(command) => {
+                            // PAN-618: the admission tag a VOX output ring checks.
+                            let vox_generation = command.vox_generation();
                             match command.apply(|samples, sample_rate, flush_first| {
                                 info!(
                                     "Audio TX: queueing {} samples at {} Hz (flush_first={})",
@@ -820,7 +839,12 @@ impl super::ApplicationCoordinator {
                                     flush_first
                                 );
                                 audio_manager
-                                    .queue_output_marked(samples, sample_rate, flush_first)
+                                    .queue_output_admitted(
+                                        samples,
+                                        sample_rate,
+                                        flush_first,
+                                        vox_generation,
+                                    )
                                     .map(|q| (q.flush_completed, q.mark))
                             }) {
                                 Ok(Some((mark, ack))) => playback_watch.arm(
@@ -1151,6 +1175,7 @@ mod pan135_tx_audio_command_tests {
             sample_rate: 12_000,
             flush_first: true,
             playback_started: Some(ack),
+            vox_generation: None,
         }
     }
 
@@ -1224,9 +1249,10 @@ mod pan135_tx_audio_command_tests {
             sample_rate: 12_000,
             flush_first: false,
             playback_started: Some(playback_ack),
+            vox_generation: Some(2),
         });
         assert!(
-            matches!(play, Some(TxAudioCommand::Play { ref samples, sample_rate: 12_000, flush_first: false, playback_started: Some(_) }) if samples.len() == 3)
+            matches!(play, Some(TxAudioCommand::Play { ref samples, sample_rate: 12_000, flush_first: false, playback_started: Some(_), vox_generation: Some(2) }) if samples.len() == 3)
         );
         let (ack, _w) = DeliveryAck::new();
         assert!(matches!(
