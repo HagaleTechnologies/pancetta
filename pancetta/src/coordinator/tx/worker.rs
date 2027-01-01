@@ -8,9 +8,26 @@ use super::super::tx_meter::TxDriveAttempt;
 /// FT8 nominal pre-roll: audio starts 500ms past the slot boundary.
 pub(super) const DELAY_MS: u64 = 500;
 
-/// Tune and calibration have no pre-slot wait. Bound their wait for Hamlib
-/// to acknowledge the logical reservation before they can play VOX audio.
-const VOX_RESERVATION_WAIT: Duration = Duration::from_millis(250);
+/// Bound on waiting for Hamlib to acknowledge the logical reservation before
+/// VOX audio can play. Tune and calibration have no pre-slot wait, and a
+/// current-slot frame or a mid-TX re-key has none left.
+pub(super) const VOX_RESERVATION_WAIT: Duration = Duration::from_millis(250);
+
+/// How long a frame or bundle may wait for its VOX reservation: at most
+/// [`VOX_RESERVATION_WAIT`], and never past the late cap the key-time gate
+/// enforces (PAN-117), so the wait cannot turn a viable frame into a late one.
+pub(super) fn vox_reservation_wait(
+    now: UtcTimestamp,
+    target_slot: UtcTimestamp,
+    late_cap_ms: u64,
+) -> Duration {
+    let elapsed_ms = (now - target_slot).as_millis_i64();
+    let headroom_ms = i64::try_from(late_cap_ms)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(elapsed_ms)
+        .max(0) as u64;
+    VOX_RESERVATION_WAIT.min(Duration::from_millis(headroom_ms))
+}
 
 async fn release_unreserved_vox(message_bus: &MessageBus, ptt_guard: &mut PttGuard) {
     ptt_guard.release("VOX reservation unavailable").await;
@@ -3956,6 +3973,21 @@ impl super::super::ApplicationCoordinator {
                                             }
                                         }
 
+                                        // PAN-618: give Hamlib a chance to confirm the VOX
+                                        // reservation. Step 6 does not yield once the slot has
+                                        // started, so without this a healthy frame could reach
+                                        // Step 7 unconfirmed. Every Step 6 and Step 7 check
+                                        // (abort, disarm, suspend, clock step) still follows.
+                                        if audio_keyed {
+                                            drive_attempt
+                                                .wait_for_key_down(vox_reservation_wait(
+                                                    timing.slot_clock.read().now,
+                                                    schedule.target_slot,
+                                                    timing.late_cap_ms(),
+                                                ))
+                                                .await;
+                                        }
+
                                         // --- Step 6: Sleep precisely until target slot start ---
                                         // (audio_out itself includes any silent_pad needed past
                                         // the slot boundary; we send it at the boundary.)
@@ -7325,6 +7357,21 @@ impl super::super::ApplicationCoordinator {
                                         SendIfOutcome::Dropped => {
                                             warn!("PTT ON not sent: no Hamlib route registered (replay mode)");
                                         }
+                                    }
+
+                                    // PAN-618: give Hamlib a chance to confirm the VOX
+                                    // reservation. Step 6 does not yield once the slot has
+                                    // started, so without this a healthy frame could reach
+                                    // Step 7 unconfirmed. Every Step 6 and Step 7 check
+                                    // (abort, disarm, suspend, clock step) still follows.
+                                    if audio_keyed {
+                                        drive_attempt
+                                            .wait_for_key_down(vox_reservation_wait(
+                                                timing.slot_clock.read().now,
+                                                schedule.target_slot,
+                                                timing.late_cap_ms(),
+                                            ))
+                                            .await;
                                     }
 
                                     // --- Step 6: Sleep precisely until target slot ---
