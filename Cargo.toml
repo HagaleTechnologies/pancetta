@@ -99,7 +99,7 @@ geographiclib-rs = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # XML parsing
-quick-xml = "0.42"
+quick-xml = "0.43"
 
 # Regular expressions
 regex = "1.12"
