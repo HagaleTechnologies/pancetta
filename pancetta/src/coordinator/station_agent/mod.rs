@@ -173,8 +173,9 @@ struct ArmContext {
     arm: Arc<Mutex<ArmState>>,
     /// The coordinator's shared split-TX dial (0 = simplex) — the source the
     /// TX band-plan gate (`tx::tx_rf_for_gate`) and the QSO RF stamp read. A
-    /// remote `SetSplit` writes it via [`super::forward_split_change`] (the
-    /// same helper the local TUI path uses) once Hamlib's channel accepts the
+    /// remote `SetSplit` writes it via
+    /// [`super::forward_split_change_checked`] (the checked form of the
+    /// helper the local TUI path uses) once Hamlib's channel accepts the
     /// change, so a remote split is gated exactly like a local one (PR #446
     /// Codex review) and a dropped one never loosens the gate (PAN-209).
     split_tx_frequency_hz: Arc<std::sync::atomic::AtomicU64>,
@@ -426,6 +427,12 @@ fn expire_peer_auth(ctx: &mut ArmContext, now: ArmTime) -> Vec<PeerSend> {
             }
             apply_arm_effects(&ctx.audit, &effects);
             ctx.controller = None;
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::ControlChanged,
+                operator_callsign: None,
+                detail: format!("control released by {peer} (capability expired)"),
+            });
             sends = control_state_sends(ctx, now, None);
         }
     }
@@ -859,6 +866,12 @@ fn controller_gate(ctx: &mut ArmContext, peer: &str, now: ArmTime) -> Controller
             // zero behavior change. PAN-137 also cleans up other clients' QSOs.
             // The caller has already checked the hello capability (PAN-283).
             ctx.controller = Some(peer.to_string());
+            ctx.audit.record(&AuditEvent {
+                ts_unix_ms: now.unix_ms,
+                kind: AuditKind::ControlChanged,
+                operator_callsign: None,
+                detail: format!("control taken by {peer} from none"),
+            });
             owe_qso_cleanup(ctx, peer);
             debug!(target: "agent.control", peer = %peer, "implicit control grab (no controller set)");
             ControllerGate::Proceed(control_state_sends(ctx, now, None))
@@ -1201,7 +1214,17 @@ async fn dispatch_action(
                 vfo: vfo.clamp(0, u8::MAX as i64) as u8,
                 frequency,
             };
-            send_rig(bus, msg).await;
+            // PAN-614: audit only a retune the rig path accepted — a full or
+            // missing Hamlib inbox drops the command, and the log must never
+            // report a frequency change the rig never received.
+            if send_rig(bus, msg).await {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::Retuned,
+                    operator_callsign: None,
+                    detail: format!("setFrequency {frequency} Hz by {peer}"),
+                });
+            }
             DispatchOutcome::cont_with(grab)
         }
         ControlAction::SetSplit {
@@ -1233,7 +1256,11 @@ async fn dispatch_action(
                 ControllerGate::Refused(sends) => return DispatchOutcome::cont_with(sends),
             };
             info!(target: "rig.split", peer = %peer, "remote SetSplit enabled={enabled} tx={tx_frequency} Hz");
-            let store = crate::coordinator::forward_split_change(
+            // PAN-614: audit only a split change the rig path accepted —
+            // when every retry fails the station still transmits on the
+            // kept split, and the log must never report a split the rig
+            // was never sent.
+            let (delivered, store) = crate::coordinator::forward_split_change_checked(
                 bus,
                 ComponentId::StationAgent,
                 &ctx.split_tx_frequency_hz,
@@ -1241,6 +1268,14 @@ async fn dispatch_action(
                 tx_frequency,
             )
             .await;
+            if delivered {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::Retuned,
+                    operator_callsign: None,
+                    detail: format!("setSplit enabled={enabled} tx={tx_frequency} Hz by {peer}"),
+                });
+            }
             // Echo the authoritative split state to the local TUI chip.
             let status = ComponentMessage::new(
                 ComponentId::StationAgent,
@@ -1437,7 +1472,18 @@ async fn dispatch_action(
             if ctx.controller.as_deref() != Some(peer) {
                 owe_qso_cleanup(ctx, peer);
             }
-            ctx.controller = Some(peer.to_string());
+            let previous = ctx.controller.replace(peer.to_string());
+            if previous.as_deref() != Some(peer) {
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::ControlChanged,
+                    operator_callsign: None,
+                    detail: format!(
+                        "control taken by {peer} from {}",
+                        previous.as_deref().unwrap_or("none")
+                    ),
+                });
+            }
             info!(target: "agent.control", peer = %peer, "control taken");
             DispatchOutcome::cont_with(control_state_sends(ctx, now, None))
         }
@@ -1451,6 +1497,12 @@ async fn dispatch_action(
                 };
                 apply_arm_effects(&ctx.audit, &effects);
                 ctx.controller = None;
+                ctx.audit.record(&AuditEvent {
+                    ts_unix_ms: now.unix_ms,
+                    kind: AuditKind::ControlChanged,
+                    operator_callsign: None,
+                    detail: format!("control released by {peer}"),
+                });
                 info!(target: "agent.control", peer = %peer, "control released");
                 DispatchOutcome::cont_with(control_state_sends(ctx, now, None))
             } else {
@@ -1492,6 +1544,12 @@ fn clear_peer_auth(ctx: &mut ArmContext, peer: &str, now: i64) -> Vec<PeerSend> 
     }
     apply_arm_effects(&ctx.audit, &effects);
     ctx.controller = None;
+    ctx.audit.record(&AuditEvent {
+        ts_unix_ms: now,
+        kind: AuditKind::ControlChanged,
+        operator_callsign: None,
+        detail: format!("control released by {peer} (capability cleared)"),
+    });
     // The clear path only has wall time (`now`); sample the session clock for
     // the `transmitArmed` broadcast — `control_state_sends` re-samples under
     // the arm lock anyway, and the loop's injected test clock stays coherent.
@@ -1561,9 +1619,19 @@ fn dispatch_hello(
             match ctx.peers.get_mut(peer) {
                 Some(p) => {
                     p.auth = Some(PeerAuth {
-                        scopes: cap.scopes,
+                        scopes: cap.scopes.clone(),
                         exp_ms: cap.exp_ms,
-                        jti: cap.jti,
+                        jti: cap.jti.clone(),
+                    });
+                    ctx.audit.record(&AuditEvent {
+                        ts_unix_ms: now,
+                        kind: AuditKind::HelloGranted,
+                        operator_callsign: cap.operator_callsign.clone(),
+                        detail: format!(
+                            "hello granted {peer} scopes=[{}] jti={}",
+                            cap.scopes.join(", "),
+                            cap.jti
+                        ),
                     });
                     (true, Vec::new())
                 }
@@ -1774,15 +1842,22 @@ fn verify_and_arm(
 }
 
 /// Best-effort forward of a rig-control message onto the coordinator bus.
-async fn send_rig(bus: &MessageBus, msg: RigControlMessage) {
+/// Returns whether the Hamlib inbox actually accepted the message: a caller
+/// that audits the forward records only a retune that reached the rig path
+/// (PAN-614).
+async fn send_rig(bus: &MessageBus, msg: RigControlMessage) -> bool {
     let m = ComponentMessage::new(
         ComponentId::StationAgent,
         ComponentId::Hamlib,
         MessageType::RigControl(msg),
         std::time::Instant::now(),
     );
-    if let Err(e) = bus.send_message(m).await {
-        debug!(target: "agent.control", "rig-control forward failed: {e}");
+    match bus.send_message_checked(m).await {
+        Ok(enqueued) => enqueued,
+        Err(e) => {
+            debug!(target: "agent.control", "rig-control forward failed: {e}");
+            false
+        }
     }
 }
 
@@ -2798,7 +2873,14 @@ fn disarm_on_loss(ctx: &mut ArmContext) {
         debug!(target: "agent.tx", "control channel lost — disarming remote TX");
     }
     apply_arm_effects(&ctx.audit, &effects);
-    ctx.controller = None;
+    if let Some(peer) = ctx.controller.take() {
+        ctx.audit.record(&AuditEvent {
+            ts_unix_ms: now_ms(),
+            kind: AuditKind::ControlChanged,
+            operator_callsign: None,
+            detail: format!("control released by {peer} (control channel lost)"),
+        });
+    }
 }
 
 /// Serialize and deliver each [`PeerSend`]. Pure-side-effect helper the session
@@ -3043,6 +3125,12 @@ async fn run_one_session<W: pancetta_agent::relay::WsConn>(
                     }
                     apply_arm_effects(&ctx.audit, &effects);
                     ctx.controller = None;
+                    ctx.audit.record(&AuditEvent {
+                        ts_unix_ms: now.unix_ms,
+                        kind: AuditKind::ControlChanged,
+                        operator_callsign: None,
+                        detail: format!("control released by {peer} (peer down)"),
+                    });
                     let sends = control_state_sends(ctx, now, None);
                     deliver_sends(&mut sess, ctx, &sends, || (ctx.clock)().unix_ms);
                 }
