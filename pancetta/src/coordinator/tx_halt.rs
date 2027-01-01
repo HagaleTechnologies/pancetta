@@ -11,6 +11,13 @@ use crate::message_bus::{
     ComponentId, ComponentMessage, DurableDelivery, MessageBus, MessageType, QsoMessage,
 };
 
+/// Discard queued VOX playback while preserving the installed route bit.
+pub(super) fn invalidate_vox_audio(generation: &AtomicU64) {
+    let _ = generation.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        (value & 1 == 1).then_some(value + 2)
+    });
+}
+
 #[derive(Clone)]
 pub(crate) struct TxHaltHandles {
     pub(crate) abort_current_tx: Arc<AtomicBool>,
@@ -18,7 +25,7 @@ pub(crate) struct TxHaltHandles {
     pub(crate) tx_policy: Arc<AtomicU8>,
     /// PAN-618: output generation. The low bit is set for audio keying.
     /// A switch between hardware and audio advances the generation and flips
-    /// that bit. A VOX halt advances it by two and preserves the bit.
+    /// that bit. A VOX halt or Hamlib readiness loss advances it by two.
     pub(crate) vox_halt_generation: Arc<AtomicU64>,
 }
 
@@ -46,11 +53,7 @@ impl TxHaltHandles {
         // check; one that sampled the old generation queues a play the
         // output ring refuses as stale. Hardware routes keep their existing
         // abort and ordered flush.
-        let _ = self.vox_halt_generation.fetch_update(
-            Ordering::AcqRel,
-            Ordering::Acquire,
-            |generation| (generation & 1 == 1).then_some(generation + 2),
-        );
+        invalidate_vox_audio(&self.vox_halt_generation);
     }
 }
 
