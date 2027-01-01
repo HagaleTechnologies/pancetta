@@ -99,7 +99,7 @@ geographiclib-rs = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # XML parsing
-quick-xml = "0.42"
+quick-xml = "0.43"
 
 # Regular expressions
 regex = "1.12"
@@ -120,7 +120,7 @@ axum = { version = "0.8", features = ["ws"] }
 statrs = "0.17"
 
 # Testing utilities
-approx = "0.5"
+approx = "0.7"
 
 [profile.release]
 # Optimize for real-time performance
