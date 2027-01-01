@@ -2473,6 +2473,10 @@ impl super::ApplicationCoordinator {
         self.rig_handle = Some(rig.clone());
         self.rig_handle_is_real = rig_enabled;
         self.installed_audio_keyed = Some(audio_keyed && !line_retained);
+        // A retained line can temporarily refuse TX. Once it releases, the
+        // installed adapter keys on audio without another Hamlib start.
+        self.tx_halt_handles()
+            .set_audio_keyed(audio_keyed && !self.replay_mode());
 
         let operating_frequency_hz = self.operating_frequency_hz.clone();
         let ptt_active = self.ptt_active.clone();

@@ -386,9 +386,9 @@ method = "vox"
 Shift+Q disables TX and the next output callback is silent: the halt bumps a
 station-wide generation that the VOX output ring checks before it plays a
 sample, so silence does not wait on the TX worker. Audio queued before the
-halt never plays, even after TX is re-enabled. The gate follows the method set
-when Pancetta starts; a switch to VOX in the Rig Config picker gets it after a
-restart. The radio's own VOX hang time is outside that bound. The manual
+halt never plays, even after TX is re-enabled. The gate follows the PTT method
+Hamlib installs, including changes made in the Rig Config picker. The radio's
+own VOX hang time is outside that bound. The manual
 `p` key refuses while idle. `pancetta test-rig --ptt` checks the CAT link and
 frequency, then reports `PTT test: skipped (the interface keys on audio)`.
 VOX hang time, VOX gain and threshold, and audio level are not managed.

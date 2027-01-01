@@ -661,14 +661,16 @@ async fn bundle_supersede_to_a_single_frame_flushes_before_it_keys() {
 // and the callback, so these tests hold with both paused.
 
 fn vox_halt_handles() -> crate::coordinator::tx_halt::TxHaltHandles {
-    crate::coordinator::tx_halt::TxHaltHandles {
+    let halt = crate::coordinator::tx_halt::TxHaltHandles {
         abort_current_tx: Arc::new(AtomicBool::new(false)),
         autonomous_enabled: Arc::new(AtomicBool::new(true)),
         tx_policy: Arc::new(std::sync::atomic::AtomicU8::new(
             pancetta_core::TxPolicy::Full.as_u8(),
         )),
         vox_halt_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-    }
+    };
+    halt.set_audio_keyed(true);
+    halt
 }
 
 fn vox_ring(
@@ -765,4 +767,70 @@ fn vox_halt_rejects_stale_audio_after_reenable() {
     producer.shared.arm_generation(fresh_tag);
     producer.push_audio_slice(&[0.25; 64]);
     assert_eq!(callback(&producer, &mut consumer), [0.25; 64]);
+}
+
+#[tokio::test]
+async fn live_vox_switch_updates_the_existing_output_ring() {
+    use crate::coordinator::hamlib::HamlibReconnectRequest;
+    use pancetta_audio::PlayAdmission;
+    use pancetta_config::rig::PttMethod;
+
+    let mut config = pancetta_config::Config::default();
+    config.rig.interface.enabled = false;
+    config.rig.ptt.method = PttMethod::Cat;
+    let mut coordinator =
+        crate::coordinator::tests::build_coordinator_with_config_and_replay(config, None).await;
+    coordinator.start_hamlib_component().await.unwrap();
+    let halt = coordinator.tx_halt_handles();
+    let (mut producer, mut consumer) = pancetta_audio::audio_comm_pair_with_halt_gate(
+        256,
+        8,
+        coordinator.output_halt_generation(),
+    );
+    let hardware_tag = halt.vox_halt_generation.load(Ordering::Acquire);
+    producer.push_audio_slice(&[0.5; 128]);
+    halt.halt();
+    assert_eq!(callback(&producer, &mut consumer), [0.5; 64]);
+
+    // The Rig Config picker applies through Hamlib without reopening audio.
+    coordinator.config.write().await.rig.ptt.method = PttMethod::Vox;
+    let (respond, response) = tokio::sync::oneshot::channel();
+    coordinator
+        .handle_hamlib_reconnect_request(HamlibReconnectRequest { respond })
+        .await;
+    response.await.unwrap().unwrap();
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+    assert_eq!(
+        producer.shared.admit_play(Some(hardware_tag)),
+        PlayAdmission::Stale
+    );
+
+    halt.tx_policy
+        .store(pancetta_core::TxPolicy::Full.as_u8(), Ordering::Release);
+    let vox_tag = halt.vox_halt_generation.load(Ordering::Acquire);
+    assert_eq!(
+        producer.shared.admit_play(Some(vox_tag)),
+        PlayAdmission::FlushThenArm(vox_tag)
+    );
+    let token = producer.shared.request_flush();
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+    assert!(producer.shared.is_flush_completed(token));
+    producer.shared.arm_generation(vox_tag);
+    producer.push_audio_slice(&[0.25; 128]);
+    assert_eq!(callback(&producer, &mut consumer), [0.25; 64]);
+    halt.halt();
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+
+    coordinator.config.write().await.rig.ptt.method = PttMethod::Cat;
+    let (respond, response) = tokio::sync::oneshot::channel();
+    coordinator
+        .handle_hamlib_reconnect_request(HamlibReconnectRequest { respond })
+        .await;
+    response.await.unwrap().unwrap();
+    assert_eq!(
+        producer.shared.admit_play(Some(vox_tag)),
+        PlayAdmission::Stale
+    );
+    assert_eq!(callback(&producer, &mut consumer), [0.0; 64]);
+    coordinator.shutdown().await.unwrap();
 }

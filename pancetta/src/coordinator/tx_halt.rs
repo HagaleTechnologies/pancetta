@@ -16,13 +16,24 @@ pub(crate) struct TxHaltHandles {
     pub(crate) abort_current_tx: Arc<AtomicBool>,
     pub(crate) autonomous_enabled: Arc<AtomicBool>,
     pub(crate) tx_policy: Arc<AtomicU8>,
-    /// PAN-618: station-wide halt generation. A VOX output ring compares it
-    /// with the generation its queued samples were admitted under, so the
-    /// next output callback after a halt is silent.
+    /// PAN-618: output generation. The low bit is set for audio keying.
+    /// A switch between hardware and audio advances the generation and flips
+    /// that bit. A VOX halt advances it by two and preserves the bit.
     pub(crate) vox_halt_generation: Arc<AtomicU64>,
 }
 
 impl TxHaltHandles {
+    /// Invalidate audio from the previous route when Hamlib switches
+    /// between hardware and audio keying.
+    pub(crate) fn set_audio_keyed(&self, audio_keyed: bool) {
+        let route_bit = u64::from(audio_keyed);
+        let _ = self.vox_halt_generation.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |generation| (generation & 1 != route_bit).then_some(generation + 1),
+        );
+    }
+
     /// The gate-closing part. No await, so nothing suspends between the
     /// decision to halt and the policy store every PTT-on gate reads.
     pub(crate) fn halt(&self) {
@@ -32,10 +43,14 @@ impl TxHaltHandles {
             .store(pancetta_core::TxPolicy::Disabled.as_u8(), Ordering::Release);
         // PAN-618: last, after the policy store. A TX worker that samples
         // the new generation then also reads `Disabled` at its final policy
-        // check; one that sampled the old generation queues a play the VOX
-        // ring refuses as stale. A VOX station's next output callback is
-        // silent even while the TX worker or the audio relay is paused.
-        self.vox_halt_generation.fetch_add(1, Ordering::AcqRel);
+        // check; one that sampled the old generation queues a play the
+        // output ring refuses as stale. Hardware routes keep their existing
+        // abort and ordered flush.
+        let _ = self.vox_halt_generation.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |generation| (generation & 1 == 1).then_some(generation + 2),
+        );
     }
 }
 

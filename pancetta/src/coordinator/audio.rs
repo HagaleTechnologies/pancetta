@@ -421,6 +421,13 @@ impl RawDiagnosticCapture {
 }
 
 impl super::ApplicationCoordinator {
+    /// All live output rings follow the generation even when the station
+    /// starts on a hardware route. The Rig Config picker can change the
+    /// installed PTT route without reopening audio.
+    pub(super) fn output_halt_generation(&self) -> Option<Arc<std::sync::atomic::AtomicU64>> {
+        (!self.replay_mode()).then(|| self.vox_halt_generation.clone())
+    }
+
     pub(crate) async fn start_audio_pipeline(
         &mut self,
         audio_to_dsp_tx: crossbeam_channel::Sender<Vec<f32>>,
@@ -537,10 +544,7 @@ impl super::ApplicationCoordinator {
                 enable_monitoring: false,
                 target_latency_ms: 1.0,
                 input_gain_db: config.audio.levels.input_gain_db,
-                // PAN-618: a VOX station's output goes silent at the first
-                // callback after a TX halt. Other stations stay ungated.
-                halt_generation: (config.rig.ptt.method == pancetta_config::rig::PttMethod::Vox)
-                    .then(|| self.vox_halt_generation.clone()),
+                halt_generation: self.output_halt_generation(),
             };
             // PAN-125: the raw 48 kHz diagnostic capture obeys the same
             // recording decision as the DSP decode-window recorder. No log

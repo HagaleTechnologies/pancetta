@@ -1952,9 +1952,10 @@ hardware generation still in place, the direct unkey stays as the safety net. Wi
 adapter also reports no SWR metering, so I20 warns instead of trusting the mock's simulated SWR. A serial RTS line retained from the previous settings keeps its wrapper and its
 cleanup: it refuses new TX until the line is confirmed low, then hands over to the adapter.
 
-Halt. `TxHaltHandles::halt` (Shift+Q and the SWR trip) disables TX, then bumps a station-wide halt
-generation, so a worker that samples the new generation also reads the disabled policy. A VOX station builds every output ring, across open and reopen, gated on that
-generation. The TX worker tags each play with the generation it sampled when it took the request,
+Halt. `TxHaltHandles::halt` (Shift+Q and the SWR trip) disables TX, then advances the output
+generation on a VOX route. A worker that samples the new generation also reads the disabled policy.
+Every live output ring follows the generation across open and reopen. The TX worker tags each play
+with the generation it sampled when it took the request,
 before the arm's final policy check. At the top of each output callback, after any pending flush,
 the ring compares the generation its samples were admitted under with the halt generation. If a
 halt moved past it, the callback discards the ring without marking it played and outputs a silent
@@ -1963,9 +1964,10 @@ paused; device audio already handed to the driver can finish. The worker's abort
 still run as before. A play tagged before the latest halt is never queued and settles as not
 started, so re-enabling TX cannot revive the aborted waveform. A play tagged after it first flushes
 the ring and arms its generation only once that flush is confirmed; an unconfirmed flush leaves the
-ring silent and the play not started. Stations other than VOX build ungated rings, so their
-playback is unchanged. The gate follows the PTT method in the config when audio starts: a switch to
-or from VOX in the Rig Config picker reaches the halt gate only after a restart. The radio's VOX hang time is outside any bound Pancetta can give.
+ring silent and the play not started. Hardware routes keep their ordered worker flush on halt.
+When Hamlib switches between hardware and audio keying, it advances the same generation to discard
+the previous route's audio, even if the output device stays open. The radio's VOX hang time is
+outside any bound Pancetta can give.
 
 Operator surfaces: the setup wizard offers `VOX (the interface keys on audio)` as choice 6 with no
 device prompt, the TUI Rig Config picker gains `VOX` after CM108, the idle `p` key refuses with

@@ -280,7 +280,10 @@ gate reads the dial the operator entered with Shift+F, so an out-of-band test
 must set that dial, not the config's default. Shift+Q silences a VOX station
 at the next output callback: the halt bumps a station-wide generation the VOX
 output ring checks before every pop, and a play tagged before the latest halt
-is never queued, so a quick re-enable cannot revive it.
+is never queued, so a quick re-enable cannot revive it. Hamlib advances the
+same generation when it switches between audio and hardware keying. The
+existing output ring discards samples from the previous route without a
+device reopen.
 
 ## Automatic TX drive (PAN-439)
 
