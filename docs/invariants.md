@@ -62,7 +62,7 @@ A TX-worker frame or bundle whose audio played while Hamlib's route is registere
 <a id="i12"></a>
 ### I12. PttGuard release (PAN-273)
 
-Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede) goes through `PttGuard::release` (the last two named sites since PAN-642); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
+Every TX-worker unkey after a key-down (Step 9, multi-TX, tune completion and tune stop, an operator halt during playback, clock-step hold guard, supersede, a host-suspend abort) goes through `PttGuard::release` (the last three named sites since PAN-642/PAN-644); the guard stands down only on `PttRelease::Delivered` (or `NoRig`, no Hamlib channel), never after a best-effort `send_message`, and `disarm()` is only for frames whose PTT-on was never enqueued; the next `PttGuard::new` waits for an armed guard's outstanding `Drop` fallback PTT-off before keying (PAN-273).
 
 <a id="i13"></a>
 ### I13. Shutdown unkey drain (PAN-277)
@@ -90,9 +90,9 @@ The TX worker revalidates its snapshotted relocation epoch after acquiring `ptt_
 The TX worker never sends into its own `Ft8Transmitter` bus channel: messages it took off the channel and has not handled go back on the front of its coordinator-owned `TxRequeue`, which it reads before the channel, so no concurrent producer can overtake them and a full channel cannot drop them (PAN-73).
 
 <a id="i18"></a>
-### I18. TX hard mute on lost CAT or audio (PAN-115)
+### I18. TX hard mute on lost CAT or audio, or rig control off (PAN-115, PAN-617)
 
-The TX hard mute (`tx_hard_mute_reason`) also refuses while the rig CAT link is `PollingFailed` or the audio output has stopped calling back (PAN-115). Both clear on their own when the link/device recovers, and the Hamlib poll loop must keep redialling rigctld while disconnected.
+The TX hard mute (`tx_hard_mute_reason`) also refuses while the rig CAT link is `PollingFailed` or the audio output has stopped calling back (PAN-115). Both clear on their own when the link/device recovers, and the Hamlib poll loop must keep redialling rigctld while disconnected. It also refuses whenever rig control is off with no developer opt-in (`PANCETTA_MOCK_RIG=1`, `--test-tx`): the `RigControlOff` cause ("rig control is off"), read from a `RigControlOffMute` flag that is fail-closed from construction and re-derived at every Hamlib start, so a decode-only station never plays transmit audio into a VOX-keyed interface (PAN-617). Test fixtures that need mock-rig TX set the test-only `test_mock_rig_tx` seam, never the production default.
 
 <a id="i19"></a>
 ### I19. Band-plan gate (PAN-118, PAN-206)
@@ -227,7 +227,7 @@ The startup index rebuild builds `qso.db.new`, checkpoints the old index, keeps 
 <a id="i45"></a>
 ### I45. TX-worker aborts (PAN-322)
 
-TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit.
+TX-worker aborts (PAN-322): every Step 6/8 `SleepOutcome` goes through `on_sleep_outcome` and every Step 4 `PttWait` through `on_ptt_wait`; any change to what an abort unkeys, settles or reports must re-bless `pancetta/tests/fixtures/tx_abort_transcripts.golden` (`PANCETTA_BLESS_TX_ABORT=1`) from the base commit. The matrix covers shutdown, operator, disarm and supersede for each shape and phase, plus the PAN-644 host-suspend playback cells, whose transcripts match the corresponding operator cells (the shared handler body).
 
 <a id="i46"></a>
 ### I46. Plain front end (PAN-571)

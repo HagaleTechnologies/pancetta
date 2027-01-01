@@ -818,6 +818,10 @@ fn rigctld_listening(host: &str, port: u16) -> Option<bool> {
         .map(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok())
 }
 
+/// PAN-617: the rig check's detail for a rig-off config.
+const RIG_OFF_DETAIL: &str = "rig control off — decode-only: no PTT and no transmit audio \
+     (dev opt-ins PANCETTA_MOCK_RIG=1 and --test-tx still transmit)";
+
 fn rigctld_outcome(
     ctx: &DoctorCtx,
     on_path: impl FnOnce() -> bool,
@@ -829,7 +833,10 @@ fn rigctld_outcome(
     if !cfg.rig.interface.enabled {
         return CheckOutcome {
             status: CheckStatus::Warn,
-            detail: "rig disabled — decode-only (mock rig, no PTT)".to_string(),
+            // PAN-617: rig control off mutes TX entirely (no PTT and no
+            // transmit audio). Doctor reads only the config, so it names
+            // the developer opt-ins without claiming to detect them.
+            detail: RIG_OFF_DETAIL.to_string(),
             fix: Some("to go on-air: `pancetta setup` and enable rig control".to_string()),
         };
     }
@@ -1559,6 +1566,10 @@ mod wavelog_check_tests;
 mod sample_rate_check_tests;
 
 #[cfg(test)]
+#[path = "doctor/tests/rig_off_detail_tests.rs"]
+mod rig_off_detail_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -1989,6 +2000,13 @@ mod tests {
             cfg.rig.interface.enabled = enabled;
             let rig = rigctld_outcome(&ctx, || false, |_host, _port| Some(false));
             assert!(rig.fix.as_ref().unwrap().contains(expected_fix));
+            if !enabled {
+                // PAN-617: the rig-off fix line is byte-unchanged.
+                assert_eq!(
+                    rig.fix.as_deref(),
+                    Some("to go on-air: `pancetta setup` and enable rig control")
+                );
+            }
             assert_eq!(
                 rig.status,
                 if enabled {

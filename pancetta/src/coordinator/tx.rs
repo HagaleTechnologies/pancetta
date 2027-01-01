@@ -314,6 +314,12 @@ mod worker_band_plan_gap_tests;
 #[cfg(test)]
 #[path = "tx/tests/disarm_flush_tests.rs"]
 mod disarm_flush_tests;
+/// PAN-644: a transmission interrupted by a host suspend is abandoned on
+/// wake — unkeyed within 1 s, its unplayed audio flushed, the attempt
+/// settled as not sent; a wall step alone keeps the PAN-483 rule.
+#[cfg(test)]
+#[path = "tx/tests/host_suspend_tests.rs"]
+mod host_suspend_tests;
 #[cfg(test)]
 #[path = "tx/tests/ptt_release_tests.rs"]
 mod ptt_release_tests;

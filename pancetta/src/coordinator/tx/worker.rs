@@ -371,6 +371,58 @@ pub(super) async fn interruptible_sleep(
     false
 }
 
+/// How a keyed wait without inbox supersede (a tune carrier, a drive
+/// calibration segment) ended (PAN-644).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum KeyedWaitOutcome {
+    /// The full duration elapsed awake.
+    Completed,
+    /// Shutdown flipped mid-wait; the caller's guard drop unkeys.
+    AbortedByShutdown,
+    /// F8 (or any other abort-current-TX setter) fired mid-wait.
+    AbortedByOperator,
+    /// The host suspended while keyed: the measured suspend gap.
+    HostSuspended(Duration),
+}
+
+/// PAN-644: [`interruptible_sleep`] plus the suspend watch. The same 50 ms
+/// polling on shutdown and abort, with the key-down baseline's
+/// suspend-gap check on every poll and on the terminal sample, so a wake
+/// ends the carrier within one poll instead of resuming the monotonic
+/// remainder at an arbitrary point after the suspend.
+pub(super) async fn interruptible_sleep_suspend_aware(
+    total: Duration,
+    shutdown: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    abort: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    key_down: &pancetta_agent::arm::ArmTime,
+    arm_clock: &(dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync),
+) -> KeyedWaitOutcome {
+    use std::sync::atomic::Ordering;
+    let check_gates = || -> Option<KeyedWaitOutcome> {
+        if shutdown.load(Ordering::Acquire) {
+            return Some(KeyedWaitOutcome::AbortedByShutdown);
+        }
+        if abort.load(Ordering::Acquire) {
+            return Some(KeyedWaitOutcome::AbortedByOperator);
+        }
+        suspend_gap_since(key_down, arm_clock).map(KeyedWaitOutcome::HostSuspended)
+    };
+    if let Some(outcome) = check_gates() {
+        return outcome;
+    }
+    let chunk = Duration::from_millis(50);
+    let deadline = tokio::time::Instant::now() + total;
+    while tokio::time::Instant::now() < deadline {
+        if let Some(outcome) = check_gates() {
+            return outcome;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        sleep(remaining.min(chunk)).await;
+    }
+    // The deadline still checks shutdown, halt and the keyed clock.
+    check_gates().unwrap_or(KeyedWaitOutcome::Completed)
+}
+
 /// How a shared TX-worker step ends the current request (PAN-322). A helper
 /// cannot jump to a loop label, so each call site turns this into its own
 /// jump: `break 'worker` / `continue 'worker` in the single-frame arm,
@@ -619,6 +671,71 @@ pub enum SleepOutcome {
     /// puts it at the front with [`TxInbox::requeue_front`], ahead of that
     /// leftover traffic (PAN-73 round 4).
     Superseded(MessageType),
+    /// PAN-644: while this key-down held PTT, the suspend-aware clock
+    /// pulled ahead of the monotonic clock by the measured gap — the host
+    /// suspended (Linux `CLOCK_BOOTTIME` / Apple `CLOCK_MONOTONIC`
+    /// advance through a suspend; the monotonic clock behind
+    /// [`std::time::Instant`] does not). The caller must unkey, flush any
+    /// audio this key-down queued and settle the attempt as not sent; the
+    /// slot is lost either way. A wall-clock step alone produces no such
+    /// gap and keeps the PAN-483 rule: a playing frame finishes.
+    HostSuspended(Duration),
+}
+
+/// PAN-644: the smallest suspend-aware-minus-monotonic gap treated as a
+/// host suspend, in milliseconds. Above the sampling jitter of two
+/// `ArmTime` reads taken an instant apart (each read itself pairs the two
+/// clocks) and below any suspend a keyed rig would care about; the
+/// 250 ms margin mirrors the slot clock's `CLOCK_STEP_THRESHOLD_MS` intent.
+pub(super) const SUSPEND_GAP_THRESHOLD_MS: i64 = 250;
+
+/// PAN-644: the positive excess of suspend-aware elapsed over monotonic
+/// elapsed since the key-down sample `key_down`, read through the
+/// injected `arm_clock`. On Linux and macOS the suspend-aware clock keeps
+/// counting while the host sleeps and the monotonic clock stands still,
+/// so this gap is how long the host slept; a wall-clock step moves
+/// neither clock and contributes nothing. Negative differences saturate
+/// at zero (a suspend-aware read behind monotonic is jitter, not a
+/// negative sleep). Reports `Some(gap)` only at or above
+/// [`SUSPEND_GAP_THRESHOLD_MS`].
+pub(super) fn suspend_gap_since(
+    key_down: &pancetta_agent::arm::ArmTime,
+    arm_clock: &(dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync),
+) -> Option<Duration> {
+    let now = arm_clock();
+    let suspend_delta_ms = now
+        .suspend_aware_ms
+        .saturating_sub(key_down.suspend_aware_ms);
+    let mono_delta_ms = i64::try_from(
+        now.monotonic
+            .saturating_duration_since(key_down.monotonic)
+            .as_millis(),
+    )
+    .unwrap_or(i64::MAX);
+    let gap_ms = suspend_delta_ms.saturating_sub(mono_delta_ms).max(0);
+    (gap_ms >= SUSPEND_GAP_THRESHOLD_MS).then(|| Duration::from_millis(gap_ms as u64))
+}
+
+/// PAN-644: the pre-Step-7 handoff recheck of a key-down's suspend
+/// baseline. Returns `Some(AbortedByDisarm)` when the remote arm expired
+/// (the audited disarm outcome outranks the suspend outcome, as it does
+/// inside the wait), `Some(HostSuspended)` when the host slept between the
+/// Step 6 hold and the audio enqueue, `None` otherwise. Never reads the
+/// inbox, so a queued superseder stays queued.
+pub(super) fn suspend_or_disarm_at_handoff(
+    origin: crate::message_bus::TxOrigin,
+    remote_tx_arm: &std::sync::Arc<std::sync::Mutex<pancetta_agent::arm::ArmState>>,
+    remote_client_key_id: Option<&str>,
+    key_down: &pancetta_agent::arm::ArmTime,
+    arm_clock: &(dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync),
+) -> Option<SleepOutcome> {
+    if let Some((arm, client_key_id)) = remote_arm_gate(origin, remote_tx_arm, remote_client_key_id)
+    {
+        if !remote_tx_permitted_for(arm, arm_clock, client_key_id) {
+            return Some(SleepOutcome::AbortedByDisarm);
+        }
+    }
+    suspend_gap_since(key_down, arm_clock).map(SleepOutcome::HostSuspended)
 }
 
 /// Like `interruptible_sleep`, but also polls `inbox` for a qualifying
@@ -675,6 +792,9 @@ pub(super) async fn interruptible_sleep_or_supersede(
         },
         remote_tx_arm,
         &pancetta_agent::arm::ArmTime::now,
+        // The real clock cannot show a suspend gap over one wait, so the
+        // baseline is a fresh sample (PAN-644).
+        pancetta_agent::arm::ArmTime::now(),
     )
     .await
 }
@@ -713,6 +833,11 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
         Option<&str>,
     )>,
     arm_clock: &(dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync),
+    // PAN-644: the suspend baseline sampled immediately before this
+    // key-down's PTT-on dispatch (including a supersede re-key's). Every
+    // poll — and the final one below — measures the suspend-aware minus
+    // monotonic gap from it.
+    key_down: pancetta_agent::arm::ArmTime,
 ) -> SleepOutcome {
     use std::sync::atomic::Ordering;
 
@@ -818,6 +943,15 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
                     return Some(SleepOutcome::AbortedByDisarm);
                 }
             }
+            // PAN-644: the host slept while this key-down held PTT.
+            // Checked after shutdown, the operator halt and the remote
+            // arm gate (their outcomes keep priority, and a suspend that
+            // also expired the arm still takes the audited disarm
+            // outcome) and before any inbox work, so a queued superseder
+            // stays queued and cannot replace the suspend outcome.
+            if let Some(gap) = suspend_gap_since(&key_down, arm_clock) {
+                return Some(SleepOutcome::HostSuspended(gap));
+            }
             let Ok(message) = inbox.try_recv() else {
                 return None;
             };
@@ -917,6 +1051,22 @@ pub(super) async fn interruptible_sleep_or_supersede_with_clock(
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             sleep(remaining.min(chunk)).await;
+        }
+        // Do not consume inbox work at the deadline. Only check arm
+        // expiry here when suspend interrupted the scheduled playback.
+        if shutdown.load(Ordering::Acquire) {
+            break 'sleep SleepOutcome::AbortedByShutdown;
+        }
+        if abort.load(Ordering::Acquire) {
+            break 'sleep SleepOutcome::AbortedByOperator;
+        }
+        if let Some(gap) = suspend_gap_since(&key_down, arm_clock) {
+            if let Some((arm, client_key_id)) = remote_tx_arm {
+                if !remote_tx_permitted_for(arm, arm_clock, client_key_id) {
+                    break 'sleep SleepOutcome::AbortedByDisarm;
+                }
+            }
+            break 'sleep SleepOutcome::HostSuspended(gap);
         }
         SleepOutcome::Completed
     };
@@ -1027,6 +1177,7 @@ pub(super) enum SleepAbort {
     Shutdown,
     Operator,
     Disarm,
+    HostSuspend,
 }
 
 /// The log line for an aborted Step 6/8 sleep (PAN-322). These strings are
@@ -1055,6 +1206,12 @@ pub(super) fn sleep_abort_log_line(
         (TxShape::Single, SleepPhase::Playback { .. }, SleepAbort::Disarm) => {
             "TX aborted during playback: remote arm no longer permits it"
         }
+        (TxShape::Single, SleepPhase::PreSlot, SleepAbort::HostSuspend) => {
+            "TX aborted between PTT and slot: host suspended"
+        }
+        (TxShape::Single, SleepPhase::Playback { .. }, SleepAbort::HostSuspend) => {
+            "TX aborted during playback: host suspended"
+        }
         (TxShape::Bundle, SleepPhase::PreSlot, SleepAbort::Shutdown) => {
             "Multi-TX aborted between PTT and slot by shutdown"
         }
@@ -1072,6 +1229,12 @@ pub(super) fn sleep_abort_log_line(
         }
         (TxShape::Bundle, SleepPhase::Playback { .. }, SleepAbort::Disarm) => {
             "Multi-TX aborted during playback: remote arm no longer permits it"
+        }
+        (TxShape::Bundle, SleepPhase::PreSlot, SleepAbort::HostSuspend) => {
+            "Multi-TX aborted between PTT and slot: host suspended"
+        }
+        (TxShape::Bundle, SleepPhase::Playback { .. }, SleepAbort::HostSuspend) => {
+            "Multi-TX aborted during playback: host suspended"
         }
     }
 }
@@ -1285,6 +1448,120 @@ pub(super) async fn on_sleep_outcome(
                         .await
                         {
                             warn!("Failed to send TransmitComplete: {}", e);
+                        }
+                    }
+                }
+            }
+            ControlFlow::Break(SleepBreak::Exit(TxExit::NextRequest))
+        }
+        SleepOutcome::HostSuspended(gap) => {
+            info!(
+                "{} — host slept for {:?} while keyed (suspend-aware clock ahead of monotonic)",
+                sleep_abort_log_line(shape, phase, SleepAbort::HostSuspend),
+                gap
+            );
+            // PAN-644, PAN-91: release PTT FIRST (I12: through
+            // `PttGuard::release`, so a dropped PTT-off stays armed and
+            // retries). On wake the rig may have been keyed through the
+            // whole suspend; every keyed millisecond now is airtime at an
+            // arbitrary point in the slot.
+            ctx.ptt_guard.release("Host suspend mid-TX").await;
+            match phase {
+                // PAN-642 order, shared with the operator halt: unkey,
+                // then one bounded (250 ms) stop flush of the unplayed
+                // samples, then settle every attempt as a failed
+                // completion. An interrupted frame is never reported sent.
+                SleepPhase::Playback { .. } => {
+                    flush_stopped_audio_confirmed(
+                        ctx.message_bus,
+                        ctx.sample_rate,
+                        ctx.shutdown,
+                        StoppedAudio::HostSuspend,
+                    )
+                    .await;
+                    for (text, qso_id, attempt_id) in in_flight.frames() {
+                        if let Err(e) = report_transmit_complete(
+                            ctx.message_bus,
+                            false,
+                            text,
+                            0,
+                            qso_id,
+                            attempt_id,
+                        )
+                        .await
+                        {
+                            warn!("Failed to send TransmitComplete: {}", e);
+                        }
+                    }
+                }
+                // Pre-slot: keyed, but Step 7 never queued this key-down's
+                // audio, so there is no flush. Settle through the durable
+                // unaired helpers exactly like the disarm pre-slot arm: a
+                // live pivot tombstone is unwound so the still-queued
+                // producing request stays eligible and owns its
+                // Autonomous outcome (I28); when the wait already absorbed
+                // that producer, the interrupted frame settles as itself
+                // and the replaced attempt rolls back once through the
+                // existing absorbed-pivot drain (PAN-649).
+                SleepPhase::PreSlot => {
+                    let mut single_replaced: Option<ReplacedFrame> = None;
+                    let mut bundle_replaced = PivotReplaced::new();
+                    match &mut in_flight {
+                        SleepInFlight::Single {
+                            pivoted_this_key, ..
+                        } => {
+                            single_replaced = pivoted_this_key.take().and_then(|key| {
+                                ctx.pivoted_once.remove(&key);
+                                ctx.pivoted_from.remove(&key)
+                            });
+                        }
+                        SleepInFlight::Bundle {
+                            pivoted_this_bundle_keys,
+                            ..
+                        } => {
+                            bundle_replaced = unwind_bundle_pivots(
+                                pivoted_this_bundle_keys,
+                                ctx.pivoted_once,
+                                ctx.pivoted_from,
+                            );
+                        }
+                    }
+                    match &in_flight {
+                        SleepInFlight::Single {
+                            message_text,
+                            qso_id,
+                            attempt_id,
+                            ..
+                        } => {
+                            if let Err(e) = report_unaired_frame(
+                                ctx.message_bus,
+                                (*message_text).to_string(),
+                                qso_id.map(str::to_owned),
+                                *attempt_id,
+                                single_replaced,
+                            )
+                            .await
+                            {
+                                warn!("Failed to send TransmitComplete: {}", e);
+                            }
+                        }
+                        SleepInFlight::Bundle { items, .. } => {
+                            for item in items.iter() {
+                                if let Err(e) = report_unaired_frame(
+                                    ctx.message_bus,
+                                    item.message_text.clone(),
+                                    item.qso_id.clone(),
+                                    item.attempt_id,
+                                    take_bundle_replaced(
+                                        &mut bundle_replaced,
+                                        item.qso_id.as_deref(),
+                                    ),
+                                )
+                                .await
+                                {
+                                    warn!("Failed to send TransmitComplete: {}", e);
+                                }
+                            }
                         }
                     }
                 }
@@ -2076,6 +2353,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -2731,6 +3009,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             emit_diagnostic(
                                                 &message_bus,
@@ -3293,6 +3572,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             last_ptt_off_ms.store(
                                                 super::super::now_epoch_ms(),
@@ -3489,6 +3769,13 @@ impl super::super::ApplicationCoordinator {
                                         #[cfg(test)]
                                         key_down_probe.pause_if_armed().await;
 
+                                        // PAN-644: the suspend baseline,
+                                        // sampled immediately before the
+                                        // synchronous PTT-on dispatch (and
+                                        // re-sampled on every pass, so a
+                                        // supersede re-key measures from its
+                                        // own key-down).
+                                        let key_down_clock = (arm_clock.as_ref())();
                                         // --- Step 4d-arm: last-instant pre-PTT arm recheck (PAN-134)
                                         // Authorization runs immediately before the enqueue, with no lock
                                         // or await between it, the gates above and the enqueue (PAN-134,
@@ -3707,6 +3994,7 @@ impl super::super::ApplicationCoordinator {
                                                 remote_client_key_id.as_deref(),
                                             ),
                                             arm_clock.as_ref(),
+                                            key_down_clock,
                                         )
                                         .await;
                                         match on_sleep_outcome(
@@ -4021,7 +4309,8 @@ impl super::super::ApplicationCoordinator {
                                         }
 
                                         // --- Step 7: Route audio to output ---
-                                        // PAN-134: recheck authorization after the bus lock wait, with no
+                                        // PAN-134/PAN-644: recheck authorization and the keyed clock
+                                        // after the bus lock wait, with no
                                         // suspension before audio enqueue. PTT is already asserted, so
                                         // denial releases it first. The mid-TX poll remains a backstop.
                                         // Round-9 review: denied frames must never appear in Band Activity
@@ -4052,15 +4341,71 @@ impl super::super::ApplicationCoordinator {
                                             },
                                             Instant::now(),
                                         );
+                                        let mut handoff_abort = None;
                                         let outcome = message_bus
                                             .send_message_if(audio_msg, || {
-                                                tx_send_authorized(
+                                                let authorized = tx_send_authorized(
                                                     origin,
                                                     &remote_tx_arm,
                                                     remote_client_key_id.as_deref(),
-                                                )
+                                                );
+                                                handoff_abort = suspend_or_disarm_at_handoff(
+                                                    origin,
+                                                    &remote_tx_arm,
+                                                    remote_client_key_id.as_deref(),
+                                                    &key_down_clock,
+                                                    arm_clock.as_ref(),
+                                                );
+                                                authorized && handoff_abort.is_none()
                                             })
                                             .await;
+                                        if let Some(outcome) = handoff_abort {
+                                            match on_sleep_outcome(
+                                                outcome,
+                                                SleepPhase::PreSlot,
+                                                SleepInFlight::Single {
+                                                    message_text: &message_text,
+                                                    frequency_offset,
+                                                    qso_id: qso_id.as_deref(),
+                                                    attempt_id,
+                                                    pivoted_this_key: &mut pivoted_this_key,
+                                                },
+                                                AbortCtx {
+                                                    message_bus: &message_bus,
+                                                    audit_log: &audit_log,
+                                                    display_feed_enabled: &display_feed_enabled,
+                                                    remote_tx_arm: &remote_tx_arm,
+                                                    remote_client_key_id: remote_client_key_id
+                                                        .as_deref(),
+                                                    ptt_guard: &mut ptt_guard,
+                                                    pivoted_once: &mut pivoted_once,
+                                                    pivoted_from: &mut pivoted_from,
+                                                    shutdown: &shutdown,
+                                                    sample_rate,
+                                                },
+                                            )
+                                            .await
+                                            {
+                                                SleepFlow::Continue(()) => {}
+                                                SleepFlow::Break(SleepBreak::Exit(
+                                                    TxExit::StopWorker,
+                                                )) => {
+                                                    break 'worker;
+                                                }
+                                                SleepFlow::Break(SleepBreak::Exit(
+                                                    TxExit::NextRequest,
+                                                )) => {
+                                                    continue 'worker;
+                                                }
+                                                // The recheck classifies no
+                                                // supersede.
+                                                SleepFlow::Break(SleepBreak::Superseded(_)) => {
+                                                    unreachable!(
+                                                    "the PAN-644 handoff recheck never supersedes"
+                                                )
+                                                }
+                                            }
+                                        }
                                         // PR #468 review: playback is timed from the enqueue, so the
                                         // bounded TX-log wait below never extends key-down past the audio.
                                         let audio_enqueued_at = tokio::time::Instant::now();
@@ -4202,6 +4547,7 @@ impl super::super::ApplicationCoordinator {
                                                 remote_client_key_id.as_deref(),
                                             ),
                                             arm_clock.as_ref(),
+                                            key_down_clock,
                                         )
                                         .await;
                                         match on_sleep_outcome(
@@ -4685,6 +5031,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -6094,6 +6441,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         emit_diagnostic(
                                             &message_bus,
@@ -6531,6 +6879,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         last_ptt_off_ms
                                             .store(super::super::now_epoch_ms(), Ordering::Release);
@@ -6775,6 +7124,10 @@ impl super::super::ApplicationCoordinator {
                                     #[cfg(test)]
                                     key_down_probe.pause_if_armed().await;
 
+                                    // PAN-644: the suspend baseline, sampled
+                                    // immediately before the synchronous
+                                    // PTT-on dispatch.
+                                    let key_down_clock = (arm_clock.as_ref())();
                                     // --- Step 4d-arm: last-instant pre-PTT arm recheck (PAN-134)
                                     // Authorization runs immediately before the enqueue, with no lock
                                     // or await between it, the gates above and the enqueue (PAN-134,
@@ -6983,6 +7336,7 @@ impl super::super::ApplicationCoordinator {
                                             remote_client_key_id.as_deref(),
                                         ),
                                         arm_clock.as_ref(),
+                                        key_down_clock,
                                     )
                                     .await;
                                     match on_sleep_outcome(
@@ -7076,7 +7430,8 @@ impl super::super::ApplicationCoordinator {
                                     }
 
                                     // --- Step 7: Route audio to output ---
-                                    // PAN-134: recheck authorization after the bus lock wait, with no
+                                    // PAN-134/PAN-644: recheck authorization and the keyed clock
+                                    // after the bus lock wait, with no
                                     // suspension before audio enqueue. PTT is already asserted, so
                                     // denial releases it first. The mid-TX poll remains a backstop.
                                     // Round-9 review: denied frames must never appear in Band Activity
@@ -7105,15 +7460,67 @@ impl super::super::ApplicationCoordinator {
                                         },
                                         Instant::now(),
                                     );
+                                    let mut handoff_abort = None;
                                     let outcome = message_bus
                                         .send_message_if(audio_msg, || {
-                                            tx_send_authorized(
+                                            let authorized = tx_send_authorized(
                                                 origin,
                                                 &remote_tx_arm,
                                                 remote_client_key_id.as_deref(),
-                                            )
+                                            );
+                                            handoff_abort = suspend_or_disarm_at_handoff(
+                                                origin,
+                                                &remote_tx_arm,
+                                                remote_client_key_id.as_deref(),
+                                                &key_down_clock,
+                                                arm_clock.as_ref(),
+                                            );
+                                            authorized && handoff_abort.is_none()
                                         })
                                         .await;
+                                    if let Some(outcome) = handoff_abort {
+                                        match on_sleep_outcome(
+                                            outcome,
+                                            SleepPhase::PreSlot,
+                                            SleepInFlight::Bundle {
+                                                items: &items,
+                                                pivoted_this_bundle_keys: &pivoted_this_bundle_keys,
+                                            },
+                                            AbortCtx {
+                                                message_bus: &message_bus,
+                                                audit_log: &audit_log,
+                                                display_feed_enabled: &display_feed_enabled,
+                                                remote_tx_arm: &remote_tx_arm,
+                                                remote_client_key_id: remote_client_key_id
+                                                    .as_deref(),
+                                                ptt_guard: &mut ptt_guard,
+                                                pivoted_once: &mut pivoted_once,
+                                                pivoted_from: &mut pivoted_from,
+                                                shutdown: &shutdown,
+                                                sample_rate,
+                                            },
+                                        )
+                                        .await
+                                        {
+                                            SleepFlow::Continue(()) => {}
+                                            SleepFlow::Break(SleepBreak::Exit(
+                                                TxExit::StopWorker,
+                                            )) => {
+                                                break;
+                                            }
+                                            SleepFlow::Break(SleepBreak::Exit(
+                                                TxExit::NextRequest,
+                                            )) => {
+                                                continue;
+                                            }
+                                            // The recheck classifies no supersede.
+                                            SleepFlow::Break(SleepBreak::Superseded(_)) => {
+                                                unreachable!(
+                                                    "the PAN-644 handoff recheck never supersedes"
+                                                )
+                                            }
+                                        }
+                                    }
                                     // PR #468 review: playback is timed from the enqueue, so the
                                     // bounded TX-log wait below never extends key-down past the audio.
                                     let audio_enqueued_at = tokio::time::Instant::now();
@@ -7272,6 +7679,7 @@ impl super::super::ApplicationCoordinator {
                                             remote_client_key_id.as_deref(),
                                         ),
                                         arm_clock.as_ref(),
+                                        key_down_clock,
                                     )
                                     .await;
                                     match on_sleep_outcome(
@@ -7526,6 +7934,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -7651,6 +8060,10 @@ impl super::super::ApplicationCoordinator {
 
                                     #[cfg(test)]
                                     key_down_probe.pause_if_armed().await;
+                                    // PAN-644: the suspend baseline for this
+                                    // key-down, sampled immediately before the
+                                    // synchronous PTT-on dispatch.
+                                    let key_down_clock = (arm_clock.as_ref())();
                                     let ptt_on = send_ptt_command(
                                         &message_bus,
                                         ComponentId::Ft8Transmitter,
@@ -7732,7 +8145,24 @@ impl super::super::ApplicationCoordinator {
                                         },
                                         Instant::now(),
                                     );
-                                    if let Err(e) = message_bus.send_message(audio_msg).await {
+                                    let mut host_suspend = None;
+                                    let sent = message_bus
+                                        .send_message_if(audio_msg, || {
+                                            host_suspend = suspend_gap_since(
+                                                &key_down_clock,
+                                                arm_clock.as_ref(),
+                                            );
+                                            host_suspend.is_none()
+                                        })
+                                        .await;
+                                    if let Some(gap) = host_suspend {
+                                        info!(
+                                            "Tune aborted by host suspend ({gap:?}): tone never queued"
+                                        );
+                                        ptt_guard.release("Tune stop").await;
+                                        continue;
+                                    }
+                                    if let Err(e) = sent {
                                         debug!("Tune: audio output routing: {}", e);
                                     }
 
@@ -7742,31 +8172,55 @@ impl super::super::ApplicationCoordinator {
                                     // within 50ms; the arm then releases
                                     // PTT and flushes the unplayed tone
                                     // (PAN-642). Shutdown leaves the unkey
-                                    // to ptt_guard's Drop.
-                                    if interruptible_sleep(
+                                    // to ptt_guard's Drop. PAN-644: a host
+                                    // suspend wakes the wait within one
+                                    // 50ms poll of the wake and takes the
+                                    // same stop sequence.
+                                    match interruptible_sleep_suspend_aware(
                                         Duration::from_millis(audio_duration_ms),
                                         &shutdown,
                                         &abort_current_tx,
+                                        &key_down_clock,
+                                        arm_clock.as_ref(),
                                     )
                                     .await
                                     {
-                                        if shutdown.load(Ordering::Acquire) {
+                                        KeyedWaitOutcome::AbortedByShutdown => {
                                             info!("Tune aborted by shutdown");
                                             break;
                                         }
-                                        info!("Tune aborted by operator");
-                                        // PAN-642: unkey, then flush the unplayed
-                                        // tone so it cannot air under the next
-                                        // key-down or delay the next frame.
-                                        ptt_guard.release("Tune stop").await;
-                                        flush_stopped_audio_confirmed(
-                                            &message_bus,
-                                            sample_rate,
-                                            &shutdown,
-                                            StoppedAudio::TuneStop,
-                                        )
-                                        .await;
-                                        continue;
+                                        KeyedWaitOutcome::AbortedByOperator => {
+                                            info!("Tune aborted by operator");
+                                            // PAN-642: unkey, then flush the unplayed
+                                            // tone so it cannot air under the next
+                                            // key-down or delay the next frame.
+                                            ptt_guard.release("Tune stop").await;
+                                            flush_stopped_audio_confirmed(
+                                                &message_bus,
+                                                sample_rate,
+                                                &shutdown,
+                                                StoppedAudio::TuneStop,
+                                            )
+                                            .await;
+                                            continue;
+                                        }
+                                        KeyedWaitOutcome::HostSuspended(gap) => {
+                                            info!("Tune aborted by host suspend ({gap:?})");
+                                            // PAN-644: the existing stop sequence —
+                                            // unkey first, then the bounded flush of
+                                            // the unplayed tone. No frame outcome
+                                            // exists for a tone (AC9).
+                                            ptt_guard.release("Tune stop").await;
+                                            flush_stopped_audio_confirmed(
+                                                &message_bus,
+                                                sample_rate,
+                                                &shutdown,
+                                                StoppedAudio::TuneStop,
+                                            )
+                                            .await;
+                                            continue;
+                                        }
+                                        KeyedWaitOutcome::Completed => {}
                                     }
 
                                     // Natural completion: explicit PTT-off
@@ -7805,6 +8259,7 @@ impl super::super::ApplicationCoordinator {
                                         &audio_output_alive,
                                         &message_bus.receive_gain,
                                         &message_bus.data_mode,
+                                        &message_bus.rig_control_off,
                                     ) {
                                         info!(
                                             target: "pancetta::tx.policy",
@@ -7958,6 +8413,10 @@ impl super::super::ApplicationCoordinator {
 
                                     #[cfg(test)]
                                     key_down_probe.pause_if_armed().await;
+                                    // PAN-644: the suspend baseline for this
+                                    // key-down, sampled immediately before the
+                                    // synchronous PTT-on dispatch.
+                                    let key_down_clock = (arm_clock.as_ref())();
                                     let ptt_on = send_ptt_command(
                                         &message_bus,
                                         ComponentId::Ft8Transmitter,
@@ -8039,7 +8498,19 @@ impl super::super::ApplicationCoordinator {
                                     let mut missing_alc = false;
                                     let mut audio_dropped = false;
                                     let mut midrun_mute = None;
+                                    // PAN-644: set when the host suspended mid-run.
+                                    let mut host_suspend: Option<Duration> = None;
                                     loop {
+                                        // PAN-644: check the key-down baseline
+                                        // before starting another calibration
+                                        // segment: a suspend between segments
+                                        // must not emit fresh carrier on wake.
+                                        if let Some(gap) =
+                                            suspend_gap_since(&key_down_clock, arm_clock.as_ref())
+                                        {
+                                            host_suspend = Some(gap);
+                                            break;
+                                        }
                                         if let Some(reason) = tx_hard_mute_reason(
                                             &tx_policy,
                                             &tx_restart_inhibit,
@@ -8051,6 +8522,7 @@ impl super::super::ApplicationCoordinator {
                                             &audio_output_alive,
                                             &message_bus.receive_gain,
                                             &message_bus.data_mode,
+                                            &message_bus.rig_control_off,
                                         ) {
                                             midrun_mute = Some(reason.to_string());
                                             break;
@@ -8090,33 +8562,59 @@ impl super::super::ApplicationCoordinator {
                                             ceiling,
                                             true,
                                         );
+                                        let audio_msg = ComponentMessage::new(
+                                            ComponentId::Ft8Transmitter,
+                                            ComponentId::Audio,
+                                            MessageType::AudioOutput {
+                                                samples,
+                                                sample_rate,
+                                                flush_first: false,
+                                                playback_started: None,
+                                            },
+                                            Instant::now(),
+                                        );
                                         let sent = message_bus
-                                            .send_message_checked(ComponentMessage::new(
-                                                ComponentId::Ft8Transmitter,
-                                                ComponentId::Audio,
-                                                MessageType::AudioOutput {
-                                                    samples,
-                                                    sample_rate,
-                                                    flush_first: false,
-                                                    playback_started: None,
-                                                },
-                                                Instant::now(),
-                                            ))
+                                            .send_message_if(audio_msg, || {
+                                                host_suspend = suspend_gap_since(
+                                                    &key_down_clock,
+                                                    arm_clock.as_ref(),
+                                                );
+                                                host_suspend.is_none()
+                                            })
                                             .await;
-                                        if !matches!(sent, Ok(true)) {
+                                        if host_suspend.is_some() {
+                                            break;
+                                        }
+                                        if !matches!(sent, Ok(SendIfOutcome::Enqueued)) {
                                             audio_dropped = true;
                                             break;
                                         }
-                                        if interruptible_sleep(
+                                        // PAN-644: the segment wait watches the
+                                        // key-down baseline too, so a wake ends
+                                        // the carrier within one 50ms poll.
+                                        match interruptible_sleep_suspend_aware(
                                             Duration::from_millis(
                                                 drive_calibration::CAL_SEGMENT_MS,
                                             ),
                                             &shutdown,
                                             &abort_current_tx,
+                                            &key_down_clock,
+                                            arm_clock.as_ref(),
                                         )
                                         .await
                                         {
-                                            break;
+                                            KeyedWaitOutcome::AbortedByShutdown
+                                            | KeyedWaitOutcome::AbortedByOperator => {
+                                                // The post-loop unwind distinguishes
+                                                // shutdown from the operator halt, as
+                                                // the plain sleep's `true` did.
+                                                break;
+                                            }
+                                            KeyedWaitOutcome::HostSuspended(gap) => {
+                                                host_suspend = Some(gap);
+                                                break;
+                                            }
+                                            KeyedWaitOutcome::Completed => {}
                                         }
                                         let readings: Vec<Option<f32>> = {
                                             let mut ticks = sink_guard.sink().ticks.lock().unwrap();
@@ -8150,9 +8648,15 @@ impl super::super::ApplicationCoordinator {
                                         }
                                     }
                                     drop(sink_guard);
-                                    // Clear queued carrier before releasing PTT.
-                                    let _ = message_bus
-                                        .send_message(ComponentMessage::new(
+                                    let stop_requested = || {
+                                        shutdown.load(Ordering::Acquire)
+                                            || abort_current_tx.load(Ordering::Acquire)
+                                    };
+                                    if host_suspend.is_none() {
+                                        // Clear queued carrier before a normal unkey. Check
+                                        // again after the bus lock wait, since the last tone
+                                        // can still be queued after the measurement ends.
+                                        let clear = ComponentMessage::new(
                                             ComponentId::Ft8Transmitter,
                                             ComponentId::Audio,
                                             MessageType::AudioOutput {
@@ -8162,9 +8666,58 @@ impl super::super::ApplicationCoordinator {
                                                 playback_started: None,
                                             },
                                             Instant::now(),
-                                        ))
-                                        .await;
+                                        );
+                                        let _ = message_bus
+                                            .send_message_if(clear, || {
+                                                if !stop_requested() {
+                                                    host_suspend = suspend_gap_since(
+                                                        &key_down_clock,
+                                                        arm_clock.as_ref(),
+                                                    );
+                                                }
+                                                host_suspend.is_none()
+                                            })
+                                            .await;
+                                    }
                                     ptt_guard.release("Drive calibration unkey").await;
+                                    let host_suspend = host_suspend.or_else(|| {
+                                        if stop_requested() {
+                                            None
+                                        } else {
+                                            suspend_gap_since(&key_down_clock, arm_clock.as_ref())
+                                        }
+                                    });
+                                    if let Some(gap) = host_suspend {
+                                        // PAN-644: the host slept mid-calibration.
+                                        // Unkey through the guard FIRST, then one
+                                        // bounded stop flush of the still-queued
+                                        // carrier (the ring clears after the unkey,
+                                        // AC10). The normal empty-buffer flush is
+                                        // suppressed when suspend was observed
+                                        // before the clear. Every collected
+                                        // reading is discarded: nothing is saved
+                                        // and no success message is sent.
+                                        info!(
+                                            "Drive calibration aborted by host suspend ({gap:?})"
+                                        );
+                                        flush_stopped_audio_confirmed(
+                                            &message_bus,
+                                            sample_rate,
+                                            &shutdown,
+                                            StoppedAudio::HostSuspend,
+                                        )
+                                        .await;
+                                        emit_diagnostic(
+                                            &message_bus,
+                                            "tx.drive",
+                                            pancetta_core::DiagnosticLevel::Warn,
+                                            "Drive calibration stopped — host suspended; nothing saved"
+                                                .to_string(),
+                                            None,
+                                        )
+                                        .await;
+                                        continue;
+                                    }
                                     if shutdown.load(Ordering::Acquire) {
                                         emit_diagnostic(
                                             &message_bus,

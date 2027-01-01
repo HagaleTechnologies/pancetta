@@ -61,6 +61,7 @@ pub mod receive_overload;
 mod remote_gateway;
 mod replay;
 mod restart_budget;
+pub(crate) mod rig_control_off;
 mod session_state;
 mod shutdown;
 mod slot_clock_driver;
@@ -2400,6 +2401,15 @@ impl ApplicationCoordinator {
         message_bus.data_mode.configure(
             config.rig.interface.enabled && !mock_requested && config.rig.data_mode.is_some(),
         );
+        // PAN-617: plain rig-off (no `PANCETTA_MOCK_RIG`, no `--test-tx`)
+        // mutes TX so a VOX-keyed interface never hears transmit audio.
+        message_bus
+            .rig_control_off
+            .configure(rig_control_off::rig_control_off_mutes(
+                config.rig.interface.enabled,
+                mock_requested,
+                test_tx.as_deref(),
+            ));
 
         // Cache the display-feed-wanted flag before `config` is moved into the
         // Arc<RwLock> — the additive dual-destination emit sites read this
@@ -6005,6 +6015,10 @@ mod slot_clock_consumers_tests;
 #[cfg(test)]
 #[path = "tests/tui_slot_timing_tests.rs"]
 mod tui_slot_timing_tests;
+
+#[cfg(test)]
+#[path = "tests/rig_control_off_mute_tests.rs"]
+mod rig_control_off_mute_tests;
 
 #[cfg(test)]
 #[path = "tests/data_dir_tests.rs"]

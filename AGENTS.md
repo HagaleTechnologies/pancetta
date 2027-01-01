@@ -51,7 +51,7 @@ One line per rule; `In` links to its full statement, with exceptions and timings
 - PTT method (PAN-357, PAN-476, PAN-540, PAN-542): `ptt_line::ptt_route` is the only mapping from `rig.ptt` to a keying path; a method with none is refused, and line or managed-rigctld key-downs need a confirmed line or child. [I15](docs/invariants.md#i15)
 - The TX worker refuses, never keys, a frame whose QSO's relocation epoch moved before it acquired `ptt_sync_gate` (PAN-145). [I16](docs/invariants.md#i16)
 - The TX worker never sends into its own `Ft8Transmitter` channel; messages it took and has not handled go back on the front of `TxRequeue` (PAN-73). [I17](docs/invariants.md#i17)
-- The TX hard mute also refuses while rig CAT is `PollingFailed` or audio output has stopped calling back, and clears on recovery (PAN-115). [I18](docs/invariants.md#i18)
+- The TX hard mute also refuses while rig CAT is `PollingFailed` or audio output has stopped calling back, and clears on recovery (PAN-115); and refuses whenever rig control is off with no developer opt-in (`PANCETTA_MOCK_RIG=1`, `--test-tx`): the `RigControlOff` cause, fail-closed from construction (PAN-617). [I18](docs/invariants.md#i18)
 - Band-plan gate (PAN-118, PAN-206): every PTT-on path refuses before PTT when the split-aware TX RF falls outside the configured band plan. [I19](docs/invariants.md#i19)
 - SWR protection (PAN-251): keyed time above `max_swr` that reaches `swr_trip_delay_ms` runs the shared `tx_halt`; a rig without SWR readings is warned about, never blocked. [I20](docs/invariants.md#i20)
 - TX-offset candidates have one source, `frequency::admissible_candidates`; a new constraint kind goes into `TxOffsetConstraints`, never into one path (PAN-80). [I21](docs/invariants.md#i21)

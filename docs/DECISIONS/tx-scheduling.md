@@ -449,10 +449,32 @@ Priority: restart inhibit, then loop-not-ready, then rig disconnected, then audi
 CAT state, in-flight CAT command, and `Disabled`. A supervised Hamlib restart therefore still reads
 `rig control is restarting`. Hardware faults outrank CAT bookkeeping because they explain more.
 
-Only `PollingFailed` mutes. `NotConnected` also means mock rig, rig control disabled, and not tried yet,
-so muting on it would break mock-rig and `--no-audio --test-tx` sessions. A real rig whose first
-connect fails still reaches `PollingFailed` after 5 s, because the poll task runs regardless.
-Rejected: a new `rig_enabled` atomic, since `PollingFailed` is only ever stored under `rig_enabled`.
+Only `PollingFailed` mutes on the rig link. `NotConnected` also means mock rig, rig control disabled,
+and not tried yet, so muting on it would break mock-rig and `--no-audio --test-tx` sessions. A real rig
+whose first connect fails still reaches `PollingFailed` after 5 s, because the poll task runs
+regardless.
+
+**Amended by PAN-617 (2026-12-31): rig control off mutes TX with the `RigControlOff` cause.** The
+original record here also said "Rejected: a new `rig_enabled` atomic", on the reasoning that rig-off
+keys nothing. That reasoning missed audio-keyed interfaces: with `[rig.interface] enabled = false` the
+Hamlib component runs a `MockRig` that accepts every key-down, so the TX worker still modulated the
+frame and wrote it to the output device, and a VOX or SignaLink-class interface (or a rig with DATA
+VOX) transmitted from the documented "safe to run anywhere" mode. That rejection is superseded. The gate
+now takes a fail-closed flag, `rig_control_off::RigControlOffMute`, carried on the `MessageBus` and
+checked right after audio-dead and before the CAT bookkeeping, reading `rig control is off`. It starts
+muted and is configured by `rig_control_off_mutes(interface_enabled, mock_requested, test_tx)` at
+coordinator construction and at every Hamlib (re)start. A dedicated flag is needed because the Hamlib
+start folds plain rig-off and `PANCETTA_MOCK_RIG` into one `rig_enabled = false`, and the two must
+behave differently. Owner decision (2026-12-30, "Yes, mute it."): plain rig-off mutes, while
+`PANCETTA_MOCK_RIG=1` (also accepts `true`, case-insensitively) and `--test-tx` stay TX-capable as
+explicit developer opt-ins. Test fixtures that need mock-rig TX set the test-only seam
+`RigControlOffMute::test_mock_rig_tx`. `NotConnected` itself still does not mute. When the rig-off
+mute is active, the TUI relay shows a rig-off status message for `c`, Space when it dispatches
+`CallStation`, and F4.
+The readiness strip includes a `◌ RIG CONTROL OFF` notice and reads `■ RX ONLY` when no higher-priority
+fault applies. `pancetta doctor` explains the decode-only mute and names both developer opt-ins.
+`--no-audio`, `--wav` and `--replay` get no exemption. They have no real output device, and exempting
+them would also exempt every test fixture. VOX as a supported keying method is a separate ticket (PAN-618).
 
 The Hamlib poll loop now redials rigctld while the client reports Disconnected (2 s, doubling to a
 30 s cap). This is required, not a convenience. `RigctldClient::get_status()` only reads a cached
@@ -501,7 +523,9 @@ override) shared with the TUI modal; the dial-vs-split resolution stays the sing
 
 **Dial-0 sentinel skips the check.** An effective TX dial of 0 (`effective_tx_dial` resolved first, so a known split dial with the RX dial still 0 IS gated — PR #446 Codex review) — i.e. `operating_frequency_hz == 0` with no split — is the codebase's "frequency not
 yet known" state (mock rig, rig-disabled dev modes, `--replay` seed); refusing there would
-permanently block TX in exactly the modes where PTT reaches no radio, and churn every worker-gate
+permanently block TX in exactly the modes where PTT reaches no radio (PAN-617: that premise did not
+consider audio-keyed interfaces, which is why plain rig-off now mutes TX entirely through the
+`RigControlOff` cause; the dial-0 skip itself is unchanged), and churn every worker-gate
 test that legitimately never sets a dial. Production rig paths seed a real dial at startup (the
 Hamlib poll loop's initial `get_frequency`, which startup blocks on), and PAN-115 already refuses
 while the CAT link is `PollingFailed`, so the skip's fail-open window has no RF behind it. Rejected:
@@ -1049,14 +1073,78 @@ in the slot the step landed.
   pre-PTT wait (`ptt_wait_step`) drops such a frame even when its PTT instant is still ahead; Step
   4d drops it before PTT-on from the same read as the key-time gate; Step 6 checks before and after
   the hold and releases PTT first ("Clock-step PTT hold guard"). A step under 1 s never drops a
-  frame, and a frame whose audio is playing finishes. The two-period band, the late-forward rule,
-  `PTT_HOLD_SLACK_MS` and `ptt_hold_exceeds_bound` are gone. The cost is one retry cycle for a
+  frame, and a frame whose audio is playing finishes — a wall step alone, with no suspend gap
+  (PAN-644). The two-period band, the late-forward rule, `PTT_HOLD_SLACK_MS` and
+  `ptt_hold_exceeds_bound` are gone. The cost is one retry cycle for a
   frame whose slot was still ahead.
   PAN-484 deleted `classify_deadline_jump` (no caller left) and added the TX worker's former
   checks, its wiring and a ban on direct `SystemTime::now`/`Timestamp::now` reads in
   `tx/worker.rs`, `tx/ptt.rs` and `tx/supersede.rs` (one PTT-admission stamp exempt) to
   `pancetta/tests/slot_clock_invariant.rs`. PAN-489 added `tx/gate.rs` and `tx/bundle.rs`
   (the DX-parity gate) to that ban.
+
+## A host suspend stops a keyed transmission (PAN-644, 2026-12-31)
+
+PAN-483's "a frame whose audio is playing finishes" holds for a wall-clock step alone (an NTP
+step: the audio device never stopped, so the frame is still on the air at the right audio phase).
+It does not hold for a host suspend: on Linux and macOS the monotonic clock behind
+`tokio::time::Instant` (and `std::time::Instant`) stops counting while the host sleeps, so the
+Step 8 playback wait, the tune wait and the drive-calibration segment wait all froze with the
+process — on wake the rig stayed keyed, the remaining audio resumed at an arbitrary point in the
+slot, and the attempt reported as sent. A 4 s-into-playback frame suspended 60 s unkeyed 9.19 s
+after the injected wake (the natural end plus tail) with no flush and `success=true` (the
+baseline probe, `host_suspend_tests` module doc).
+
+- **Detector** (`suspend_gap_since`, `tx/worker.rs`): the positive excess of suspend-aware elapsed
+  over monotonic elapsed, both read through the injected `arm_clock` (`ArmTime`, the remote arm's
+  PAN-97 clock: Linux `CLOCK_BOOTTIME`, Apple `CLOCK_MONOTONIC`). A wall step moves neither
+  clock, so it produces no gap by construction. The baseline is sampled immediately before each
+  key-down's synchronous PTT-on dispatch — including a supersede re-key's — so a suspend between
+  the key-down and any later poll is measured from the key-down, not from the wait's start.
+  Negative differences (a suspend-aware read behind monotonic) saturate at zero; the threshold is
+  `SUSPEND_GAP_THRESHOLD_MS` = 250 ms, above the two-read sampling jitter and below any suspend a
+  keyed rig would care about.
+- **Where it runs**: inside the shared Step 6/8 wait
+  (`interruptible_sleep_or_supersede_with_clock`) on every 50 ms poll and on the terminal sample
+  (a gap first observed after the deadline is a suspend, not a normal completion), ordered after
+  shutdown, the operator halt and the remote arm gate — so those outcomes keep priority, a
+  suspend that also expired the arm still takes the audited disarm outcome, and a queued
+  superseder stays queued — and before any inbox work. The key-down baseline is additionally
+  re-checked at the final handoff before Step 7's audio enqueue
+  (`suspend_or_disarm_at_handoff`), so a suspend between the hold and the enqueue cannot start
+  the old frame's audio on wake. The tune and calibration carriers wait through
+  `interruptible_sleep_suspend_aware`, the same 50 ms polling plus the same gap test, including
+  its terminal sample; the calibration also re-checks the baseline before starting each segment.
+- **What happens on wake** (`SleepOutcome::HostSuspended(gap)` → `on_sleep_outcome`): PTT is
+  released FIRST through `PttGuard::release` ("Host suspend mid-TX", I12) — on wake the rig may
+  have been keyed through the whole suspend. In playback, one bounded (250 ms) stop flush of the
+  unplayed samples (PAN-642's `flush_stopped_audio_confirmed`, `StoppedAudio::HostSuspend`)
+  follows, then every attempt settles as a failed `TransmitComplete` with a `TxFrameNotSent`
+  (`report_transmit_complete`); an interrupted frame is never reported sent, and a pending or
+  failed flush acknowledgement cannot turn it into a success. Pre-slot, no waveform from this
+  key-down has queued, so there is no flush: the pivot unwind and unaired settle follow the
+  disarm pre-slot pattern (`report_unaired_frame`, I28) so a still-queued producing request stays
+  eligible and owns its Autonomous outcome; when the wait already absorbed that producer, the
+  interrupted frame settles as itself and the replaced attempt rolls back once through the
+  existing absorbed-pivot drain (PAN-649). A tune takes the existing stop sequence (release,
+  `TuneStop` flush) and emits no frame outcome. An interrupted drive calibration unkeys through
+  the existing "Drive calibration unkey" release, takes one bounded stop flush (the normal
+  empty-buffer teardown is bypassed), discards every reading, saves nothing and reports
+  "Drive calibration stopped — host suspended; nothing saved" through the `tx.drive`
+  diagnostic.
+- **Platform limit**: `ArmTime::suspend_aware_ms` falls back to a process-origin `Instant` on
+  Windows (PAN-687 tracks a Windows clock source), so the detector never fires there; this ticket
+  covers Linux and macOS. The rig keyed during the suspend itself is outside software control on
+  a suspended host, and no sleep inhibitor is taken (the owner declined one); only the post-wake
+  unkey is in scope. Manual PTT (`p`) and a suspend-aware Hamlib watchdog are PAN-686.
+- **Golden**: `SleepOutcome::HostSuspended` shares the operator-halt handler body, so the abort
+  golden's 20 base cells are byte-identical and two new playback cells
+  (`[Single/Playback/HostSuspend]`, `[Bundle/Playback/HostSuspend]`) match the corresponding
+  operator cells' bus events.
+- **Open check, per the owner**: no real host was suspended. A real Linux/macOS suspend should
+  confirm the physical PTT-off latency within 1 s of wake (measured here at the simulated rig
+  route), that the output callback applies the pending flush after wake, and whether the USB CAT
+  link or audio stream must reopen.
 
 **PAN-477: the remaining slot math.** The sites PAN-358 left on their own clock or on FT8's 15 s
 slot now read the shared grid, or say in code why they must not:
@@ -1962,4 +2050,5 @@ So does a single-frame Step 8 supersede that ends `NotViable`: its superseder is
 own next slot, by which time the tail has drained, but a key-down that slips in first (for
 example after that superseder is refused before PTT) could still carry it.
 A flush that times out the 20 ms `queue_output` handshake stays pending and can clear a later
-frame's audio (PAN-135's limit). Decode-only mode playing TX audio is PAN-617.
+frame's audio (PAN-135's limit). With rig control off and no developer TX opt-in, the
+`RigControlOff` mute (I18) refuses the frame before PTT, so no audio is queued (PAN-617).

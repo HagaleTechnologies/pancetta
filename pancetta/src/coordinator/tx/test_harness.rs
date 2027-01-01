@@ -107,6 +107,11 @@ impl WorkerHarness {
         // PAN-643: the test owns Hamlib's receiver and never executes a
         // key-down, so stand in for a rig that confirms them.
         bus.test_confirm_key_downs.store(true, Ordering::Release);
+        // PAN-617: the simulated band transmits on the mock rig through the
+        // explicit test opt-in, never the rig-off production default.
+        bus.rig_control_off
+            .test_mock_rig_tx
+            .store(true, Ordering::Release);
         let hamlib = bus
             .get_or_create_channel(ComponentId::Hamlib)
             .await

@@ -284,7 +284,7 @@ baud_rate = 38400
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `model` | string | `"Generic"` | A model name from the bundled Hamlib 4.5.5 catalog (`"IC-7300"`, `"KX3"`, ...) or a numeric Hamlib model ID (`"1045"`). Case, hyphens and spaces are ignored; ambiguous names require the numeric ID; for an all-digit model name include the manufacturer (`"Barrett 950"`). Unknown, malformed or ambiguous values fail validation with the closest matches and numeric-ID hint. Empty and `"Generic"` stay placeholders (no model check). See [SUPPORTED_RIGS.md](SUPPORTED_RIGS.md). |
-| `interface.enabled` | bool | `false` | Master switch. When false, all CAT calls go to a mock rig and PTT is a no-op. `rig.ptt.method` is checked only while it is true. |
+| `interface.enabled` | bool | `false` | Master switch. When false, all CAT calls go to a mock rig and TX is muted: rig control is off, so there is no PTT and no transmit audio (the `RigControlOff` mute, PAN-617), and the readiness strip reads `RX ONLY`. Only `PANCETTA_MOCK_RIG=1` or `--test-tx` still transmit on the mock rig. `rig.ptt.method` is checked only while it is true. Restart-required. |
 | `interface.port` | string | `"/dev/ttyUSB0"` | Serial device path. `/dev/tty.*` (macOS), `/dev/ttyUSB*` (Linux), `COM<N>` (Windows). `host:port` is also accepted (rigctld network rig syntax). |
 | `interface.baud_rate` | integer | `9600` | Must match the rig's CAT port setting. |
 
@@ -1778,7 +1778,7 @@ instrumentation are not supported operator settings.
 | `PANCETTA_SCOPED_FAST_PATH` | `1` forces on, `0` forces off; otherwise the probe decides |
 | `PANCETTA_STUB_AUDIO=1` | Replace the cpal audio thread with a synthetic 1500 Hz tone generator. Useful for offline testing. |
 | `PANCETTA_MACOS_RELAUNCH=0` | macOS only. Do not relaunch pancetta as its own microphone-responsible process; macOS then uses the launching app's microphone approval (behavior before PAN-264). |
-| `PANCETTA_MOCK_RIG=1` | Force `[rig.interface].enabled = false` regardless of config. |
+| `PANCETTA_MOCK_RIG=1` | Force `[rig.interface].enabled = false` regardless of config. Developer opt-in: unlike plain rig-off (where rig control is off and TX is muted, `RigControlOff`, PAN-617), the mock rig still keys and transmit audio still plays. |
 | `RIGCTLD_HOST` | Override the rigctld bind host. Default `127.0.0.1`. |
 | `RIGCTLD_PORT` | Override the rigctld TCP port. Default `4532`. |
 | `RUST_LOG` | Standard `tracing` filter. `info` is recommended; `debug` for triage. |

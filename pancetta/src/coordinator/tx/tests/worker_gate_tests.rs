@@ -110,6 +110,32 @@ pub(super) async fn worker_harness_with_slot_clock(
     .await
 }
 
+/// PAN-644: [`worker_harness`] injecting BOTH the slot clock and the
+/// worker's `ArmTime` clock, through the existing
+/// [`build_worker_harness_in_home`], so one scenario can step the wall
+/// source (a wake's wall jump, a resync) and inject a suspend gap between
+/// the suspend-aware and monotonic readings independently.
+pub(super) async fn worker_harness_with_clocks(
+    cfg: Config,
+    arm_clock: Arc<dyn Fn() -> pancetta_agent::arm::ArmTime + Send + Sync>,
+    slot_clock: pancetta_core::SlotClock,
+) -> Harness {
+    let utc_clock: pancetta_core::time::UtcClock = {
+        let clock = slot_clock.clone();
+        Arc::new(move || clock.now())
+    };
+    build_worker_harness_in_home(
+        cfg,
+        |_| {},
+        arm_clock,
+        utc_clock,
+        true,
+        None,
+        Some(slot_clock),
+    )
+    .await
+}
+
 /// PAN-439: [`worker_harness_with`] whose coordinator starts from the
 /// session home `home`, so a restart reads that home's saved session.
 pub(crate) async fn worker_harness_in_home(
@@ -180,6 +206,11 @@ async fn build_worker_harness_in_home(
     // test, so stand in for a rig that confirms them. Tests that want an
     // unconfirmed key-down clear `test_confirm_key_downs`.
     bus.test_confirm_key_downs.store(true, Ordering::Release);
+    // PAN-617: this rig-off fixture transmits on the mock rig only through
+    // the explicit test opt-in; rig-off tests clear it.
+    bus.rig_control_off
+        .test_mock_rig_tx
+        .store(true, Ordering::Release);
     let hamlib_rx = if register_rig {
         bus.get_or_create_channel(ComponentId::Hamlib)
             .await
@@ -1764,4 +1795,125 @@ async fn dead_audio_output_blocks_ptt() {
     );
     assert!(h.qso_rx.try_recv().is_err());
     assert!(!ptt_on, "no PTT keying while the audio output is dead");
+}
+
+/// PAN-617: a plain rig-off harness (seam cleared): the PAN-617 mute is the
+/// only cause holding TX.
+async fn rig_off_harness() -> (Harness, Receiver<ComponentMessage>) {
+    let h = worker_harness().await;
+    assert!(!h.coordinator.config.read().await.rig.interface.enabled);
+    h.coordinator
+        .message_bus
+        .rig_control_off
+        .test_mock_rig_tx
+        .store(false, Ordering::Release);
+    assert!(h.coordinator.message_bus.rig_control_off.is_muted());
+    let audio = h
+        .coordinator
+        .message_bus
+        .get_or_create_channel(ComponentId::Audio)
+        .await
+        .unwrap()
+        .1;
+    (h, audio)
+}
+
+fn audio_messages(audio: &Receiver<ComponentMessage>) -> usize {
+    audio
+        .try_iter()
+        .filter(|m| matches!(m.message_type, MessageType::AudioOutput { .. }))
+        .count()
+}
+
+async fn assert_rig_off_block(h: &Harness, audio: &Receiver<ComponentMessage>, text: &str) {
+    let (completed, diagnostics, ptt_on) = await_completion(h, text, Duration::from_secs(5)).await;
+    assert_eq!(
+        completed,
+        Some(false),
+        "a TX requested while rig control is off must complete as failed"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.contains("TX blocked (rig control is off)")),
+        "the key-time gate must name rig control off, got {diagnostics:?}"
+    );
+    assert!(!ptt_on, "no PTT keying while rig control is off");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !h.hamlib_rx.try_iter().any(|m| is_ptt_on(&m)),
+        "no late SetPtt"
+    );
+    assert_eq!(audio_messages(audio), 0, "no transmit audio was enqueued");
+}
+
+/// PAN-617 scenario 1: a local (QSO-engine, operator-initiated) transmit
+/// request on a decode-only station plays nothing and keys nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rig_off_station_mutes_ptt_and_audio() {
+    let (h, audio) = rig_off_harness().await;
+    let text = "CQ N0CALL FN20";
+    h.coordinator
+        .message_bus
+        .send_message(ComponentMessage::new(
+            ComponentId::Qso,
+            ComponentId::Ft8Transmitter,
+            MessageType::TransmitRequest {
+                attempt_id: None,
+                message_text: text.to_string(),
+                frequency_offset: 1500.0,
+                qso_id: None,
+                tx_parity: None,
+                origin: TxOrigin::Local,
+                remote_client_key_id: None,
+            },
+            Instant::now(),
+        ))
+        .await
+        .unwrap();
+    assert_rig_off_block(&h, &audio, text).await;
+}
+
+/// PAN-617 scenario 2: a headless autonomous station with rig control off
+/// answers no caller; the autonomous request meets the same Step-0 gate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rig_off_autonomous_request_mutes_ptt_and_audio() {
+    let (h, audio) = rig_off_harness().await;
+    let text = "K1ABC N0CALL -10";
+    request(&h, text).await;
+    assert_rig_off_block(&h, &audio, text).await;
+}
+
+/// PAN-617 scenario 4: the fixture's explicit test opt-in, not the rig-off
+/// production default, is what lets the mock rig key and play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mock_rig_tx_optin_keeps_the_gate_open() {
+    let h = worker_harness().await;
+    let mute = &h.coordinator.message_bus.rig_control_off;
+    assert!(!mute.is_muted(), "the fixture's opt-in opens the gate");
+    mute.test_mock_rig_tx.store(false, Ordering::Release);
+    assert!(
+        mute.is_muted(),
+        "without the opt-in the same rig-off coordinator is muted"
+    );
+    mute.test_mock_rig_tx.store(true, Ordering::Release);
+    let audio = h
+        .coordinator
+        .message_bus
+        .get_or_create_channel(ComponentId::Audio)
+        .await
+        .unwrap()
+        .1;
+    request(&h, "CQ N0CALL FN20").await;
+    assert!(
+        await_ptt_on(&h, Duration::from_secs(40)).await,
+        "the opted-in mock rig keys"
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut played = 0;
+    while Instant::now() < deadline && played == 0 {
+        played += audio_messages(&audio);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(played >= 1, "the opted-in frame's audio is enqueued");
 }

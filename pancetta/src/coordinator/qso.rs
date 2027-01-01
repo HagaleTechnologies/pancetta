@@ -3713,6 +3713,8 @@ impl super::ApplicationCoordinator {
             let audio_output_alive_for_hard_mute = self.audio_output_alive.clone();
             let receive_gain_for_hard_mute = self.message_bus.receive_gain.clone();
             let data_mode_for_hard_mute = self.message_bus.data_mode.clone();
+            // PAN-617: rig control off (no dev opt-in) keeps frames off the air.
+            let rig_control_off_for_hard_mute = self.message_bus.rig_control_off.clone();
             qso_manager.set_hamlib_hard_muted_source(std::sync::Arc::new(move || {
                 crate::coordinator::tx::tx_hard_mute_reason(
                     &tx_policy_for_hard_mute,
@@ -3725,6 +3727,7 @@ impl super::ApplicationCoordinator {
                     &audio_output_alive_for_hard_mute,
                     &receive_gain_for_hard_mute,
                     &data_mode_for_hard_mute,
+                    &rig_control_off_for_hard_mute,
                 )
                 .is_some()
             }));
